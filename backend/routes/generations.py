@@ -2,7 +2,9 @@
 
 import asyncio
 import logging
+import time
 import uuid
+from contextlib import suppress
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -10,10 +12,14 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from .. import config, models
-from ..services import history, personality, profiles, tts
 from ..database import Generation as DBGeneration, VoiceProfile as DBVoiceProfile, get_db
+from ..services import history, personality, profiles, tts
 from ..services.generation import run_generation
-from ..services.task_queue import cancel_generation as cancel_generation_job, enqueue_generation
+from ..services.task_queue import (
+    cancel_generation as cancel_generation_job,
+    enqueue_generation,
+    generation_slot,
+)
 from ..utils.audio import load_audio
 from ..utils.tasks import get_task_manager
 
@@ -29,11 +35,7 @@ IMPORT_AUDIO_MAX_BYTES = 200 * 1024 * 1024  # 200 MB
 def _get_or_create_import_profile(db: Session) -> DBVoiceProfile:
     """Singleton profile every imported audio clip points at — keeps the
     Generation FK happy without making profile_id nullable across the schema."""
-    row = (
-        db.query(DBVoiceProfile)
-        .filter(DBVoiceProfile.name == IMPORTED_AUDIO_PROFILE_NAME)
-        .first()
-    )
+    row = db.query(DBVoiceProfile).filter(DBVoiceProfile.name == IMPORTED_AUDIO_PROFILE_NAME).first()
     if row is not None:
         return row
     row = DBVoiceProfile(
@@ -72,7 +74,7 @@ async def generate_speech(
     try:
         profiles.validate_profile_engine(profile, engine)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
     model_size = (data.model_size or "1.7B") if engine_has_model_sizes(engine) else None
 
@@ -82,7 +84,7 @@ async def generate_speech(
         try:
             llm_result = await personality.rewrite_as_profile(profile.personality, data.text)
         except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise HTTPException(status_code=400, detail=str(e)) from e
         text = llm_result.text.strip()
         if not text:
             raise HTTPException(status_code=500, detail="LLM produced empty output; nothing to speak.")
@@ -118,10 +120,8 @@ async def generate_speech(
 
         profile_obj = db.query(DBVoiceProfile).filter_by(id=data.profile_id).first()
         if profile_obj and profile_obj.effects_chain:
-            try:
+            with suppress(Exception):
                 effects_chain_config = _json.loads(profile_obj.effects_chain)
-            except Exception:
-                pass
 
     enqueue_generation(
         generation_id,
@@ -139,7 +139,7 @@ async def generate_speech(
             mode="generate",
             max_chunk_chars=data.max_chunk_chars,
             crossfade_ms=data.crossfade_ms,
-        )
+        ),
     )
 
     return generation
@@ -181,7 +181,7 @@ async def retry_generation(generation_id: str, db: Session = Depends(get_db)):
             seed=gen.seed,
             instruct=gen.instruct,
             mode="retry",
-        )
+        ),
     )
 
     return models.GenerationResponse.model_validate(gen)
@@ -226,7 +226,7 @@ async def regenerate_generation(generation_id: str, db: Session = Depends(get_db
             instruct=gen.instruct,
             mode="regenerate",
             version_id=version_id,
-        )
+        ),
     )
 
     return models.GenerationResponse.model_validate(gen)
@@ -337,45 +337,55 @@ async def stream_speech(
     try:
         profiles.validate_profile_engine(profile, engine)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     tts_model = get_tts_backend_for_engine(engine)
     model_size = data.model_size or "1.7B"
 
-    await ensure_model_cached_or_raise(engine, model_size)
-    await load_engine_model(engine, model_size)
-
-    voice_prompt = await profiles.create_voice_prompt_for_profile(
-        data.profile_id,
-        db,
-        engine=engine,
-    )
-
     from ..utils.chunked_tts import generate_chunked
 
-    trim_fn = None
-    runaway_detector = None
-    if engine_needs_trim(engine):
-        from ..utils.audio import trim_tts_output
+    pipeline_started = time.perf_counter()
+    async with generation_slot(f"stream:{data.profile_id}"):
+        await ensure_model_cached_or_raise(engine, model_size)
 
-        trim_fn = trim_tts_output
-    if engine_retries_runaway(engine):
-        from ..utils.audio import has_tts_runaway
+        stage_started = time.perf_counter()
+        await load_engine_model(engine, model_size)
+        load_seconds = time.perf_counter() - stage_started
 
-        runaway_detector = has_tts_runaway
+        stage_started = time.perf_counter()
+        voice_prompt = await profiles.create_voice_prompt_for_profile(
+            data.profile_id,
+            db,
+            engine=engine,
+        )
+        prompt_seconds = time.perf_counter() - stage_started
 
-    audio, sample_rate = await generate_chunked(
-        tts_model,
-        data.text,
-        voice_prompt,
-        language=data.language,
-        seed=data.seed,
-        instruct=data.instruct,
-        max_chunk_chars=data.max_chunk_chars,
-        crossfade_ms=data.crossfade_ms,
-        trim_fn=trim_fn,
-        runaway_detector=runaway_detector,
-    )
+        trim_fn = None
+        runaway_detector = None
+        if engine_needs_trim(engine):
+            from ..utils.audio import trim_tts_output
 
+            trim_fn = trim_tts_output
+        if engine_retries_runaway(engine):
+            from ..utils.audio import has_tts_runaway
+
+            runaway_detector = has_tts_runaway
+
+        stage_started = time.perf_counter()
+        audio, sample_rate = await generate_chunked(
+            tts_model,
+            data.text,
+            voice_prompt,
+            language=data.language,
+            seed=data.seed,
+            instruct=data.instruct,
+            max_chunk_chars=data.max_chunk_chars,
+            crossfade_ms=data.crossfade_ms,
+            trim_fn=trim_fn,
+            runaway_detector=runaway_detector,
+        )
+        inference_seconds = time.perf_counter() - stage_started
+
+    postprocess_started = time.perf_counter()
     effects_chain_config = None
     if data.effects_chain is not None:
         effects_chain_config = [e.model_dump() for e in data.effects_chain]
@@ -398,6 +408,28 @@ async def stream_speech(
         audio = normalize_audio(audio)
 
     wav_bytes = tts.audio_to_wav_bytes(audio, sample_rate)
+    postprocess_seconds = time.perf_counter() - postprocess_started
+    audio_duration = len(audio) / sample_rate
+    total_seconds = time.perf_counter() - pipeline_started
+    inference_rtf = inference_seconds / audio_duration if audio_duration else 0.0
+    total_rtf = total_seconds / audio_duration if audio_duration else 0.0
+    logger.info(
+        "TTS metrics: request_id=stream:%s engine=%s model=%s text_chars=%d audio_s=%.3f "
+        "load_s=%.3f prompt_s=%.3f inference_s=%.3f postprocess_s=%.3f total_s=%.3f "
+        "inference_rtf=%.3f total_rtf=%.3f",
+        data.profile_id,
+        engine,
+        model_size,
+        len(data.text),
+        audio_duration,
+        load_seconds,
+        prompt_seconds,
+        inference_seconds,
+        postprocess_seconds,
+        total_seconds,
+        inference_rtf,
+        total_rtf,
+    )
 
     async def _wav_stream():
         try:
@@ -456,10 +488,8 @@ async def import_audio(
         audio, sr = load_audio(str(target))
         duration = float(len(audio) / sr) if sr else 0.0
     except Exception as decode_err:
-        try:
+        with suppress(OSError):
             target.unlink()
-        except OSError:
-            pass
         raise HTTPException(
             status_code=400,
             detail=f"Could not decode audio: {decode_err}",

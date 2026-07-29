@@ -4,9 +4,14 @@ to avoid GPU contention.
 """
 
 import asyncio
-import traceback
+import logging
+import time
+from collections.abc import Coroutine
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Coroutine, Literal
+from typing import Literal
+
+logger = logging.getLogger(__name__)
 
 # Keep references to fire-and-forget background tasks to prevent GC
 _background_tasks: set = set()
@@ -18,11 +23,13 @@ class GenerationJob:
 
     generation_id: str
     coro: Coroutine
+    enqueued_at: float
 
 
 # Generation queue — serializes TTS inference to avoid GPU contention
 _generation_queue: asyncio.Queue = None  # type: ignore  # initialized at startup
 _generation_worker_task: asyncio.Task | None = None
+_generation_lock: asyncio.Lock | None = None
 _queued_generation_ids: set[str] = set()
 _running_generation_tasks: dict[str, asyncio.Task] = {}
 _cancelled_generation_ids: set[str] = set()
@@ -41,21 +48,22 @@ async def _generation_worker():
     while True:
         job = await _generation_queue.get()
         try:
-            if job.generation_id in _cancelled_generation_ids:
-                _cancelled_generation_ids.discard(job.generation_id)
-                job.coro.close()
-                continue
+            async with generation_slot(job.generation_id, enqueued_at=job.enqueued_at):
+                if job.generation_id in _cancelled_generation_ids:
+                    _cancelled_generation_ids.discard(job.generation_id)
+                    job.coro.close()
+                    continue
 
-            task = asyncio.create_task(job.coro)
-            _running_generation_tasks[job.generation_id] = task
-            _queued_generation_ids.discard(job.generation_id)
-            try:
-                await task
-            except asyncio.CancelledError:
-                if not task.cancelled():
-                    raise
+                task = asyncio.create_task(job.coro)
+                _running_generation_tasks[job.generation_id] = task
+                _queued_generation_ids.discard(job.generation_id)
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    if not task.cancelled():
+                        raise
         except Exception:
-            traceback.print_exc()
+            logger.exception("Generation worker failed for %s", job.generation_id)
             await _force_fail_if_active(
                 job.generation_id,
                 "Worker exited without writing terminal status",
@@ -90,7 +98,25 @@ async def _force_fail_if_active(generation_id: str, error: str) -> None:
         finally:
             db.close()
     except Exception:
-        traceback.print_exc()
+        logger.exception("Could not mark generation %s as failed", generation_id)
+
+
+@asynccontextmanager
+async def generation_slot(label: str, *, enqueued_at: float | None = None):
+    """Reserve the single TTS inference slot.
+
+    Queue-backed generations and direct-response HTTP generations share this
+    lock so two model calls cannot contend for GPU memory. The wait time is
+    logged separately from inference time to make API latency diagnosable.
+    """
+    if _generation_lock is None:
+        raise RuntimeError("Generation queue has not been initialized")
+
+    wait_started = enqueued_at if enqueued_at is not None else time.monotonic()
+    async with _generation_lock:
+        queue_wait = time.monotonic() - wait_started
+        logger.info("TTS slot acquired: label=%s queue_wait_s=%.3f", label, queue_wait)
+        yield
 
 
 def enqueue_generation(generation_id: str, coro):
@@ -99,7 +125,13 @@ def enqueue_generation(generation_id: str, coro):
         raise RuntimeError("Generation queue has not been initialized")
 
     _queued_generation_ids.add(generation_id)
-    _generation_queue.put_nowait(GenerationJob(generation_id=generation_id, coro=coro))
+    _generation_queue.put_nowait(
+        GenerationJob(
+            generation_id=generation_id,
+            coro=coro,
+            enqueued_at=time.monotonic(),
+        )
+    )
 
 
 def cancel_generation(generation_id: str) -> Literal["queued", "running"] | None:
@@ -122,7 +154,7 @@ def init_queue(force: bool = False):
 
     Must be called once during application startup (inside a running event loop).
     """
-    global _generation_queue, _generation_worker_task
+    global _generation_queue, _generation_worker_task, _generation_lock
     global _queued_generation_ids, _running_generation_tasks, _cancelled_generation_ids
 
     if _generation_worker_task is not None and not _generation_worker_task.done():
@@ -133,6 +165,7 @@ def init_queue(force: bool = False):
             task.cancel()
 
     _generation_queue = asyncio.Queue()
+    _generation_lock = asyncio.Lock()
     _queued_generation_ids = set()
     _running_generation_tasks = {}
     _cancelled_generation_ids = set()

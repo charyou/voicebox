@@ -17,13 +17,16 @@ Mode differences:
 from __future__ import annotations
 
 import asyncio
-import traceback
-from typing import Literal, Optional
+import logging
+import time
+from typing import Literal
 
 from .. import config
-from . import history, profiles
 from ..database import get_db
 from ..utils.tasks import get_task_manager
+from . import history, profiles
+
+logger = logging.getLogger(__name__)
 
 
 async def run_generation(
@@ -34,14 +37,14 @@ async def run_generation(
     language: str,
     engine: str,
     model_size: str,
-    seed: Optional[int],
+    seed: int | None,
     normalize: bool = False,
-    effects_chain: Optional[list] = None,
-    instruct: Optional[str] = None,
+    effects_chain: list | None = None,
+    instruct: str | None = None,
     mode: Literal["generate", "retry", "regenerate"],
-    max_chunk_chars: Optional[int] = None,
-    crossfade_ms: Optional[int] = None,
-    version_id: Optional[str] = None,
+    max_chunk_chars: int | None = None,
+    crossfade_ms: int | None = None,
+    version_id: str | None = None,
 ) -> None:
     """Execute TTS inference and persist the result.
 
@@ -54,11 +57,12 @@ async def run_generation(
         get_tts_backend_for_engine,
         load_engine_model,
     )
-    from ..utils.chunked_tts import generate_chunked
     from ..utils.audio import has_tts_runaway, normalize_audio, save_audio, trim_tts_output
+    from ..utils.chunked_tts import generate_chunked
 
     task_manager = get_task_manager()
     bg_db = next(get_db())
+    pipeline_started = time.perf_counter()
 
     try:
         tts_model = get_tts_backend_for_engine(engine)
@@ -66,14 +70,18 @@ async def run_generation(
         if not tts_model.is_loaded():
             await history.update_generation_status(generation_id, "loading_model", bg_db)
 
+        stage_started = time.perf_counter()
         await load_engine_model(engine, model_size)
+        load_seconds = time.perf_counter() - stage_started
 
+        stage_started = time.perf_counter()
         voice_prompt = await profiles.create_voice_prompt_for_profile(
             profile_id,
             bg_db,
             use_cache=True,
             engine=engine,
         )
+        prompt_seconds = time.perf_counter() - stage_started
 
         await history.update_generation_status(generation_id, "generating", bg_db)
         trim_fn = trim_tts_output if engine_needs_trim(engine) else None
@@ -91,7 +99,10 @@ async def run_generation(
         if crossfade_ms is not None:
             gen_kwargs["crossfade_ms"] = crossfade_ms
 
+        stage_started = time.perf_counter()
         audio, sample_rate = await generate_chunked(tts_model, text, voice_prompt, **gen_kwargs)
+        inference_seconds = time.perf_counter() - stage_started
+        postprocess_started = time.perf_counter()
 
         # --- Normalize (generate and regenerate always; retry skips) -----
         if normalize or mode == "regenerate":
@@ -133,6 +144,20 @@ async def run_generation(
             audio_path=final_path,
             duration=duration,
         )
+        postprocess_seconds = time.perf_counter() - postprocess_started
+        total_seconds = time.perf_counter() - pipeline_started
+        _log_generation_metrics(
+            request_id=generation_id,
+            engine=engine,
+            model_size=model_size,
+            text_length=len(text),
+            audio_duration=duration,
+            load_seconds=load_seconds,
+            prompt_seconds=prompt_seconds,
+            inference_seconds=inference_seconds,
+            postprocess_seconds=postprocess_seconds,
+            total_seconds=total_seconds,
+        )
 
     except asyncio.CancelledError:
         await history.update_generation_status(
@@ -143,7 +168,7 @@ async def run_generation(
         )
         _notify_speak_end(generation_id, status="cancelled")
     except Exception as e:
-        traceback.print_exc()
+        logger.exception("TTS generation failed: generation_id=%s", generation_id)
         await history.update_generation_status(
             generation_id=generation_id,
             status="failed",
@@ -156,6 +181,41 @@ async def run_generation(
     finally:
         task_manager.complete_generation(generation_id)
         bg_db.close()
+
+
+def _log_generation_metrics(
+    *,
+    request_id: str,
+    engine: str,
+    model_size: str,
+    text_length: int,
+    audio_duration: float,
+    load_seconds: float,
+    prompt_seconds: float,
+    inference_seconds: float,
+    postprocess_seconds: float,
+    total_seconds: float,
+) -> None:
+    """Emit one parseable summary for a completed TTS pipeline."""
+    inference_rtf = inference_seconds / audio_duration if audio_duration else 0.0
+    total_rtf = total_seconds / audio_duration if audio_duration else 0.0
+    logger.info(
+        "TTS metrics: request_id=%s engine=%s model=%s text_chars=%d audio_s=%.3f "
+        "load_s=%.3f prompt_s=%.3f inference_s=%.3f postprocess_s=%.3f total_s=%.3f "
+        "inference_rtf=%.3f total_rtf=%.3f",
+        request_id,
+        engine,
+        model_size,
+        text_length,
+        audio_duration,
+        load_seconds,
+        prompt_seconds,
+        inference_seconds,
+        postprocess_seconds,
+        total_seconds,
+        inference_rtf,
+        total_rtf,
+    )
 
 
 def _notify_speak_end(generation_id: str, *, status: str) -> None:
@@ -177,7 +237,7 @@ def _save_generate(
     generation_id: str,
     audio,
     sample_rate: int,
-    effects_chain: Optional[list],
+    effects_chain: list | None,
     save_audio,
     db,
 ) -> str:
@@ -212,10 +272,9 @@ def _save_generate(
         error_msg = validate_effects_chain(effects_chain)
         if error_msg:
             import logging
+
             logging.getLogger(__name__).warning("invalid effects chain, skipping: %s", error_msg)
-            versions_mod.set_default_version(
-                versions_mod.list_versions(generation_id, db)[0].id, db
-            )
+            versions_mod.set_default_version(versions_mod.list_versions(generation_id, db)[0].id, db)
         else:
             processed_audio = apply_effects(audio, sample_rate, effects_chain)
             processed_path = config.get_generations_dir() / f"{generation_id}_processed.wav"
@@ -256,11 +315,11 @@ async def generate_audio_sync(
     language: str,
     engine: str,
     model_size: str,
-    seed: Optional[int] = None,
-    instruct: Optional[str] = None,
+    seed: int | None = None,
+    instruct: str | None = None,
     normalize: bool = True,
-    max_chunk_chars: Optional[int] = None,
-    crossfade_ms: Optional[int] = None,
+    max_chunk_chars: int | None = None,
+    crossfade_ms: int | None = None,
 ) -> bytes:
     """Run a TTS generation synchronously and return the resulting wav bytes.
 
@@ -280,53 +339,79 @@ async def generate_audio_sync(
         get_tts_backend_for_engine,
         load_engine_model,
     )
-    from ..utils.chunked_tts import generate_chunked
     from ..utils.audio import has_tts_runaway, normalize_audio, trim_tts_output
+    from ..utils.chunked_tts import generate_chunked
     from . import tts
 
     bg_db = next(get_db())
-    try:
-        tts_model = get_tts_backend_for_engine(engine)
-        await load_engine_model(engine, model_size)
+    from .task_queue import generation_slot
 
-        voice_prompt = await profiles.create_voice_prompt_for_profile(
-            profile_id,
-            bg_db,
-            use_cache=True,
-            engine=engine,
-        )
+    pipeline_started = time.perf_counter()
+    try:
+        async with generation_slot(f"sync:{profile_id}"):
+            tts_model = get_tts_backend_for_engine(engine)
+
+            stage_started = time.perf_counter()
+            await load_engine_model(engine, model_size)
+            load_seconds = time.perf_counter() - stage_started
+
+            stage_started = time.perf_counter()
+            voice_prompt = await profiles.create_voice_prompt_for_profile(
+                profile_id,
+                bg_db,
+                use_cache=True,
+                engine=engine,
+            )
+            prompt_seconds = time.perf_counter() - stage_started
+
+            trim_fn = trim_tts_output if engine_needs_trim(engine) else None
+            runaway_detector = has_tts_runaway if engine_retries_runaway(engine) else None
+
+            gen_kwargs: dict = dict(
+                language=language,
+                seed=seed,
+                instruct=instruct,
+                trim_fn=trim_fn,
+                runaway_detector=runaway_detector,
+            )
+            if max_chunk_chars is not None:
+                gen_kwargs["max_chunk_chars"] = max_chunk_chars
+            if crossfade_ms is not None:
+                gen_kwargs["crossfade_ms"] = crossfade_ms
+
+            stage_started = time.perf_counter()
+            audio, sample_rate = await generate_chunked(tts_model, text, voice_prompt, **gen_kwargs)
+            inference_seconds = time.perf_counter() - stage_started
     finally:
         bg_db.close()
 
-    trim_fn = trim_tts_output if engine_needs_trim(engine) else None
-    runaway_detector = has_tts_runaway if engine_retries_runaway(engine) else None
-
-    gen_kwargs: dict = dict(
-        language=language,
-        seed=seed,
-        instruct=instruct,
-        trim_fn=trim_fn,
-        runaway_detector=runaway_detector,
-    )
-    if max_chunk_chars is not None:
-        gen_kwargs["max_chunk_chars"] = max_chunk_chars
-    if crossfade_ms is not None:
-        gen_kwargs["crossfade_ms"] = crossfade_ms
-
-    audio, sample_rate = await generate_chunked(
-        tts_model, text, voice_prompt, **gen_kwargs
-    )
-
+    postprocess_started = time.perf_counter()
     if normalize:
         audio = normalize_audio(audio)
+    wav_bytes = tts.audio_to_wav_bytes(audio, sample_rate)
+    postprocess_seconds = time.perf_counter() - postprocess_started
 
-    return tts.audio_to_wav_bytes(audio, sample_rate)
+    audio_duration = len(audio) / sample_rate
+    total_seconds = time.perf_counter() - pipeline_started
+    _log_generation_metrics(
+        request_id=f"sync:{profile_id}",
+        engine=engine,
+        model_size=model_size,
+        text_length=len(text),
+        audio_duration=audio_duration,
+        load_seconds=load_seconds,
+        prompt_seconds=prompt_seconds,
+        inference_seconds=inference_seconds,
+        postprocess_seconds=postprocess_seconds,
+        total_seconds=total_seconds,
+    )
+    return wav_bytes
 
 
 def _save_regenerate(
     *,
     generation_id: str,
-    version_id: Optional[str],
+    version_id: str | None,
     audio,
     sample_rate: int,
     save_audio,
@@ -336,9 +421,9 @@ def _save_regenerate(
 
     Returns the audio path.
     """
-    from . import versions as versions_mod
-
     import uuid as _uuid
+
+    from . import versions as versions_mod
 
     suffix = _uuid.uuid4().hex[:8]
     audio_path = config.get_generations_dir() / f"{generation_id}_{suffix}.wav"

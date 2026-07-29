@@ -85,21 +85,37 @@ setup-python:
 
 [windows]
 setup-python:
+    $gpus = Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name; \
+    Write-Host "Detected GPUs: $($gpus -join ', ')"; \
+    $hasAmd = ($gpus | Where-Object { $_ -match 'AMD|Radeon' }).Count -gt 0; \
+    $venvPython = "python"; \
+    if ($hasAmd) { \
+        $venvPython = (& py -3.12 -c "import sys; print(sys.executable)" 2>$null); \
+        if ($LASTEXITCODE -ne 0 -or -not $venvPython) { \
+            throw "AMD ROCm on Windows requires CPython 3.12. Install it with: winget install Python.Python.3.12"; \
+        }; \
+        $venvPython = $venvPython.Trim(); \
+        Write-Host "AMD GPU detected — using required CPython 3.12: $venvPython"; \
+    }; \
     if (-not (Test-Path "{{ venv }}")) { \
         Write-Host "Creating Python virtual environment..."; \
-        $pyMinor = & {{ system_python }} -c "import sys; print(sys.version_info[1])"; \
-        if ([int]$pyMinor -gt 13) { \
-            Write-Host "Warning: Python 3.$pyMinor detected. ML packages may not be compatible."; \
+        & $venvPython -m venv "{{ venv }}"; \
+    } elseif ($hasAmd) { \
+        $venvVersion = & "{{ python }}" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"; \
+        if ($venvVersion -ne "3.12") { \
+            throw "Existing {{ venv }} uses Python $venvVersion, but Windows ROCm requires 3.12. Remove backend/venv and run 'just setup-python' again."; \
         }; \
-        & {{ system_python }} -m venv {{ venv }}; \
     }
     Write-Host "Installing Python dependencies..."
     & "{{ python }}" -m pip install --upgrade pip -q
     $gpus = Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name; \
-    Write-Host "Detected GPUs: $($gpus -join ', ')"; \
+    $hasAmd = ($gpus | Where-Object { $_ -match 'AMD|Radeon' }).Count -gt 0; \
     $hasNvidia = ($gpus | Where-Object { $_ -match 'NVIDIA' }).Count -gt 0; \
     $hasIntelArc = ($gpus | Where-Object { $_ -match 'Arc' }).Count -gt 0; \
-    if ($hasNvidia) { \
+    if ($hasAmd) { \
+        Write-Host "AMD GPU detected — installing PyTorch ROCm 7.2.1 for Windows..."; \
+        & "{{ pip }}" install --no-cache-dir -r {{ backend_dir }}/requirements-rocm.txt; \
+    } elseif ($hasNvidia) { \
         Write-Host "NVIDIA GPU detected — installing PyTorch with CUDA support..."; \
         & "{{ pip }}" install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128; \
     } elseif ($hasIntelArc) { \
@@ -117,6 +133,10 @@ setup-python:
     & "{{ pip }}" install --no-deps hume-tada
     & "{{ pip }}" install git+https://github.com/QwenLM/Qwen3-TTS.git
     & "{{ pip }}" install pyinstaller ruff pytest pytest-asyncio -q
+    $hasAmd = (Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'AMD|Radeon' }).Count -gt 0; \
+    if ($hasAmd) { \
+        & "{{ python }}" -c "import torch; assert torch.version.hip, 'ROCm-enabled PyTorch is not installed'; assert torch.cuda.is_available(), 'ROCm cannot access the AMD GPU'; print(f'ROCm {torch.version.hip}: {torch.cuda.get_device_name(0)}')"; \
+    }
     Write-Host "Python environment ready."
 
 # Install JavaScript dependencies
@@ -256,9 +276,45 @@ build-server-cuda: _ensure-venv
     Copy-Item "backend/dist/voicebox-server-cuda/*" $dest -Recurse -Force; \
     Write-Host "Copied CUDA backend to $dest"
 
+# Build the Windows ROCm server binary
+[windows]
+build-server-rocm: _ensure-venv
+    $ErrorActionPreference = "Stop"; \
+    $env:PATH = "{{ venv_bin }};$env:PATH"; \
+    & "{{ python }}" backend/build_binary.py --rocm; \
+    if ($LASTEXITCODE -ne 0) { throw "build_binary.py --rocm failed with exit code $LASTEXITCODE" }; \
+    $source = (Resolve-Path "backend/dist/voicebox-server-rocm").Path; \
+    Set-Content -Path "$source/rocm-libs.json" -Value '{"version":"rocm7.2-v1"}' -Encoding utf8; \
+    Write-Host "Built ROCm backend at $source"
+
+# Link the locally built ROCm server into Voicebox for local testing
+[windows]
+install-server-rocm:
+    $ErrorActionPreference = "Stop"; \
+    $source = (Resolve-Path "backend/dist/voicebox-server-rocm").Path; \
+    $dest = "$env:APPDATA/sh.voicebox.app/backends/rocm"; \
+    if (Get-Process "voicebox-server-rocm" -ErrorAction SilentlyContinue) { throw "Close Voicebox before replacing the active ROCm backend." }; \
+    $parent = Split-Path -Parent $dest; \
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null; \
+    if (Test-Path $dest) { \
+        $existing = Get-Item -LiteralPath $dest -Force; \
+        if ($existing.LinkType -eq "Junction") { [System.IO.Directory]::Delete($dest) } else { Remove-Item -LiteralPath $dest -Recurse -Force }; \
+    }; \
+    New-Item -ItemType Junction -Path $dest -Target $source | Out-Null; \
+    Write-Host "Linked ROCm backend: $dest -> $source"
+
+# Verify that the Windows ROCm environment can execute work on the AMD GPU
+[windows]
+verify-rocm: _ensure-venv
+    & "{{ python }}" -c "import torch; assert torch.version.hip, 'ROCm-enabled PyTorch is not installed'; assert torch.cuda.is_available(), 'ROCm cannot access the AMD GPU'; x=torch.randn((2048,2048),device='cuda',dtype=torch.float16); y=x@x; torch.cuda.synchronize(); print(f'OK: torch {torch.__version__}, ROCm {torch.version.hip}, {torch.cuda.get_device_name(0)}, result={y[0,0].item():.3f}')"
+
 # Build everything locally: CPU server + CUDA server + installable Tauri app
 [windows]
 build-local: build-server build-server-cuda build-tauri
+
+# Build everything locally for Windows AMD: CPU fallback + ROCm server + Tauri app
+[windows]
+build-local-rocm: build-server build-server-rocm install-server-rocm build-tauri-local
 
 # Build Tauri desktop app
 [unix]
@@ -268,6 +324,11 @@ build-tauri:
 [windows]
 build-tauri:
     Set-Location "{{ tauri_dir }}"; bun run tauri build
+
+# Build without signed updater artifacts for a local, non-release install
+[windows]
+build-tauri-local:
+    Set-Location "{{ tauri_dir }}"; bun run tauri build --config src-tauri/tauri.local.conf.json
 
 # Build web app
 [unix]

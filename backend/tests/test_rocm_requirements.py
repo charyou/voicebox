@@ -53,15 +53,11 @@ class TestRocmRequirements:
         assert req_file.exists(), "requirements-rocm.txt must exist"
 
     def test_requirements_file_content(self, backend_dir):
-        import re
         req_file = backend_dir / "requirements-rocm.txt"
         content = req_file.read_text()
-        assert "rocm7.2" in content, "Must point to ROCm 7.2 extra index"
-        # Parse exact package names to avoid false positives from URL substrings
-        package_names = re.findall(r"^([A-Za-z][A-Za-z0-9_-]*)", content, re.MULTILINE)
-        assert "torch" in package_names, "Must include torch package"
-        assert "torchaudio" in package_names, "Must include torchaudio package"
-        assert "torchvision" in package_names, "Must include torchvision package"
+        assert "rocm-rel-7.2.1" in content, "Must use AMD's ROCm 7.2.1 Windows release"
+        for package_name in ("torch", "torchaudio", "torchvision"):
+            assert f"/{package_name}-" in content, f"Must include the {package_name} wheel"
 
     @pytest.mark.timeout(900)
     @pytest.mark.skipif(

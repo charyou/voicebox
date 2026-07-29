@@ -67,7 +67,7 @@ just --list        # see all available commands
 
 #### Windows Notes
 
-The justfile works natively on Windows via PowerShell. No WSL or Git Bash required. On Windows with an NVIDIA GPU, `just setup` automatically installs CUDA-enabled PyTorch for GPU acceleration.
+The justfile works natively on Windows via PowerShell. No WSL or Git Bash required. `just setup` automatically installs the matching PyTorch build for NVIDIA CUDA, AMD ROCm, or Intel XPU. Windows ROCm currently requires CPython 3.12.
 
 ### Model Downloads
 
@@ -93,13 +93,43 @@ just build-local  # Build CPU + CUDA server binaries + Tauri installer
 
 This builds the CPU sidecar (bundled with the app), the CUDA binary (placed in `%APPDATA%/sh.voicebox.app/backends/` for runtime GPU switching), and the installable Tauri app.
 
+On Windows with a supported AMD Radeon GPU:
+
+```powershell
+just setup
+just verify-rocm
+just build-local-rocm  # Build CPU fallback + ROCm server + Tauri installer
+```
+
+The ROCm sidecar is linked from `%APPDATA%\sh.voicebox.app\backends\rocm` to
+the local build output, avoiding a second ~5–6 GB copy. It is preferred
+automatically the next time the desktop app starts. To update from `origin/main`
+and rebuild in one step:
+
+```powershell
+.\scripts\update-build-windows-amd.ps1
+```
+
+The updater refuses to overwrite an uncommitted working tree. On `main` it
+fast-forwards to `origin/main`; on a customization branch it rebases that branch
+onto `origin/main`. Use `-SkipUpdate` when you only want to rebuild the current
+checkout.
+
+The update script also keeps the build cache, temporary files, and the default
+model cache on the repository drive. Override the model location with
+`-ModelsDirectory D:\VoiceboxModels` when needed.
+
 Creates platform-specific installers (`.dmg`, `.msi`, `.AppImage`) in `tauri/src-tauri/target/release/bundle/`.
+Local builds skip signed updater archives, which require the project's private
+release key.
 
 **Individual build targets:**
 
 ```bash
 just build-server       # CPU server binary only
 just build-server-cuda  # CUDA server binary only (Windows)
+just build-server-rocm  # AMD ROCm server binary only (Windows)
+just install-server-rocm # Link an existing ROCm build for local testing
 just build-tauri        # Tauri desktop app only
 just build-web          # Web app only
 ```

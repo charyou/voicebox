@@ -7,6 +7,38 @@
 
 ## [Unreleased]
 
+This release makes accelerated inference easier to trust and diagnose. Native
+Windows AMD builds now have a repeatable update path, while Qwen TTS selects
+PyTorch's optimized attention implementation instead of silently falling back
+to eager attention on supported GPUs.
+
+### Inference performance
+
+- **Qwen uses native PyTorch SDPA on CUDA and ROCm by default.** The selection
+  remains configurable for CPU, CUDA, ROCm, XPU, and environments with the
+  optional FlashAttention 2 package.
+- **Generation timings identify the actual bottleneck.** Queue wait, model
+  loading, voice-prompt preparation, inference, post-processing, and realtime
+  factor are logged separately for background, direct-response, and streaming
+  API calls.
+- **Every TTS HTTP path shares the serial GPU slot.** Direct WAV responses can
+  no longer race queued generations and create misleading latency or VRAM
+  contention.
+- **TTS engine switches release the previous engine by default.** This prevents
+  downloaded or previously used engines from silently accumulating VRAM;
+  multi-model servers can opt into the previous residency behavior.
+
+### Windows AMD
+
+- **Native ROCm setup and local builds are reproducible.** Radeon detection
+  selects the supported CPython 3.12 and ROCm 7.2.1 wheels, verifies real GPU
+  matrix execution, packages the ROCm sidecar, and links it into the desktop
+  app without duplicating the multi-gigabyte runtime.
+- **Local customization branches can stay current.** The Windows AMD update
+  script fast-forwards `main` or rebases a clean feature branch onto
+  `origin/main` before rebuilding, without silently stashing or overwriting
+  local work.
+
 ### Linux
 
 - **ROCm setup works on Linux AMD systems.** Docker ROCm builds now keep PyTorch

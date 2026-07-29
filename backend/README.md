@@ -66,12 +66,24 @@ The server detects the best inference backend at startup:
 |----------|---------|-------------|
 | macOS (Apple Silicon) | MLX | Metal / Neural Engine |
 | Windows / Linux (NVIDIA) | PyTorch | CUDA |
-| Linux (AMD) | PyTorch | ROCm |
+| Windows / Linux (AMD) | PyTorch | ROCm |
 | Intel Arc | PyTorch | IPEX / XPU |
 | Windows (any GPU) | PyTorch | DirectML |
 | Any | PyTorch | CPU fallback |
 
 Detection is handled by `utils/platform_detect.py`. Both backends implement the same `TTSBackend` protocol, so the API layer is engine-agnostic.
+
+Qwen TTS selects PyTorch SDPA automatically on CUDA-compatible accelerators,
+including AMD ROCm. Override the selection before server startup with
+`VOICEBOX_QWEN_ATTENTION=auto|sdpa|eager|flash_attention_2`. `auto` is the
+recommended setting: it uses PyTorch's bundled optimized attention kernels
+without requiring the optional `flash-attn` package. The server logs the
+selected implementation when the model loads and emits per-request load,
+prompt, inference, post-processing, queue-wait, and real-time-factor metrics.
+
+Only one TTS engine is kept resident by default so switching engines does not
+silently accumulate GPU memory. Servers with enough VRAM can opt into retaining
+multiple engines with `VOICEBOX_TTS_MODEL_RESIDENCY=multi`.
 
 ## API
 
