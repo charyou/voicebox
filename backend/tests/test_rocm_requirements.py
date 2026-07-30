@@ -40,7 +40,7 @@ def _has_amd_hardware():
         return False
 
 
-@pytest.fixture()
+@pytest.fixture
 def backend_dir():
     return Path(__file__).parent.parent
 
@@ -55,11 +55,12 @@ class TestRocmRequirements:
     def test_requirements_file_content(self, backend_dir):
         req_file = backend_dir / "requirements-rocm.txt"
         content = req_file.read_text()
-        assert "rocm-rel-7.2.1" in content, "Must use AMD's ROCm 7.2.1 Windows release"
-        for package_name in ("torch", "torchaudio", "torchvision"):
-            assert f"/{package_name}-" in content, f"Must include the {package_name} wheel"
+        assert "https://repo.amd.com/rocm/whl-multi-arch/" in content
+        assert "rocm[libraries,device-all]==7.14.0" in content
+        assert "torch[device-all]==2.12.0+rocm7.14.0" in content
+        assert "torchaudio==2.11.0+rocm7.14.0" in content
+        assert "torchvision==0.27.0+rocm7.14.0" in content
 
-    @pytest.mark.timeout(900)
     @pytest.mark.skipif(
         not os.environ.get("VOICEBOX_TEST_ROCM_INSTALL"),
         reason="Set VOICEBOX_TEST_ROCM_INSTALL=1 to run the heavy install test",
@@ -96,12 +97,20 @@ class TestRocmRequirements:
                 check=True,
             )
 
-            # Verify torch imports and cuda availability
+            # Verify imports, enumeration, and an actual GPU kernel. ROCm 7.14
+            # can enumerate a device without the separate torch[device-*]
+            # code-object wheel, then fail only at first launch.
             result = subprocess.run(
                 [
                     str(venv_python),
                     "-c",
-                    "import torch; print(torch.__version__); print(torch.cuda.is_available())",
+                    "import torch; "
+                    "print(torch.__version__); "
+                    "print(torch.cuda.is_available()); "
+                    "x=torch.ones(1, device='cuda'); "
+                    "y=x+x; "
+                    "torch.cuda.synchronize(); "
+                    "assert y.item() == 2",
                 ],
                 capture_output=True,
                 text=True,

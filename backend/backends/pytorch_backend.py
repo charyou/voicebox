@@ -4,6 +4,7 @@ PyTorch backend implementation for TTS and STT.
 
 import asyncio
 import logging
+import os
 
 import numpy as np
 import torch
@@ -33,6 +34,8 @@ class PyTorchTTSBackend:
         self.device = self._get_device()
         self._current_model_size = None
         self.attention_implementation: str | None = None
+        self.code_predictor_implementation: str = "upstream"
+        self.code_predictor_status: dict | None = None
 
     def _get_device(self) -> str:
         """Get the best available device."""
@@ -126,15 +129,26 @@ class PyTorchTTSBackend:
 
             self.model = Qwen3TTSModel.from_pretrained(model_path, **load_kwargs)
 
+        from .qwen_optimizations import configure_qwen_code_predictor
+
+        code_predictor_status = configure_qwen_code_predictor(
+            self.model,
+            os.environ.get("VOICEBOX_QWEN_CODE_PREDICTOR", "upstream"),
+        )
         self._current_model_size = model_size
         self.model_size = model_size
         self.attention_implementation = attention_implementation or "upstream-default"
+        self.code_predictor_implementation = code_predictor_status.selected
+        self.code_predictor_status = code_predictor_status.as_dict()
         logger.info(
-            "TTS model %s loaded successfully (device=%s, dtype=%s, attention=%s)",
+            "TTS model %s loaded successfully "
+            "(device=%s, dtype=%s, attention=%s, code_predictor=%s, reason=%s)",
             model_size,
             self.device,
             load_kwargs["torch_dtype"],
             self.attention_implementation,
+            self.code_predictor_implementation,
+            code_predictor_status.reason,
         )
 
     def unload_model(self):
@@ -144,6 +158,8 @@ class PyTorchTTSBackend:
             self.model = None
             self._current_model_size = None
             self.attention_implementation = None
+            self.code_predictor_implementation = "upstream"
+            self.code_predictor_status = None
 
             empty_device_cache(self.device)
 
@@ -243,13 +259,24 @@ class PyTorchTTSBackend:
             if seed is not None:
                 manual_seed(seed, self.device)
 
-            # See _create_prompt_sync comment — inference runs with the
-            # process's default HF_HUB_OFFLINE state (issue #462).
-            wavs, sample_rate = self.model.generate_voice_clone(
-                text=text,
-                voice_clone_prompt=voice_prompt,
-                language=LANGUAGE_CODE_TO_NAME.get(language, "auto"),
-                instruct=instruct,
+            def _generate_request():
+                # See _create_prompt_sync comment — inference runs with the
+                # process's default HF_HUB_OFFLINE state (issue #462).
+                return self.model.generate_voice_clone(
+                    text=text,
+                    voice_clone_prompt=voice_prompt,
+                    language=LANGUAGE_CODE_TO_NAME.get(language, "auto"),
+                    instruct=instruct,
+                )
+
+            from .qwen_optimizations import (
+                execute_with_qwen_code_predictor_fallback,
+            )
+
+            wavs, sample_rate = execute_with_qwen_code_predictor_fallback(
+                self.model,
+                self.device,
+                _generate_request,
             )
             return wavs[0], sample_rate
 

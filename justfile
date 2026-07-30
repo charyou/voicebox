@@ -49,15 +49,8 @@ setup-python:
             echo "Detected NVIDIA GPU — installing CUDA PyTorch..."
             torch_index="https://download.pytorch.org/whl/cu128"
         elif [ -e /dev/kfd ]; then
-            if [ -n "${VOICEBOX_ROCM_VERSION:-}" ]; then
-                rocm_ver="$VOICEBOX_ROCM_VERSION"
-            elif lspci 2>/dev/null | grep -qi "Navi 4"; then
-                rocm_ver=7.2
-            else
-                rocm_ver=6.3
-            fi
-            echo "Detected AMD GPU — installing ROCm PyTorch (rocm${rocm_ver})..."
-            torch_index="https://download.pytorch.org/whl/rocm${rocm_ver}"
+            echo "Detected AMD GPU — installing ROCm 7.14 with capability-specific packages..."
+            bash scripts/setup-rocm-linux.sh --venv "{{ venv }}" --skip-backend-dependencies
         fi
         if [ -n "$torch_index" ]; then
             {{ pip }} install torch torchaudio --index-url "$torch_index"
@@ -113,8 +106,9 @@ setup-python:
     $hasNvidia = ($gpus | Where-Object { $_ -match 'NVIDIA' }).Count -gt 0; \
     $hasIntelArc = ($gpus | Where-Object { $_ -match 'Arc' }).Count -gt 0; \
     if ($hasAmd) { \
-        Write-Host "AMD GPU detected — installing PyTorch ROCm 7.2.1 for Windows..."; \
-        & "{{ pip }}" install --no-cache-dir -r {{ backend_dir }}/requirements-rocm.txt; \
+        Write-Host "AMD GPU detected — installing isolated-capability ROCm 7.14 / PyTorch 2.12 pins..."; \
+        & ".\scripts\setup-rocm-windows.ps1" -VenvPath "{{ venv }}" -SkipBackendDependencies; \
+        if ($LASTEXITCODE -ne 0) { throw "ROCm 7.14 setup failed with exit code $LASTEXITCODE" }; \
     } elseif ($hasNvidia) { \
         Write-Host "NVIDIA GPU detected — installing PyTorch with CUDA support..."; \
         & "{{ pip }}" install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128; \
@@ -284,7 +278,7 @@ build-server-rocm: _ensure-venv
     & "{{ python }}" backend/build_binary.py --rocm; \
     if ($LASTEXITCODE -ne 0) { throw "build_binary.py --rocm failed with exit code $LASTEXITCODE" }; \
     $source = (Resolve-Path "backend/dist/voicebox-server-rocm").Path; \
-    Set-Content -Path "$source/rocm-libs.json" -Value '{"version":"rocm7.2-v1"}' -Encoding utf8; \
+    Set-Content -Path "$source/rocm-libs.json" -Value '{"version":"rocm7.14-v1"}' -Encoding utf8; \
     Write-Host "Built ROCm backend at $source"
 
 # Link the locally built ROCm server into Voicebox for local testing

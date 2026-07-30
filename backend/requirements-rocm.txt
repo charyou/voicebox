@@ -1,10 +1,16 @@
-# AMD's Windows ROCm repository does not expose the +rocm wheels through a
-# PEP 503 index that pip can resolve by package/version. Use the official
-# direct URLs from AMD's Windows installation guide instead.
-https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_core-7.2.1-py3-none-win_amd64.whl
-https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_devel-7.2.1-py3-none-win_amd64.whl
-https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl
-https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/rocm-7.2.1.tar.gz
-https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl
-https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchaudio-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl
-https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1/torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl
+# Portable ROCm 7.14 runtime pins for Windows/Linux validation.
+#
+# The official 7.14 index is PEP 503 compatible. `device-all` is intentionally
+# portable but large; Windows users should normally run
+# scripts/setup-rocm-windows.ps1, which detects a narrower gfx package and
+# supports an explicit -GfxTarget override.
+--index-url https://repo.amd.com/rocm/whl-multi-arch/
+rocm[libraries,device-all]==7.14.0
+# PyTorch's device extra is separate from ROCm's. Omitting it permits device
+# enumeration but can fail on the first kernel launch with hipErrorInvalidImage.
+torch[device-all]==2.12.0+rocm7.14.0
+# AMD had not published Torchaudio 2.12 on 2026-07-30. This mixed version is
+# allowed by the official resolver but remains gated by import/operator/TTS
+# tests. Use the aligned Torch 2.11 line from the setup script if it fails.
+torchaudio==2.11.0+rocm7.14.0
+torchvision==0.27.0+rocm7.14.0

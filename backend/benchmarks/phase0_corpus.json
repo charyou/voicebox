@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "description": "Voicebox Phase-0 fixed multilingual TTS performance corpus",
+  "texts": [
+    {
+      "id": "tiny-en-01",
+      "class": "tiny",
+      "language": "en",
+      "text": "Voicebox is ready. The next test starts at 10:30."
+    },
+    {
+      "id": "tiny-de-01",
+      "class": "tiny",
+      "language": "de",
+      "text": "Voicebox ist bereit. Der nächste Test startet um 10:30 Uhr."
+    },
+    {
+      "id": "short-en-01",
+      "class": "short",
+      "language": "en",
+      "text": "Attention, former Commanding Officer Markus. Your distinguished service during Operation Bachelor Freedom has earned you permanent veteran status and an Infinite Pizza Allocation. Your next deployment is Operation Fermented Freedom. Forecast: thirty-four degrees. Hydration is mandatory; wine has been provisionally approved. Meanwhile, classified pizza trials are already underway. Your deployment orders will follow. For Managed Democracy!"
+    },
+    {
+      "id": "short-de-01",
+      "class": "short",
+      "language": "de",
+      "text": "Guten Morgen! Um 8:45 Uhr beginnt unser Testlauf. Bitte prüfe zuerst Mikrofon, Lautsprecher und Netzwerk. Danach lesen wir zwei Dialogzeilen: „Ist das Ergebnis schon fertig?“ – „Noch nicht, aber Version 3.2 ist deutlich schneller.“ Zum Schluss folgen Zahlen, Abkürzungen und ein kurzer Ausruf: AMD, ROCm, TTS – los geht's!"
+    },
+    {
+      "id": "medium-en-01",
+      "class": "medium",
+      "language": "en",
+      "text": "At the weekly engineering review, the team compared three speech systems under the same conditions. The first run used a clean reference voice, a fixed random seed, and a short notification. The second used a longer paragraph with names, dates, abbreviations, and quoted dialogue. The final run changed the reference speaker and measured whether cached conditioning was reused correctly. “Speed is useful only when the result remains intelligible,” the reviewer said. Everyone agreed. They recorded model-load time, prompt preparation, autoregressive generation, codec decoding, audio transfer, post-processing, and file encoding. They also checked peak memory, silent output, clipping, and missing final words. At 14:05, the Radeon system completed the warm series without a crash. However, one new output shape triggered a slow codec setup, so the team marked it as a cold-shape event rather than hiding it inside the average. The report showed the median, the ninetieth percentile, the worst run, and each deviation from the median. That evidence made the next optimization decision straightforward and reproducible."
+    },
+    {
+      "id": "medium-de-01",
+      "class": "medium",
+      "language": "de",
+      "text": "Beim wöchentlichen Techniktermin verglich das Team drei Sprachsysteme unter identischen Bedingungen. Der erste Lauf nutzte eine saubere Referenzstimme, einen festen Zufallswert und eine kurze Benachrichtigung. Im zweiten Lauf kamen Namen, Datumsangaben, Abkürzungen, Zahlen und ein kleiner Dialog vor. Für den dritten Lauf wechselte das Team die Stimme und prüfte, ob vorbereitete Merkmale wirklich aus dem Cache kamen. „Geschwindigkeit hilft nur, wenn die Sprache verständlich und die Stimme glaubwürdig bleibt“, sagte die Testleiterin. Alle stimmten zu. Gemessen wurden Modellstart, Stimmkonditionierung, Textvorbereitung, autoregressive Erzeugung, Codec-Dekodierung, Übertragung zum Prozessor, Nachbearbeitung und Dateikodierung. Zusätzlich kontrollierten sie Speicherverbrauch, Stille, Übersteuerung und abgeschnittene Satzenden. Um 14:05 Uhr beendete das Radeon-System die warmen Wiederholungen ohne Absturz. Eine neue Ausgabelänge verursachte jedoch eine auffällig langsame Codec-Einrichtung. Deshalb wurde dieser Wert als kalte Form gekennzeichnet und nicht in einem bequemen Durchschnitt versteckt. Der Bericht enthielt Median, neunzigstes Perzentil, schlechtesten Lauf und jede Abweichung vom Median. Damit war die nächste Optimierungsentscheidung nachvollziehbar."
+    },
+    {
+      "id": "long-en-01",
+      "class": "long",
+      "language": "en",
+      "text": "This long-form fixture is designed to exercise chunking, memory stability, punctuation, and transitions between different sentence shapes. It is intentionally more demanding than a normal interactive notification. The story begins in a small audio laboratory where an engineer prepares a reproducible experiment. She closes unrelated graphics applications, checks that the power profile is stable, and confirms that the selected device is the Radeon accelerator rather than the integrated graphics adapter. She records the operating-system build, display driver, Python version, HIP runtime, PyTorch build, model revision, data type, attention implementation, cache mode, and graph status. Nothing is inferred from a product name alone.\n\nNext, she validates the reference voice. The file has a known content hash, sample rate, duration, language, and exact transcript. A clean voice is used for the primary series; a noisy or expressive voice is reserved for robustness testing. The prepared prompt is created once for the cached baseline. A second configuration intentionally repeats conditioning so the fixed cost can be measured rather than guessed. The engineer says, “A faster number is not automatically a better system.” Her colleague replies, “Then we will keep the listening test blind and preserve every output.”\n\nThe tiny prompt measures responsiveness. The short prompt represents an ordinary assistant response. The medium prompt measures steady throughput and exposes new codec lengths. This long prompt tests chunk boundaries, allocator behavior, and whether memory grows after repeated requests. Every configuration receives three unmeasured warmups followed by ten measured runs with the same seed. The report uses the median, the ninetieth percentile, and the worst observation. It also shows the maximum relative distance from the median, because a fast but unstable system is difficult to use.\n\nStage timing separates model loading, voice preparation, text processing, Talker prefill, autoregressive Talker decoding, CodePredictor work, codec decoding, device-to-host transfer, post-processing, watermarking, and file encoding. Nested GPU stages are labeled clearly so nobody adds inclusive numbers together. Metrics that cannot be observed remain null and carry a reason. A completed WAV response is not described as streaming, and its total latency is only a proxy for time to first audio.\n\nAfter performance measurement, automated checks reject NaN samples, silence, severe clipping, and unexpected truncation. A fixed speech-recognition model detects missing words and repetitions. Human listeners then compare voice similarity, naturalness, pronunciation, emotional consistency, and artifacts without knowing which configuration generated which file. If an optimization is faster but audibly worse, it becomes an explicit fast mode or is rejected.\n\nFinally, the engineer switches from the known-working runtime to an isolated candidate environment. She runs the identical inputs without changing model code. If the new runtime fails, the reference environment remains intact. If it succeeds, the result still does not prove a three-times speedup; it only passes the runtime gate. Deeper work on static caches, graph replay, blockwise end-of-sequence checks, prepared voice residency, and streaming begins only after the baseline identifies where time is truly spent. The session ends with machine-readable records, a concise recommendation, and an exact command that lets another engineer continue without hidden context."
+    }
+  ]
+}
