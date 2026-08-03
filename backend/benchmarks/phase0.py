@@ -186,6 +186,8 @@ def collect_runtime() -> dict[str, Any]:
                 "PYTORCH_ALLOC_CONF",
                 "VOICEBOX_QWEN_ATTENTION",
                 "VOICEBOX_QWEN_CODE_PREDICTOR",
+                "VOICEBOX_VOICE_PROMPT_CACHE_MAX_ENTRIES",
+                "VOICEBOX_VOICE_PROMPT_CACHE_MAX_BYTES",
                 "HF_HUB_OFFLINE",
                 "HF_HUB_CACHE",
             )

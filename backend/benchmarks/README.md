@@ -142,7 +142,12 @@ Phase 0 passes only when a ten-run warm series stays within 10% of its median,
 the top three non-overlapping contributors are identified, and the result can
 be reproduced outside the frontend.
 
-## Phase-1 qualification
+## Legacy Phase-1 experiment tooling
+
+This heading predates recovery of the canonical `ROADMAP.md`. The tools and
+measurements remain valid, but their historical “Phase 1” name does not mean
+canonical roadmap Phase 1 is complete. Use `ROADMAP-STATUS.md` for the current
+requirement mapping.
 
 Save measured WAVs only when a quality comparison needs them:
 
@@ -204,3 +209,26 @@ for that model instance, the request RNG state is restored, and the complete
 request is retried through upstream. JSON/JSONL records and CSV include the
 cumulative fallback count, per-run fallback delta, last reason, and disabled
 status.
+
+## Phase-2 prompt-cache semantics
+
+The in-process prompt cache is an LRU bounded by both entry count and recursive
+tensor bytes. Defaults are 8 live prompts and 512 MiB. Override with:
+
+```powershell
+$env:VOICEBOX_VOICE_PROMPT_CACHE_MAX_ENTRIES = "8"
+$env:VOICEBOX_VOICE_PROMPT_CACHE_MAX_BYTES = "536870912"
+```
+
+Set either value to zero to disable live prompt retention. Evicted prompts may
+still be restored from the persistent disk cache. Qwen's installed
+`VoiceClonePromptItem` dataclass is loaded through a narrow Torch
+`weights_only` allowlist; Voicebox does not fall back to unrestricted pickle
+loading. Unloading the Qwen model clears live prompt objects before emptying
+the device cache. Runtime records include both cache-limit overrides.
+
+The cache key retains the existing audio-content-plus-transcript digest for
+disk compatibility. Within a process, an unchanged path/size/mtime/ctime/text
+combination reuses the computed key and avoids reading the whole reference file
+again. A future stable profile/revision key is still required to eliminate
+content hashing from the first request in a process.

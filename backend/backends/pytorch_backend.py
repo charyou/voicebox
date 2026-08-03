@@ -5,12 +5,18 @@ PyTorch backend implementation for TTS and STT.
 import asyncio
 import logging
 import os
+from typing import Any
 
 import numpy as np
 import torch
 
 from ..utils.audio import load_audio
-from ..utils.cache import cache_voice_prompt, get_cache_key, get_cached_voice_prompt
+from ..utils.cache import (
+    cache_voice_prompt,
+    clear_memory_voice_prompt_cache,
+    get_cache_key,
+    get_cached_voice_prompt,
+)
 from . import LANGUAGE_CODE_TO_NAME, WHISPER_HF_REPOS
 from .base import (
     combine_voice_prompts as _combine_voice_prompts,
@@ -160,6 +166,7 @@ class PyTorchTTSBackend:
             self.attention_implementation = None
             self.code_predictor_implementation = "upstream"
             self.code_predictor_status = None
+            clear_memory_voice_prompt_cache()
 
             empty_device_cache(self.device)
 
@@ -170,7 +177,7 @@ class PyTorchTTSBackend:
         audio_path: str,
         reference_text: str,
         use_cache: bool = True,
-    ) -> tuple[dict, bool]:
+    ) -> tuple[Any, bool]:
         """
         Create voice prompt from reference audio.
 
@@ -189,16 +196,14 @@ class PyTorchTTSBackend:
             cache_key = get_cache_key(audio_path, reference_text)
             cached_prompt = get_cached_voice_prompt(cache_key)
             if cached_prompt is not None:
-                # Cache stores as torch.Tensor but actual prompt is dict
-                # Convert if needed
-                if isinstance(cached_prompt, dict):
-                    # For PyTorch backend, the dict should contain tensors, not file paths
-                    # So we can safely return it
-                    return cached_prompt, True
                 if isinstance(cached_prompt, torch.Tensor):
                     # Legacy cache format - convert to dict
                     # This shouldn't happen in practice, but handle it
                     return {"prompt": cached_prompt}, True
+                # qwen-tts 0.1.1 returns list[VoiceClonePromptItem]. Keep the
+                # object unchanged: generate_voice_clone accepts that form and
+                # uses its reference text for full-ICL tokenization.
+                return cached_prompt, True
 
         def _create_prompt_sync():
             """Run synchronous voice prompt creation in thread pool."""

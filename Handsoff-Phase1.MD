@@ -6,6 +6,12 @@
 CodePredictor is a qualified opt-in candidate with its matched human blind
 gate passed, but is not yet the shipped default.
 
+> **Naming correction (2026-08-03):** this file predates recovery of the
+> canonical user-provided `ROADMAP.md`. “Phase 1” here is a historical session
+> label, not the canonical phase definition. Keep this file as detailed
+> evidence; use `ROADMAP-STATUS.md` and the end of `HANDSOFF.md` for current
+> phase status and the exact continuation.
+
 Read `AGENTS.md` first, then `HANDSOFF.md` for the Phase-0 baseline. This file
 is the current, context-free continuation point. Raw results, environments,
 models, reference audio, transcripts, and blind keys remain ignored by Git.
@@ -374,15 +380,16 @@ user-corrected sample 2 transcript.
    instrumentation should time direct-loop model substeps explicitly.
 5. Linux ROCm remains syntax-only tested.
 
-## Exact next action
+## Historical next action
 
-1. Add a parameterized parity test matrix for Fast CodePredictor:
-   ROCm 7.2.1 and 7.14, at least two seeds, Tiny/Short, both references, and
-   CPU smoke. Record WAV/acoustic-code equality and fallback status.
-2. If parity/portability pass, consider making `fast` the ROCm Qwen default in
-   a focused topic branch from `upstream/main`; keep upstream selectable.
-3. Only after that gate, start a separate partial graph/static-buffer
-   experiment on the remaining Talker path. Change one factor at a time.
+The Fast CodePredictor portability matrix below remains open, but it is no
+longer the sole project continuation. The canonical roadmap audit added
+Phase-1 Linux/runtime gates and Phase-2 cache/dtype/SDPA work. Follow the exact
+order at the end of `HANDSOFF.md` and in `ROADMAP-STATUS.md`.
+
+The retained Fast CodePredictor task is: ROCm 7.2.1 and 7.14, at least two
+seeds, Tiny/Short, both references, and CPU smoke; record WAV/acoustic-code
+equality and fallback status before considering default promotion.
 
 Useful commands:
 

@@ -1,17 +1,23 @@
 # AMD/ROCm Performance Handoff
 
-**Updated:** 2026-07-30
+**Updated:** 2026-08-03
 **Branch:** `codex/windows-amd-rocm` (starting commit `5e17e71`)
-**Status:** Phase 0 complete on the local RX 9070 XT. Phase 1 is also complete;
-read `Handsoff-Phase1.MD` for the current evidence and exact continuation.
+**Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
+Canonical Phase 1 has an engine-scoped Windows decision but remains open for
+Linux and model-level dtype/SDPA characterization. Canonical Phase 2 is in
+progress; the first bounded Qwen prompt-cache correction landed in this
+working tree. Read `ROADMAP-STATUS.md` for the requirement mapping.
 
-This is the context-free continuation point for a new session. Read
-`AGENTS.md` first; its contracts are binding. Benchmark outputs and user
-reference data are intentionally ignored by Git.
+This is the context-free continuation point for a new session. `AGENTS.md` and
+`CLAUDE.md` are byte-identical and contain the binding contracts and commands.
+Read them, then `ROADMAP.md`, `ROADMAP-STATUS.md`, and this file. Benchmark
+outputs and user reference data are intentionally ignored by Git.
 
-> **Phase-1 continuation:** the “Exact next action” at the end of this file was
-> executed on 2026-07-30. `Handsoff-Phase1.MD` supersedes it. Phase-0 evidence
-> below is retained rather than rewritten.
+> **Historical naming warning:** `Handsoff-Phase1.MD` records valid runtime,
+> CodePredictor, quality, voice-switch, and soak evidence from a session named
+> before the canonical roadmap was recovered. It does not supersede the phase
+> definitions or prove canonical Phase 1/2 completion. Phase-0 evidence below
+> is retained rather than rewritten.
 
 ## Executive conclusion
 
@@ -297,10 +303,134 @@ were not changed because they are outside this task's benchmark/runtime scope.
    the result schema. Stable warm variance is acceptable, but future
    cross-session comparisons should record the selected driver/power profile.
 
+## 2026-08-03 roadmap reconciliation and Phase-2 cache work
+
+### Roadmap audit
+
+- `ROADMAP.md` is now the canonical project plan and is byte-identical to the
+  user-provided `Roadmap-Initial.md` import. `ROADMAP-STATUS.md` maps every
+  relevant Phase-1/2 requirement to current evidence and open gates.
+- The older “Phase 1 complete” claim was a naming error. Canonical roadmap
+  Phase 1 requires written Windows and Linux compatibility. Windows produced
+  an engine-scoped partial-adoption decision; Linux setup remains syntax-only.
+- Model-level Qwen FP16/BF16 and SDPA/eager comparisons were not done. They
+  remain Phase-2 actions and also complete the requested Phase-1 runtime
+  characterization. Kernel smokes are capability evidence only.
+- Both local stacks passed finite FP16/BF16 matrix multiplications and a simple
+  `torch.cuda.CUDAGraph` capture plus two replays. Torch 2.12 exposes
+  `torch.accelerator.Graph`, but construction failed in native Windows HIP
+  with `RuntimeError: Graph is not supported on device type: cuda`.
+
+### Qwen prompt-cache correction
+
+The existing global prompt cache had two concrete Qwen defects:
+
+1. qwen-tts 0.1.1 returns `list[VoiceClonePromptItem]`. Voicebox stored the
+   list, but `PyTorchTTSBackend.create_voice_prompt` accepted cached values only
+   when they were a dict or legacy tensor. A warm list hit therefore fell
+   through and repeated prompt creation.
+2. The secure `torch.load(..., weights_only=True)` disk path could not restore
+   Qwen's prompt dataclass and deleted the cache file as if it were corrupt.
+
+Implemented behavior:
+
+- cached Qwen prompt-item lists are returned unchanged, preserving reference
+  text needed for full-ICL tokenization;
+- live prompts use a threadsafe LRU with default limits of 8 entries and 512
+  MiB of recursively counted tensor bytes;
+- `VOICEBOX_VOICE_PROMPT_CACHE_MAX_ENTRIES` and
+  `VOICEBOX_VOICE_PROMPT_CACHE_MAX_BYTES` override those limits; zero disables
+  live retention;
+- unchanged path/size/mtime/ctime/transcript combinations memoize the existing
+  content-based key and avoid rereading the full audio within the process;
+- Qwen's installed `VoiceClonePromptItem` is narrowly allowlisted for
+  weights-only loading; unrestricted pickle loading remains forbidden;
+- Qwen model unload clears live prompt objects before emptying the device
+  cache, while persistent disk files remain available;
+- Phase-0 runtime records now include both cache-limit overrides.
+
+Actual ROCm 7.14 offline prompt smoke, corrected sample 2:
+
+- first call: cache miss, 45.791 s including lazy 1.7B model load and global
+  initialization; do not report this as prompt-only time;
+- second call: cache hit in 0.019094 s and the exact same list object;
+- live LRU before unload: 1 entry / 32,512 tensor bytes;
+- after model unload: 0 entries / 0 tensor bytes;
+- separate safe process-style disk round-trips in ROCm 7.2.1/Torch 2.9.1 and
+  ROCm 7.14/Torch 2.12 restored `VoiceClonePromptItem` lists and matching
+  tensor values.
+
+The smoke did not synthesize audio. Generation parity, multi-profile eviction,
+cross-runtime behavior, and peak/steady VRAM still require measurement.
+
+### Tests and checks
+
+- new cache unit suite: `5 passed`;
+- cache plus Phase-0/Phase-1 focused suite: `18 passed` in the ROCm 7.2.1
+  reference environment and `18 passed` in the ROCm 7.14 candidate;
+- Ruff passed for cache, Qwen backend, benchmark, and focused tests;
+- `git diff --check` passed before the final documentation update;
+- actual qwen-tts in-process list hit/unload accounting passed on ROCm 7.14;
+- safe Qwen dataclass disk round-trip passed on ROCm 7.2.1 and 7.14;
+- runtime probes were refreshed for ROCm 7.2.1/Torch 2.9.1 and ROCm
+  7.14/Torch 2.12 on 2026-08-03.
+- broad reference-environment suite, excluding the independently broken
+  `test_profile_duplicate_names.py` collection file and the complete heavy
+  `test_rocm_build.py` PyInstaller module: `174 passed, 7 skipped, 2 failed`.
+  The two failures are the same pre-existing
+  `test_amd_gpu_detect.py::TestAmdGpuWindows::test_no_amd_via_wmi` and
+  `test_progress.py::test_hf_progress_tracker` failures documented in Phase 0
+  and Phase 1.
+- An initial broad attempt used a Windows-backslash node ID for `--deselect`;
+  it did not exclude the ROCm E2E build, hit the 304-second outer timeout, and
+  left the pytest/build processes alive. Both exact command lines/PIDs were
+  verified and terminated before the corrected broad rerun. Do not copy that
+  deselect form; ignore the module or use a valid pytest node ID.
+
+### Files changed in this session
+
+- `.gitignore`: ignore repository-local Pytest `.tmp*` basetemp directories.
+- `ROADMAP.md`: canonical import of the user-provided roadmap (content matches
+  `Roadmap-Initial.md`).
+- `ROADMAP-STATUS.md`: phase mapping, requirement audit, evidence, and exact
+  continuation.
+- `AGENTS.md`, `CLAUDE.md`: byte-identical context-free entry point.
+- `HANDSOFF.md`, `Handsoff-Phase1.MD`, `Changelog_Fork.MD`: corrected phase
+  naming and session continuity.
+- `backend/utils/cache.py`: bounded LRU, byte accounting, key memoization,
+  safe Qwen disk load, diagnostics, and memory-only invalidation.
+- `backend/backends/pytorch_backend.py`: actual Qwen list hits and unload
+  invalidation.
+- `backend/benchmarks/phase0.py`, `backend/benchmarks/README.md`: cache runtime
+  overrides and corrected roadmap terminology/semantics.
+- `backend/tests/test_voice_prompt_cache.py`: hash, LRU, budget, disk, and Qwen
+  list-hit tests.
+
+### Unresolved risks
+
+1. Tensor-byte accounting is a conservative object traversal, not allocator
+   reserved-memory accounting. It must be paired with peak/steady VRAM records.
+2. Stable profile/revision IDs are not threaded into the backend yet. The first
+   request in a process still hashes reference content; only subsequent
+   unchanged references use the memo.
+3. The cache is shared across engines. Qwen unload intentionally clears all
+   live prompt objects so stale device tensors cannot survive a model/runtime
+   switch; disk fallbacks remain.
+4. Only Qwen's known installed dataclass is allowlisted. Unknown custom pickle
+   globals continue to fail closed and their cache file is removed.
+5. No generation output was produced by the cache smoke, so no quality or
+   waveform-parity claim follows from it.
+
 ## Exact next action
 
-Superseded by `Handsoff-Phase1.MD`. The user subsequently passed the blind
-runtime gate and request-level RNG-preserving fallback was implemented. The
-next session should qualify the bit-identical fast CodePredictor on ROCm 7.2.1
-plus CPU/non-ROCm before considering default promotion. Do not begin graph
-capture until that portability gate is recorded.
+1. Add/run a Qwen prompt-cache qualification covering ROCm 7.2.1 and 7.14,
+   active hit, process-restart disk hit, two references with LRU eviction,
+   generated WAV/acoustic-code parity, fallback status, and first/last VRAM.
+2. Run BF16 versus FP16, then SDPA versus eager, as separate matched Qwen
+   ten-run plus varied-shape A/Bs. Do not combine factors or infer performance
+   from the kernel smoke.
+3. Thread a stable profile/revision key from `services/profiles.py` into prompt
+   caching so normal requests avoid first-request file hashing.
+4. Independently qualify Fast CodePredictor on ROCm 7.2.1 and CPU/non-ROCm.
+5. Execute the canonical runtime comparison on Linux hardware when available;
+   syntax checks do not satisfy the Phase-1 Linux exit criterion.

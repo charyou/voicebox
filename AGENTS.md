@@ -20,9 +20,14 @@ use a documented engine contract and keep a Voicebox integration path.
 ## Source of truth and session continuity
 
 - Read this file before changing the repository.
-- Read `HANDSOFF.md` before continuing performance work; it contains confirmed
-  evidence, rejected assumptions, test results, and the precise next step.
-- `CLAUDE.md` is the concise command and repository guide for Claude Code.
+- `AGENTS.md` and `CLAUDE.md` must remain byte-identical. They are the same
+  context-free entry point so a session can switch between Codex and Claude.
+- Read `ROADMAP.md`, then `ROADMAP-STATUS.md`, then `HANDSOFF.md` before
+  continuing performance work. `ROADMAP.md` is the canonical user-provided
+  plan; status and evidence never silently redefine its phase numbers.
+- `Roadmap-Initial.md` is the imported source snapshot. `Handsoff-Phase1.MD`
+  is a legacy-named optimization record, not proof that canonical roadmap
+  Phase 1 is complete.
 - The research roadmap is a hypothesis/backlog, not evidence. Verify changing
   runtime facts against official AMD, PyTorch, and model documentation and
   record the checked date.
@@ -191,6 +196,59 @@ RTF = processing wall time / generated audio duration
 - Static buffers/cache and partial graph capture should precede custom kernels,
   quantization, speculative generation, or retraining.
 
+## Current verified state and continuation
+
+- Canonical Phase 0 is complete on the local Windows RX 9070 XT.
+- Canonical Phase 1 has an engine-scoped Windows decision but is not fully
+  complete: continue Qwen on ROCm 7.14/Torch 2.12, keep Chatterbox on ROCm
+  7.2.1/Torch 2.9.1, and do not claim Linux qualification until the Linux suite
+  actually runs. See `ROADMAP-STATUS.md` for the requirement-by-requirement
+  audit.
+- Both local stacks pass FP16/BF16 kernel smokes and simple
+  `torch.cuda.CUDAGraph` replay. Torch 2.12's `torch.accelerator.Graph` exists
+  but failed to construct in native Windows HIP on 2026-08-03. This does not
+  block later legacy partial-graph experiments, but it is not graph viability
+  for the model loop.
+- The opt-in Fast CodePredictor is bit-identical for the fixed Tiny case and
+  measured 7.9% faster on the stable Short series. It remains opt-in pending
+  ROCm 7.2.1 plus CPU/non-ROCm portability.
+- Phase-2 prompt caching now accepts qwen-tts 0.1.1 prompt-item lists, uses a
+  threadsafe LRU bounded by entry count and recursive tensor bytes, memoizes
+  unchanged reference file/text keys, safely allowlists only Qwen's installed
+  prompt dataclass for weights-only disk loads, and clears live prompts on Qwen
+  model unload. Defaults are 8 entries and 512 MiB, configurable with
+  `VOICEBOX_VOICE_PROMPT_CACHE_MAX_ENTRIES` and
+  `VOICEBOX_VOICE_PROMPT_CACHE_MAX_BYTES` (zero disables live caching).
+- A real ROCm 7.14 prompt smoke measured a second in-process hit in 0.019 s,
+  retained 32,512 tensor bytes, and returned to zero entries/bytes on unload.
+  The first 45.791 s included model load/global initialization and is not a
+  prompt-only latency claim. A safe process-restart dataclass round-trip also
+  passed.
+- Exact next order: cross-runtime/multi-profile cache generation parity and
+  VRAM; Qwen BF16/FP16 then SDPA/eager model A/B; stable profile/revision cache
+  keys; Fast CodePredictor portability; Linux runtime qualification when
+  hardware is available.
+
+Useful commands:
+
+```powershell
+# Runtime records
+backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 --probe-only
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.phase0 --probe-only
+
+# Focused cache/benchmark validation
+backend\venv\Scripts\python.exe -m pytest `
+  backend\tests\test_voice_prompt_cache.py `
+  backend\tests\test_phase0_benchmark.py `
+  backend\tests\test_phase1_benchmark.py -q `
+  --basetemp backend\tests\.tmp-phase2
+
+backend\venv\Scripts\python.exe -m ruff check `
+  backend\utils\cache.py backend\backends\pytorch_backend.py `
+  backend\benchmarks backend\tests\test_voice_prompt_cache.py `
+  backend\tests\test_phase0_benchmark.py backend\tests\test_phase1_benchmark.py
+```
+
 ## Validation before handoff or PR
 
 - Run focused unit tests and Ruff for touched Python.
@@ -202,6 +260,9 @@ RTF = processing wall time / generated audio duration
 - Update `HANDSOFF.md` with confirmed facts, assumptions, rejected assumptions,
   commands/tests, results, files changed, unresolved risks, and the exact next
   action.
+- Update `ROADMAP-STATUS.md` when phase evidence or ordering changes, and add
+  the session to `Changelog_Fork.MD`. Keep the newest three sessions detailed.
+- Verify `AGENTS.md` and `CLAUDE.md` are byte-identical before handoff.
 - Do not broaden server exposure. Local use defaults to loopback; remote access
   requires deliberate configuration and proper authentication outside this
   optimization work.

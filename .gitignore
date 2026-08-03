@@ -69,6 +69,7 @@ temp/
 
 # E2E test artifacts
 backend/tests/results/
+backend/tests/.tmp*/
 backend/tests/fixtures/reference_voice.wav
 backend/tests/fixtures/reference_voice.txt
 
