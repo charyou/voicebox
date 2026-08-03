@@ -1,6 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import torch
 
@@ -15,7 +16,9 @@ from backend.benchmarks.phase1 import (
     _edit_distance,
     _error_rate,
     _normalized_text,
+    _pause_distribution,
     _read_records,
+    _sequence_diagnostics,
     _switch_summary,
 )
 
@@ -53,6 +56,28 @@ def test_read_records_requires_saved_audio(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="rerun with --save-audio"):
         _read_records(tmp_path)
+
+
+def test_pause_distribution_separates_internal_and_trailing_silence() -> None:
+    sample_rate = 1000
+    speech = torch.full((sample_rate,), 0.2).numpy()
+    audio = np.concatenate([speech, np.zeros(500), speech, np.zeros(300)])
+
+    result = _pause_distribution(audio, sample_rate, frame_ms=20)
+
+    assert [pause["kind"] for pause in result["pauses"]] == ["internal", "trailing"]
+    assert result["longest_internal_pause_seconds"] == pytest.approx(0.5)
+
+
+def test_sequence_diagnostics_flags_repeated_or_missing_tail() -> None:
+    expected = "one two three four five six seven eight nine ten eleven twelve"
+    repeated = "one two three four five six seven eight five six seven eight five six seven eight"
+
+    result = _sequence_diagnostics(expected, repeated)
+
+    assert result["looping_suspected"] is True
+    assert result["dropped_final_segment_suspected"] is True
+    assert result["estimated_dropped_final_words"] >= 4
 
 
 def test_greedy_fast_sampler_matches_argmax() -> None:

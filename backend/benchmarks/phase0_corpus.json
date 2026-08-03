@@ -17,26 +17,44 @@
     {
       "id": "short-en-01",
       "class": "short",
+      "production_bucket": "400-900",
       "language": "en",
       "text": "Attention, former Commanding Officer Markus. Your distinguished service during Operation Bachelor Freedom has earned you permanent veteran status and an Infinite Pizza Allocation. Your next deployment is Operation Fermented Freedom. Forecast: thirty-four degrees. Hydration is mandatory; wine has been provisionally approved. Meanwhile, classified pizza trials are already underway. Your deployment orders will follow. For Managed Democracy!"
     },
     {
       "id": "short-de-01",
       "class": "short",
+      "production_bucket": "100-400",
       "language": "de",
       "text": "Guten Morgen! Um 8:45 Uhr beginnt unser Testlauf. Bitte prüfe zuerst Mikrofon, Lautsprecher und Netzwerk. Danach lesen wir zwei Dialogzeilen: „Ist das Ergebnis schon fertig?“ – „Noch nicht, aber Version 3.2 ist deutlich schneller.“ Zum Schluss folgen Zahlen, Abkürzungen und ein kurzer Ausruf: AMD, ROCm, TTS – los geht's!"
     },
     {
       "id": "medium-en-01",
       "class": "medium",
+      "production_bucket": "900-1500",
       "language": "en",
       "text": "At the weekly engineering review, the team compared three speech systems under the same conditions. The first run used a clean reference voice, a fixed random seed, and a short notification. The second used a longer paragraph with names, dates, abbreviations, and quoted dialogue. The final run changed the reference speaker and measured whether cached conditioning was reused correctly. “Speed is useful only when the result remains intelligible,” the reviewer said. Everyone agreed. They recorded model-load time, prompt preparation, autoregressive generation, codec decoding, audio transfer, post-processing, and file encoding. They also checked peak memory, silent output, clipping, and missing final words. At 14:05, the Radeon system completed the warm series without a crash. However, one new output shape triggered a slow codec setup, so the team marked it as a cold-shape event rather than hiding it inside the average. The report showed the median, the ninetieth percentile, the worst run, and each deviation from the median. That evidence made the next optimization decision straightforward and reproducible."
     },
     {
       "id": "medium-de-01",
       "class": "medium",
+      "production_bucket": "900-1500",
       "language": "de",
       "text": "Beim wöchentlichen Techniktermin verglich das Team drei Sprachsysteme unter identischen Bedingungen. Der erste Lauf nutzte eine saubere Referenzstimme, einen festen Zufallswert und eine kurze Benachrichtigung. Im zweiten Lauf kamen Namen, Datumsangaben, Abkürzungen, Zahlen und ein kleiner Dialog vor. Für den dritten Lauf wechselte das Team die Stimme und prüfte, ob vorbereitete Merkmale wirklich aus dem Cache kamen. „Geschwindigkeit hilft nur, wenn die Sprache verständlich und die Stimme glaubwürdig bleibt“, sagte die Testleiterin. Alle stimmten zu. Gemessen wurden Modellstart, Stimmkonditionierung, Textvorbereitung, autoregressive Erzeugung, Codec-Dekodierung, Übertragung zum Prozessor, Nachbearbeitung und Dateikodierung. Zusätzlich kontrollierten sie Speicherverbrauch, Stille, Übersteuerung und abgeschnittene Satzenden. Um 14:05 Uhr beendete das Radeon-System die warmen Wiederholungen ohne Absturz. Eine neue Ausgabelänge verursachte jedoch eine auffällig langsame Codec-Einrichtung. Deshalb wurde dieser Wert als kalte Form gekennzeichnet und nicht in einem bequemen Durchschnitt versteckt. Der Bericht enthielt Median, neunzigstes Perzentil, schlechtesten Lauf und jede Abweichung vom Median. Damit war die nächste Optimierungsentscheidung nachvollziehbar."
+    },
+    {
+      "id": "production-short-en-02",
+      "class": "short",
+      "production_bucket": "100-400",
+      "language": "en",
+      "text": "Your queued synthesis job is ready for review. It uses a different voice sample, a new sentence shape, the date August 3, 2026, and version 7.14. Please check the opening words, the number 42, and the final phrase for clarity before approving the result."
+    },
+    {
+      "id": "production-medium-de-02",
+      "class": "medium",
+      "production_bucket": "400-900",
+      "language": "de",
+      "text": "Im nächsten realistischen Test ändert sich der Text bei jedem Auftrag, und auch die MP3-Referenz wechselt zwischen unterschiedlich langen Sprachproben. Das System soll Namen, Zahlen, Uhrzeiten und Satzzeichen zuverlässig verarbeiten. Um 16:20 Uhr fragt die Testerin: „Ist die Warteschlange noch aktiv?“ Der Entwickler antwortet: „Ja, Auftrag 27 läuft mit ROCm 7.14, danach folgt eine zweite Stimme.“ Anschließend werden Modellstart, Tokenisierung, Referenzkodierung, autoregressive Vorberechnung, schrittweise Dekodierung, Wellenformrekonstruktion sowie Datei-I/O getrennt gemessen. Ein schneller Lauf gilt nur dann als Erfolg, wenn die Ausgabe vollständig, verständlich und klanglich sehr nah an der bisherigen Referenz bleibt."
     },
     {
       "id": "long-en-01",

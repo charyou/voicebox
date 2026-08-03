@@ -2,106 +2,110 @@
 
 **Updated:** 2026-08-03  
 **Canonical plan:** `ROADMAP.md`  
-**Imported source snapshot:** `Roadmap-Initial.md`
+**Detailed current evidence:** `ROCM-714-EVALUATION.md`
+**Imported historical snapshot:** `Roadmap-Initial.md`
 
-`ROADMAP.md` is the project's canonical AMD/ROCm performance roadmap. It is a
-byte-for-byte import of the user-provided `Roadmap-Initial.md` as of this
-audit. Keep the imported file as provenance; make future plan edits in
-`ROADMAP.md` and record evidence/status here and in `HANDSOFF.md`.
+`ROADMAP.md` is the canonical plan. `Roadmap-Initial.md` preserves the earlier
+import but is no longer byte-identical: the user changed platform scope on
+2026-08-03. Linux execution, Linux tests, and Linux-specific optimization are
+now a recoverable backlog and do not block active Windows phases. Do not spend
+time on Linux until compatible test hardware exists.
 
-The roadmap is a hypothesis and ordering document, not evidence. A phase is
-complete only when its listed exit criteria are met. Historical filenames do
-not override that rule. In particular, `Handsoff-Phase1.MD` is the detailed
-record of an optimization session that was called “Phase 1” before the
-canonical roadmap was recovered; it is not proof that canonical roadmap Phase
-1 or Phase 2 is complete.
+The roadmap remains a hypothesis and ordering document, not evidence.
+Historical filenames such as `Handsoff-Phase1.MD` do not redefine canonical
+phase numbers.
 
 ## Phase status
 
 | Canonical phase | Status | Evidence and remaining gate |
 |---|---|---|
-| Phase 0 — baseline | Complete on the local Windows RX 9070 XT | The standalone harness, stable Qwen/Chatterbox series, stage attribution, runtime records, quality checks, and top-three contributors are recorded in `HANDSOFF.md`. Linux remains a platform-parity task, not a blocker for the local Phase-0 bottleneck result. |
-| Phase 1 — ROCm 7.14 characterization | Partially complete; engine-scoped adoption decision | Windows A/B environments and identical workloads exist. Adopt ROCm 7.14/Torch 2.12 for continued Qwen qualification; postpone it for Chatterbox and retain ROCm 7.2.1/Torch 2.9.1 there. Linux setup is only syntax-checked, not executed. Model-level FP16/BF16 and SDPA-variant A/Bs remain open. Therefore the roadmap's Windows-and-Linux exit criterion is not met. |
-| Phase 2 — low-risk runtime/cache | In progress | Attention selection/logging exists. Qwen upstream already uses inference mode for prompt creation and no-grad generation. The 2026-08-03 change makes warm Qwen prompt lists reusable, bounds live prompt objects with an entry/byte LRU, memoizes unchanged reference hashes, safely restores Qwen prompt dataclasses from disk, and invalidates live prompts on model unload. Dtype/SDPA comparisons, single-GPU `device_map` removal, stable profile/revision keys, tokenized reference-text caching, reusable sampling/output tensors, and most Chatterbox items remain open. |
-| Phase 3+ | Not started as a canonical phase | The opt-in direct CodePredictor experiment changes loop orchestration and was measured before the canonical phase order was recovered. It remains valid evidence, but does not authorize skipping Phase-1/2 gates or starting graph capture. |
+| Phase 0 — baseline | Complete for the active Windows gate; normalized production series recorded | The harness now makes ms/generated acoustic frame primary, enforces ten observations per compared bucket, reports median/IQR and frames, and checkpoints each request. A 30-request ROCm 7.14 Qwen baseline is complete. Segmented fixed ASR, pause plots, duration/frame expectations, and loop/tail diagnostics replace the defective one-window long-form evaluation. |
+| Phase 1 — ROCm 7.14 characterization | Complete for the active Windows scope; engine-scoped adoption | Isolated 7.2.1/2.9.1 and 7.14/2.12 environments, matched realistic workload, dtype/attention A/B, allocator, graph, compiler, profiler, and sparsity probes are recorded. Use 7.14 for Qwen; keep Chatterbox on 7.2.1. Linux is backlog, not an active exit criterion. |
+| Phase 2 — low-risk runtime/cache | In progress | Qwen prompt caching is bounded and functional. SDPA is decisively better than eager. Full FP16 is rejected as a default. Stable profile/revision cache keys, reusable output/sampling buffers, and single-GPU `device_map` removal remain open. Chatterbox prepared conditioning is still low leverage. |
+| Phase 3+ | Not started as a canonical phase | The opt-in Fast CodePredictor remains earlier evidence (7.9% stable-short gain) but needs portability. Qwen chunk batching measured 1.40× on the long bucket and must settle shapes and listening quality before CodePredictor-only legacy graph work. |
 
-## Canonical Phase-1 audit
+## Windows ROCm 7.14 decision
 
-Completed on Windows:
+Qwen production-shape evidence favors 7.14 over 7.2.1:
 
-- isolated ROCm 7.2.1/Torch 2.9.1 and ROCm 7.14/Torch 2.12 environments;
-- identical Qwen and Chatterbox benchmark semantics;
-- startup/model, warm RTF, peak/steady memory, kernel stability, profiler
-  limitations, dtype capability, SDPA use, and graph API checks;
-- written engine-scoped decision: Qwen partially adopts 7.14 for continued
-  work; Chatterbox postpones adoption;
-- no claim that the runtime upgrade alone delivers 3x.
+| Bucket | Wall reduction | Normalized acoustic-throughput gain | 7.2.1 → 7.14 waveform reconstruction |
+|---|---:|---:|---:|
+| 100–400 | 18.0% | 19.4% | 4.742 → 0.041 s |
+| 400–900 | 58.7% | 148.5% | 92.293 → 0.474 s |
+| 900–1500 | 36.6% | 47.3% | 68.848 → 0.905 s |
 
-New runtime checks on 2026-08-03:
+These are superseded changing-shape single observations with drifting output
+length, not A/B evidence. They remain historical shape-smoke records only.
+Chatterbox retains its earlier 7.14 regression and stays on 7.2.1.
 
-- both local stacks completed finite FP16 and BF16 matrix multiplications;
-- both completed a simple `torch.cuda.CUDAGraph` capture plus two replays;
-- Torch 2.12 exposes `torch.accelerator.Graph`, but constructing it in the
-  native Windows HIP process fails with
-  `RuntimeError: Graph is not supported on device type: cuda`;
-- `torch.profiler` still supplies no usable ROCm GPU activity on this native
-  Windows setup, so kernel/synchronization counts remain unsupported.
+## ROCm/PyTorch feature result
 
-Still required before canonical Phase 1 can be called complete:
+- FP16 and BF16 SDPA execute, but full-model FP16 normalized throughput was
+  `-1.0%`, `+21.1%`, and `-7.1%` across the three buckets; long wall time and
+  peak memory regressed. Keep BF16 by default.
+- Eager attention reduced throughput by `32.4%`, `33.7%`, and `22.2%` versus
+  SDPA. Keep SDPA.
+- `torch.cuda.CUDAGraph` capture/replay passes.
+- `torch.accelerator.Graph` construction fails on native Windows HIP.
+- `torch.compile` fails because no working Triton installation exists. Do not
+  force Linux-only Triton into Windows.
+- PyTorch profiler exposes zero GPU events on this native Windows stack.
+- Expandable allocator segments pass a smoke but show no small-test reserved
+  memory improvement; treat as a stability experiment.
+- FP16 2:4 semi-structured compression access-violates in `torch_hip.dll` on
+  gfx1201. Treat it as unsafe and blacklisted.
 
-1. Execute the Linux setup and identical benchmark suite on supported Linux
-   hardware and write the compatibility result.
-2. Run model-level Qwen FP16 versus BF16 and available SDPA/eager A/Bs, changing
-   one factor at a time. Kernel capability alone is not a performance result.
-3. Record allocator fragmentation/power-profile evidence more explicitly for
-   cross-session comparisons.
+See `ROCM-714-EVALUATION.md` for commands, exact stage results, official-source
+links, quality results, hypotheses, and ranked leverage options.
 
-## Canonical Phase-2 audit
+## Production bottlenecks
 
-### Qwen
+Qwen BF16/SDPA on 7.14 spends 95–98% of request wall in AR decode including
+MTP/CodePredictor. The valid 30-request normalized baseline is 156.140,
+156.882, and 166.393 median ms/frame for the three buckets. The residual
+CodePredictor consists of 15 serial Python/Transformers codebooks after the
+Talker's first codebook; layer event spans cover about 90–91% of CodePredictor
+wall. This rules out Python outside the forwards as dominant, but event spans
+include launch gaps inside each forward. The required compute/memory/launch
+classification remains unresolved because exact launches, active-kernel time,
+and compute/memory counters are unavailable on the native Windows profiler
+stack. Graph work is therefore still blocked.
 
-- **Done:** explicitly select/log `auto`, `sdpa`, `eager`, or
-  `flash_attention_2`.
-- **Upstream-covered:** prompt creation uses `torch.inference_mode()`;
-  generation uses `torch.no_grad()`. Do not claim a Voicebox speedup for this.
-- **Implemented 2026-08-03:** bounded, threadsafe live-prompt LRU; recursive
-  tensor-byte accounting; safe Qwen dataclass disk round-trips in both local
-  runtimes; unchanged-file hash memo; model-unload invalidation; actual
-  qwen-tts list cache hits.
-- **Partial:** cached prompt items contain reference codes, speaker embeddings,
-  and reference text. Active objects remain on their existing devices, but a
-  cross-runtime/multi-profile residency and eviction benchmark is still needed.
-- **Open:** FP16/BF16 model A/B, SDPA implementation A/B, single-GPU
-  `device_map` removal, stable profile/revision keys, explicit tokenized
-  reference-text cache, and reusable output/sampling tensors.
+Chatterbox on 7.2.1 is length dependent: T3 is 84.7% for 100–400 characters,
+while S3Gen waveform reconstruction is 59.8–60.1% for 400–1500 characters.
+Reference conditioning remains below 1%. This corrects the earlier fixed-shape
+assumption that T3 is always the first Chatterbox target.
 
-### Chatterbox
+## Quality and UI gates
 
-- Prepared-conditionals A/B was measured and did not materially improve the
-  tested warm workload because conditioning is about 1% of wall time.
-- The canonical changes (prepared immutable/locked conditionals, device/dtype
-  residency, watermark split, and listening-gated `top_k`) are not productized.
-- T3 runtime regression remains the first Chatterbox performance problem.
+All valid baseline WAVs passed finite/non-silent/duration/peak/sample-rate
+checks. The apparent long-bucket WER near 0.594 was caused by the old evaluator
+using one Whisper window for 60–72 second WAVs. Segmented Whisper-small gives
+long-bucket median WER 0.043, no loop or tail-drop flags, and plausible
+duration/frame ratios. A two-chunk padded batch measured 119.149 ms/frame
+(IQR 29.685) versus 166.393 (IQR 34.118), with median WER 0.040 and zero
+loop/tail flags; crossfade/prosody listening is still open. The serial chunk
+helper produced one 677-second runaway and is unsafe for this path.
 
-### Phase-2 exit criteria
-
-None of the four canonical exit criteria is fully established yet. The Qwen
-cache change removes repeated warm prompt encoding for active/persisted cache
-hits, but multi-profile residency and output parity still need a benchmark.
-Chatterbox warm TTFA is not real/observable in the completed-WAV endpoint and
-has not been materially reduced.
+The backend does not meet the user's stable 2× gate. Existing profiles and the
+serial queue already provide most minimal-interface primitives, but no external
+optimized daemon or engine-runtime switch exists. Do not build the new UI or
+7.14/7.2 dropdown yet.
 
 ## Exact continuation order
 
-1. Validate the Qwen cache change on ROCm 7.2.1 and 7.14 with active hit,
-   process-restart disk hit, multi-profile LRU eviction, generation parity, and
-   first/last VRAM records.
-2. Run Qwen BF16 versus FP16, then SDPA versus eager, using identical standard
-   ten-run and varied-shape inputs. Reject any nominal gain without output and
-   quality evidence.
-3. Add a stable profile/revision cache key through the profile service so
-   ordinary requests need no file-content hash lookup at all.
-4. Independently finish Fast CodePredictor portability/parity on ROCm 7.2.1
-   and CPU/non-ROCm before considering default promotion.
-5. Run canonical Phase 1 on Linux when compatible hardware is available. Do
-   not relabel syntax checks as Linux qualification.
+1. Complete the human listening gate for benchmark-local Qwen chunk batching.
+   The two-process diagnostic already scaled aggregate throughput 1.63×. Then design bounded batch shapes,
+   per-row EOS/runaway protection, crossfade metadata, and an adapter contract.
+2. Keep graph work blocked until valid active-kernel-versus-launch-gap evidence
+   classifies CodePredictor. If later justified, evaluate static buffers and a
+   CodePredictor-only legacy CUDAGraph after batching shapes settle; do not
+   capture Talker. Run parity, 30-request, and 100-generation gates.
+3. Hold Chatterbox work until a ten-per-bucket median/IQR baseline replaces its
+   current `n=1` attribution. Later test T3 of chunk N+1 overlapping S3Gen of N.
+4. Finish Fast CodePredictor portability on ROCm 7.2.1 and CPU/non-ROCm and
+   decide whether it composes with the static/graph path.
+5. Thread stable profile/revision IDs into Qwen cache keys and complete the
+   multi-profile parity/VRAM test.
+6. Keep all Linux execution, tests, packaging, profiler work, and backporting
+   in the backlog until hardware is available.

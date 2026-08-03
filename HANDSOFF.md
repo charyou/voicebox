@@ -3,10 +3,11 @@
 **Updated:** 2026-08-03
 **Branch:** `codex/windows-amd-rocm` (starting commit `5e17e71`)
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
-Canonical Phase 1 has an engine-scoped Windows decision but remains open for
-Linux and model-level dtype/SDPA characterization. Canonical Phase 2 is in
-progress; the first bounded Qwen prompt-cache correction landed in this
-working tree. Read `ROADMAP-STATUS.md` for the requirement mapping.
+Canonical Phase 1 is complete for the active Windows scope with an
+engine-scoped runtime decision. Linux is deliberately deferred to the backlog.
+Canonical Phase 2 is in progress. Production-realistic benchmark evidence and
+the full ROCm 7.14 feature audit are in `ROCM-714-EVALUATION.md`; read
+`ROADMAP-STATUS.md` for the current requirement mapping.
 
 This is the context-free continuation point for a new session. `AGENTS.md` and
 `CLAUDE.md` are byte-identical and contain the binding contracts and commands.
@@ -227,7 +228,8 @@ matrix multiplication then passed. Both setup scripts and
   instrumentation, summaries, truthful unsupported metrics, optional
   non-comparable profiler pass.
 - `backend/benchmarks/phase0_corpus.json`: fixed EN/DE tiny through long corpus.
-- `backend/benchmarks/README.md`: reproducible Windows/Linux protocols.
+- `backend/benchmarks/README.md`: reproducible Windows protocol plus retained
+  Linux backport notes.
 - `backend/tests/test_phase0_benchmark.py`: unit tests for corpus, summaries,
   quality checks, and helper behavior.
 - `scripts/setup-rocm-windows.ps1` and `scripts/setup-rocm-linux.sh`: isolated
@@ -310,9 +312,10 @@ were not changed because they are outside this task's benchmark/runtime scope.
 - `ROADMAP.md` is now the canonical project plan and is byte-identical to the
   user-provided `Roadmap-Initial.md` import. `ROADMAP-STATUS.md` maps every
   relevant Phase-1/2 requirement to current evidence and open gates.
-- The older “Phase 1 complete” claim was a naming error. Canonical roadmap
-  Phase 1 requires written Windows and Linux compatibility. Windows produced
-  an engine-scoped partial-adoption decision; Linux setup remains syntax-only.
+- At the time of this historical audit, canonical Phase 1 required written
+  Windows and Linux compatibility, so Windows produced only an engine-scoped
+  partial-adoption decision. The later 2026-08-03 user scope change supersedes
+  that gate: Windows Phase 1 is complete and Linux is backlog.
 - Model-level Qwen FP16/BF16 and SDPA/eager comparisons were not done. They
   remain Phase-2 actions and also complete the requested Phase-1 runtime
   characterization. Kernel smokes are capability evidence only.
@@ -421,16 +424,233 @@ cross-runtime behavior, and peak/steady VRAM still require measurement.
 5. No generation output was produced by the cache smoke, so no quality or
    waveform-parity claim follows from it.
 
-## Exact next action
+## 2026-08-03 production workload and ROCm 7.14 feature evaluation
 
-1. Add/run a Qwen prompt-cache qualification covering ROCm 7.2.1 and 7.14,
-   active hit, process-restart disk hit, two references with LRU eviction,
-   generated WAV/acoustic-code parity, fallback status, and first/last VRAM.
-2. Run BF16 versus FP16, then SDPA versus eager, as separate matched Qwen
-   ten-run plus varied-shape A/Bs. Do not combine factors or infer performance
-   from the kernel smoke.
-3. Thread a stable profile/revision key from `services/profiles.py` into prompt
-   caching so normal requests avoid first-request file hashing.
-4. Independently qualify Fast CodePredictor on ROCm 7.2.1 and CPU/non-ROCm.
-5. Execute the canonical runtime comparison on Linux hardware when available;
-   syntax checks do not satisfy the Phase-1 Linux exit criterion.
+### Platform decision
+
+- Linux tests, execution, profiler work, packaging, and Linux-specific
+  optimization are deliberately deferred to the backlog. Preserve portable
+  capability gates and backport later; do not spend current time on Linux.
+- Canonical Phase 1 is complete for the active Windows target. Use ROCm
+  7.14/Torch 2.12 for Qwen and ROCm 7.2.1/Torch 2.9.1 for Chatterbox.
+
+### Benchmark corrections
+
+The old stable series remains useful as a best-case microbenchmark but was not
+production-realistic. `backend.benchmarks.phase0 --workload production` now:
+
+- enforces 100–1500 characters in exact `100-400`, `400-900`, and `900-1500`
+  buckets;
+- changes text and deterministic seed every request;
+- consumes a local manifest with at least two MP3+transcript pairs of different
+  durations and alternates them between requests;
+- measures reference preparation inside every cold-reference request;
+- labels Qwen Base as the 12 Hz pipeline and never pools it with 25 Hz;
+- emits seven normalized pipeline stages with wall seconds, request share,
+  stage RTF, and truthful null TTFB;
+- supports synchronized stage-boundary wall attribution separately from
+  deferred-event throughput A/Bs;
+- requires 30 measured production requests for ten observations per bucket.
+
+Final focused benchmark/cache tests pass in both environments (`22 passed` on
+ROCm 7.2.1 and `22 passed` on ROCm 7.14). Ruff and `git diff --check` pass.
+The practical broad reference suite, excluding the known broken collection
+module and heavy ROCm PyInstaller build module, reported `178 passed, 7
+skipped, 2 failed`. The failures are the same pre-existing AMD-WMI mock and
+tqdm progress-callback failures documented above. All generated production
+WAVs passed automated waveform checks.
+
+### Measured production bottlenecks
+
+Qwen 7.14 BF16/SDPA synchronized attribution, one request per bucket:
+
+- 322 chars: 33.72 s, RTF 1.833, AR decode + MTP 97.73%;
+- 441 chars: 65.45 s, RTF 2.700, AR decode + MTP 95.32%;
+- 1119 chars: 165.09 s, RTF 2.677, AR decode + MTP 96.95%.
+
+CodePredictor alone was 24.53 s, 46.03 s, and 118.27 s. Text,
+reference decode/encode, and AR prefill were individually below 0.3%.
+
+Chatterbox 7.2.1 production attribution changed the priority:
+
+- 322 chars: T3 84.68%, S3Gen 13.65%;
+- 441 chars: T3 38.94%, S3Gen 59.75%;
+- 1119 chars: T3 39.28%, S3Gen 60.06%.
+
+Reference conditioning remained below 1%. For medium/long production inputs,
+S3Gen—not T3 or prepared conditionals—is the first Chatterbox target.
+
+### ROCm 7.14 feature results
+
+- legacy `torch.cuda.CUDAGraph` capture/replay passes;
+- new `torch.accelerator.Graph` fails to construct on native Windows HIP;
+- `torch.compile` fails with `TritonMissing`; do not add Linux-only Triton to
+  the Windows runtime;
+- PyTorch profiler still exposes zero GPU events;
+- expandable allocator segments pass a smoke but show no small-test reserved
+  memory improvement;
+- FP16 semi-structured 2:4 compression access-violates inside
+  `torch_hip.dll::_cslt_compress` on gfx1201 and is blacklisted;
+- full-model FP16 is mixed/rejected as default: normalized throughput
+  `-1.0%`, `+21.1%`, `-7.1%`, with a 24.2% long wall regression and higher
+  long peak memory;
+- eager attention is decisively worse than SDPA: normalized throughput
+  `-32.4%`, `-33.7%`, `-22.2%`.
+
+The realistic 7.14-vs-7.2.1 Qwen comparison favored 7.14 by 19.4%, 148.5%,
+and 47.3% normalized throughput across the buckets. The largest result includes
+7.2.1 changing-shape codec stalls and is a single observation, not a stable 2×
+claim.
+
+### Quality and backend/UI gate
+
+The FP16/BF16 Whisper-small WER pairs were `0.040/0.020`, `0.035/0.035`, and
+`0.594/0.588`. These `n=1` dtype results and the non-segmented long WER are now
+superseded; Session N+1 identified one-window ASR truncation. Blind listening
+for the new clips remains unscored. “Very close” is defined in
+`ROCM-714-EVALUATION.md` and the benchmark README.
+
+Voicebox already has custom voice/sample/transcript persistence and a serial
+generation queue, but the optimized external ROCm daemon and runtime dispatcher
+do not exist. The stable backend has not reached 2×: runtime is about 1.36× on
+the stable Qwen series and opt-in Fast CodePredictor adds 1.079×; Chatterbox
+7.14 regresses. No new test UI or ROCm version dropdown was built.
+
+### Files changed in this session
+
+- `backend/benchmarks/phase0.py`, `phase0_corpus.json`, `README.md`: production
+  workload, reference manifest rotation, synchronized seven-stage schema,
+  bucket summaries, truthful stability/TTFB, dtype A/B, and documentation.
+- `backend/benchmarks/phase1.py`: preserved voice-switch compatibility with the
+  new reference contract.
+- `backend/backends/pytorch_backend.py`: opt-in `VOICEBOX_QWEN_DTYPE` with BF16
+  default and CPU FP32 fallback.
+- `backend/tests/test_phase0_benchmark.py`: production corpus/reference/stage
+  and dtype tests.
+- `ROCM-714-EVALUATION.md`: official-feature audit, results, hypotheses,
+  leverage ranking, quality definition, and UI gate.
+- `ROADMAP.md`, `ROADMAP-STATUS.md`, `HANDSOFF.md`, `Changelog_Fork.md`,
+  `AGENTS.md`, `CLAUDE.md`: active Windows scope and zero-context continuation.
+
+## Superseded Session-3 exact next action
+
+Session 3 ranked static buffers plus CodePredictor/Talker graph capture first.
+Session N+1 invalidated that ordering by measuring a material batching gain and
+showing that batching changes graph shapes. Do not execute the old ordering;
+use the final exact-next section below.
+
+## 2026-08-03 Session N+1 diagnosis before optimization
+
+### Measurement and evaluator corrections
+
+- `phase0` schema 3 makes inference ms/generated acoustic frame primary,
+  reports frames on every request, summarizes median/Q1/Q3/IQR, and enforces
+  ten observations per compared bucket with `--comparison-run`.
+- `--production-bucket` supports a valid one-bucket comparison. Completed
+  requests are checkpointed immediately to `records.jsonl`, protecting a long
+  run from later timeout/runaway loss. Wall and RTF are secondary.
+- The old FP16/BF16 and ROCm 7.14/7.2.1 `n=1` tables remain as historical
+  shape smokes but are explicitly superseded as A/B evidence because output
+  frames drifted.
+- `phase1 asr-quality` now transcribes in 28-second segments, measures silence
+  and pause lengths, checks repeated n-grams and final-tail coverage, estimates
+  expected duration/12 Hz frames from good short/medium clips, and writes
+  `pause-lengths.csv` plus `pause-length-distribution.svg`.
+
+### Valid Qwen baseline and long-bucket diagnosis
+
+ROCm 7.14/Torch 2.12, Qwen 1.7B Base 12 Hz, BF16, SDPA, full ICL, upstream
+CodePredictor, cold references, three warmups, 30 measured production requests:
+
+| Bucket | Median ms/frame | IQR | Median frames | Median wall | Median RTF |
+|---|---:|---:|---:|---:|---:|
+| 100–400 | 156.140 | 43.272 | 224.5 | 36.748 s | 1.963 |
+| 400–900 | 156.882 | 21.031 | 420.5 | 65.854 s | 1.970 |
+| 900–1500 | 166.393 | 34.118 | 832.0 | 145.999 s | 2.084 |
+
+The earlier long WER 0.594 was a fixed-ASR evaluator defect: one Whisper
+window silently omitted the tail of 60–72 second WAVs. Segmented evaluation of
+the ten long baseline clips gives median WER 0.043, zero loop flags, zero
+tail-drop flags, and zero estimated missing final words. Generated/expected
+duration median is 1.026 (range 0.885–1.111); generated/expected 12 Hz frames
+median is 1.068 (0.922–1.157). Median/maximum longest internal pause is
+0.56/0.72 seconds. Baseline wall is therefore slow but not mostly unusable
+generation.
+
+### CodePredictor classification
+
+Qwen produces codebook 0 in Talker, then CodePredictor serially generates 15
+residual codebooks in Python/Transformers. Each acoustic frame triggers 16
+CodePredictor completion polls. Residual codebooks are uniform at about
+6.7–7.1 ms/call; their summed HIP event spans cover 90.3–90.7% of
+CodePredictor wall, leaving about 10.8–11.3 ms/frame outside layer regions.
+
+Classification: **unresolved between compute, memory bandwidth, and launch
+overhead**. Layer coverage rules out Python outside the residual forwards as
+dominant, but HIP spans include launch gaps inside each forward. Exact launches,
+active-kernel time, and compute/memory counters are unavailable because native
+Windows PyTorch profiling exposes no GPU activities. Outer HIP event spans are
+stream elapsed intervals that include idle gaps; their approximately 1.00
+event/wall ratios are not occupancy or an honest GPU busy fraction. Graph work
+remains blocked and no graph code was written.
+
+### Batching and process diagnostics
+
+Installed qwen-tts supports batch decode: padding, attention masks, per-row EOS,
+finished-row padding, and per-row trimming exist. The Voicebox adapter remains
+scalar. A benchmark-local two-chunk padded batch (50 ms crossfade) measured ten
+long requests at 119.149 ms/frame median (IQR 29.685), 830.5 median frames,
+100.659 s wall, and RTF 1.493. This is 1.40× faster than unchunked. Segmented
+Whisper gives median WER 0.040, worst 0.115, and zero loop/tail flags. Human
+listening for boundary/prosody continuity remains open, so this is not a
+product feature or passed quality gate.
+
+Serial chunking is unsafe: request 7 generated a 677.15-second runaway, about
+ten times expected audio and about 29 minutes of unusable work. The run timed
+out after nine WAVs and is excluded from comparison. The processes were
+verified and stopped. Per-request checkpointing was added afterward.
+
+A tiny fixed-shape ten-request control measured 153.098 ms/frame (IQR 5.739),
+6.438 frames/s. Two concurrent ten-request processes measured 192.176 (IQR
+33.632) and 189.630 ms/frame (IQR 34.042), but delivered 10.519 frames/s
+aggregate: 1.63× control throughput. Reclaimable interleaving exists, but
+scaling is sublinear because device contention is material. This supports
+bounded batching; cross-request queue batching remains deferred because it
+cannot improve single-request latency.
+
+Chatterbox remains held: its S3Gen 60%-of-wall attribution is `n=1` until a
+ten-per-bucket median/IQR baseline exists. Later stage pipelining should test
+T3 of chunk N+1 overlapping S3Gen of N. Qwen waveform is below 3%, so the same
+pipeline is not useful for Qwen.
+
+### Files changed in Session N+1
+
+- `backend/benchmarks/phase0.py`, `backend/benchmarks/README.md`: normalized
+  contract, checkpointing, bucket selection, loop HIP-event diagnostics, host
+  poll counts, and benchmark-local serial/batch chunk modes.
+- `backend/benchmarks/phase1.py`: segmented fixed ASR, pause plot/data,
+  expected duration/frame calibration, loop/repetition/tail checks.
+- `backend/tests/test_phase0_benchmark.py`,
+  `backend/tests/test_phase1_benchmark.py`: contract, checkpoint, chunk, pause,
+  duration, and sequence-diagnostic coverage.
+- `ROCM-714-EVALUATION.md`, `ROADMAP-STATUS.md`, `HANDSOFF.md`,
+  `Changelog_Fork.MD`, `AGENTS.md`, `CLAUDE.md`: corrected evidence and
+  zero-context continuation.
+
+### Exact next action
+
+1. Perform the blinded/human listening gate on saved unchunked versus batched
+   long clips, concentrating on the 50 ms splice, prosody reset, speaker
+   similarity, pronunciation, and artifacts.
+2. If listening passes, design a bounded batch/chunk adapter contract with
+   per-row EOS/runaway caps, explicit boundary metadata, fixed shape buckets,
+   concurrency safety, and eager scalar fallback. Re-run 30 production and
+   100-generation stability/quality gates.
+3. Keep graph capture blocked until a valid method separates active-kernel time
+   from launch gaps and classifies CodePredictor. If later justified, scope
+   legacy `torch.cuda.CUDAGraph` to CodePredictor alone after batch shapes
+   settle; never capture Talker in that experiment.
+4. Hold Chatterbox until its ten-per-bucket baseline; then diagnose S3Gen and
+   consider T3/S3Gen chunk pipelining.
+5. Keep UI, Linux, Triton/compile, sparsity, blanket FP16, and runtime dropdown
+   work out of scope until a stable median-based cross-bucket 2× passes quality.

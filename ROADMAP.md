@@ -2,7 +2,7 @@
 
 **Status:** Engineering plan  
 **Target hardware:** AMD Radeon RX 9070 XT, RDNA 4, `gfx1201`, 16 GB VRAM  
-**Primary platforms:** Windows 11 first, Linux as reference and parity target  
+**Primary platform:** Windows 11. Linux-specific work and execution are deferred to a recoverable backlog until test hardware is available.
 **Primary workloads:** Voice cloning with Qwen3-TTS 12 Hz 1.7B Base and Chatterbox Turbo  
 **Candidate runtime:** ROCm 7.14 / PyTorch 2.12  
 **Last updated:** 2026-07-30
@@ -44,8 +44,8 @@ This roadmap does not assume that a ROCm upgrade alone will solve the problem. T
 3. **Keep performance-critical inference outside the PyInstaller bundle.**  
    Voicebox currently stubs `torch._dynamo` in its packaged backend. This prevents meaningful `torch.compile` use and complicates modern PyTorch graph optimization.
 
-4. **Treat Windows and Linux as separate deployment targets with one shared engine contract.**  
-   A feature is not complete until it has explicit support status, benchmark results and fallback behavior on both platforms.
+4. **Qualify the testable Windows target and preserve a portable engine contract.**
+   Linux execution and Linux-specific optimization are backlog work while no compatible test system is available. Record skipped work so it can be backported later; do not let an untestable platform block Windows evidence.
 
 5. **Preserve output quality and determinism.**  
    Performance regressions are easy to detect; subtle voice-quality regressions require a repeatable listening and signal-analysis process.
@@ -242,7 +242,7 @@ PyTorch 2.12 introduces `torch.accelerator.Graph`, a device-agnostic graph API. 
 
 ### Exit criteria
 
-- A written compatibility result for Windows and Linux.
+- A written compatibility result for the active Windows target. Linux remains an explicit backlog item until test hardware is available.
 - A decision to adopt, postpone or partially adopt ROCm 7.14.
 - No unsupported claim that the upgrade itself provides the required 3× gain.
 
@@ -444,9 +444,10 @@ Instead:
 
 ### Linux
 
-- Build the same engine interface against full ROCm.
-- Use Linux as the performance and feature-parity reference.
-- Keep configuration and benchmark fixtures identical to Windows.
+- **Deferred backlog:** build the same engine interface against full ROCm,
+  reuse identical configuration/fixtures, and backport qualified Windows work.
+- Do not spend active engineering time or claim qualification until compatible
+  Linux hardware is available.
 
 ### Voicebox integration
 
@@ -521,16 +522,20 @@ For each profile retain:
 - hash,
 - expected language.
 
+Production performance runs use MP3 inputs of varying duration with an exact
+transcript for every sample. The reference changes between consecutive
+requests; a separate cache-reuse experiment may revisit saved voices.
+
 ### Text sets
 
-Use four prompt classes:
+Use the following production character buckets. Text changes on every request;
+fixed repeated text remains a separately labeled best-case microbenchmark.
 
-| Class | Approximate size | Purpose |
+| Bucket | Exact size | Purpose |
 |---|---:|---|
-| Tiny | 5–15 words | MCP and notification latency |
-| Short | 30–60 words | Normal interactive generation |
-| Medium | 150–250 words | Stable throughput |
-| Long | 600–1,000 words | Chunking, memory and stability |
+| Short | 100–399 characters | Fixed-cost and interactive latency |
+| Medium | 400–899 characters | Normal production generation |
+| Long | 900–1,500 characters | Decode throughput, memory, and changing shapes |
 
 Include:
 
@@ -551,7 +556,8 @@ For each test configuration:
 1. Restart the inference process for cold-start measurements.
 2. Load the model once.
 3. Run three unmeasured warm-ups.
-4. Run ten measured warm generations.
+4. Run ten measured warm generations per production character bucket (30
+   total) while rotating text, seed, and reference sample.
 5. Report median, p90 and worst run.
 6. Repeat after switching voices.
 7. Repeat after switching engines.
@@ -571,7 +577,7 @@ Minimum matrix:
 
 | Dimension | Values |
 |---|---|
-| OS | Windows 11, Linux |
+| OS | Windows 11 (active); Linux (deferred backlog) |
 | Runtime | Current stack, ROCm 7.14 |
 | Engine | Qwen 0.6B, Qwen 1.7B, Chatterbox Turbo |
 | Dtype | FP16, BF16 |
@@ -774,7 +780,8 @@ The optimized backend is ready for normal use when:
 - unsupported configurations fail clearly,
 - eager fallback works,
 - REST and MCP behavior remain stable,
-- results are reproducible on at least one Windows and one Linux system.
+- results are reproducible on the active Windows target. Linux reproduction is
+  a later backlog gate once it becomes testable.
 
 ---
 
@@ -790,7 +797,7 @@ The optimized backend is ready for normal use when:
 | GPU cache consumes too much VRAM | Bounded LRU cache with per-profile size accounting |
 | Upstream Voicebox rejects invasive changes | Keep engine service independently usable and submit small PRs |
 | Benchmarks optimize one prompt only | Fixed multi-voice, multi-length corpus |
-| Linux results do not transfer to Windows | Treat each OS as a separate release target |
+| Deferred Windows work later needs Linux backporting | Preserve capability gates, fixtures, and skipped-work notes; qualify on Linux only when hardware exists |
 
 ---
 

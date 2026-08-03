@@ -31,6 +31,34 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 
+def _get_qwen_torch_dtype(device: str) -> torch.dtype:
+    """Resolve the opt-in Qwen inference dtype without changing shipped defaults."""
+    requested = os.environ.get("VOICEBOX_QWEN_DTYPE", "auto").strip().lower()
+    aliases = {
+        "auto": torch.bfloat16,
+        "bf16": torch.bfloat16,
+        "bfloat16": torch.bfloat16,
+        "fp16": torch.float16,
+        "float16": torch.float16,
+        "fp32": torch.float32,
+        "float32": torch.float32,
+    }
+    selected = aliases.get(requested)
+    if selected is None:
+        logger.warning(
+            "Unsupported VOICEBOX_QWEN_DTYPE=%r; falling back to the upstream BF16 default",
+            requested,
+        )
+        selected = torch.bfloat16
+    if device == "cpu" and selected is not torch.float32:
+        logger.info(
+            "Qwen dtype %s is not enabled for the CPU backend; falling back to float32",
+            selected,
+        )
+        return torch.float32
+    return selected
+
+
 class PyTorchTTSBackend:
     """PyTorch-based TTS backend using Qwen3-TTS."""
 
@@ -121,14 +149,14 @@ class PyTorchTTSBackend:
             if self.device == "cpu":
                 load_kwargs = {
                     "cache_dir": tts_cache_dir,
-                    "torch_dtype": torch.float32,
+                    "torch_dtype": _get_qwen_torch_dtype(self.device),
                     "low_cpu_mem_usage": False,
                 }
             else:
                 load_kwargs = {
                     "cache_dir": tts_cache_dir,
                     "device_map": self.device,
-                    "torch_dtype": torch.bfloat16,
+                    "torch_dtype": _get_qwen_torch_dtype(self.device),
                 }
             if attention_implementation is not None:
                 load_kwargs["attn_implementation"] = attention_implementation
@@ -147,8 +175,7 @@ class PyTorchTTSBackend:
         self.code_predictor_implementation = code_predictor_status.selected
         self.code_predictor_status = code_predictor_status.as_dict()
         logger.info(
-            "TTS model %s loaded successfully "
-            "(device=%s, dtype=%s, attention=%s, code_predictor=%s, reason=%s)",
+            "TTS model %s loaded successfully (device=%s, dtype=%s, attention=%s, code_predictor=%s, reason=%s)",
             model_size,
             self.device,
             load_kwargs["torch_dtype"],

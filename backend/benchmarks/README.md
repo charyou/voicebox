@@ -30,7 +30,19 @@ set.
 # Environment A: last known-working stack
 backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 --probe-only
 
-# Stable Qwen series: 3 warmups + 10 measured identical runs
+# Production workload: 100-1500 characters, exact length buckets, a new text
+# and deterministic seed on every request, and alternating MP3+transcript
+# references of different durations. Reference preparation is inside each
+# measured request and the GPU is synchronized at every observable timestamp.
+backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 `
+  --engine qwen --model-size 1.7B --workload production `
+  --reference-manifest "test data\manifest.local.json" `
+  --reference-cache cold --attention sdpa --dtype bf16 `
+  --stage-timing synchronized --warmup-runs 3 --runs 30 `
+  --save-audio --label rocm721-qwen17b-production
+
+# Best-case microbenchmark retained for historical A/B continuity. It is not
+# representative of production because text, seed, and reference stay fixed.
 backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 `
   --engine qwen --model-size 1.7B `
   --reference-audio "test data\sample1.mp3" `
@@ -38,10 +50,10 @@ backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 `
   --reference-text-provenance user-verified `
   --voice-id sample1-en-clean `
   --text-id short-en-01 `
-  --warmup-runs 3 --runs 10 `
+  --stage-timing deferred --warmup-runs 3 --runs 10 `
   --label rocm721-qwen17b-short-en
 
-# Varied-shape coverage (keep separate from the stable series)
+# Legacy varied-shape smoke (production mode supersedes this for product claims)
 backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 `
   --engine qwen --model-size 1.7B `
   --reference-audio "test data\sample1.mp3" `
@@ -76,6 +88,19 @@ backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 `
 Use `--conditioning-mode prepared` only as a separately labeled A/B
 experiment. It is not the current Voicebox behavior.
 
+For a production Chatterbox run, replace the single reference arguments with
+`--workload production --reference-manifest "test data\manifest.local.json"`.
+The harness rotates both references and all three character buckets exactly as
+it does for Qwen.
+
+Use 30 measured production requests for a qualification series: the
+round-robin schedule yields ten requests in each bucket. Smaller three-request
+sweeps are smoke/attribution evidence only and must not be labeled stable.
+Pass `--comparison-run` for every A/B or product comparison; the harness then
+rejects a plan with fewer than ten observations in any selected bucket. Use
+`--production-bucket 900-1500 --runs 10 --comparison-run` for a properly sized
+single-bucket diagnostic rather than relabeling an `n=1` sweep as a comparison.
+
 ## ROCm 7.14 environment B
 
 Create an isolated environment; do not overwrite environment A:
@@ -103,16 +128,11 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-rocm-windows.ps1 `
   -VenvPath backend\venv-rocm714-torch211 -TorchLine 2.11
 ```
 
-Linux uses the same modular package contract:
-
-```bash
-bash scripts/setup-rocm-linux.sh --venv backend/venv-rocm714
-backend/venv-rocm714/bin/python -m backend.benchmarks.phase0 --probe-only
-```
-
-The Linux script prefers `rocminfo`, then a conservative PCI-name mapping, and
-finally `device-all`. Override with `--gfx gfx1201` when detection is
-insufficient.
+Linux execution and Linux-specific optimization are deliberately deferred to
+the backlog because no testable Linux hardware is available. The existing
+setup script and modular-package notes are retained for later backporting, but
+syntax checks are not qualification evidence and Linux is not an active gate
+for the Windows work.
 
 Run identical benchmark arguments in A and B. Do not change model code,
 reference data, seed, or corpus while evaluating the runtime.
@@ -129,9 +149,47 @@ Default outputs are under the ignored `backend/tests/results/phase0/` tree:
 - `summary.md`: median, p90, worst, variance gate, and top contributors;
 - `profile.json`: optional non-comparable profiler counts.
 
-GPU-event timings are nested. Talker prefill/decode are inclusive and
-CodePredictor is a measured subset. The summary subtracts that subset before
-ranking non-overlapping contributors.
+Production records include the seven normalized stages requested for product
+work: cold start/ROCm warmup; text prep/tokenization; reference MP3 decode and
+codec encode; AR prefill; AR decode including MTP/CodePredictor; waveform
+reconstruction; and post-processing/I/O/framework residual. Each observable
+stage reports absolute wall time, share of request time, and stage RTF. The
+current completed-waveform engines expose neither first audio nor first byte,
+so stage TTFB is explicitly `null` with a reason rather than mislabeled.
+
+The primary comparison metric is **inference milliseconds per generated
+acoustic frame**. Every console line, JSON/JSONL record, CSV row, and summary
+also reports the generated frame count. Per-bucket summaries report median,
+Q1, Q3, and IQR for both ms/frame and frame count. Request wall clock, p90,
+worst, and RTF remain secondary operational metrics; they cannot establish a
+speedup when generated output work drifts.
+
+`--qwen-loop-diagnostics` adds HIP event pairs around the Talker AR loop, every
+per-frame CodePredictor call, and each residual-codebook forward, plus counts
+of Transformers host completion polls. It is deliberately opt-in because the
+nested events and Python wrappers perturb the loop. HIP event spans are stream
+timestamps, not an exact kernel trace: they can include idle time between
+kernels, and wall-minus-event time is host time outside the covered stream
+interval rather than pure launch overhead. Exact kernel counts remain null on
+native Windows while PyTorch exposes no GPU activities.
+
+For long-form diagnosis, `--chunk-mode serial` uses Voicebox's existing
+sentence splitting and crossfade path. `--chunk-mode batch` sends all chunks in
+one padded qwen-tts batch; it is a benchmark diagnostic, not a shipped queue
+path. Record `--max-chunk-chars` and `--crossfade-ms`, save the WAVs, and listen
+at every join before treating chunking as quality-safe.
+
+`--stage-timing synchronized` calls `torch.cuda.synchronize()` before every
+observable stage timestamp. This produces truthful wall attribution but adds
+deliberate synchronization overhead, especially around token-level hooks.
+Use a separately labeled `--stage-timing deferred` run for matched throughput
+A/B comparisons; never mix synchronized and deferred results. Talker decode is
+inclusive of CodePredictor/MTP and those nested values must not be added.
+
+The current Voicebox Qwen Base adapters load
+`Qwen3-TTS-12Hz-{0.6B,1.7B}-Base`; every record therefore states tokenizer
+variant `12hz`. There is no 25 Hz adapter in this harness, and 12 Hz and 25 Hz
+results must never be pooled.
 
 The current engines return complete audio. Therefore
 `time_to_first_audio_seconds` is `null`;
@@ -141,6 +199,14 @@ is also `null` when the upstream method performs it internally.
 Phase 0 passes only when a ten-run warm series stays within 10% of its median,
 the top three non-overlapping contributors are identified, and the result can
 be reproduced outside the frontend.
+
+For optimization quality, “very close” means all automated waveform checks
+pass; fixed-ASR median WER and CER regress by no more than 5% relative (or one
+word on clips too short for a stable percentage); no final words disappear;
+and a blinded human comparison finds no consistent degradation in voice
+similarity, naturalness, pronunciation, emotional consistency, or artifacts.
+An optimization that misses this gate remains an explicitly labeled fast mode
+or is rejected.
 
 ## Legacy Phase-1 experiment tooling
 

@@ -3,10 +3,12 @@
 ## Mission
 
 Make supported TTS and voice-cloning workloads as fast and reliable as
-practical on AMD hardware, with native Windows and Linux as first-class
-targets. The primary development system is an RX 9070 XT (`gfx1201`, RDNA 4,
-16 GB), and the initial priority engines are Qwen3-TTS 12 Hz Base/CustomVoice
-and Chatterbox Turbo.
+practical on AMD hardware, with native Windows as the active target. Linux
+tests and Linux-specific work are deferred to a recoverable backlog until
+compatible hardware is available; do not spend current time on them. The
+primary development system is an RX 9070 XT (`gfx1201`, RDNA 4, 16 GB), and
+the initial priority engines are Qwen3-TTS 12 Hz Base/CustomVoice and
+Chatterbox Turbo.
 
 The current runtime target is ROCm 7.14.0. Adoption is gated by measurements
 and correctness; the last known-working Windows reference remains ROCm 7.2.1
@@ -25,7 +27,8 @@ use a documented engine contract and keep a Voicebox integration path.
 - Read `ROADMAP.md`, then `ROADMAP-STATUS.md`, then `HANDSOFF.md` before
   continuing performance work. `ROADMAP.md` is the canonical user-provided
   plan; status and evidence never silently redefine its phase numbers.
-- `Roadmap-Initial.md` is the imported source snapshot. `Handsoff-Phase1.MD`
+- `Roadmap-Initial.md` is the historical imported snapshot; `ROADMAP.md` now
+  includes the user's Windows-only active-scope update. `Handsoff-Phase1.MD`
   is a legacy-named optimization record, not proof that canonical roadmap
   Phase 1 is complete.
 - The research roadmap is a hypothesis/backlog, not evidence. Verify changing
@@ -46,7 +49,8 @@ use a documented engine contract and keep a Voicebox integration path.
 - Prefer independently useful PRs: baseline tooling/instrumentation, runtime
   capability reporting, Chatterbox prepared conditionals, Qwen prompt
   residency, external-engine adapter, static cache, graph execution, and
-  Windows/Linux ROCm installation.
+  Windows ROCm installation. Preserve Linux backport notes without doing active
+  Linux-specific work.
 - Do not commit models, caches, generated binaries/installers, local benchmark
   output, user audio/transcripts, secrets, or machine-specific absolute paths.
 
@@ -84,6 +88,11 @@ use a documented engine contract and keep a Voicebox integration path.
 9. Debug serialization or launch-blocking variables must be off for performance
    measurements unless the experiment explicitly studies them and labels the
    result non-performance-comparable.
+10. On this native Windows gfx1201 stack, legacy `torch.cuda.CUDAGraph` works,
+    `torch.accelerator.Graph` construction fails, `torch.compile` is blocked by
+    missing Triton, PyTorch profiler exposes no GPU events, and FP16 2:4
+    semi-structured compression access-violates in `torch_hip.dll`. Do not
+    retry the sparsity path in a model process or add Linux-only Triton.
 
 ## Engine contract
 
@@ -121,15 +130,17 @@ class TTSEngine(Protocol):
 All performance changes start with the standalone Phase-0 harness, outside the
 frontend and preferably outside PyInstaller.
 
-- Use a version-controlled text corpus with Tiny, Short, Medium, and Long
-  classes, English and German, punctuation, numbers, abbreviations, dialogue,
-  and supported expressive tags.
+- Production claims use 100–1500 characters split into exact `100-400`,
+  `400-900`, and `900-1500` buckets. Text and deterministic seed change every
+  request; local MP3+transcript references of varying duration alternate
+  between requests. Fixed text/seed/reference runs are best-case
+  microbenchmarks only.
 - Keep reference audio and exact transcripts local unless redistribution is
   explicitly permitted. Record a content hash, duration, sample rate,
   language, transcript provenance, and quality class.
-- Standard stable run: one model load, three unmeasured warmups, ten measured
-  runs, fixed seed, identical input/configuration. Report median, p90, worst,
-  and maximum deviation from the median.
+- Standard production run: one model load, three unmeasured warmups, and 30
+  measured requests so each character bucket receives ten observations.
+  Report median, p90, worst, and maximum deviation per bucket.
 - Add a varied-shape sweep, a voice-switch run, a long-form run, and a
   100-generation stability run for shortlisted configurations. Fixed-seed,
   repeated-shape measurements are best-case evidence, not a complete result.
@@ -178,32 +189,34 @@ RTF = processing wall time / generated audio duration
 
 ## Current hypotheses, not permissions to optimize blindly
 
-- Phase-0 measurements on 2026-07-30 make CodePredictor the first Qwen target:
-  it consumes about 74% of ROCm 7.14 warm wall time, followed by the remaining
-  Talker decode at about 25%. Dynamic caches, Python control flow, small
-  dispatches, and CPU/GPU synchronization are more likely 3x levers than
-  attention selection alone.
+- Phase-0 measurements make CodePredictor the first Qwen target: it consumes
+  about 74% of ROCm 7.14 warm wall time. It serially generates 15 residual
+  codebooks after Talker's first codebook. HIP layer spans cover 90–91% of its
+  wall, ruling out Python outside the forwards as dominant. The spans include
+  internal launch gaps, so compute/memory/launch classification remains
+  unresolved; native Windows cannot report active-kernel time, counters, or
+  exact launches. Graph work remains blocked.
 - Qwen decodes reference plus generated codes in full ICL mode; long
   references can dominate codec time even when prompt extraction is cached.
-- Chatterbox Turbo currently repeats reference conditioning because Voicebox
-  passes an audio path on every generation, but Phase 0 measured conditioning
-  at only about 1% of warm wall time and found no prepared-cache speedup.
-  Prioritize its T3/runtime regression before expanding conditionals caching.
+- Chatterbox Turbo reference conditioning remains below 1%. Production-shape
+  attribution shows T3 dominates 100–400 characters, but S3Gen waveform
+  reconstruction dominates 400–1500 characters at about 60%. Prioritize
+  S3Gen changing-shape/workspace behavior before expanding conditionals cache.
 - ROCm 7.14/Torch 2.12 improved normalized Qwen throughput but regressed
   Chatterbox materially on the same hardware. Treat engine-specific worker
   runtimes as a serious design candidate; do not force a single runtime merely
   for operational uniformity.
-- Static buffers/cache and partial graph capture should precede custom kernels,
-  quantization, speculative generation, or retraining.
+- Settle bounded chunk batching and its quality/shape contract before partial
+  graph capture. Static buffers and CodePredictor-only legacy graph capture
+  should still precede custom kernels, quantization, speculative generation, or
+  retraining once batch shapes are stable.
 
 ## Current verified state and continuation
 
 - Canonical Phase 0 is complete on the local Windows RX 9070 XT.
-- Canonical Phase 1 has an engine-scoped Windows decision but is not fully
-  complete: continue Qwen on ROCm 7.14/Torch 2.12, keep Chatterbox on ROCm
-  7.2.1/Torch 2.9.1, and do not claim Linux qualification until the Linux suite
-  actually runs. See `ROADMAP-STATUS.md` for the requirement-by-requirement
-  audit.
+- Canonical Phase 1 is complete for the active Windows scope: continue Qwen on
+  ROCm 7.14/Torch 2.12 and keep Chatterbox on ROCm 7.2.1/Torch 2.9.1. Linux is
+  an explicit backlog, not an active phase gate.
 - Both local stacks pass FP16/BF16 kernel smokes and simple
   `torch.cuda.CUDAGraph` replay. Torch 2.12's `torch.accelerator.Graph` exists
   but failed to construct in native Windows HIP on 2026-08-03. This does not
@@ -224,10 +237,32 @@ RTF = processing wall time / generated audio duration
   The first 45.791 s included model load/global initialization and is not a
   prompt-only latency claim. A safe process-restart dataclass round-trip also
   passed.
-- Exact next order: cross-runtime/multi-profile cache generation parity and
-  VRAM; Qwen BF16/FP16 then SDPA/eager model A/B; stable profile/revision cache
-  keys; Fast CodePredictor portability; Linux runtime qualification when
-  hardware is available.
+- The production harness now rotates changing texts, seeds, and two local MP3
+  references across exact character buckets and reports seven synchronized
+  pipeline stages. Qwen AR decode including MTP consumes 95–98% of request
+  wall. Eager attention and blanket FP16 were rejected; keep BF16 + SDPA.
+- The comparison contract is now ms/generated acoustic frame, frames per run,
+  at least ten observations per compared bucket, and median/Q1/Q3/IQR. Wall
+  and RTF are secondary. The valid 30-request Qwen baseline is 156.140,
+  156.882, and 166.393 median ms/frame across the exact buckets.
+- The old long WER near 0.594 was an ASR evaluator defect: one Whisper window
+  truncated 60–72 second inputs. Segmented Whisper gives long-bucket median WER
+  0.043, plausible duration/frame ratios, and no loop or tail-drop flags.
+- Installed qwen-tts supports padded batched AR with per-row EOS. A
+  benchmark-local two-chunk long batch measured 119.149 ms/frame versus
+  166.393 unchunked (1.40×) and median WER 0.040, but human splice/prosody
+  listening is open. Serial chunking produced a 677-second runaway and must not
+  be used without per-row runaway caps.
+- Two concurrent model processes delivered 1.63× aggregate throughput. This
+  supports bounded batching while showing sublinear device contention.
+- Exact next order: listening gate for chunk batching; bounded batch adapter
+  with per-row EOS/runaway caps, boundary metadata, fixed shapes, and eager
+  fallback; 30-request and 100-generation gates. Keep graph blocked until valid
+  active-kernel-versus-launch evidence classifies CodePredictor. If later
+  justified, scope legacy CUDAGraph to CodePredictor alone; do not capture Talker.
+  Hold Chatterbox until a ten-per-bucket baseline replaces its n=1 attribution.
+  Do not build the UI before a stable median-based cross-bucket 2x passes
+  quality. Keep Linux work in the backlog.
 
 Useful commands:
 
@@ -235,6 +270,13 @@ Useful commands:
 # Runtime records
 backend\venv\Scripts\python.exe -m backend.benchmarks.phase0 --probe-only
 backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.phase0 --probe-only
+
+# Production qualification (ten requests per character bucket)
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.phase0 `
+  --engine qwen --model-size 1.7B --workload production `
+  --reference-manifest "test data\manifest.local.json" `
+  --reference-cache cold --attention sdpa --dtype bf16 `
+  --stage-timing deferred --warmup-runs 3 --runs 30
 
 # Focused cache/benchmark validation
 backend\venv\Scripts\python.exe -m pytest `

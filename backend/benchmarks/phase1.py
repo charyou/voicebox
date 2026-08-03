@@ -15,7 +15,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import copy
+import csv
+import difflib
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -58,10 +61,7 @@ WHISPER_REPOS = {
 
 def _normalized_text(text: str) -> str:
     normalized = unicodedata.normalize("NFKC", text).casefold()
-    normalized = "".join(
-        character if character.isalnum() or character.isspace() else " "
-        for character in normalized
-    )
+    normalized = "".join(character if character.isalnum() or character.isspace() else " " for character in normalized)
     return re.sub(r"\s+", " ", normalized).strip()
 
 
@@ -70,9 +70,7 @@ def _edit_distance(reference: list[str], hypothesis: list[str]) -> int:
     for reference_index, reference_item in enumerate(reference, start=1):
         current = [reference_index]
         for hypothesis_index, hypothesis_item in enumerate(hypothesis, start=1):
-            substitution = previous[hypothesis_index - 1] + (
-                reference_item != hypothesis_item
-            )
+            substitution = previous[hypothesis_index - 1] + (reference_item != hypothesis_item)
             current.append(
                 min(
                     previous[hypothesis_index] + 1,
@@ -98,15 +96,197 @@ def _error_rate(reference: str, hypothesis: str, *, characters: bool = False) ->
     return _edit_distance(reference_items, hypothesis_items) / len(reference_items)
 
 
+def _pause_distribution(
+    audio: np.ndarray,
+    sample_rate: int,
+    *,
+    frame_ms: int = 20,
+    silence_threshold_db: float = -40.0,
+) -> dict[str, Any]:
+    """Return leading, internal, and trailing pause runs from fixed RMS frames."""
+
+    frame_samples = max(1, int(sample_rate * frame_ms / 1000))
+    frame_count = len(audio) // frame_samples
+    if frame_count == 0:
+        return {"frame_ms": frame_ms, "silence_threshold_db": silence_threshold_db, "pauses": []}
+    framed = np.asarray(audio[: frame_count * frame_samples], dtype=np.float32).reshape(frame_count, frame_samples)
+    rms = np.sqrt(np.mean(framed * framed, axis=1))
+    silent = rms < 10 ** (silence_threshold_db / 20)
+    pauses: list[dict[str, Any]] = []
+    start: int | None = None
+    for index, is_silent in enumerate([*silent.tolist(), False]):
+        if is_silent and start is None:
+            start = index
+        elif not is_silent and start is not None:
+            end = index
+            if start == 0:
+                kind = "leading"
+            elif end == frame_count:
+                kind = "trailing"
+            else:
+                kind = "internal"
+            pauses.append(
+                {
+                    "kind": kind,
+                    "start_seconds": start * frame_ms / 1000,
+                    "end_seconds": end * frame_ms / 1000,
+                    "duration_seconds": (end - start) * frame_ms / 1000,
+                }
+            )
+            start = None
+    return {
+        "frame_ms": frame_ms,
+        "silence_threshold_db": silence_threshold_db,
+        "pauses": pauses,
+        "internal_pause_count": sum(item["kind"] == "internal" for item in pauses),
+        "longest_internal_pause_seconds": max(
+            (item["duration_seconds"] for item in pauses if item["kind"] == "internal"),
+            default=0.0,
+        ),
+    }
+
+
+def _sequence_diagnostics(expected: str, hypothesis: str) -> dict[str, Any]:
+    expected_words = _normalized_text(expected).split()
+    hypothesis_words = _normalized_text(hypothesis).split()
+    matcher = difflib.SequenceMatcher(a=expected_words, b=hypothesis_words, autojunk=False)
+    matching_blocks = [block for block in matcher.get_matching_blocks() if block.size]
+    last_expected_match = max((block.a + block.size for block in matching_blocks), default=0)
+    tail_size = min(8, len(expected_words))
+    expected_tail = expected_words[-tail_size:]
+    hypothesis_tail_window = hypothesis_words[-max(tail_size * 3, tail_size) :]
+    tail_coverage = (
+        sum(word in hypothesis_tail_window for word in expected_tail) / tail_size if tail_size else None
+    )
+
+    repeated_ngram_fractions: dict[str, float] = {}
+    for width in (3, 4, 5):
+        ngrams = [tuple(hypothesis_words[index : index + width]) for index in range(len(hypothesis_words) - width + 1)]
+        repeated_ngram_fractions[str(width)] = (
+            1 - len(set(ngrams)) / len(ngrams) if ngrams else 0.0
+        )
+    final_ngram = tuple(hypothesis_words[-5:])
+    final_ngram_occurrences = (
+        sum(
+            tuple(hypothesis_words[index : index + 5]) == final_ngram
+            for index in range(len(hypothesis_words) - 4)
+        )
+        if final_ngram
+        else 0
+    )
+    return {
+        "expected_words": len(expected_words),
+        "transcribed_words": len(hypothesis_words),
+        "transcribed_to_expected_word_ratio": (
+            len(hypothesis_words) / len(expected_words) if expected_words else None
+        ),
+        "estimated_dropped_final_words": max(0, len(expected_words) - last_expected_match),
+        "expected_final_words": " ".join(expected_tail),
+        "transcript_final_words": " ".join(hypothesis_words[-tail_size:]),
+        "final_word_coverage": tail_coverage,
+        "repeated_ngram_fraction": repeated_ngram_fractions,
+        "final_five_word_ngram_occurrences": final_ngram_occurrences,
+        "looping_suspected": repeated_ngram_fractions["4"] >= 0.15 or final_ngram_occurrences > 1,
+        "dropped_final_segment_suspected": bool(tail_size and tail_coverage is not None and tail_coverage < 0.6),
+    }
+
+
+async def _transcribe_segmented(
+    adapter: Any,
+    audio_path: Path,
+    *,
+    language: str | None,
+    segment_seconds: float = 28.0,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Run the fixed Whisper model over non-overlapping sub-30-second windows."""
+
+    from backend.utils.audio import load_audio
+
+    await adapter.load_model_async(adapter.model_size)
+
+    def _run() -> tuple[str, list[dict[str, Any]]]:
+        audio, sample_rate = load_audio(str(audio_path), sample_rate=16000)
+        segment_samples = int(segment_seconds * sample_rate)
+        forced_decoder_ids = None
+        if language:
+            forced_decoder_ids = adapter.processor.get_decoder_prompt_ids(
+                language=language,
+                task="transcribe",
+            )
+        segments: list[dict[str, Any]] = []
+        for start in range(0, len(audio), segment_samples):
+            waveform = audio[start : start + segment_samples]
+            inputs = adapter.processor(waveform, sampling_rate=sample_rate, return_tensors="pt").to(adapter.device)
+            generate_kwargs = {"forced_decoder_ids": forced_decoder_ids} if forced_decoder_ids is not None else {}
+            with torch.no_grad():
+                predicted_ids = adapter.model.generate(inputs["input_features"], **generate_kwargs)
+            transcript = adapter.processor.batch_decode(predicted_ids, skip_special_tokens=True)[0].strip()
+            segments.append(
+                {
+                    "start_seconds": start / sample_rate,
+                    "end_seconds": min(len(audio), start + segment_samples) / sample_rate,
+                    "transcript": transcript,
+                }
+            )
+        return " ".join(segment["transcript"] for segment in segments).strip(), segments
+
+    return await asyncio.to_thread(_run)
+
+
+def _write_pause_plot(analyses: list[dict[str, Any]], output_path: Path) -> None:
+    """Write a dependency-free SVG histogram of internal pause lengths."""
+
+    bins = (0.0, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, float("inf"))
+    labels = ("<0.1", "0.1-0.25", "0.25-0.5", "0.5-1", "1-2", "2-5", ">=5")
+    groups: dict[str, list[float]] = defaultdict(list)
+    for analysis in analyses:
+        key = f"{analysis['source_label']} / {analysis.get('production_bucket') or analysis['text_id']}"
+        groups[key].extend(
+            pause["duration_seconds"]
+            for pause in analysis["pause_distribution"]["pauses"]
+            if pause["kind"] == "internal"
+        )
+    counts = {
+        key: [
+            sum(lower <= value < upper for value in values)
+            for lower, upper in itertools.pairwise(bins)
+        ]
+        for key, values in groups.items()
+    }
+    width = 1100
+    row_height = 28
+    height = 120 + max(1, len(counts)) * row_height
+    max_count = max((max(values, default=0) for values in counts.values()), default=1) or 1
+    chart_left = 330
+    chart_width = width - chart_left - 30
+    cell_width = chart_width / len(labels)
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
+        '<rect width="100%" height="100%" fill="white"/>',
+        '<text x="20" y="28" font-family="sans-serif" font-size="20">Internal pause-length distribution</text>',
+        '<text x="20" y="50" font-family="sans-serif" font-size="12">20 ms RMS frames, silence below -40 dBFS</text>',
+    ]
+    for index, label in enumerate(labels):
+        x = chart_left + index * cell_width + cell_width / 2
+        lines.append(f'<text x="{x:.1f}" y="78" text-anchor="middle" font-family="sans-serif" font-size="11">{label}s</text>')
+    for row, (key, values) in enumerate(sorted(counts.items())):
+        y = 92 + row * row_height
+        escaped = key.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        lines.append(f'<text x="20" y="{y + 14}" font-family="sans-serif" font-size="11">{escaped}</text>')
+        for column, count in enumerate(values):
+            x = chart_left + column * cell_width + 3
+            bar_height = 18 * count / max_count
+            lines.append(f'<rect x="{x:.1f}" y="{y + 18 - bar_height:.1f}" width="{cell_width - 6:.1f}" height="{bar_height:.1f}" fill="#4c78a8"/>')
+            lines.append(f'<text x="{x + (cell_width - 6) / 2:.1f}" y="{y + 14}" text-anchor="middle" font-family="sans-serif" font-size="10" fill="black">{count}</text>')
+    lines.append("</svg>")
+    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def _read_records(result_dir: Path) -> list[dict[str, Any]]:
     records_path = result_dir / "records.jsonl"
     if not records_path.is_file():
         raise ValueError(f"Missing Phase-0 records: {records_path}")
-    records = [
-        json.loads(line)
-        for line in records_path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    records = [json.loads(line) for line in records_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     for record in records:
         relative_audio = record.get("artifacts", {}).get("audio_file")
         if not relative_audio or not (result_dir / relative_audio).is_file():
@@ -129,9 +309,7 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
     result_dirs = [path.resolve() for path in args.results_dir]
     corpus_payload = json.loads(args.corpus.read_text(encoding="utf-8"))
     corpus = {item["id"]: item for item in corpus_payload["texts"]}
-    output_dir = args.output_dir or (
-        DEFAULT_RESULTS_ROOT / f"{datetime.now():%Y%m%d-%H%M%S}-{args.label}"
-    )
+    output_dir = args.output_dir or (DEFAULT_RESULTS_ROOT / f"{datetime.now():%Y%m%d-%H%M%S}-{args.label}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
     from backend.backends.pytorch_backend import PyTorchSTTBackend
@@ -143,19 +321,20 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
     try:
         await adapter.load_model_async(args.asr_model)
         for result_dir in result_dirs:
-            source_runtime = json.loads(
-                (result_dir / "runtime.json").read_text(encoding="utf-8")
-            )
+            source_runtime = json.loads((result_dir / "runtime.json").read_text(encoding="utf-8"))
             for record in _read_records(result_dir):
                 text_id = record["input"]["text_id"]
                 expected = corpus[text_id]["text"]
                 relative_audio = record["artifacts"]["audio_file"]
                 audio_path = result_dir / relative_audio
-                transcript = await adapter.transcribe(
-                    str(audio_path),
+                transcript, transcript_segments = await _transcribe_segmented(
+                    adapter,
+                    audio_path,
                     language=record["input"]["language"],
-                    model_size=args.asr_model,
                 )
+                from backend.utils.audio import load_audio
+
+                waveform, waveform_sample_rate = load_audio(str(audio_path), sample_rate=24000)
                 analysis = {
                     "source_result_dir": str(result_dir),
                     "source_label": record["label"],
@@ -166,26 +345,66 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
                     "text_id": text_id,
                     "run": record["run"],
                     "voice_id": record["input"]["voice_id"],
+                    "production_bucket": record["input"].get("production_bucket"),
                     "audio_file": str(audio_path),
                     "audio_sha256": record["artifacts"]["audio_sha256"],
                     "expected_text": expected,
                     "transcript": transcript,
+                    "transcript_segments": transcript_segments,
                     "word_error_rate": _error_rate(expected, transcript),
                     "character_error_rate": _error_rate(
                         expected,
                         transcript,
                         characters=True,
                     ),
+                    "audio_seconds": len(waveform) / waveform_sample_rate,
+                    "generated_acoustic_frames": record.get("performance", {}).get("acoustic_frames"),
+                    "milliseconds_per_acoustic_frame": record.get("performance", {}).get(
+                        "milliseconds_per_acoustic_frame"
+                    ),
+                    "pause_distribution": _pause_distribution(waveform, waveform_sample_rate),
+                    "sequence_diagnostics": _sequence_diagnostics(expected, transcript),
                 }
                 analyses.append(analysis)
                 blind_candidates.append(analysis)
                 print(
-                    f"ASR {record['label']} {text_id} run={record['run']} "
-                    f"WER={analysis['word_error_rate']:.3f}",
+                    f"ASR {record['label']} {text_id} run={record['run']} WER={analysis['word_error_rate']:.3f}",
                     flush=True,
                 )
     finally:
         adapter.unload_model()
+
+    calibration_candidates = [
+        analysis["audio_seconds"] / analysis["sequence_diagnostics"]["expected_words"]
+        for analysis in analyses
+        if analysis.get("production_bucket") != "900-1500"
+        and analysis["word_error_rate"] is not None
+        and analysis["word_error_rate"] <= args.calibration_max_wer
+        and analysis["sequence_diagnostics"]["expected_words"]
+    ]
+    seconds_per_word = statistics.median(calibration_candidates) if calibration_candidates else None
+    for analysis in analyses:
+        expected_words = analysis["sequence_diagnostics"]["expected_words"]
+        expected_seconds = seconds_per_word * expected_words if seconds_per_word is not None else None
+        generated_frames = analysis["generated_acoustic_frames"]
+        analysis["expected_speech"] = {
+            "method": (
+                "Median generated seconds per expected word from <=400-900-bucket clips "
+                f"with WER <= {args.calibration_max_wer:.3f}; fixed ASR model."
+            ),
+            "calibration_clips": len(calibration_candidates),
+            "seconds_per_word": seconds_per_word,
+            "expected_duration_seconds": expected_seconds,
+            "actual_to_expected_duration_ratio": (
+                analysis["audio_seconds"] / expected_seconds if expected_seconds else None
+            ),
+            "expected_12hz_frames": expected_seconds * 12 if expected_seconds else None,
+            "generated_to_expected_12hz_frame_ratio": (
+                generated_frames / (expected_seconds * 12)
+                if generated_frames is not None and expected_seconds
+                else None
+            ),
+        }
 
     random.Random(args.blind_seed).shuffle(blind_candidates)
     blind_dir = output_dir / "blind"
@@ -214,12 +433,29 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
             "median_wer": statistics.median(item["word_error_rate"] for item in group),
             "worst_wer": max(item["word_error_rate"] for item in group),
             "median_cer": statistics.median(item["character_error_rate"] for item in group),
+            "median_generated_frames": statistics.median(
+                item["generated_acoustic_frames"] for item in group if item["generated_acoustic_frames"] is not None
+            ),
+            "median_actual_to_expected_duration_ratio": statistics.median(
+                item["expected_speech"]["actual_to_expected_duration_ratio"]
+                for item in group
+                if item["expected_speech"]["actual_to_expected_duration_ratio"] is not None
+            )
+            if any(item["expected_speech"]["actual_to_expected_duration_ratio"] is not None for item in group)
+            else None,
+            "looping_suspected_files": sum(item["sequence_diagnostics"]["looping_suspected"] for item in group),
+            "dropped_final_segment_suspected_files": sum(
+                item["sequence_diagnostics"]["dropped_final_segment_suspected"] for item in group
+            ),
+            "longest_internal_pause_seconds": max(
+                item["pause_distribution"]["longest_internal_pause_seconds"] for item in group
+            ),
         }
         for label, group in groups.items()
     }
     asr_repo = WHISPER_REPOS[args.asr_model]
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "created": datetime.now().astimezone().isoformat(),
         "asr": {
             "repo": asr_repo,
@@ -228,6 +464,19 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
             "runtime": runtime,
         },
         "normalization": "Unicode NFKC, casefold, punctuation removed, whitespace collapsed",
+        "segmentation": {
+            "seconds": 28.0,
+            "overlap_seconds": 0.0,
+            "reason": (
+                "Whisper feature extraction is limited to a 30-second window; long WAVs are split so the "
+                "fixed-model WER does not silently discard the tail."
+            ),
+        },
+        "expected_duration_calibration": {
+            "clips": len(calibration_candidates),
+            "seconds_per_word": seconds_per_word,
+            "maximum_calibration_wer": args.calibration_max_wer,
+        },
         "analyses": analyses,
         "summary": summary,
         "blind_seed": args.blind_seed,
@@ -240,6 +489,33 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
         json.dumps(blind_key, indent=2) + "\n",
         encoding="utf-8",
     )
+    with (output_dir / "pause-lengths.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=(
+                "source_label",
+                "text_id",
+                "production_bucket",
+                "run",
+                "kind",
+                "start_seconds",
+                "end_seconds",
+                "duration_seconds",
+            ),
+        )
+        writer.writeheader()
+        for analysis in analyses:
+            for pause in analysis["pause_distribution"]["pauses"]:
+                writer.writerow(
+                    {
+                        "source_label": analysis["source_label"],
+                        "text_id": analysis["text_id"],
+                        "production_bucket": analysis["production_bucket"],
+                        "run": analysis["run"],
+                        **pause,
+                    }
+                )
+    _write_pause_plot(analyses, output_dir / "pause-length-distribution.svg")
 
     report = [
         "# Phase-1 fixed-model ASR and blind set",
@@ -248,13 +524,16 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
         f"- Blind seed: `{args.blind_seed}`",
         "- `blind-key.json` must stay hidden from listeners until scoring is complete.",
         "",
-        "| Source | Files | Median WER | Worst WER | Median CER |",
-        "|---|---:|---:|---:|---:|",
+        "| Source | Files | Median WER | Worst WER | Median CER | Median frames | Loop flags | Tail-drop flags | Longest internal pause |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for label, group in summary.items():
         report.append(
             f"| {label} | {group['files']} | {group['median_wer']:.3f} | "
-            f"{group['worst_wer']:.3f} | {group['median_cer']:.3f} |"
+            f"{group['worst_wer']:.3f} | {group['median_cer']:.3f} | "
+            f"{group['median_generated_frames']:.1f} | {group['looping_suspected_files']} | "
+            f"{group['dropped_final_segment_suspected_files']} | "
+            f"{group['longest_internal_pause_seconds']:.3f}s |"
         )
     report.extend(
         [
@@ -285,16 +564,18 @@ async def _prepare_reference(
     event: str,
 ) -> tuple[Any, dict[str, Any]]:
     reference_args = copy.copy(args)
-    reference_args.reference_audio = audio
-    reference_args.voice_id = voice_id
-    reference_args.reference_text_provenance = provenance
     reference_text = transcript.read_text(encoding="utf-8").strip()
     memory_before = _memory_snapshot()
     prompt, seconds, stages = await _prepare_voice(
         reference_args,
         adapter,
         recorder,
-        reference_text,
+        {
+            "id": voice_id,
+            "audio_path": audio,
+            "reference_text": reference_text,
+            "transcript_provenance": provenance,
+        },
     )
     memory_after = _memory_snapshot()
     return prompt, {
@@ -317,9 +598,7 @@ def _switch_summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         transition: {
             "runs": len(group),
-            "median_wall_seconds": statistics.median(
-                item["timings"]["total_seconds"] for item in group
-            ),
+            "median_wall_seconds": statistics.median(item["timings"]["total_seconds"] for item in group),
             "median_rtf": statistics.median(item["performance"]["rtf"] for item in group),
             "median_code_predictor_seconds": statistics.median(
                 item["stages"].get("code_predictor_gpu_seconds", 0.0) for item in group
@@ -339,9 +618,7 @@ async def _run_voice_switch(args: argparse.Namespace) -> int:
         if not path.is_file():
             raise ValueError(f"Missing local reference file: {path}")
 
-    output_dir = args.output_dir or (
-        DEFAULT_RESULTS_ROOT / f"{datetime.now():%Y%m%d-%H%M%S}-{args.label}"
-    )
+    output_dir = args.output_dir or (DEFAULT_RESULTS_ROOT / f"{datetime.now():%Y%m%d-%H%M%S}-{args.label}")
     audio_dir = output_dir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
     text = _load_corpus(args.corpus, [args.text_id])[0]
@@ -426,10 +703,7 @@ async def _run_voice_switch(args: argparse.Namespace) -> int:
                 wav_bytes = audio_to_wav_bytes(processed, sample_rate)
                 total_seconds = time.perf_counter() - started
                 memory_after = _memory_snapshot()
-                relative_audio = (
-                    Path("audio")
-                    / f"cycle-{run_index + 1:03d}-step-{step_index}-{voice_id}.wav"
-                )
+                relative_audio = Path("audio") / f"cycle-{run_index + 1:03d}-step-{step_index}-{voice_id}.wav"
                 (output_dir / relative_audio).write_bytes(wav_bytes)
                 audio_seconds = len(processed) / sample_rate
                 transition = f"{previous}->{voice_id}"
@@ -512,9 +786,7 @@ async def _run_voice_switch(args: argparse.Namespace) -> int:
         "|---|---|---:|",
     ]
     for event in conditioning:
-        report.append(
-            f"| {event['event']} | {event['voice_id']} | {event['seconds']:.3f}s |"
-        )
+        report.append(f"| {event['event']} | {event['voice_id']} | {event['seconds']:.3f}s |")
     report.extend(
         [
             "",
@@ -548,6 +820,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     asr.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     asr.add_argument("--blind-seed", type=int, default=42)
+    asr.add_argument("--calibration-max-wer", type=float, default=0.2)
     asr.add_argument("--label", default="asr-quality")
     asr.add_argument("--output-dir", type=Path)
     asr.add_argument(
@@ -593,6 +866,10 @@ def build_parser() -> argparse.ArgumentParser:
         voice_mode="icl",
         conditioning_mode="repeated",
         keep_model_loaded=False,
+        reference_cache="cold",
+        stage_timing="deferred",
+        workload="stable",
+        vary_seed=False,
     )
     return parser
 
