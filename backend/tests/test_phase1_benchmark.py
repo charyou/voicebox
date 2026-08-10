@@ -100,6 +100,29 @@ def test_unknown_code_predictor_mode_falls_back() -> None:
     assert "Unknown" in status.reason
 
 
+def test_graph_code_predictor_stays_upstream_without_cuda_model() -> None:
+    class CpuPredictor(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.weight = torch.nn.Parameter(torch.zeros(1))
+            self.config = SimpleNamespace(num_code_groups=2)
+            self.lm_head = [object()]
+            self.model = object()
+            self.small_to_mtp_projection = object()
+
+        def generate(self, **_kwargs):
+            return SimpleNamespace(sequences=torch.zeros((1, 1)))
+
+    status = configure_qwen_code_predictor(
+        _model_with_predictor(CpuPredictor()),
+        "graph",
+    )
+
+    assert status.selected == "upstream"
+    assert status.available is False
+    assert "CUDA-namespace" in status.reason
+
+
 class _FailingFastPredictor:
     def __init__(self) -> None:
         self.config = SimpleNamespace(num_code_groups=2)

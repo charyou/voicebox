@@ -6,6 +6,59 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 5 — 2026-08-10 — CodePredictor graph spike
+
+### Changes
+
+- Inspected `faster-qwen3-tts` at commit `a70afc0` and confirmed coverage of
+  1.7B Base full-ICL cloning as well as CustomVoice. Kept its NVIDIA results
+  external and unverified, and did not vendor the repository.
+- Proved that one real Qwen 1.7B full-ICL CodePredictor residual loop captures
+  and replays with Transformers `StaticCache` and legacy CUDAGraph on gfx1201.
+  The component microbenchmark measured 138.848 ms upstream versus 19.412 ms
+  graphed (7.15×); changed input changed replayed tokens.
+- Added an opt-in, Qwen-specific, CodePredictor-only graph implementation with
+  lazy scalar shape-keyed capture, fixed buffers, cloned output, capability
+  reporting, and RNG-safe whole-request eager fallback. Talker is not captured.
+  Graph mode supersedes rather than composes with Fast CodePredictor.
+- Completed the 30-request production run. Graph medians were 76.663, 73.742,
+  and 72.081 ms/frame with IQR 5.594, 11.247, and 1.882: 2.04×, 2.13×, and
+  2.31× over baseline D. Median RTF was below 1.0 in all buckets. All waveform
+  checks passed, no fallback occurred, and peak allocated VRAM was 5.330 GiB.
+- Completed a 100-generation fixed-shape soak: 67.953 median ms/frame, 7.30%
+  maximum deviation, one capture, no fallback, and zero steady allocated or
+  reserved-memory growth.
+- Ran segmented ASR. Short and medium comparisons passed, but long median WER
+  regressed from 0.0430 to 0.0526, outside the 5% gate. Graph mode remains
+  opt-in pending blind listening and StaticCache/RNG/sampling isolation.
+- Deferred the 2/4/6/8 batching sweep so a second semantic change does not
+  obscure the graph quality result. Recorded that batching is long-form-only,
+  full-text, and does not improve TTFA or streaming.
+- Passed one Chatterbox waveform smoke in both environments. Cold `n=1` walls
+  were 28.126 s on ROCm 7.2.1 and 48.268 s on ROCm 7.14; these are correctness
+  smokes only.
+- Final Ruff and diff checks passed. Focused validation passed `27` tests on
+  ROCm 7.14 and `22` tests in each runtime; the practical broad suite reported
+  `183 passed, 7 skipped, 2` unchanged pre-existing failures.
+- Added the compatibility ledger, layer tags, upstream-readiness assessment,
+  successor-model harness assessment, RTF convention warning, and zero-context
+  exact continuation.
+
+### Files changed
+
+- `AGENTS.md`
+- `CLAUDE.md`
+- `COMPATIBILITY-LEDGER.md`
+- `ROADMAP-STATUS.md`
+- `ROCM-714-EVALUATION.md`
+- `HANDSOFF.md`
+- `Changelog_Fork.MD`
+- `backend/backends/qwen_predictor_graph.py`
+- `backend/backends/qwen_optimizations.py`
+- `backend/benchmarks/phase0.py`
+- `backend/benchmarks/README.md`
+- `backend/tests/test_phase1_benchmark.py`
+
 ## Session 4 — 2026-08-03 — Diagnose before optimization
 
 ### Changes
@@ -116,52 +169,16 @@ transcripts, or secrets.
 
 ## Session 2 — 2026-08-03 — Roadmap audit and Phase-2 prompt cache
 
-### Changes
+Imported the canonical roadmap/status structure and fixed the Qwen 0.1.1
+prompt cache with bounded, threadsafe live residency, secure disk round-trips,
+key memoization, diagnostics, and unload invalidation. Real ROCm prompt reuse
+and both local runtimes were validated.
 
-- Imported the user-provided AMD/ROCm plan as canonical `ROADMAP.md`, retained
-  `Roadmap-Initial.md` as provenance, and added `ROADMAP-STATUS.md` with a
-  requirement-by-requirement Phase-1/2 audit. Corrected the earlier phase-name
-  mismatch without discarding its valid measurements.
-- Recorded that canonical Phase 1 has an engine-scoped Windows decision but is
-  still open for Linux and model-level dtype/SDPA characterization. Both local
-  stacks passed FP16/BF16 kernel and legacy CUDAGraph replay smokes; the new
-  Torch 2.12 accelerator Graph constructor failed on native Windows HIP.
-- Fixed warm Qwen prompt caching for qwen-tts 0.1.1 prompt-item lists. The old
-  backend stored these lists but failed to return them as cache hits.
-- Replaced the unbounded live prompt dictionary with a threadsafe LRU bounded
-  by entry count and recursively accounted tensor bytes. Added environment
-  overrides, diagnostics, unchanged-reference key memoization, and memory-only
-  unload invalidation.
-- Preserved secure `weights_only` disk loading and narrowly allowlisted only
-  Qwen's installed public prompt dataclass. No unrestricted pickle fallback was
-  introduced.
-- Validated a real ROCm 7.14 in-process prompt hit (0.019 s, 32,512 live tensor
-  bytes, zero after unload) and safe dataclass disk round-trips in both local
-  runtimes. The first 45.791 s call included model load/global initialization
-  and is not a prompt-only performance claim.
-- Made `AGENTS.md` and `CLAUDE.md` byte-identical, with the canonical roadmap,
-  current runtime decisions, cache semantics, exact commands, and session-end
-  rules needed by a context-free Claude or Codex session.
-- Final focused validation passed in both local runtimes (`18 passed` each).
-  The broad reference suite reported `174 passed, 7 skipped, 2` known
-  pre-existing failures after excluding the broken collection file and the
-  heavy ROCm PyInstaller module.
-
-### Files changed
-
-- `.gitignore`
-- `AGENTS.md`
-- `CLAUDE.md`
-- `ROADMAP.md`
-- `ROADMAP-STATUS.md`
-- `HANDSOFF.md`
-- `Handsoff-Phase1.MD`
-- `Changelog_Fork.MD`
-- `backend/utils/cache.py`
-- `backend/backends/pytorch_backend.py`
-- `backend/benchmarks/phase0.py`
-- `backend/benchmarks/README.md`
-- `backend/tests/test_voice_prompt_cache.py`
+Files changed: `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `ROADMAP.md`,
+`ROADMAP-STATUS.md`, `HANDSOFF.md`, `Handsoff-Phase1.MD`,
+`Changelog_Fork.MD`, `backend/utils/cache.py`,
+`backend/backends/pytorch_backend.py`, `backend/benchmarks/phase0.py`,
+`backend/benchmarks/README.md`, and `backend/tests/test_voice_prompt_cache.py`.
 
 ## Session 1 — 2026-07-30 — AMD/ROCm Phase 1
 

@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 _FALLBACK_COUNT_ATTR = "_voicebox_code_predictor_fallback_count"
 _FALLBACK_REASON_ATTR = "_voicebox_code_predictor_last_fallback_reason"
 _FAST_CONFIGURED_ATTR = "_voicebox_code_predictor_fast_configured"
+_GRAPH_CAPTURE_COUNT_ATTR = "_voicebox_code_predictor_graph_capture_count"
+_GRAPH_REPLAY_COUNT_ATTR = "_voicebox_code_predictor_graph_replay_count"
 _RUNTIME_DISABLED_ATTR = "_voicebox_code_predictor_runtime_disabled_reason"
 
 
@@ -53,6 +55,8 @@ def qwen_code_predictor_runtime_status(model: Any) -> dict[str, Any]:
         "last_fallback_reason": getattr(predictor, _FALLBACK_REASON_ATTR, None),
         "runtime_disabled": bool(getattr(predictor, _RUNTIME_DISABLED_ATTR, None)),
         "runtime_disabled_reason": getattr(predictor, _RUNTIME_DISABLED_ATTR, None),
+        "graph_capture_count": int(getattr(predictor, _GRAPH_CAPTURE_COUNT_ATTR, 0)),
+        "graph_replay_count": int(getattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)),
     }
 
 
@@ -144,7 +148,7 @@ def execute_with_qwen_code_predictor_fallback[Result](
     except QwenCodePredictorRuntimeFallbackError:
         _restore_rng_state(rng_state)
         logger.warning(
-            "Qwen fast CodePredictor restored request RNG state; retrying upstream.",
+            "Qwen experimental CodePredictor restored request RNG state; retrying upstream.",
         )
         return operation()
 
@@ -234,7 +238,7 @@ def _fast_generate(
 
 
 def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizationStatus:
-    """Select the upstream or experimental direct CodePredictor loop.
+    """Select the upstream, direct, or graph CodePredictor implementation.
 
     Unknown model layouts and call signatures retain the upstream method.
     Runtime failures restore CPU and active-device RNG state before retrying
@@ -250,7 +254,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
             reason="Upstream Transformers GenerationMixin path selected.",
             source="qwen-tts",
         )
-    if normalized != "fast":
+    if normalized not in {"fast", "graph"}:
         return QwenOptimizationStatus(
             requested=normalized,
             selected="upstream",
@@ -284,11 +288,143 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
             source="qwen-tts",
         )
 
+    if normalized == "graph":
+        parameter = next(predictor.parameters(), None)
+        graph_api = getattr(getattr(torch, "cuda", None), "CUDAGraph", None)
+        if (
+            parameter is None
+            or parameter.device.type != "cuda"
+            or not torch.cuda.is_available()
+            or graph_api is None
+        ):
+            return QwenOptimizationStatus(
+                requested="graph",
+                selected="upstream",
+                available=False,
+                reason=(
+                    "CodePredictor graph requires a loaded CUDA-namespace model and "
+                    "legacy torch.cuda.CUDAGraph support."
+                ),
+                source="qwen-tts",
+            )
+
     upstream_generate = predictor.generate
     setattr(predictor, _FALLBACK_COUNT_ATTR, 0)
     setattr(predictor, _FALLBACK_REASON_ATTR, None)
     setattr(predictor, _FAST_CONFIGURED_ATTR, True)
     setattr(predictor, _RUNTIME_DISABLED_ATTR, None)
+    setattr(predictor, _GRAPH_CAPTURE_COUNT_ATTR, 0)
+    setattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)
+
+    if normalized == "graph":
+        graph_holder: dict[str, Any] = {}
+
+        def generate_graph(*args: Any, **kwargs: Any) -> Any:
+            if getattr(predictor, _RUNTIME_DISABLED_ATTR, None):
+                return upstream_generate(*args, **kwargs)
+            if args or "max_new_tokens" not in kwargs or "inputs_embeds" not in kwargs:
+                reason = "Graph CodePredictor requires keyword-only generate inputs."
+                _record_fallback(predictor, reason)
+                logger.info("Qwen graph CodePredictor fell back before capture: %s", reason)
+                return upstream_generate(*args, **kwargs)
+
+            original_kwargs = dict(kwargs)
+            max_new_tokens = int(kwargs.pop("max_new_tokens"))
+            inputs_embeds = kwargs.pop("inputs_embeds")
+            do_sample = bool(kwargs.pop("do_sample", False))
+            top_p = kwargs.pop("top_p", None)
+            top_k = kwargs.pop("top_k", None)
+            temperature = kwargs.pop("temperature", None)
+            kwargs.pop("output_hidden_states", None)
+            kwargs.pop("return_dict_in_generate", None)
+            unsupported = sorted(key for key, value in kwargs.items() if value is not None)
+            if (
+                max_new_tokens != expected_steps
+                or inputs_embeds.ndim != 3
+                or inputs_embeds.shape[0] != 1
+                or unsupported
+            ):
+                reason = (
+                    f"Incompatible graph call shape (steps={max_new_tokens}, "
+                    f"shape={tuple(inputs_embeds.shape)}, unsupported={unsupported})."
+                )
+                _record_fallback(predictor, reason)
+                logger.info("Qwen graph CodePredictor fell back before capture: %s", reason)
+                return upstream_generate(**original_kwargs)
+
+            try:
+                from .qwen_predictor_graph import (
+                    PredictorGraphKey,
+                    QwenCodePredictorGraph,
+                )
+
+                requested_key = PredictorGraphKey(
+                    batch_size=inputs_embeds.shape[0],
+                    dtype=inputs_embeds.dtype,
+                    do_sample=do_sample,
+                    temperature=temperature,
+                    top_k=top_k,
+                    top_p=top_p,
+                )
+                graph = graph_holder.get("graph")
+                if graph is None:
+                    graph = QwenCodePredictorGraph(
+                        predictor,
+                        inputs_embeds,
+                        max_new_tokens=max_new_tokens,
+                        do_sample=do_sample,
+                        temperature=temperature,
+                        top_k=top_k,
+                        top_p=top_p,
+                    )
+                    graph.capture()
+                    graph_holder["graph"] = graph
+                    setattr(
+                        predictor,
+                        _GRAPH_CAPTURE_COUNT_ATTR,
+                        int(getattr(predictor, _GRAPH_CAPTURE_COUNT_ATTR, 0)) + 1,
+                    )
+                    logger.info(
+                        "Captured Qwen CodePredictor legacy graph (key=%s).",
+                        requested_key,
+                    )
+                elif graph.key != requested_key:
+                    reason = (
+                        f"Sampling/shape class changed after graph capture "
+                        f"({requested_key} versus {graph.key})."
+                    )
+                    _record_fallback(predictor, reason)
+                    logger.info("Qwen graph CodePredictor fell back: %s", reason)
+                    return upstream_generate(**original_kwargs)
+
+                sequences = graph.run(inputs_embeds)
+                setattr(
+                    predictor,
+                    _GRAPH_REPLAY_COUNT_ATTR,
+                    int(getattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)) + 1,
+                )
+                return SimpleNamespace(sequences=sequences)
+            except Exception as error:
+                reason = f"Graph runtime failure ({type(error).__name__}: {error})."
+                _record_fallback(predictor, reason)
+                setattr(predictor, _RUNTIME_DISABLED_ATTR, reason)
+                logger.exception(
+                    "Qwen graph CodePredictor disabled; full request must retry: %s",
+                    reason,
+                )
+                raise QwenCodePredictorRuntimeFallbackError(reason) from error
+
+        predictor.generate = generate_graph
+        return QwenOptimizationStatus(
+            requested="graph",
+            selected="graph",
+            available=True,
+            reason=(
+                "CodePredictor-only StaticCache + legacy CUDAGraph selected; "
+                "capture is lazy and the full request retries upstream on failure."
+            ),
+            source="voicebox-experimental",
+        )
 
     def generate_fast(*args: Any, **kwargs: Any) -> Any:
         if getattr(predictor, _RUNTIME_DISABLED_ATTR, None):

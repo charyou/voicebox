@@ -276,6 +276,33 @@ request is retried through upstream. JSON/JSONL records and CSV include the
 cumulative fallback count, per-run fallback delta, last reason, and disabled
 status.
 
+The CodePredictor-only static-cache graph path is also experimental and opt-in:
+
+```powershell
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.phase0 `
+  <same Qwen arguments as the upstream control> `
+  --code-predictor graph
+```
+
+It lazily captures the scalar 15-residual-codebook loop with Transformers
+`StaticCache` and legacy `torch.cuda.CUDAGraph`. Talker is not captured. The
+capture is keyed by input dtype and sampling shape; batch size greater than one
+or an unknown call signature uses upstream eager execution. A capture/replay
+exception disables graph mode for that model instance, restores request RNG
+state, and retries the complete request upstream. Graph mode supersedes rather
+than composes with `fast` when selected.
+
+On the local gfx1201 ROCm 7.14 stack, the 30-request production run measured
+76.663, 73.742, and 72.081 median ms/generated acoustic frame, or 2.04×,
+2.13×, and 2.31× over the upstream scalar control. A 100-generation soak had
+no fallback or steady-memory growth. Long median WER regressed from 0.0430 to
+0.0526, so graph mode remains a research/fast option pending listening and
+StaticCache/sampling parity work; it is not a default.
+
+RTF in these records is processing wall time divided by generated audio
+duration. This is the inverse of the convention often used by Qwen3-TTS
+projects: local RTF 2.0 equals 0.5 in that convention.
+
 ## Phase-2 prompt-cache semantics
 
 The in-process prompt cache is an LRU bounded by both entry count and recursive

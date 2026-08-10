@@ -1737,9 +1737,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--code-predictor",
-        choices=("upstream", "fast"),
+        choices=("upstream", "fast", "graph"),
         default="upstream",
-        help="Qwen CodePredictor implementation; fast is experimental and never selected implicitly.",
+        help=(
+            "Qwen CodePredictor implementation; fast and graph are experimental "
+            "and never selected implicitly."
+        ),
     )
     parser.add_argument(
         "--qwen-loop-diagnostics",

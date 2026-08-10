@@ -19,6 +19,16 @@ XPU, macOS/MLX, Linux, and other engines. An external AMD inference daemon or
 alternative UI is allowed when it unlocks material performance, but it must
 use a documented engine contract and keep a Voicebox integration path.
 
+The current phase is research: determine what is actually fastest for TTS
+inference on AMD ROCm. Qwen3-TTS is the priority vehicle, but the durable goal
+is a repeatable answer for successor models and other engines. Aggressive
+rewrites, isolated forks, and throwaway experiments are acceptable. A possible
+later goal is an upstream Voicebox ROCm engine; do not pursue that goal in the
+same phase or preserve Voicebox compatibility at the cost of measured speed.
+Tag every measured optimization as model-library, Voicebox adapter/backend, or
+runtime/environment work, and log every deliberate divergence in
+`COMPATIBILITY-LEDGER.md` so findings remain transferable.
+
 ## Source of truth and session continuity
 
 - Read this file before changing the repository.
@@ -171,6 +181,10 @@ RTF is always:
 RTF = processing wall time / generated audio duration
 ```
 
+This is the inverse of the convention commonly used in the Qwen3-TTS
+ecosystem. Here, RTF 2.0 is twice as slow as real time; in that convention it
+is 0.5. Convert before making any external comparison.
+
 ## Quality and correctness gates
 
 - Automated audio checks: sample rate, duration, finite samples, non-silence,
@@ -190,12 +204,12 @@ RTF = processing wall time / generated audio duration
 ## Current hypotheses, not permissions to optimize blindly
 
 - Phase-0 measurements make CodePredictor the first Qwen target: it consumes
-  about 74% of ROCm 7.14 warm wall time. It serially generates 15 residual
-  codebooks after Talker's first codebook. HIP layer spans cover 90–91% of its
-  wall, ruling out Python outside the forwards as dominant. The spans include
-  internal launch gaps, so compute/memory/launch classification remains
-  unresolved; native Windows cannot report active-kernel time, counters, or
-  exact launches. Graph work remains blocked.
+  about 74% of ROCm 7.14 warm wall time and serially generates 15 residual
+  codebooks after Talker's first codebook. A real CodePredictor legacy graph
+  replay measured 7.15× faster than the upstream component microbenchmark and
+  the full opt-in graph path measured 2.04–2.31× faster across production
+  buckets. This classifies the path as materially launch-overhead-sensitive on
+  gfx1201, but does not establish an exact kernel count or GPU busy fraction.
 - Qwen decodes reference plus generated codes in full ICL mode; long
   references can dominate codec time even when prompt extraction is cached.
 - Chatterbox Turbo reference conditioning remains below 1%. Production-shape
@@ -206,10 +220,10 @@ RTF = processing wall time / generated audio duration
   Chatterbox materially on the same hardware. Treat engine-specific worker
   runtimes as a serious design candidate; do not force a single runtime merely
   for operational uniformity.
-- Settle bounded chunk batching and its quality/shape contract before partial
-  graph capture. Static buffers and CodePredictor-only legacy graph capture
-  should still precede custom kernels, quantization, speculative generation, or
-  retraining once batch shapes are stable.
+- The graph speed result is real, but its long-bucket median WER regressed from
+  0.0430 to 0.0526. Keep it opt-in while StaticCache/sampling parity and blind
+  listening are investigated. Do not stack chunk batching onto it before that
+  quality decision.
 
 ## Current verified state and continuation
 
@@ -255,14 +269,51 @@ RTF = processing wall time / generated audio duration
   be used without per-row runaway caps.
 - Two concurrent model processes delivered 1.63× aggregate throughput. This
   supports bounded batching while showing sublinear device contention.
-- Exact next order: listening gate for chunk batching; bounded batch adapter
-  with per-row EOS/runaway caps, boundary metadata, fixed shapes, and eager
-  fallback; 30-request and 100-generation gates. Keep graph blocked until valid
-  active-kernel-versus-launch evidence classifies CodePredictor. If later
-  justified, scope legacy CUDAGraph to CodePredictor alone; do not capture Talker.
-  Hold Chatterbox until a ten-per-bucket baseline replaces its n=1 attribution.
-  Do not build the UI before a stable median-based cross-bucket 2x passes
-  quality. Keep Linux work in the backlog.
+- A Qwen-specific, CodePredictor-only legacy CUDAGraph path now uses
+  Transformers `StaticCache`, fixed input/output buffers, and an eager scalar
+  fallback. It measured 76.663, 73.742, and 72.081 median ms/frame across the
+  exact buckets: 2.04×, 2.13×, and 2.31× over baseline D. Median RTF was 0.963,
+  0.924, and 0.904. All 30 waveform checks passed.
+- The graph path survived 100 consecutive fixed-shape generations with one
+  capture, no fallbacks, no allocated/reserved-memory growth, and 7.30% maximum
+  deviation. Production ASR passed short and medium comparisons but missed the
+  long quality gate: median WER 0.0526 versus baseline 0.0430. It remains an
+  explicit research/fast mode, not the default.
+- The graph implementation supersedes the selected Fast CodePredictor path
+  rather than composing two patches: it reuses the direct 15-step structure but
+  replaces each request's forwards with replay. Batch size greater than one
+  currently selects eager upstream fallback. Talker is never captured.
+- Chatterbox one-generation waveform smokes passed in both environments on
+  2026-08-10. The cold `n=1` walls were 28.126 s on ROCm 7.2.1 and 48.268 s on
+  ROCm 7.14; these are regression smokes, not performance evidence. Continue
+  using ROCm 7.2.1 for Chatterbox.
+
+## Applicability and exact continuation
+
+- CodePredictor graph replay reduces per-decode-step cost and measured gains in
+  all three buckets, including short requests. It does not create streaming or
+  real TTFA; the current endpoint still returns a completed WAV.
+- Chunk batching is currently supported only as a long-form diagnostic. It
+  requires full text, completes as a unit, does not improve TTFA, and is not a
+  route to streaming or real-time translation. Its short/medium gain and human
+  splice/prosody quality remain unknown.
+- Real-time translation was blocked by both speed and the lack of a streaming
+  endpoint. Graph mode reaches median RTF below 1.0, addressing the speed side
+  experimentally; streaming and real TTFA measurement remain separate work.
+- Engineering optimization is scored against baseline D: ROCm 7.14/Torch 2.12,
+  BF16, SDPA, upstream scalar CodePredictor, at 156.140/156.882/166.393 median
+  ms/frame. The user's product gate is 2× versus the old CPU/eager Voicebox and
+  is likely already met, but the retrospective A/B/C/D sweep has not run. The
+  accumulated 2.2–2.9× GPU+eager chain is only a projection from partly `n=1`
+  components and must not be quoted as a measured result.
+- Exact next action: blind-listen matched graph versus upstream outputs with
+  emphasis on long-form similarity, pronunciation, prosody, and artifacts. If
+  the loss is unacceptable, isolate StaticCache versus RNG/sampling parity
+  before any batching work. Only after graph quality is resolved should a
+  bounded graph-aware batch sweep test sizes 2/4/6/8 with per-row EOS/runaway
+  caps, fixed shape buckets, measured peak VRAM, concurrency safety, and eager
+  fallback across all buckets. Keep the UI, retrospective sweep, Chatterbox
+  tuning, and Linux work out of the critical path.
 
 Useful commands:
 
