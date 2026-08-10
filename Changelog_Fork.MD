@@ -6,6 +6,74 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 6 — 2026-08-10 — WER resolution and Talker capture
+
+### Changes
+
+- Confirmed that baseline D and CodePredictor graph used exactly the same 30
+  text/seed/reference triples. Added WER/CER Q1/Q3/IQR reporting and persisted
+  seed/reference identity in quality analyses.
+- Reported paired WER deltas. The long distributions overlap substantially and
+  split six worse/four better, so the apparent 0.0430 to 0.0526 regression is
+  not established. Promoted capability-gated CodePredictor graph to the product
+  default while retaining eager whole-request fallback and explicit upstream
+  benchmark mode.
+- Tested and rejected a separately registered graph-safe CodePredictor
+  generator/reset. A 30-request reused process omitted nearly all content on
+  requests 1 and 7 at WER 0.960, while exact seed 42 scored 0.080 fresh. The
+  previously qualified graph RNG behavior was restored.
+- Inspected `faster-qwen3-tts` Talker handling and added research-only
+  `full-graph`: eager prefill copied into one 2,048-position `StaticCache`, a
+  position-mask table, and one legacy Talker graph. Upstream Talker sampling is
+  retained.
+- Measured final full-graph medians 39.938/39.372/38.915 ms/frame (IQR
+  0.682/0.511/0.222), 3.91×/3.99×/4.28× over baseline D and
+  1.92×/1.87×/1.85× over CodePredictor-only. Median RTF was
+  0.509/0.497/0.488; all waveform checks passed, captures stayed 1/1,
+  fallbacks 0/0, and peak allocation was 5.216 GiB. Because that run included
+  the rejected separate generator, it is mechanism evidence rather than a clean
+  marginal Talker qualification.
+- Rejected full-graph for product use. Long median WER was 0.0994 and one
+  reused-graph clip omitted a middle passage at WER 0.424; the exact fresh graph
+  scored 0.029. Upstream sampling produced byte-identical 30-clip output, so
+  reusable fixed-cache/position state is the remaining defect. With the
+  qualified CodePredictor RNG restored, a six-request diagnostic independently
+  ran request 6 to Talker's 2,048-position capacity; safe upstream retry
+  returned the correct 834-frame output. No 100-run soak or batching was
+  stacked onto the failed path.
+- Corrected H-AMD-1: the local 7.15× component result versus an external,
+  unverified approximately 6.8× wider-path figure is a scope comparison, not a
+  hardware verdict.
+- Recommended reopening the UI gate without building it. The minimum later UI
+  reuses FastAPI routes, persistent uploaded voice profiles, and the serial
+  queue with an `upstream`/`fast`/`graph` selector.
+- Recorded the shape of a possible `faster-qwen3-tts` CodePredictor contribution;
+  no PR, outreach, branch, or vendoring occurred.
+- Chatterbox waveform smokes passed in both runtimes. The n=1 walls remain
+  correctness observations only; 7.2.1 stays selected.
+- Focused validation passed 28 tests in both runtimes and Ruff passed. The
+  remaining practical non-slow suite passed 182 with 7 skipped/1 deselected;
+  the two unchanged failures and known package-context collection defect were
+  explicitly isolated.
+
+### Files changed
+
+- `AGENTS.md`
+- `CLAUDE.md`
+- `COMPATIBILITY-LEDGER.md`
+- `ROADMAP-STATUS.md`
+- `ROCM-714-EVALUATION.md`
+- `HANDSOFF.md`
+- `Changelog_Fork.MD`
+- `backend/backends/pytorch_backend.py`
+- `backend/backends/qwen_optimizations.py`
+- `backend/backends/qwen_predictor_graph.py`
+- `backend/backends/qwen_talker_graph.py`
+- `backend/benchmarks/phase0.py`
+- `backend/benchmarks/phase1.py`
+- `backend/benchmarks/README.md`
+- `backend/tests/test_phase1_benchmark.py`
+
 ## Session 5 — 2026-08-10 — CodePredictor graph spike
 
 ### Changes
@@ -111,61 +179,18 @@ transcripts, or secrets.
 
 ## Session 3 — 2026-08-03 — Production workload and ROCm 7.14 evaluation
 
-### Changes
+Moved Linux to a recoverable backlog; added the exact-bucket production
+workload, seven-stage synchronized reporting, per-request records, and Qwen
+dtype control. Selected ROCm 7.14/BF16/SDPA for Qwen, retained 7.2.1 for
+Chatterbox, rejected eager attention and blanket FP16, and recorded native
+Windows graph/compiler/profiler/sparsity capability results. Production
+attribution identified Qwen AR/MTP and length-dependent Chatterbox T3/S3Gen.
 
-- Moved all Linux tests and Linux-specific engineering to an explicit,
-  recoverable backlog. Windows is the active qualification target; portable
-  capability gates and the existing Linux setup work are retained for later
-  backporting.
-- Added a production workload to the standalone harness: 100–1500-character
-  exact buckets, new text and deterministic seed every request, rotating local
-  MP3+transcript references of different durations, and per-request cold
-  reference preparation.
-- Added synchronized seven-stage reporting for cold start/ROCm warmup, text,
-  reference decode/encode, AR prefill, AR decode including MTP, waveform
-  reconstruction, and post/I/O/framework overhead. Records state 12 Hz and
-  keep real TTFB null because the engines return complete waveforms.
-- Added an opt-in Qwen dtype switch for matched BF16/FP16 experiments while
-  preserving BF16 by default and FP32 on CPU.
-- Measured Qwen production attribution on ROCm 7.14: AR decode including
-  MTP/CodePredictor consumed 95.3–97.7% across all three buckets. CodePredictor
-  alone remained the largest target.
-- Measured realistic 7.14 versus 7.2.1 Qwen shape sweeps. 7.14 improved
-  normalized throughput by 19.4%, 148.5%, and 47.3%, largely by avoiding large
-  changing-shape codec stalls. These are single observations, not a stable 2×
-  product claim.
-- Rejected eager attention (22–34% lower normalized throughput) and blanket
-  FP16 (mixed throughput, long-input wall/memory regression). Fixed Whisper
-  quality was similar, but long-form WER was poor in both dtypes.
-- Tested new 7.14/PyTorch 2.12 paths: legacy CUDAGraph passes; accelerator
-  Graph fails; compile is blocked by missing Triton; profiler has zero GPU
-  events; expandable segments pass only a smoke; 2:4 FP16 sparsity crashes in
-  `torch_hip.dll` and is blacklisted.
-- Measured Chatterbox production attribution on 7.2.1. T3 dominates short
-  input, while S3Gen dominates 400–1500 characters at about 60%; reference
-  conditioning remains below 1%.
-- Documented ranked high-leverage options and kept the new UI blocked. Existing
-  profiles/queue are reusable, but stable backend speedup is below 2× and no
-  engine-scoped runtime dispatcher exists.
-- Final focused validation passed in both runtimes (`22 passed` each). Ruff and
-  `git diff --check` passed. The practical broad suite reported `178 passed, 7
-  skipped, 2` unchanged pre-existing failures.
-
-### Files changed
-
-- `AGENTS.md`
-- `CLAUDE.md`
-- `ROADMAP.md`
-- `ROADMAP-STATUS.md`
-- `ROCM-714-EVALUATION.md`
-- `HANDSOFF.md`
-- `Changelog_Fork.md`
-- `backend/backends/pytorch_backend.py`
-- `backend/benchmarks/phase0.py`
-- `backend/benchmarks/phase0_corpus.json`
-- `backend/benchmarks/phase1.py`
-- `backend/benchmarks/README.md`
-- `backend/tests/test_phase0_benchmark.py`
+Files changed: `AGENTS.md`, `CLAUDE.md`, `ROADMAP.md`, `ROADMAP-STATUS.md`,
+`ROCM-714-EVALUATION.md`, `HANDSOFF.md`, `Changelog_Fork.md`,
+`backend/backends/pytorch_backend.py`, `backend/benchmarks/phase0.py`,
+`backend/benchmarks/phase0_corpus.json`, `backend/benchmarks/phase1.py`,
+`backend/benchmarks/README.md`, and `backend/tests/test_phase0_benchmark.py`.
 
 ## Session 2 — 2026-08-03 — Roadmap audit and Phase-2 prompt cache
 

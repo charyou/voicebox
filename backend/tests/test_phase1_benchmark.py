@@ -17,6 +17,7 @@ from backend.benchmarks.phase1 import (
     _error_rate,
     _normalized_text,
     _pause_distribution,
+    _quality_dispersion,
     _read_records,
     _sequence_diagnostics,
     _switch_summary,
@@ -28,6 +29,22 @@ def test_text_normalization_and_error_rates_are_language_safe() -> None:
     assert _edit_distance(["eins", "zwei"], ["eins", "drei"]) == 1
     assert _error_rate("Eins, zwei.", "eins drei") == pytest.approx(0.5)
     assert _error_rate("Äpfel", "äpfel", characters=True) == 0.0
+
+
+def test_quality_dispersion_reports_linear_quartiles() -> None:
+    analyses = [
+        {"word_error_rate": value, "character_error_rate": value / 2}
+        for value in (0.0, 0.1, 0.2, 0.3)
+    ]
+
+    summary = _quality_dispersion(analyses)
+
+    assert summary["wer"]["n"] == 4
+    assert summary["wer"]["median"] == pytest.approx(0.15)
+    assert summary["wer"]["q1"] == pytest.approx(0.075)
+    assert summary["wer"]["q3"] == pytest.approx(0.225)
+    assert summary["wer"]["iqr"] == pytest.approx(0.15)
+    assert summary["cer"]["median"] == pytest.approx(0.075)
 
 
 def test_switch_summary_keeps_transitions_separate() -> None:

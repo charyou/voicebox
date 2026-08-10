@@ -192,6 +192,7 @@ def collect_runtime() -> dict[str, Any]:
                 "VOICEBOX_QWEN_ATTENTION",
                 "VOICEBOX_QWEN_DTYPE",
                 "VOICEBOX_QWEN_CODE_PREDICTOR",
+                "VOICEBOX_QWEN_TALKER_GRAPH_MAX_SEQUENCE",
                 "VOICEBOX_VOICE_PROMPT_CACHE_MAX_ENTRIES",
                 "VOICEBOX_VOICE_PROMPT_CACHE_MAX_BYTES",
                 "HF_HUB_OFFLINE",
@@ -598,9 +599,14 @@ def _top_contributors(records: list[dict[str, Any]], engine: str) -> list[dict[s
         core = _median_field(records, ("stages", "qwen_core_generation_gpu_seconds"))
         talker_prefill = _median_field(records, ("stages", "talker_prefill_inclusive_gpu_seconds"))
         talker_decode = _median_field(records, ("stages", "talker_decode_inclusive_gpu_seconds"))
+        talker_loop = _median_field(records, ("stages", "talker_ar_loop_gpu_seconds"))
         predictor = _median_field(records, ("stages", "code_predictor_gpu_seconds"))
         codec = _median_field(records, ("stages", "codec_decode_gpu_seconds"))
-        talker_total = (talker_prefill or 0.0) + (talker_decode or 0.0)
+        talker_total = (
+            (talker_prefill or 0.0) + talker_decode
+            if talker_decode is not None
+            else (talker_loop or talker_prefill or 0.0)
+        )
         if core is not None:
             candidates["Qwen setup outside Talker"] = max(0.0, core - talker_total)
         if predictor is not None:
@@ -675,6 +681,10 @@ def _pipeline_stages(
         reference_stage_seconds = reference_seconds
         prefill_seconds = _raw_stage_seconds(stages, "talker_prefill_inclusive")
         decode_seconds = _raw_stage_seconds(stages, "talker_decode_inclusive")
+        if decode_seconds is None:
+            talker_loop_seconds = _raw_stage_seconds(stages, "talker_ar_loop")
+            if talker_loop_seconds is not None:
+                decode_seconds = max(0.0, talker_loop_seconds - (prefill_seconds or 0.0))
         waveform_seconds = _raw_stage_seconds(stages, "codec_decode")
         text_reason = None if text_seconds is not None else "Qwen tokenizer hook did not fire."
         prefill_reason = None if prefill_seconds is not None else "Qwen prefill hook did not fire."
@@ -1544,7 +1554,7 @@ async def _run(args: argparse.Namespace) -> int:
                     "attention": runtime["engine"]["attention"],
                     "cache": runtime["engine"]["cache_implementation"] or "upstream-default/dynamic",
                     "code_predictor": runtime["engine"]["code_predictor"],
-                    "graph": False,
+                    "graph": runtime["engine"]["code_predictor"] in {"graph", "full-graph"},
                     "voice_mode": args.voice_mode if args.engine == "qwen" else args.conditioning_mode,
                     "tokenizer_variant": runtime["engine"]["tokenizer_variant"],
                     "workload": args.workload,
@@ -1609,6 +1619,10 @@ async def _run(args: argparse.Namespace) -> int:
                     **predictor_runtime_after,
                     "fallbacks_this_run": (
                         predictor_runtime_after["fallback_count"] - predictor_runtime_before["fallback_count"]
+                    ),
+                    "talker_fallbacks_this_run": (
+                        predictor_runtime_after["talker_graph_fallback_count"]
+                        - predictor_runtime_before["talker_graph_fallback_count"]
                     ),
                 },
                 "stages": stages,
@@ -1737,11 +1751,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--code-predictor",
-        choices=("upstream", "fast", "graph"),
+        choices=("upstream", "fast", "graph", "full-graph"),
         default="upstream",
         help=(
-            "Qwen CodePredictor implementation; fast and graph are experimental "
-            "and never selected implicitly."
+            "Qwen decode implementation: graph captures CodePredictor only; "
+            "full-graph also captures scalar Talker decode."
         ),
     )
     parser.add_argument(

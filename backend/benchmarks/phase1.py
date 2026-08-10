@@ -44,6 +44,7 @@ from backend.benchmarks.phase0 import (
     _load_corpus,
     _memory_snapshot,
     _model_dtype,
+    _percentile,
     _prepare_voice,
     _sync,
     collect_runtime,
@@ -57,6 +58,30 @@ WHISPER_REPOS = {
     "medium": "openai/whisper-medium",
     "large": "openai/whisper-large-v3",
 }
+
+
+def _metric_dispersion(group: list[dict[str, Any]], field: str) -> dict[str, float | int | None]:
+    """Summarize one quality metric with the benchmark percentile convention."""
+
+    values = [float(item[field]) for item in group if item.get(field) is not None]
+    if not values:
+        return {"n": 0, "median": None, "q1": None, "q3": None, "iqr": None}
+    q1 = _percentile(values, 0.25)
+    q3 = _percentile(values, 0.75)
+    return {
+        "n": len(values),
+        "median": statistics.median(values),
+        "q1": q1,
+        "q3": q3,
+        "iqr": q3 - q1,
+    }
+
+
+def _quality_dispersion(group: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "wer": _metric_dispersion(group, "word_error_rate"),
+        "cer": _metric_dispersion(group, "character_error_rate"),
+    }
 
 
 def _normalized_text(text: str) -> str:
@@ -345,6 +370,8 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
                     "text_id": text_id,
                     "run": record["run"],
                     "voice_id": record["input"]["voice_id"],
+                    "reference_sha256": record["input"].get("reference_sha256"),
+                    "seed": record.get("configuration", {}).get("seed"),
                     "production_bucket": record["input"].get("production_bucket"),
                     "audio_file": str(audio_path),
                     "audio_sha256": record["artifacts"]["audio_sha256"],
@@ -433,6 +460,19 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
             "median_wer": statistics.median(item["word_error_rate"] for item in group),
             "worst_wer": max(item["word_error_rate"] for item in group),
             "median_cer": statistics.median(item["character_error_rate"] for item in group),
+            "dispersion": _quality_dispersion(group),
+            "by_bucket": {
+                bucket: _quality_dispersion(
+                    [item for item in group if item.get("production_bucket") == bucket]
+                )
+                for bucket in sorted(
+                    {
+                        item["production_bucket"]
+                        for item in group
+                        if item.get("production_bucket") is not None
+                    }
+                )
+            },
             "median_generated_frames": statistics.median(
                 item["generated_acoustic_frames"] for item in group if item["generated_acoustic_frames"] is not None
             ),
@@ -535,6 +575,25 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
             f"{group['dropped_final_segment_suspected_files']} | "
             f"{group['longest_internal_pause_seconds']:.3f}s |"
         )
+    report.extend(
+        [
+            "",
+            "## WER/CER dispersion by production bucket",
+            "",
+            "| Source | Bucket | N | WER median | WER Q1 | WER Q3 | WER IQR | CER median | CER Q1 | CER Q3 | CER IQR |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for label, group in summary.items():
+        for bucket, dispersion in group["by_bucket"].items():
+            wer = dispersion["wer"]
+            cer = dispersion["cer"]
+            report.append(
+                f"| {label} | {bucket} | {wer['n']} | {wer['median']:.4f} | "
+                f"{wer['q1']:.4f} | {wer['q3']:.4f} | {wer['iqr']:.4f} | "
+                f"{cer['median']:.4f} | {cer['q1']:.4f} | {cer['q3']:.4f} | "
+                f"{cer['iqr']:.4f} |"
+            )
     report.extend(
         [
             "",

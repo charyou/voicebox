@@ -1,9 +1,9 @@
-"""Capability-gated experimental Qwen3-TTS inference optimizations.
+"""Capability-gated Qwen3-TTS inference optimizations.
 
-The shipped default remains the upstream implementation. Experimental paths
-must be explicitly requested and are expected to be benchmarked against the
-same seed, prompt, corpus entry, and runtime before they are considered for a
-default.
+The CodePredictor graph is the supported default on compatible CUDA-namespace
+devices. Unsupported devices and call shapes retain the upstream path. New
+experimental paths must still be benchmarked against the same seed, prompt,
+corpus entry, and runtime before promotion.
 """
 
 from __future__ import annotations
@@ -24,6 +24,13 @@ _FAST_CONFIGURED_ATTR = "_voicebox_code_predictor_fast_configured"
 _GRAPH_CAPTURE_COUNT_ATTR = "_voicebox_code_predictor_graph_capture_count"
 _GRAPH_REPLAY_COUNT_ATTR = "_voicebox_code_predictor_graph_replay_count"
 _RUNTIME_DISABLED_ATTR = "_voicebox_code_predictor_runtime_disabled_reason"
+_TALKER_CAPTURE_COUNT_ATTR = "_voicebox_talker_graph_capture_count"
+_TALKER_REPLAY_COUNT_ATTR = "_voicebox_talker_graph_replay_count"
+_TALKER_FALLBACK_COUNT_ATTR = "_voicebox_talker_graph_fallback_count"
+_TALKER_FALLBACK_REASON_ATTR = "_voicebox_talker_graph_last_fallback_reason"
+_TALKER_DISABLED_ATTR = "_voicebox_talker_graph_runtime_disabled_reason"
+_TALKER_PREFILL_LENGTH_ATTR = "_voicebox_talker_graph_last_prefill_length"
+_TALKER_MAX_POSITION_ATTR = "_voicebox_talker_graph_max_decode_position"
 
 
 class QwenCodePredictorRuntimeFallbackError(RuntimeError):
@@ -50,6 +57,7 @@ def qwen_code_predictor_runtime_status(model: Any) -> dict[str, Any]:
         "code_predictor",
         None,
     )
+    talker = getattr(getattr(model, "model", None), "talker", None)
     return {
         "fallback_count": int(getattr(predictor, _FALLBACK_COUNT_ATTR, 0)),
         "last_fallback_reason": getattr(predictor, _FALLBACK_REASON_ATTR, None),
@@ -57,6 +65,14 @@ def qwen_code_predictor_runtime_status(model: Any) -> dict[str, Any]:
         "runtime_disabled_reason": getattr(predictor, _RUNTIME_DISABLED_ATTR, None),
         "graph_capture_count": int(getattr(predictor, _GRAPH_CAPTURE_COUNT_ATTR, 0)),
         "graph_replay_count": int(getattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)),
+        "talker_graph_capture_count": int(getattr(talker, _TALKER_CAPTURE_COUNT_ATTR, 0)),
+        "talker_graph_replay_count": int(getattr(talker, _TALKER_REPLAY_COUNT_ATTR, 0)),
+        "talker_graph_fallback_count": int(getattr(talker, _TALKER_FALLBACK_COUNT_ATTR, 0)),
+        "talker_graph_last_fallback_reason": getattr(talker, _TALKER_FALLBACK_REASON_ATTR, None),
+        "talker_graph_runtime_disabled": bool(getattr(talker, _TALKER_DISABLED_ATTR, None)),
+        "talker_graph_runtime_disabled_reason": getattr(talker, _TALKER_DISABLED_ATTR, None),
+        "talker_graph_last_prefill_length": getattr(talker, _TALKER_PREFILL_LENGTH_ATTR, None),
+        "talker_graph_max_decode_position": getattr(talker, _TALKER_MAX_POSITION_ATTR, None),
     }
 
 
@@ -67,6 +83,15 @@ def _record_fallback(predictor: Any, reason: str) -> None:
         int(getattr(predictor, _FALLBACK_COUNT_ATTR, 0)) + 1,
     )
     setattr(predictor, _FALLBACK_REASON_ATTR, reason)
+
+
+def _record_talker_fallback(talker: Any, reason: str) -> None:
+    setattr(
+        talker,
+        _TALKER_FALLBACK_COUNT_ATTR,
+        int(getattr(talker, _TALKER_FALLBACK_COUNT_ATTR, 0)) + 1,
+    )
+    setattr(talker, _TALKER_FALLBACK_REASON_ATTR, reason)
 
 
 def _capture_rng_state(device_value: torch.Tensor | torch.device | str) -> tuple[Any, Any, Any | None]:
@@ -237,6 +262,153 @@ def _fast_generate(
     return SimpleNamespace(sequences=torch.cat(tokens, dim=-1))
 
 
+def _configure_qwen_talker_graph(model: Any) -> tuple[bool, str]:
+    """Patch the installed Talker transformer decode forward with a graph path."""
+
+    import os
+
+    talker = getattr(getattr(model, "model", None), "talker", None)
+    predictor = getattr(talker, "code_predictor", None)
+    required = (
+        "generate",
+        "forward",
+        "model",
+        "codec_head",
+        "get_input_embeddings",
+        "config",
+    )
+    missing = [name for name in required if not hasattr(talker, name)]
+    if missing:
+        return False, f"Installed qwen-tts Talker lacks: {', '.join(missing)}."
+    if predictor is None or not getattr(predictor, _FAST_CONFIGURED_ATTR, False):
+        return False, "Talker graph requires the configured CodePredictor graph path."
+
+    parameter = next(talker.parameters(), None)
+    graph_api = getattr(getattr(torch, "cuda", None), "CUDAGraph", None)
+    if (
+        parameter is None
+        or parameter.device.type != "cuda"
+        or not torch.cuda.is_available()
+        or graph_api is None
+    ):
+        return False, (
+            "Talker graph requires a loaded CUDA-namespace model and legacy "
+            "torch.cuda.CUDAGraph support."
+        )
+
+    # Keep the experimental static allocation bounded. Requests that exhaust
+    # it disable full-graph for the model instance and retry wholly upstream.
+    raw_max_sequence = os.environ.get("VOICEBOX_QWEN_TALKER_GRAPH_MAX_SEQUENCE", "2048")
+    try:
+        max_sequence_length = int(raw_max_sequence)
+    except ValueError:
+        return False, (
+            "VOICEBOX_QWEN_TALKER_GRAPH_MAX_SEQUENCE must be an integer, got "
+            f"{raw_max_sequence!r}."
+        )
+    if max_sequence_length < 256:
+        return False, "Talker graph sequence capacity must be at least 256 tokens."
+
+    talker_model = talker.model
+    upstream_model_forward = talker_model.forward
+    graph_holder: dict[str, Any] = {}
+    setattr(talker, _TALKER_CAPTURE_COUNT_ATTR, 0)
+    setattr(talker, _TALKER_REPLAY_COUNT_ATTR, 0)
+    setattr(talker, _TALKER_FALLBACK_COUNT_ATTR, 0)
+    setattr(talker, _TALKER_FALLBACK_REASON_ATTR, None)
+    setattr(talker, _TALKER_DISABLED_ATTR, None)
+    setattr(talker, _TALKER_PREFILL_LENGTH_ATTR, None)
+    setattr(talker, _TALKER_MAX_POSITION_ATTR, None)
+
+    def model_forward_graph(*args: Any, **kwargs: Any) -> Any:
+        if getattr(talker, _TALKER_DISABLED_ATTR, None):
+            return upstream_model_forward(*args, **kwargs)
+        inputs_embeds = kwargs.get("inputs_embeds")
+        past_key_values = kwargs.get("past_key_values")
+        use_cache = kwargs.get("use_cache", True)
+        output_attentions = kwargs.get("output_attentions", False)
+        if (
+            args
+            or inputs_embeds is None
+            or inputs_embeds.ndim != 3
+            or inputs_embeds.shape[0] != 1
+            or inputs_embeds.shape[1] != 1
+            or past_key_values is None
+            or not use_cache
+            or output_attentions
+        ):
+            return upstream_model_forward(*args, **kwargs)
+
+        try:
+            from transformers.modeling_outputs import BaseModelOutputWithPast
+
+            from .qwen_talker_graph import QwenTalkerGraph
+
+            graph = graph_holder.get("graph")
+            if graph is None:
+                graph = QwenTalkerGraph(
+                    talker,
+                    max_sequence_length=max_sequence_length,
+                    model_forward=upstream_model_forward,
+                )
+                graph_holder["graph"] = graph
+            cache_position = kwargs.get("cache_position")
+            if cache_position is None or cache_position.numel() != 1:
+                raise RuntimeError("Talker graph decode requires one cache position.")
+            position = int(cache_position.item())
+            attention_mask = kwargs.get("attention_mask")
+            if past_key_values is not graph.static_cache:
+                prefill_length = graph.load_prefill(
+                    past_key_values,
+                    attention_mask,
+                    getattr(talker, "rope_deltas", None),
+                )
+                if position != prefill_length:
+                    raise RuntimeError(
+                        "Talker graph cache position does not match eager prefill "
+                        f"({position} != {prefill_length})."
+                    )
+            if graph.graph is None:
+                graph.capture(position=position, prompt_attention_mask=attention_mask)
+                setattr(talker, _TALKER_CAPTURE_COUNT_ATTR, 1)
+                logger.info(
+                    "Captured Qwen Talker legacy graph (max_sequence_length=%d).",
+                    max_sequence_length,
+                )
+            hidden = graph.run(inputs_embeds, position=position).clone()
+            setattr(
+                talker,
+                _TALKER_REPLAY_COUNT_ATTR,
+                int(getattr(talker, _TALKER_REPLAY_COUNT_ATTR, 0)) + 1,
+            )
+            setattr(talker, _TALKER_PREFILL_LENGTH_ATTR, graph.last_prefill_length)
+            setattr(talker, _TALKER_MAX_POSITION_ATTR, graph.max_decode_position)
+            return BaseModelOutputWithPast(
+                last_hidden_state=hidden,
+                past_key_values=graph.static_cache,
+                hidden_states=(hidden,),
+                attentions=None,
+            )
+        except Exception as error:
+            reason = f"Talker graph runtime failure ({type(error).__name__}: {error})."
+            _record_talker_fallback(talker, reason)
+            setattr(talker, _TALKER_DISABLED_ATTR, reason)
+            setattr(predictor, _RUNTIME_DISABLED_ATTR, reason)
+            talker_model.forward = upstream_model_forward
+            logger.exception(
+                "Qwen Talker graph disabled; full request must retry: %s",
+                reason,
+            )
+            raise QwenCodePredictorRuntimeFallbackError(reason) from error
+
+    talker_model.forward = model_forward_graph
+    return True, (
+        "Talker eager prefill plus fixed StaticCache single-token CUDAGraph selected "
+        f"inside the upstream sampling loop (capacity={max_sequence_length}); "
+        "full-request fallback is enabled."
+    )
+
+
 def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizationStatus:
     """Select the upstream, direct, or graph CodePredictor implementation.
 
@@ -254,7 +426,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
             reason="Upstream Transformers GenerationMixin path selected.",
             source="qwen-tts",
         )
-    if normalized not in {"fast", "graph"}:
+    if normalized not in {"fast", "graph", "full-graph"}:
         return QwenOptimizationStatus(
             requested=normalized,
             selected="upstream",
@@ -268,7 +440,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
     missing = [name for name in required if not hasattr(predictor, name)]
     if missing:
         return QwenOptimizationStatus(
-            requested="fast",
+            requested=normalized,
             selected="upstream",
             available=False,
             reason=f"Installed qwen-tts CodePredictor lacks: {', '.join(missing)}.",
@@ -278,7 +450,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
     expected_steps = int(getattr(predictor.config, "num_code_groups", 0)) - 1
     if expected_steps <= 0 or len(predictor.lm_head) != expected_steps:
         return QwenOptimizationStatus(
-            requested="fast",
+            requested=normalized,
             selected="upstream",
             available=False,
             reason=(
@@ -288,7 +460,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
             source="qwen-tts",
         )
 
-    if normalized == "graph":
+    if normalized in {"graph", "full-graph"}:
         parameter = next(predictor.parameters(), None)
         graph_api = getattr(getattr(torch, "cuda", None), "CUDAGraph", None)
         if (
@@ -316,7 +488,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
     setattr(predictor, _GRAPH_CAPTURE_COUNT_ATTR, 0)
     setattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)
 
-    if normalized == "graph":
+    if normalized in {"graph", "full-graph"}:
         graph_holder: dict[str, Any] = {}
 
         def generate_graph(*args: Any, **kwargs: Any) -> Any:
@@ -415,13 +587,25 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
                 raise QwenCodePredictorRuntimeFallbackError(reason) from error
 
         predictor.generate = generate_graph
+        selected = "graph"
+        talker_reason = ""
+        if normalized == "full-graph":
+            talker_available, talker_reason = _configure_qwen_talker_graph(model)
+            if talker_available:
+                selected = "full-graph"
+            else:
+                logger.warning(
+                    "Qwen full graph requested but Talker graph is unavailable: %s",
+                    talker_reason,
+                )
         return QwenOptimizationStatus(
-            requested="graph",
-            selected="graph",
+            requested=normalized,
+            selected=selected,
             available=True,
             reason=(
                 "CodePredictor-only StaticCache + legacy CUDAGraph selected; "
                 "capture is lazy and the full request retries upstream on failure."
+                + (f" {talker_reason}" if talker_reason else "")
             ),
             source="voicebox-experimental",
         )

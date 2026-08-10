@@ -276,7 +276,9 @@ request is retried through upstream. JSON/JSONL records and CSV include the
 cumulative fallback count, per-run fallback delta, last reason, and disabled
 status.
 
-The CodePredictor-only static-cache graph path is also experimental and opt-in:
+The CodePredictor-only static-cache graph path is the capability-gated product
+default. Benchmarks select it explicitly so upstream baseline records remain
+unambiguous:
 
 ```powershell
 backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.phase0 `
@@ -285,7 +287,7 @@ backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.phase0 `
 ```
 
 It lazily captures the scalar 15-residual-codebook loop with Transformers
-`StaticCache` and legacy `torch.cuda.CUDAGraph`. Talker is not captured. The
+`StaticCache` and legacy `torch.cuda.CUDAGraph`. The
 capture is keyed by input dtype and sampling shape; batch size greater than one
 or an unknown call signature uses upstream eager execution. A capture/replay
 exception disables graph mode for that model instance, restores request RNG
@@ -295,9 +297,19 @@ than composes with `fast` when selected.
 On the local gfx1201 ROCm 7.14 stack, the 30-request production run measured
 76.663, 73.742, and 72.081 median ms/generated acoustic frame, or 2.04×,
 2.13×, and 2.31× over the upstream scalar control. A 100-generation soak had
-no fallback or steady-memory growth. Long median WER regressed from 0.0430 to
-0.0526, so graph mode remains a research/fast option pending listening and
-StaticCache/sampling parity work; it is not a default.
+no fallback or steady-memory growth. Baseline and graph inputs matched exactly;
+the long WER IQRs overlap substantially and paired outcomes were six worse/four
+better, so the apparent 0.0430 to 0.0526 regression is not established.
+
+Research-only `--code-predictor full-graph` additionally captures Talker's
+single-token transformer forward with one fixed 2,048-position cache. It
+measured 39.938/39.372/38.915 median ms/frame, but failed the reused-state
+quality gate: one matched long clip omitted a middle passage at WER 0.424 while
+the exact fresh-graph clip scored 0.029. Keep this mode experimental; do not use
+it as the product default or combine it with batching. A separate graph-safe
+CodePredictor generator/reset experiment was also rejected: reused-process
+requests 1 and 7 scored WER 0.960 while exact seed 42 passed fresh at WER 0.080.
+The qualified original graph RNG behavior remains in use.
 
 RTF in these records is processing wall time divided by generated audio
 duration. This is the inverse of the convention often used by Qwen3-TTS

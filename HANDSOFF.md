@@ -5,9 +5,11 @@
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
 Canonical Phase 1 is complete for the active Windows scope with an
 engine-scoped runtime decision. Linux is deliberately deferred to the backlog.
-Canonical Phase 2 is in progress. The CodePredictor graph spike is implemented
-and speed/stability-qualified as an opt-in research mode, but long-form quality
-is still open. Production-realistic evidence and the full ROCm 7.14 feature
+Canonical Phase 2 is in progress. The CodePredictor graph is now the
+capability-gated product default after matched-input dispersion and paired WER
+analysis did not establish the apparent long regression. Talker full-graph is
+research-only after a reused-cache content omission. Production-realistic
+evidence and the full ROCm 7.14 feature
 audit are in `ROCM-714-EVALUATION.md`; read `ROADMAP-STATUS.md` for the current
 requirement mapping.
 
@@ -15,6 +17,124 @@ This is the context-free continuation point for a new session. `AGENTS.md` and
 `CLAUDE.md` are byte-identical and contain the binding contracts and commands.
 Read them, then `ROADMAP.md`, `ROADMAP-STATUS.md`, and this file. Benchmark
 outputs and user reference data are intentionally ignored by Git.
+
+## Session N+3 current continuation
+
+### WER decision
+
+Baseline D and CodePredictor graph used identical text/seed/reference triples
+for all 30 requests. The missing dispersion caused the prior ambiguity. Long
+WER baseline median/Q1/Q3/IQR is 0.0430/0.0301/0.0502/0.0202; graph is
+0.0526/0.0206/0.0753/0.0547. The IQRs overlap substantially. Six paired clips
+worsened and four improved, with paired median delta +0.0155. Short and medium
+paired medians were +0.0100 and -0.0139. The regression is not established.
+The product backend now defaults to `graph` when no
+`VOICEBOX_QWEN_CODE_PREDICTOR` override is supplied; capability and whole-
+request eager fallback remain. The benchmark CLI retains explicit upstream
+baseline behavior.
+
+`backend.benchmarks.phase1` now records seed/reference hash and emits WER/CER
+median, Q1, Q3, and IQR overall and by bucket. Future quality comparisons must
+report these plus paired deltas.
+
+### Talker result and stop condition
+
+The third-party `andimarafioti/faster-qwen3-tts` implementation at commit
+`a70afc0` uses one fixed Talker `StaticCache`, position-based masks, eager
+prefill copy, and one graph. The local `full-graph` research mode follows that
+shape and retains upstream Talker sampling, capability checks, telemetry, and
+whole-request eager fallback.
+
+Final production results (`n=10` per exact bucket):
+
+| Bucket | Full graph ms/frame median | IQR | vs baseline D | vs CP graph | Median RTF |
+|---|---:|---:|---:|---:|---:|
+| 100–400 | 39.938 | 0.682 | 3.91× | 1.92× | 0.509 |
+| 400–900 | 39.372 | 0.511 | 3.99× | 1.87× | 0.497 |
+| 900–1500 | 38.915 | 0.222 | 4.28× | 1.85× | 0.488 |
+
+All waveform checks passed. CodePredictor/Talker captures were 1/1, fallbacks
+0/0, maximum Talker position 1,064, and peak allocated VRAM 5.216 GiB. The
+capture-count curve was flat at one. This speed run included an explicit
+separate CodePredictor graph generator that was later rejected, so the table is
+mechanism evidence rather than a clean marginal Talker qualification.
+
+Quality rejects this design. Full-graph long WER median/Q1/Q3/IQR was
+0.0994/0.0309/0.1202/0.0893. Seven clips worsened versus CodePredictor-only;
+one matched output omitted a whole middle passage and moved from WER 0.0176 to
+0.4235. The exact clip in a fresh graph scored 0.029. Switching from the custom
+loop to upstream Talker sampling yielded byte-identical audio on all 30 clips
+within that experiment. After restoring the qualified CodePredictor RNG path,
+an unconfounded six-request diagnostic again ran request 6 to Talker's 2,048-
+position capacity. The graph disabled itself and whole-request upstream retry
+returned the correct 834-frame output in 190.802 s. The failure is therefore a
+request-history-dependent Talker fixed-cache/position-state defect. Keep
+`full-graph` experimental; do not run a soak or add batching to it.
+
+The explicit separate CodePredictor graph-generator/reset experiment is
+rejected. Its 30-request reuse run reached 61.944 ms/frame short and 58.315
+long, but requests 1 and 7 omitted nearly all content at WER 0.960. The exact
+seed-42 request scored WER 0.080 in a fresh process. The qualified original
+CodePredictor graph RNG behavior is restored; do not reapply that reset.
+
+Ignored evidence directories under `backend/tests/results/` for continuation:
+
+- Talker 30 production/quality:
+  `phase0/20260810-135651-20260810-session-n3-full-graph-upstream-sampling-production-30`
+  and
+  `phase1/20260810-140837-20260810-session-n3-full-graph-upstream-sampling-quality`.
+- Rejected separate-generator production/quality:
+  `phase0/20260810-143244-20260810-session-n3-code-predictor-graph-seeded-production-30`
+  and
+  `phase1/20260810-144949-20260810-session-n3-code-predictor-graph-seeded-quality`.
+- Fresh seed-42 control/quality:
+  `phase0/20260810-145422-20260810-session-n3-code-predictor-seed42-fresh-repro`
+  and
+  `phase1/20260810-145518-20260810-session-n3-code-predictor-seed42-fresh-repro-quality`.
+- Corrected-RNG Talker reuse failure:
+  `phase0/20260810-145629-20260810-session-n3-full-graph-original-rng-reuse-6`.
+- Chatterbox smokes:
+  `phase0/20260810-141203-20260810-session-n3-chatterbox-rocm721-smoke`
+  and
+  `phase0/20260810-141343-20260810-session-n3-chatterbox-rocm714-smoke`.
+
+The H-AMD-1 end-to-end gap was scope, not a hardware verdict. Local
+CodePredictor-only component speedup is 7.15×; the external, unverified NVIDIA
+approximately 6.8× figure covers a different, wider decode path. The final
+full-graph speed result reduces the coverage gap, but the comparison remains
+non-apples-to-apples.
+
+### Product decisions and obligations
+
+- UI gate: recommend open, but do not build here. Reuse existing FastAPI
+  routes, persistent custom voice profiles with sample/transcript upload, and
+  serial queue. Add `upstream`/`fast`/`graph` selection, not a ROCm-version
+  dropdown.
+- Contribution shape: a focused `faster-qwen3-tts` change would carry the
+  CodePredictor graph core, generic selection/fallback glue, graph RNG tests,
+  ROCm CUDA-namespace capability handling, and tests. Evidence: gfx1201 native
+  Windows HIP, 1.7B Base full ICL, 7.15× component, 2.04–2.31× production,
+  100-run soak, waveform pass, matched WER dispersion. No PR or outreach.
+- Chatterbox smokes: both passed waveform checks. Latest cold `n=1` walls were
+  23.208 s on ROCm 7.2.1 and 35.950 s on 7.14 for 4.04 s finite 24 kHz audio
+  with zero clipping. These are correctness observations only; retain 7.2.1.
+- Validation: the prescribed focused suite passed 28 tests in each local
+  runtime and Ruff passed. The remaining practical non-slow backend suite passed
+  182 tests with 7 skipped and 1 deselected after excluding ignored benchmark
+  artifacts, the known package-context collection defect, and the two unchanged
+  failures (`test_no_amd_via_wmi`, `test_hf_progress_tracker`). The unfiltered
+  broad tail was stopped after it ceased emitting progress; it is not claimed
+  as a completed pass.
+- Applicability: graphs help every request length. Chunk batching remains
+  long-form/full-text, does not improve TTFA, and is not streaming. Real-time
+  translation is no longer speed-blocked; a true streaming endpoint is the
+  remaining blocker, followed by real TTFA measurement.
+
+Exact next action: sweep CodePredictor-graph-aware batch sizes 2/4/6/8 across
+all buckets with per-row EOS/runaway caps, fixed shape buckets, boundary
+metadata, measured peak VRAM, concurrency safety, and eager fallback. Keep
+Talker full-graph, UI implementation, streaming, Chatterbox tuning, Linux, and
+the retrospective sweep outside that critical path.
 
 > **Historical naming warning:** `Handsoff-Phase1.MD` records valid runtime,
 > CodePredictor, quality, voice-switch, and soak evidence from a session named

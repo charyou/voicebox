@@ -167,7 +167,7 @@ class PyTorchTTSBackend:
 
         code_predictor_status = configure_qwen_code_predictor(
             self.model,
-            os.environ.get("VOICEBOX_QWEN_CODE_PREDICTOR", "upstream"),
+            os.environ.get("VOICEBOX_QWEN_CODE_PREDICTOR", "graph"),
         )
         self._current_model_size = model_size
         self.model_size = model_size

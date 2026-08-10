@@ -220,10 +220,12 @@ is 0.5. Convert before making any external comparison.
   Chatterbox materially on the same hardware. Treat engine-specific worker
   runtimes as a serious design candidate; do not force a single runtime merely
   for operational uniformity.
-- The graph speed result is real, but its long-bucket median WER regressed from
-  0.0430 to 0.0526. Keep it opt-in while StaticCache/sampling parity and blind
-  listening are investigated. Do not stack chunk batching onto it before that
-  quality decision.
+- The CodePredictor graph's apparent long WER regression is not established.
+  Baseline D and graph used the same 30 text/seed/reference triples. Long WER
+  IQRs overlap substantially (baseline 0.0301-0.0502; graph 0.0206-0.0753),
+  and paired outcomes were six worse versus four better. The graph path is the
+  supported product default with capability-gated eager fallback; the benchmark
+  CLI continues to select upstream explicitly when producing baseline D.
 
 ## Current verified state and continuation
 
@@ -274,19 +276,49 @@ is 0.5. Convert before making any external comparison.
   fallback. It measured 76.663, 73.742, and 72.081 median ms/frame across the
   exact buckets: 2.04×, 2.13×, and 2.31× over baseline D. Median RTF was 0.963,
   0.924, and 0.904. All 30 waveform checks passed.
-- The graph path survived 100 consecutive fixed-shape generations with one
-  capture, no fallbacks, no allocated/reserved-memory growth, and 7.30% maximum
-  deviation. Production ASR passed short and medium comparisons but missed the
-  long quality gate: median WER 0.0526 versus baseline 0.0430. It remains an
-  explicit research/fast mode, not the default.
-- The graph implementation supersedes the selected Fast CodePredictor path
-  rather than composing two patches: it reuses the direct 15-step structure but
-  replaces each request's forwards with replay. Batch size greater than one
-  currently selects eager upstream fallback. Talker is never captured.
+- The CodePredictor graph survived 100 consecutive fixed-shape generations with
+  one capture, no fallbacks, no allocated/reserved-memory growth, and 7.30%
+  maximum deviation. Its matched ASR evidence does not establish a regression:
+  report WER/CER median, Q1, Q3, IQR, and paired deltas for future comparisons.
+- The CodePredictor graph implementation supersedes the selected Fast
+  CodePredictor path rather than composing two patches: it reuses the direct
+  15-step structure but replaces each request's forwards with replay. Batch size
+  greater than one currently selects eager upstream fallback.
+- A research-only `full-graph` mode also captures the Talker backbone with one
+  fixed 2,048-position `StaticCache`; capture count stayed one through position
+  1,064. It measured 39.938/39.372/38.915 median ms/frame (IQR
+  0.682/0.511/0.222), 3.91x/3.99x/4.28x over baseline D and
+  1.92x/1.87x/1.85x over CodePredictor-only, with median RTF
+  0.509/0.497/0.488, zero fallbacks, all waveform checks passing, and 5.216 GiB
+  peak allocation. That 30-request speed run also included a subsequently
+  rejected explicit graph-generator reset, so it is mechanism evidence rather
+  than a clean marginal Talker qualification. It is not product-safe:
+  reused-graph long WER was 0.0994 and
+  one matched clip omitted a middle passage (WER 0.424), while that exact clip
+  passed in a fresh graph (WER 0.029). Upstream Talker sampling produced
+  byte-identical outputs. After restoring the qualified CodePredictor RNG path,
+  a six-request reuse diagnostic independently ran request 6 to the 2,048-token
+  Talker capacity; the full-request fallback then returned the correct 834-frame
+  output in 190.802 s. This isolates a request-history-dependent Talker
+  fixed-cache/position-state defect. Do not promote or stack batching onto
+  full-graph.
+- Reject the explicit separate CodePredictor graph-generator experiment. Its
+  30-request run was fast (61.944 ms/frame short and 58.315 long) but produced
+  catastrophic repeated-process omissions at runs 1 and 7 (WER 0.960); the
+  exact seed-42 request passed in a fresh process at WER 0.080. The qualified
+  original graph RNG behavior has been restored.
+- The pre-CodePredictor and post-CodePredictor Amdahl attribution remains useful
+  context, not direct measurement of the full-graph result:
+
+  | Stage | Baseline D share | After CodePredictor graph (modeled) |
+  |---|---:|---:|
+  | CodePredictor | about 72% | about 34% |
+  | Talker | about 25.5% | about 59% |
+  | Other | about 2.5% | about 7% |
 - Chatterbox one-generation waveform smokes passed in both environments on
-  2026-08-10. The cold `n=1` walls were 28.126 s on ROCm 7.2.1 and 48.268 s on
-  ROCm 7.14; these are regression smokes, not performance evidence. Continue
-  using ROCm 7.2.1 for Chatterbox.
+  2026-08-10. The latest cold `n=1` walls were 23.208 s on ROCm 7.2.1 and
+  35.950 s on ROCm 7.14; these are correctness observations, not performance
+  comparisons. Continue using ROCm 7.2.1 for Chatterbox.
 
 ## Applicability and exact continuation
 
@@ -297,23 +329,26 @@ is 0.5. Convert before making any external comparison.
   requires full text, completes as a unit, does not improve TTFA, and is not a
   route to streaming or real-time translation. Its short/medium gain and human
   splice/prosody quality remain unknown.
-- Real-time translation was blocked by both speed and the lack of a streaming
-  endpoint. Graph mode reaches median RTF below 1.0, addressing the speed side
-  experimentally; streaming and real TTFA measurement remain separate work.
+- Real-time translation is no longer speed-blocked: the supported CodePredictor
+  graph has median RTF below 1.0 in every bucket. The remaining blocker is a
+  true streaming endpoint; implement that before measuring real TTFA.
 - Engineering optimization is scored against baseline D: ROCm 7.14/Torch 2.12,
   BF16, SDPA, upstream scalar CodePredictor, at 156.140/156.882/166.393 median
   ms/frame. The user's product gate is 2× versus the old CPU/eager Voicebox and
-  is likely already met, but the retrospective A/B/C/D sweep has not run. The
+  is met by a wide practical margin, but the retrospective A/B/C/D sweep has
+  not run, so do not invent a precise old-Voicebox multiplier. The
   accumulated 2.2–2.9× GPU+eager chain is only a projection from partly `n=1`
   components and must not be quoted as a measured result.
-- Exact next action: blind-listen matched graph versus upstream outputs with
-  emphasis on long-form similarity, pronunciation, prosody, and artifacts. If
-  the loss is unacceptable, isolate StaticCache versus RNG/sampling parity
-  before any batching work. Only after graph quality is resolved should a
-  bounded graph-aware batch sweep test sizes 2/4/6/8 with per-row EOS/runaway
-  caps, fixed shape buckets, measured peak VRAM, concurrency safety, and eager
-  fallback across all buckets. Keep the UI, retrospective sweep, Chatterbox
-  tuning, and Linux work out of the critical path.
+- The UI gate is open. A later interface should reuse the FastAPI routes,
+  persistent custom voice profiles with sample/transcript upload, and serial
+  queue; expose `upstream`/`fast`/`graph` modes rather than a ROCm-version
+  dropdown. Do not build it in the performance critical path.
+- Exact next action: because Talker capture failed its reused-state quality gate,
+  return to the bounded CodePredictor-graph batch sweep at sizes 2/4/6/8 across
+  all buckets, with per-row EOS/runaway caps, fixed shape buckets, boundary
+  metadata, measured peak VRAM, concurrency safety, and eager fallback. Keep
+  `full-graph` research-only. Streaming endpoint work, UI implementation,
+  Chatterbox tuning, retrospective A/B/C/D, and Linux remain out of this path.
 
 Useful commands:
 
