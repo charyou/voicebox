@@ -184,6 +184,23 @@ def _migrate_generations(engine, inspector, tables: set[str]) -> None:
             "source VARCHAR NOT NULL DEFAULT 'manual'",
             "source",
         )
+    columns = _get_columns(inspector, "generations")
+    if "optimization_mode" not in columns:
+        _add_column(engine, "generations", "optimization_mode VARCHAR", "optimization_mode")
+    if "optimization_selected" not in columns:
+        _add_column(
+            engine,
+            "generations",
+            "optimization_selected VARCHAR",
+            "optimization_selected",
+        )
+    if "runtime_events" not in columns:
+        _add_column(
+            engine,
+            "generations",
+            "runtime_events JSON NOT NULL DEFAULT '[]'",
+            "runtime_events",
+        )
 
 
 def _migrate_effect_presets(engine, inspector, tables: set[str]) -> None:

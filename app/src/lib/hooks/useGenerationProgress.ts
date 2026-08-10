@@ -12,6 +12,8 @@ interface GenerationStatusEvent {
   duration?: number;
   error?: string;
   source?: string;
+  optimization_selected?: string;
+  runtime_events?: string[];
 }
 
 // Agent-initiated generations are played by the floating pill, not the
@@ -84,6 +86,18 @@ export function useGenerationProgress() {
             // Refetch history to pick up the completed generation
             queryClient.refetchQueries({ queryKey: ['history'] });
 
+            if (data.runtime_events?.length) {
+              toast({
+                title: data.runtime_events.some((item) =>
+                  item.toLowerCase().includes('device event'),
+                )
+                  ? 'Generation completed after a device event'
+                  : 'Generation used a fallback',
+                description: data.runtime_events.join(' '),
+                variant: 'destructive',
+              });
+            }
+
             // If this generation was queued for a story, add it now
             const storyId = removePendingStoryAdd(id);
             if (storyId) {
@@ -133,7 +147,9 @@ export function useGenerationProgress() {
 
             toast({
               title: data.status === 'not_found' ? 'Generation not found' : 'Generation failed',
-              description: data.error || 'An error occurred during generation',
+              description:
+                [data.error, ...(data.runtime_events ?? [])].filter(Boolean).join(' ') ||
+                'An error occurred during generation',
               variant: 'destructive',
             });
           }

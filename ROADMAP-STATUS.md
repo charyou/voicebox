@@ -22,7 +22,42 @@ phase numbers.
 | Phase 0 — baseline | Complete for the active Windows gate; normalized production series recorded | The harness now makes ms/generated acoustic frame primary, enforces ten observations per compared bucket, reports median/IQR and frames, and checkpoints each request. A 30-request ROCm 7.14 Qwen baseline is complete. Segmented fixed ASR, pause plots, duration/frame expectations, and loop/tail diagnostics replace the defective one-window long-form evaluation. |
 | Phase 1 — ROCm 7.14 characterization | Complete for the active Windows scope; engine-scoped adoption | Isolated 7.2.1/2.9.1 and 7.14/2.12 environments, matched realistic workload, dtype/attention A/B, allocator, graph, compiler, profiler, and sparsity probes are recorded. Use 7.14 for Qwen; keep Chatterbox on 7.2.1. Linux is backlog, not an active exit criterion. |
 | Phase 2 — low-risk runtime/cache | In progress | Qwen prompt caching is bounded and functional. SDPA is decisively better than eager. Full FP16 is rejected as a default. Stable profile/revision cache keys, reusable output/sampling buffers, and single-GPU `device_map` removal remain open. Chatterbox prepared conditioning is still low leverage. |
-| Phase 3+ | CodePredictor graph qualified; Talker capture stopped at quality gate | CodePredictor-only graph measured 2.04–2.31× over baseline D and passed a 100-generation no-growth/no-fallback soak. Matched inputs, overlapping WER IQRs, and paired deltas do not establish its apparent long regression, so capability-gated graph is now the product default. Research `full-graph` measured 3.91–4.28× over D but omitted content after graph reuse; it remains experimental. Batching is reopened. |
+| Phase 3+ | Both graph paths research-only; upstream restored as product default | CodePredictor graph retains its 2.04–2.31× mechanism evidence, but a new audio-retaining varying-shape soak reproduced two catastrophic one-phrase omissions at WER 0.960, including a byte-identical fresh-process seed-42 reproduction. Talker request 6 still reaches capacity after H1–H5 guards. Batching remains blocked until state hygiene is clean. |
+
+## Session N+4 correction and gate result
+
+Crash forensics found real 09:56 (117) and 11:03 (141) WATCHDOG dumps. The
+older CodePredictor 30-run spans 11:03 at request 27, whose WER and latency were
+ordinary; every explicitly N+3-labelled run is after both events. Later WER
+events were old-dump re-reports. The single Talker WER-0.4235 omitted-middle
+clip is withdrawn as independent evidence because it did not reproduce, not
+because the crash explained it.
+
+The full-graph speed table below is contaminated by the rejected CodePredictor
+generator and superseded for qualification. Record-based deconfounding models
+the qualified combination at 54.657/54.089/52.681 ms/frame, 2.86×/2.90×/3.16×
+over baseline D, approximate RTF 0.683/0.676/0.659, and marginal
+1.40×/1.36×/1.37× over CodePredictor graph. Talker alone is an approximately
+1.84× Amdahl estimate, not a direct clean measurement.
+
+Talker H4 was eliminated because upstream also calls `StaticCache.update()`.
+Permanent pointer assertions and the reproduced run eliminate H1; installed
+Transformers resets cache tensors in place and the zero-tail probes eliminate
+H2; sequence length is now in the mask key and H3 still reproduces; request
+epochs eliminate H5. The crash-free six-request run still hit 2,048 at request
+6 and safely retried to 834 frames.
+
+The default graph completed two changing-shape 100-request runs with one
+capture, zero fallbacks/health failures, no live-memory growth, and no actual
+device event. The audio run nevertheless had two reproduced WER-0.960 semantic
+omissions (requests 1 and 61); seed 42 reproduced byte-identically fresh.
+Therefore upstream is restored as the application/backend default and graph is
+explicit research mode. The UI is now built with the three product-visible
+modes, persistent profiles, surfaced runtime events, and blind matched A/B.
+
+Exact next action: debug the CodePredictor graph omission reproducer, then
+repeat an audio-retaining varying-shape 100-generation gate. Do not batch while
+the shipped graph state class is unresolved.
 
 ## Windows ROCm 7.14 decision
 
@@ -90,7 +125,7 @@ while S3Gen waveform reconstruction is 59.8–60.1% for 400–1500 characters.
 Reference conditioning remains below 1%. This corrects the earlier fixed-shape
 assumption that T3 is always the first Chatterbox target.
 
-## Quality and UI gates
+## Session N+3 historical quality and UI gates (superseded by N+4 above)
 
 All valid baseline WAVs passed finite/non-silent/duration/peak/sample-rate
 checks. The apparent long-bucket WER near 0.594 was caused by the old evaluator
@@ -115,7 +150,7 @@ profiles with sample/transcript upload, and the serial queue, adding an
 `upstream`/`fast`/`graph` selector rather than a ROCm-version dropdown. No UI
 was built in this session.
 
-## Exact continuation order
+## Session N+3 historical continuation order (superseded by N+4 above)
 
 1. Run the bounded CodePredictor-graph batch sweep at 2/4/6/8 across every
    bucket. Measure peak VRAM and require per-row EOS/runaway caps, boundary

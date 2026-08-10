@@ -5,10 +5,10 @@
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
 Canonical Phase 1 is complete for the active Windows scope with an
 engine-scoped runtime decision. Linux is deliberately deferred to the backlog.
-Canonical Phase 2 is in progress. The CodePredictor graph is now the
-capability-gated product default after matched-input dispersion and paired WER
-analysis did not establish the apparent long regression. Talker full-graph is
-research-only after a reused-cache content omission. Production-realistic
+Canonical Phase 2 is in progress. Upstream scalar CodePredictor is again the
+safe product default: the graph path reproduced two catastrophic semantic
+omissions in a varying-shape soak and is explicit research mode. Talker
+full-graph is also research-only after its deterministic reuse failure. Production-realistic
 evidence and the full ROCm 7.14 feature
 audit are in `ROCM-714-EVALUATION.md`; read `ROADMAP-STATUS.md` for the current
 requirement mapping.
@@ -18,7 +18,127 @@ This is the context-free continuation point for a new session. `AGENTS.md` and
 Read them, then `ROADMAP.md`, `ROADMAP-STATUS.md`, and this file. Benchmark
 outputs and user reference data are intentionally ignored by Git.
 
-## Session N+3 current continuation
+## Session N+4 current continuation
+
+### Decision summary
+
+- The application/backend default is `upstream`. `fast` and `graph` remain
+  explicit Qwen modes in the UI and benchmark CLI. Do not re-promote graph
+  until the reproduced CodePredictor state/RNG defect is fixed and passes a
+  new audio-retaining varying-shape 100-generation gate.
+- Talker remains `full-graph` research-only. The crash-free six-request
+  reproducer again hit position 2,048 at request 6, then whole-request eager
+  retry returned the correct 834 frames. H1 cache-address churn, H2 uncleared
+  cache tail, H3 mask-key geometry, H4 upstream direct-copy difference, and H5
+  missing request epoch were all eliminated; the defect remains below those
+  guards.
+- The test UI is built. It reuses persistent custom profiles/sample+transcript
+  upload and the serial queue, exposes `upstream`/`fast`/`graph`, persists and
+  surfaces fallback/device telemetry, and provides randomized unlabeled
+  same-text/seed/reference A/B playback with reveal.
+- Batching is still deferred. Section 4 did not come back clean.
+
+### Crash forensics and standing evidence
+
+Windows records contain genuine WATCHDOG dumps at 09:56 (LiveKernelEvent 117)
+and 11:03 (141). The older CodePredictor 30-run qualification spans the second
+event at request 27 (11:03:26-11:04:29), but that clip was ordinary: WER
+0.0118, 78.281 ms/frame. All explicitly N+3-labelled runs began at 12:59 or
+later and are after both crashes; none spans one. The 14:18 and 18:00 WER
+bursts only re-reported older dump files. The harness now distinguishes the
+dump timestamp from the report timestamp.
+
+N+3 run classification (all **after**, none spanning):
+
+| Start | Run | Requests |
+|---|---|---:|
+| 12:59 | full-graph short smoke | 1 |
+| 13:00 | full-graph 512 diagnostic | 1 |
+| 13:01 | CodePredictor control | 1 |
+| 13:03 | full-graph 512 clean | 1 |
+| 13:04 | full-graph long smoke | 1 |
+| 13:08 | full-graph production partial | 5 |
+| 13:14 | run-6 4096 diagnostic | 1 |
+| 13:16 | production partial v2 | 5 |
+| 13:28 | RNG reset six | 6 |
+| 13:30 | full-graph production 30 | 30 |
+| 13:49-13:55 | upstream-sampling controls/repros | 3 x 1 |
+| 13:56 | upstream-sampling production 30 | 30 |
+| 14:13-14:14 | Chatterbox 7.2.1/7.14 smokes | 2 x 1 |
+| 14:32 | seeded CodePredictor production 30 | 30 |
+| 14:54 | seed-42 fresh control | 1 |
+| 14:56 | corrected-RNG Talker reuse six | 6 |
+
+Therefore the reproduced Talker request-6 failure and rejected-generator
+requests 1/7 remain trusted. The WER-0.4235 omitted-middle Talker clip did not
+fall in a crash window, but it occurred once; under reproduce-or-discard it is
+withdrawn as independent evidence and retained only as unattributed. A single
+anomaly is never a finding; reproduce it or label it unattributed. Every long
+run must retain per-request start/end checkpoints and be checked against dump
+time, not WER report time. Do not use the hardware instability as a universal
+explanation.
+
+No captured process crossed a genuine reset, so error-versus-silent-garbage
+behavior after reset could not be observed safely. Both graph paths now use a
+request-boundary device sentinel, output/replay canary, finite-output check,
+cache `data_ptr()` identity assertion, and whole-request RNG-restored eager
+retry. Talker additionally enforces request epochs and zero cache tail.
+
+### Corrected Talker arithmetic
+
+The published 39.938/39.372/38.915 ms/frame full-graph result included the
+rejected CodePredictor generator and is **superseded for product qualification**.
+Using matched per-request records, `full + qualified CP - rejected CP` gives a
+modeled clean stack of 54.657/54.089/52.681 ms/frame, 2.86x/2.90x/3.16x over
+baseline D, approximate RTF 0.683/0.676/0.659, and only 1.40x/1.36x/1.37x
+marginal over the supported CP graph. Talker's standalone speedup remains an
+Amdahl estimate of about 1.84x, not a direct clean measurement; that smaller
+headroom than CodePredictor's about 4.7x is mechanically plausible because the
+1.7B backbone performs substantial token compute.
+
+### Default varying-shape qualification: failed quality
+
+Two crash-free 100-request changing text/seed/reference runs completed with
+one capture, zero fallbacks/health failures, zero waveform failures, zero >3x
+latency outliers, and only 25.6 KiB live-allocation growth. The caching
+allocator reserved an additional 1.275 GiB across new shapes, reaching 6.029
+GiB by request 75 and 6.044 GiB at request 100; peak live allocation was 5.282
+GiB (5.802 GiB in the first non-audio pass).
+
+The audio-retaining run failed semantic quality despite clean telemetry. WER
+median/Q1/Q3/IQR was 0.0702/0.0353/0.0936/0.0583 and CER was
+0.0252/0.0148/0.0375/0.0228. Requests 1 and 61 each produced only "Guten
+Morgen" (WER/CER 0.960/0.956); both are >3x median, both were crash-free, and
+seed-42 reproduced byte-identically in a fresh graph process. All waveform
+checks passed, demonstrating why semantic checks are mandatory. Baseline D's
+matched 30 had WER 0.0552/0.0400/0.0998/0.0598 and CER
+0.0265/0.0182/0.0342/0.0160. On the matched first 30, WER was 12 worse/14
+better/4 equal with median delta 0; CER was 10 worse/16 better/4 equal with
+median delta -0.0030. Medians hide the catastrophic tail and do not rescue the
+graph.
+
+Validation passed 49 focused Python tests (the three N+4 graph/UI/benchmark
+files plus generation download/failure routes), scoped Ruff, frontend
+TypeScript checking, and an alternate-output Vite production build. The two
+repository venv launchers currently point to a removed base Python; use bundled
+Python 3.12.13 with `backend/venv-rocm714/Lib/site-packages` on `PYTHONPATH`
+until those venvs are repaired. The final frontend build command was
+`npm run build -- --outDir '..\backend\tests\.tmp-ui-build-final'`; the normal
+`app/dist` directory was locked by another process.
+
+Ignored evidence directories: `phase0/20260810-160431-...soak-100` (state,
+no WAVs), `phase0/20260810-171826-...soak-100-audio`,
+`phase1/20260810-182508-...varying-shape-quality`,
+`phase0/20260810-155506-...full-graph-reuse-6-v2`, and
+`phase0/20260810-184047-...graph-seed42-fresh-repro`.
+
+Exact next action: bisect the CodePredictor graph's reproducible semantic
+omission (seed-42 fresh WAV hash equals soak request 1; request 61 repeats the
+same one-phrase failure at seed 102). Keep upstream default, keep both graph
+modes research-only, and do not start batching. After a fix, repeat the
+audio-retaining varying-shape 100-generation gate before any promotion.
+
+## Session N+3 historical record (superseded by N+4 above)
 
 ### WER decision
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from typing import Literal
 
@@ -45,6 +46,7 @@ async def run_generation(
     max_chunk_chars: int | None = None,
     crossfade_ms: int | None = None,
     version_id: str | None = None,
+    optimization_mode: str | None = None,
 ) -> None:
     """Execute TTS inference and persist the result.
 
@@ -63,9 +65,15 @@ async def run_generation(
     task_manager = get_task_manager()
     bg_db = next(get_db())
     pipeline_started = time.perf_counter()
+    runtime_events: list[str] = []
+    selected_optimization: str | None = None
+    telemetry_before: dict | None = None
 
     try:
         tts_model = get_tts_backend_for_engine(engine)
+        if engine == "qwen":
+            requested_optimization = optimization_mode or "upstream"
+            _prepare_qwen_optimization_mode(tts_model, requested_optimization)
 
         if not tts_model.is_loaded():
             await history.update_generation_status(generation_id, "loading_model", bg_db)
@@ -73,6 +81,21 @@ async def run_generation(
         stage_started = time.perf_counter()
         await load_engine_model(engine, model_size)
         load_seconds = time.perf_counter() - stage_started
+        if engine == "qwen":
+            selected_optimization = getattr(
+                tts_model,
+                "code_predictor_implementation",
+                "upstream",
+            )
+            if selected_optimization != requested_optimization:
+                selection_reason = (getattr(tts_model, "code_predictor_status", None) or {}).get(
+                    "reason", "reason unavailable"
+                )
+                runtime_events.append(
+                    f"Fallback: requested {requested_optimization}, selected "
+                    f"{selected_optimization}: {selection_reason}"
+                )
+            telemetry_before = _qwen_runtime_snapshot(tts_model)
 
         stage_started = time.perf_counter()
         voice_prompt = await profiles.create_voice_prompt_for_profile(
@@ -83,7 +106,13 @@ async def run_generation(
         )
         prompt_seconds = time.perf_counter() - stage_started
 
-        await history.update_generation_status(generation_id, "generating", bg_db)
+        await history.update_generation_status(
+            generation_id,
+            "generating",
+            bg_db,
+            optimization_selected=selected_optimization,
+            runtime_events=runtime_events,
+        )
         trim_fn = trim_tts_output if engine_needs_trim(engine) else None
         runaway_detector = has_tts_runaway if engine_retries_runaway(engine) else None
 
@@ -102,6 +131,8 @@ async def run_generation(
         stage_started = time.perf_counter()
         audio, sample_rate = await generate_chunked(tts_model, text, voice_prompt, **gen_kwargs)
         inference_seconds = time.perf_counter() - stage_started
+        if engine == "qwen":
+            runtime_events.extend(_qwen_runtime_events(telemetry_before, _qwen_runtime_snapshot(tts_model)))
         postprocess_started = time.perf_counter()
 
         # --- Normalize (generate and regenerate always; retry skips) -----
@@ -143,6 +174,8 @@ async def run_generation(
             db=bg_db,
             audio_path=final_path,
             duration=duration,
+            optimization_selected=selected_optimization,
+            runtime_events=runtime_events,
         )
         postprocess_seconds = time.perf_counter() - postprocess_started
         total_seconds = time.perf_counter() - pipeline_started
@@ -169,11 +202,17 @@ async def run_generation(
         _notify_speak_end(generation_id, status="cancelled")
     except Exception as e:
         logger.exception("TTS generation failed: generation_id=%s", generation_id)
+        if engine == "qwen" and "tts_model" in locals():
+            runtime_events.extend(_qwen_runtime_events(telemetry_before, _qwen_runtime_snapshot(tts_model)))
+        if _looks_like_device_event(e):
+            runtime_events.append(f"Device event: {type(e).__name__}: {e}")
         await history.update_generation_status(
             generation_id=generation_id,
             status="failed",
             db=bg_db,
             error=str(e),
+            optimization_selected=selected_optimization,
+            runtime_events=_deduplicate(runtime_events),
         )
         _notify_speak_end(generation_id, status="failed")
     else:
@@ -181,6 +220,84 @@ async def run_generation(
     finally:
         task_manager.complete_generation(generation_id)
         bg_db.close()
+
+
+def _prepare_qwen_optimization_mode(tts_model, requested: str) -> None:
+    """Select a request-scoped Qwen mode while the serial inference slot is held.
+
+    qwen-tts installs the selected CodePredictor implementation while loading.
+    Switching modes therefore requires a model reload; repeated requests using
+    the same requested mode keep the resident model and its captured graph.
+    """
+
+    current_status = getattr(tts_model, "code_predictor_status", None) or {}
+    current_requested = current_status.get("requested")
+    if tts_model.is_loaded() and current_requested != requested:
+        logger.info(
+            "Reloading Qwen model to switch optimization mode: %s -> %s",
+            current_requested,
+            requested,
+        )
+        tts_model.unload_model()
+    os.environ["VOICEBOX_QWEN_CODE_PREDICTOR"] = requested
+
+
+def _qwen_runtime_snapshot(tts_model) -> dict | None:
+    model = getattr(tts_model, "model", None)
+    if model is None:
+        return None
+    try:
+        from ..backends.qwen_optimizations import qwen_code_predictor_runtime_status
+
+        return qwen_code_predictor_runtime_status(model)
+    except Exception:
+        logger.debug("Could not collect Qwen runtime telemetry", exc_info=True)
+        return None
+
+
+def _qwen_runtime_events(before: dict | None, after: dict | None) -> list[str]:
+    if after is None:
+        return []
+    before = before or {}
+    events: list[str] = []
+    fallback_fields = (
+        ("fallback_count", "last_fallback_reason", "CodePredictor"),
+        ("talker_graph_fallback_count", "talker_graph_last_fallback_reason", "Talker"),
+    )
+    for count_key, reason_key, label in fallback_fields:
+        delta = int(after.get(count_key, 0)) - int(before.get(count_key, 0))
+        if delta > 0:
+            reason = after.get(reason_key) or "reason unavailable"
+            events.append(f"Fallback: {label} fell back {delta} time(s): {reason}")
+    disabled_fields = (
+        ("runtime_disabled", "runtime_disabled_reason", "CodePredictor"),
+        ("talker_graph_runtime_disabled", "talker_graph_runtime_disabled_reason", "Talker"),
+    )
+    for flag_key, reason_key, label in disabled_fields:
+        if after.get(flag_key) and not before.get(flag_key):
+            reason = after.get(reason_key) or "reason unavailable"
+            prefix = "Device event" if _looks_like_device_event(reason) else "Runtime event"
+            events.append(f"{prefix}: {label} optimization disabled: {reason}")
+    return _deduplicate(events)
+
+
+def _looks_like_device_event(error: object) -> bool:
+    message = str(error).lower()
+    markers = (
+        "device lost",
+        "device reset",
+        "device/context",
+        "context lost",
+        "invalid device context",
+        "hiperror",
+        "torch_hip",
+        "canary",
+    )
+    return any(marker in message for marker in markers)
+
+
+def _deduplicate(events: list[str]) -> list[str]:
+    return list(dict.fromkeys(events))
 
 
 def _log_generation_metrics(

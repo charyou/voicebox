@@ -86,6 +86,11 @@ class GenerationRequest(BaseModel):
     model_size: Optional[str] = Field(default="1.7B", pattern="^(1\\.7B|0\\.6B|1B|3B)$")
     instruct: Optional[str] = Field(None, max_length=500)
     engine: Optional[str] = Field(default="qwen", pattern="^(qwen|qwen_custom_voice|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$")
+    optimization_mode: Optional[str] = Field(
+        default=None,
+        pattern="^(upstream|fast|graph)$",
+        description="Qwen CodePredictor implementation for this request.",
+    )
     personality: bool = Field(
         default=False,
         description="When true and the profile has a personality prompt, the input text is rewritten in-character before TTS.",
@@ -115,6 +120,9 @@ class GenerationResponse(BaseModel):
     instruct: Optional[str] = None
     engine: Optional[str] = "qwen"
     model_size: Optional[str] = None
+    optimization_mode: Optional[str] = None
+    optimization_selected: Optional[str] = None
+    runtime_events: List[str] = Field(default_factory=list)
     status: str = "completed"
     error: Optional[str] = None
     is_favorited: bool = False

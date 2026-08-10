@@ -71,6 +71,11 @@ async def generate_speech(
     from ..backends import engine_has_model_sizes
 
     engine = _resolve_generation_engine(data, profile)
+    if data.optimization_mode is not None and engine != "qwen":
+        raise HTTPException(
+            status_code=400,
+            detail="optimization_mode is supported only by the Qwen Base voice-cloning engine",
+        )
     try:
         profiles.validate_profile_engine(profile, engine)
     except ValueError as e:
@@ -104,6 +109,7 @@ async def generate_speech(
         engine=engine,
         model_size=model_size if engine_has_model_sizes(engine) else None,
         source=source,
+        optimization_mode=data.optimization_mode,
     )
 
     task_manager.start_generation(
@@ -139,6 +145,7 @@ async def generate_speech(
             mode="generate",
             max_chunk_chars=data.max_chunk_chars,
             crossfade_ms=data.crossfade_ms,
+            optimization_mode=data.optimization_mode,
         ),
     )
 
@@ -181,6 +188,7 @@ async def retry_generation(generation_id: str, db: Session = Depends(get_db)):
             seed=gen.seed,
             instruct=gen.instruct,
             mode="retry",
+            optimization_mode=gen.optimization_mode,
         ),
     )
 
@@ -226,6 +234,7 @@ async def regenerate_generation(generation_id: str, db: Session = Depends(get_db
             instruct=gen.instruct,
             mode="regenerate",
             version_id=version_id,
+            optimization_mode=gen.optimization_mode,
         ),
     )
 
@@ -294,6 +303,9 @@ async def get_generation_status(generation_id: str, db: Session = Depends(get_db
                     # Agent-originated sources ("mcp", "rest") skip main-window
                     # autoplay — the floating pill plays those directly.
                     "source": gen.source,
+                    "optimization_mode": gen.optimization_mode,
+                    "optimization_selected": gen.optimization_selected,
+                    "runtime_events": gen.runtime_events or [],
                 }
                 yield f"data: {json.dumps(payload)}\n\n"
 

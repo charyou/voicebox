@@ -66,6 +66,7 @@ async def create_generation(
     engine: Optional[str] = "qwen",
     model_size: Optional[str] = None,
     source: str = "manual",
+    optimization_mode: Optional[str] = None,
 ) -> GenerationResponse:
     """
     Create a new generation history entry.
@@ -104,6 +105,8 @@ async def create_generation(
         model_size=model_size,
         status=status,
         source=source,
+        optimization_mode=optimization_mode,
+        runtime_events=[],
         created_at=datetime.utcnow(),
     )
 
@@ -121,6 +124,8 @@ async def update_generation_status(
     audio_path: Optional[str] = None,
     duration: Optional[float] = None,
     error: Optional[str] = None,
+    optimization_selected: Optional[str] = None,
+    runtime_events: Optional[list[str]] = None,
 ) -> Optional[GenerationResponse]:
     """Update the status of a generation (used by async generation flow)."""
     generation = db.query(DBGeneration).filter_by(id=generation_id).first()
@@ -134,6 +139,10 @@ async def update_generation_status(
         generation.duration = duration
     if error is not None:
         generation.error = error
+    if optimization_selected is not None:
+        generation.optimization_selected = optimization_selected
+    if runtime_events is not None:
+        generation.runtime_events = runtime_events
 
     db.commit()
     db.refresh(generation)
@@ -221,6 +230,9 @@ async def list_generations(
             instruct=generation.instruct,
             engine=generation.engine or "qwen",
             model_size=generation.model_size,
+            optimization_mode=generation.optimization_mode,
+            optimization_selected=generation.optimization_selected,
+            runtime_events=generation.runtime_events or [],
             status=generation.status or "completed",
             error=generation.error,
             is_favorited=bool(generation.is_favorited),

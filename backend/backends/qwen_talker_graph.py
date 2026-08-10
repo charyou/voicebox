@@ -68,12 +68,27 @@ class QwenTalkerGraph:
         )
         self.attention_mask: torch.Tensor | None = None
         self._attention_masks: list[torch.Tensor | None] = []
-        self._mask_key: tuple[int, ...] | None = None
+        self._mask_key: tuple[int, tuple[int, ...]] | None = None
         self._create_causal_mask = create_causal_mask
         self._create_sliding_window_causal_mask = create_sliding_window_causal_mask
         self.graph: torch.cuda.CUDAGraph | None = None
         self.last_prefill_length: int | None = None
         self.max_decode_position: int | None = None
+        self.loaded_request_epoch: int | None = None
+        self._cache_data_ptrs: tuple[tuple[int, int], ...] | None = None
+        self._device_sentinel_value = 0x5147454E
+        self._device_sentinel = torch.full(
+            (),
+            self._device_sentinel_value,
+            dtype=torch.int64,
+            device=self.device,
+        )
+        self._device_sentinel_data_ptr = self._device_sentinel.data_ptr()
+        self._replay_canary_input = torch.zeros((), dtype=torch.int64, device=self.device)
+        self._replay_canary_output = torch.full((), -1, dtype=torch.int64, device=self.device)
+        self._replay_epoch = 0
+        self._request_replayed = False
+        self._finite_outputs = torch.ones((), dtype=torch.bool, device=self.device)
 
     def _initialize_cache(self) -> None:
         config = self.model.config
@@ -91,6 +106,48 @@ class QwenTalkerGraph:
         for layer in self.static_cache.layers:
             if not layer.is_initialized:
                 layer.lazy_initialization(dummy)
+
+    def _cache_pointer_signature(self) -> tuple[tuple[int, int], ...]:
+        return tuple(
+            (layer.keys.data_ptr(), layer.values.data_ptr())
+            for layer in self.static_cache.layers
+            if layer.is_initialized
+        )
+
+    def _assert_cache_identity(self) -> None:
+        if self._cache_data_ptrs is None:
+            return
+        current = self._cache_pointer_signature()
+        if current != self._cache_data_ptrs:
+            raise RuntimeError(
+                "Talker StaticCache tensor identity changed after graph capture."
+            )
+
+    def begin_request(self) -> None:
+        self._assert_runtime_context()
+        self._assert_cache_identity()
+        self._request_replayed = False
+        self._finite_outputs.fill_(True)
+        self._replay_canary_output.fill_(-1)
+
+    def _assert_runtime_context(self) -> None:
+        if not torch.cuda.is_available() or self.device_index >= torch.cuda.device_count():
+            raise RuntimeError("Talker graph CUDA/HIP device context is unavailable.")
+        if self._device_sentinel.data_ptr() != self._device_sentinel_data_ptr:
+            raise RuntimeError("Talker graph device sentinel address changed.")
+
+    def validate_request(self) -> None:
+        self._assert_runtime_context()
+        self._assert_cache_identity()
+        torch.cuda.synchronize(self.device)
+        if int(self._device_sentinel.item()) != self._device_sentinel_value:
+            raise RuntimeError("Talker graph device sentinel was corrupted.")
+        if self._request_replayed and int(self._replay_canary_output.item()) != int(
+            self._replay_canary_input.item()
+        ):
+            raise RuntimeError("Talker graph replay canary did not complete.")
+        if not bool(self._finite_outputs.item()):
+            raise RuntimeError("Talker graph produced non-finite hidden states.")
 
     def _mask_for_position(
         self,
@@ -112,20 +169,25 @@ class QwenTalkerGraph:
             past_key_values=self.static_cache,
         )
 
-    def _build_attention_masks(self, prompt_attention_mask: torch.Tensor | None) -> None:
+    def _build_attention_masks(
+        self,
+        prompt_attention_mask: torch.Tensor | None,
+        sequence_length: int,
+    ) -> None:
         full_attention_mask = None
-        mask_key: tuple[int, ...] = ()
+        pad_key: tuple[int, ...] = ()
         if prompt_attention_mask is not None:
             pad_counts = (prompt_attention_mask == 0).sum(dim=-1)
-            mask_key = tuple(int(value) for value in pad_counts.reshape(-1).tolist())
+            pad_key = tuple(int(value) for value in pad_counts.reshape(-1).tolist())
             full_attention_mask = torch.ones(
                 (prompt_attention_mask.shape[0], self.max_sequence_length),
                 dtype=prompt_attention_mask.dtype,
                 device=prompt_attention_mask.device,
             )
-            for batch_index, pads in enumerate(mask_key):
+            for batch_index, pads in enumerate(pad_key):
                 if pads:
                     full_attention_mask[batch_index, :pads] = 0
+        mask_key = (sequence_length, pad_key)
         if self._attention_masks and mask_key == self._mask_key:
             return
 
@@ -164,6 +226,8 @@ class QwenTalkerGraph:
             output_hidden_states=False,
         )
         self.output_buffer.copy_(output.last_hidden_state)
+        self._finite_outputs.logical_and_(torch.isfinite(output.last_hidden_state).all())
+        self._replay_canary_output.copy_(self._replay_canary_input)
 
     @torch.inference_mode()
     def capture(
@@ -174,7 +238,8 @@ class QwenTalkerGraph:
         warmup_runs: int = 3,
     ) -> None:
         self._initialize_cache()
-        self._build_attention_masks(prompt_attention_mask)
+        self._cache_data_ptrs = self._cache_pointer_signature()
+        self._build_attention_masks(prompt_attention_mask, position)
         self.cache_position[0] = position
         self._set_attention_mask(position)
         for _ in range(warmup_runs):
@@ -191,6 +256,7 @@ class QwenTalkerGraph:
                 self._decode_step()
         torch.cuda.current_stream(self.device).wait_stream(capture_stream)
         torch.cuda.synchronize(self.device)
+        self._assert_cache_identity()
 
     @torch.inference_mode()
     def load_prefill(
@@ -198,8 +264,14 @@ class QwenTalkerGraph:
         past_key_values: Any,
         prompt_attention_mask: torch.Tensor | None,
         rope_delta: torch.Tensor | None,
+        request_epoch: int,
     ) -> int:
+        self._assert_runtime_context()
+        self._assert_cache_identity()
+        first_key = past_key_values[0][0]
+        expected_sequence_length = int(first_key.shape[2])
         self.static_cache.reset()
+        self._assert_cache_identity()
         sequence_length = 0
         for layer_index, (key, value) in enumerate(past_key_values):
             sequence_length = int(key.shape[2])
@@ -215,7 +287,23 @@ class QwenTalkerGraph:
                 layer_index,
                 {"cache_position": positions},
             )
-        self._build_attention_masks(prompt_attention_mask)
+            self._assert_cache_identity()
+        if sequence_length != expected_sequence_length:
+            raise RuntimeError("Talker prefill layers disagree on sequence length.")
+        tail_position = sequence_length + 10
+        if tail_position < self.max_sequence_length:
+            tail_values = torch.stack(
+                [
+                    tensor[0, 0, tail_position, 0]
+                    for layer in self.static_cache.layers
+                    for tensor in (layer.keys, layer.values)
+                ]
+            )
+            if bool(torch.count_nonzero(tail_values).item()):
+                raise RuntimeError(
+                    "Talker StaticCache retained data beyond the current prefill."
+                )
+        self._build_attention_masks(prompt_attention_mask, sequence_length)
         if rope_delta is None:
             self.rope_delta.zero_()
         else:
@@ -224,12 +312,26 @@ class QwenTalkerGraph:
                 value = value.unsqueeze(1)
             self.rope_delta.copy_(value.to(self.device, dtype=self.rope_delta.dtype))
         self.last_prefill_length = sequence_length
+        self.loaded_request_epoch = request_epoch
         return sequence_length
 
     @torch.inference_mode()
-    def run(self, input_embeds: torch.Tensor, *, position: int) -> torch.Tensor:
+    def run(
+        self,
+        input_embeds: torch.Tensor,
+        *,
+        position: int,
+        request_epoch: int,
+    ) -> torch.Tensor:
         if self.graph is None:
             raise RuntimeError("Talker graph has not been captured.")
+        self._assert_runtime_context()
+        self._assert_cache_identity()
+        if self.loaded_request_epoch != request_epoch:
+            raise RuntimeError(
+                "Talker graph prefill was not loaded for the current request "
+                f"({self.loaded_request_epoch} != {request_epoch})."
+            )
         if position >= self.max_sequence_length:
             raise RuntimeError(
                 f"Talker decode position {position} exceeds graph capacity "
@@ -245,7 +347,11 @@ class QwenTalkerGraph:
         self._set_attention_mask(position)
         position_value = self.rope_delta + self.cache_position[0].to(self.rope_delta.dtype)
         self.position_ids.copy_(position_value.unsqueeze(0).expand(3, -1, -1))
+        self._replay_epoch += 1
+        self._replay_canary_input.fill_(self._replay_epoch)
+        self._replay_canary_output.fill_(-1)
         self.graph.replay()
+        self._request_replayed = True
         if self.max_decode_position is None or position > self.max_decode_position:
             self.max_decode_position = position
         return self.output_buffer

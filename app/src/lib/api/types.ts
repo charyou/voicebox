@@ -79,6 +79,7 @@ export interface GenerationRequest {
     | 'chatterbox_turbo'
     | 'tada'
     | 'kokoro';
+  optimization_mode?: 'upstream' | 'fast' | 'graph';
   instruct?: string;
   /** When true and the profile has a personality prompt, input text is rewritten in-character before TTS. */
   personality?: boolean;
@@ -110,6 +111,9 @@ export interface GenerationResponse {
   instruct?: string;
   engine?: string;
   model_size?: string;
+  optimization_mode?: 'upstream' | 'fast' | 'graph';
+  optimization_selected?: string;
+  runtime_events: string[];
   status: 'loading_model' | 'generating' | 'completed' | 'failed';
   error?: string;
   is_favorited?: boolean;

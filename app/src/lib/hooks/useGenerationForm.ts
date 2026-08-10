@@ -29,6 +29,7 @@ const generationSchema = z.object({
       'kokoro',
     ])
     .optional(),
+  optimizationMode: z.enum(['upstream', 'fast', 'graph']).default('upstream'),
   personality: z.boolean().optional(),
 });
 
@@ -67,6 +68,7 @@ export function useGenerationForm(options: UseGenerationFormOptions = {}) {
       modelSize: '1.7B',
       instruct: '',
       engine: (selectedEngine as GenerationFormValues['engine']) || 'qwen',
+      optimizationMode: 'upstream',
       personality: false,
       ...options.defaultValues,
     },
@@ -151,6 +153,7 @@ export function useGenerationForm(options: UseGenerationFormOptions = {}) {
         seed: data.seed,
         model_size: hasModelSizes ? data.modelSize : undefined,
         engine,
+        optimization_mode: engine === 'qwen' ? data.optimizationMode : undefined,
         instruct: supportsInstruct ? data.instruct || undefined : undefined,
         personality: data.personality || undefined,
         max_chunk_chars: maxChunkChars,
@@ -170,6 +173,7 @@ export function useGenerationForm(options: UseGenerationFormOptions = {}) {
         modelSize: data.modelSize,
         instruct: '',
         engine: data.engine,
+        optimizationMode: data.optimizationMode,
         personality: data.personality,
       });
       options.onSuccess?.(result.id);

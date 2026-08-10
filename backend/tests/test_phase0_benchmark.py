@@ -8,6 +8,7 @@ import torch
 
 from backend.backends.pytorch_backend import _get_qwen_torch_dtype
 from backend.benchmarks.phase0 import (
+    _append_request_attempt,
     _audio_quality,
     _load_corpus,
     _load_production_corpus,
@@ -16,6 +17,7 @@ from backend.benchmarks.phase0 import (
     _pipeline_stages,
     _qwen_loop_report,
     _reference_text,
+    _windows_device_events,
     _write_record_checkpoint,
     summarize,
 )
@@ -221,3 +223,56 @@ def test_record_checkpoint_is_valid_after_each_completed_request(tmp_path: Path)
 
     restored = [json.loads(line) for line in (tmp_path / "records.jsonl").read_text().splitlines()]
     assert restored == records
+
+
+def test_request_attempt_checkpoint_keeps_start_and_completion(tmp_path: Path) -> None:
+    _append_request_attempt(tmp_path, {"event": "started", "request": 1})
+    _append_request_attempt(tmp_path, {"event": "completed", "request": 1})
+
+    restored = [
+        json.loads(line)
+        for line in (tmp_path / "request-attempts.jsonl").read_text().splitlines()
+    ]
+    assert [item["event"] for item in restored] == ["started", "completed"]
+
+
+def test_windows_device_event_parser_handles_empty_and_single_event(monkeypatch) -> None:
+    from datetime import datetime
+
+    monkeypatch.setattr("backend.benchmarks.phase0.platform.system", lambda: "Windows")
+    monkeypatch.setattr(
+        "backend.benchmarks.phase0._run_text",
+        lambda *_args, **_kwargs: '{"events":[]}',
+    )
+    checked = _windows_device_events(datetime.now().astimezone(), datetime.now().astimezone())
+    assert checked == {"checked": True, "events": [], "reason": None}
+
+    monkeypatch.setattr(
+        "backend.benchmarks.phase0._run_text",
+        lambda *_args, **_kwargs: '{"events":{"id":1001,"provider":"WER"}}',
+    )
+    checked = _windows_device_events(datetime.now().astimezone(), datetime.now().astimezone())
+    assert checked["checked"] is True
+    assert checked["events"] == [{"id": 1001, "provider": "WER"}]
+
+
+def test_windows_device_event_parser_ignores_old_dump_rereport(monkeypatch) -> None:
+    from datetime import datetime
+
+    monkeypatch.setattr("backend.benchmarks.phase0.platform.system", lambda: "Windows")
+    monkeypatch.setattr(
+        "backend.benchmarks.phase0._run_text",
+        lambda *_args, **_kwargs: json.dumps(
+            {
+                "events": {
+                    "id": 1001,
+                    "provider": "Windows Error Reporting",
+                    "message": r"LiveKernelEvent C:\WATCHDOG-20260810-1103.dmp",
+                }
+            }
+        ),
+    )
+    start = datetime.fromisoformat("2026-08-10T18:00:40+02:00")
+    checked = _windows_device_events(start, datetime.fromisoformat("2026-08-10T18:01:00+02:00"))
+    assert checked["events"] == []
+    assert checked["ignored_re_reports"][0]["dump_times"] == ["2026-08-10T11:03:00+02:00"]

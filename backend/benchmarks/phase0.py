@@ -27,6 +27,7 @@ import json
 import math
 import os
 import platform
+import re
 import statistics
 import subprocess
 import sys
@@ -34,7 +35,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,107 @@ def _run_text(command: list[str], cwd: Path | None = None) -> str | None:
     if result.returncode != 0:
         return None
     return result.stdout.strip()
+
+
+def _windows_device_events(started_at: datetime, ended_at: datetime) -> dict[str, Any]:
+    """Check Windows event logs for device resets overlapping one request."""
+
+    if platform.system() != "Windows":
+        return {
+            "checked": False,
+            "events": [],
+            "reason": "Windows event logs are unavailable on this platform.",
+        }
+
+    start = started_at.isoformat()
+    end = ended_at.isoformat()
+    script = rf"""
+$ErrorActionPreference = 'Stop'
+$start = [DateTimeOffset]::Parse('{start}').LocalDateTime
+$end = [DateTimeOffset]::Parse('{end}').LocalDateTime
+$found = @()
+$application = Get-WinEvent -FilterHashtable @{{LogName='Application'; StartTime=$start; EndTime=$end}} -ErrorAction SilentlyContinue
+foreach ($event in $application) {{
+  if ($event.Id -eq 1001 -and $event.Message -match 'LiveKernelEvent|WATCHDOG|AMD_WATCHDOG') {{
+    $found += [pscustomobject]@{{time=$event.TimeCreated.ToString('o'); id=$event.Id; provider=$event.ProviderName; level=$event.LevelDisplayName; message=($event.Message -replace '[\r\n]+',' ')}}
+  }}
+}}
+$system = Get-WinEvent -FilterHashtable @{{LogName='System'; StartTime=$start; EndTime=$end}} -ErrorAction SilentlyContinue
+foreach ($event in $system) {{
+  if (($event.ProviderName -match 'Display|AMD|WHEA|Microsoft-Windows-HAL') -and ($event.Level -le 3 -or $event.Message -match 'reset|driver|device|IOMMU')) {{
+    $found += [pscustomobject]@{{time=$event.TimeCreated.ToString('o'); id=$event.Id; provider=$event.ProviderName; level=$event.LevelDisplayName; message=($event.Message -replace '[\r\n]+',' ')}}
+  }}
+}}
+[pscustomobject]@{{events=@($found)}} | ConvertTo-Json -Depth 5 -Compress
+"""
+    output = _run_text(
+        [
+            str(
+                Path(os.environ.get("WINDIR", r"C:\Windows"))
+                / "System32"
+                / "WindowsPowerShell"
+                / "v1.0"
+                / "powershell.exe"
+            ),
+            "-NoProfile",
+            "-Command",
+            script,
+        ]
+    )
+    if not output:
+        return {
+            "checked": False,
+            "events": [],
+            "reason": "Windows event-log query failed or returned no output.",
+        }
+    try:
+        payload = json.loads(output)
+    except json.JSONDecodeError as error:
+        return {
+            "checked": False,
+            "events": [],
+            "reason": f"Windows event-log JSON was invalid: {error}.",
+        }
+    events = payload.get("events", []) if isinstance(payload, dict) else []
+    if isinstance(events, dict):
+        events = [events]
+    actual_events: list[dict[str, Any]] = []
+    ignored_re_reports: list[dict[str, Any]] = []
+    local_tz = started_at.astimezone().tzinfo
+    tolerance = timedelta(minutes=2)
+    for event in events:
+        message = str(event.get("message", ""))
+        dump_stamps = re.findall(
+            r"(?:AMD_)?WATCHDOG-(\d{8})-(\d{4})\.dmp",
+            message,
+            flags=re.IGNORECASE,
+        )
+        if event.get("provider") == "Windows Error Reporting" and dump_stamps:
+            dump_times = [
+                datetime.strptime(f"{day}{minute}", "%Y%m%d%H%M").replace(tzinfo=local_tz)
+                for day, minute in dump_stamps
+            ]
+            overlaps = any(
+                started_at - tolerance <= dump_time <= ended_at + tolerance
+                for dump_time in dump_times
+            )
+            event = {**event, "dump_times": [item.isoformat() for item in dump_times]}
+            if not overlaps:
+                ignored_re_reports.append(event)
+                continue
+        actual_events.append(event)
+    result: dict[str, Any] = {"checked": True, "events": actual_events, "reason": None}
+    if ignored_re_reports:
+        result["ignored_re_reports"] = ignored_re_reports
+    return result
+
+
+def _append_request_attempt(output_dir: Path, payload: dict[str, Any]) -> None:
+    """Checkpoint request starts as well as completions for crash forensics."""
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with (output_dir / "request-attempts.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, sort_keys=True) + "\n")
 
 
 def _package_versions() -> dict[str, str | None]:
@@ -914,6 +1016,10 @@ def _write_outputs(
         "language",
         "run",
         "seed",
+        "request_started_at",
+        "request_ended_at",
+        "device_event_check_completed",
+        "device_event_count",
         "audio_seconds",
         "acoustic_frames",
         "milliseconds_per_acoustic_frame",
@@ -944,6 +1050,14 @@ def _write_outputs(
                     "language": record["input"]["language"],
                     "run": record["run"],
                     "seed": record["configuration"]["seed"],
+                    "request_started_at": record.get("request_window", {}).get("started_at"),
+                    "request_ended_at": record.get("request_window", {}).get("ended_at"),
+                    "device_event_check_completed": record.get("device_event_check", {}).get(
+                        "checked"
+                    ),
+                    "device_event_count": len(
+                        record.get("device_event_check", {}).get("events", [])
+                    ),
                     "audio_seconds": record["performance"]["audio_seconds"],
                     "acoustic_frames": record["performance"]["acoustic_frames"],
                     "milliseconds_per_acoustic_frame": record["performance"][
@@ -978,6 +1092,13 @@ def _write_outputs(
         f"- HIP: {runtime['torch']['hip']}",
         f"- GPU: {runtime['torch']['device_name']} ({runtime['torch']['gfx']})",
         f"- Git: {runtime['git']['commit']} (dirty={runtime['git']['dirty']})",
+        (
+            "- Windows device-event checks: "
+            f"{sum(bool(record.get('device_event_check', {}).get('checked')) for record in records)}/"
+            f"{len(records)} requests checked; "
+            f"{sum(len(record.get('device_event_check', {}).get('events', [])) for record in records)} "
+            "overlapping events"
+        ),
         "",
         "Primary metric: inference milliseconds per generated acoustic frame. Wall time and RTF are secondary.",
         "",
@@ -1460,6 +1581,22 @@ async def _run(args: argparse.Namespace) -> int:
                     request_plan.append((run_index, text, references[0]))
 
         for request_index, (run_index, text, reference) in enumerate(request_plan):
+            request_started_at = datetime.now().astimezone()
+            attempt_identity = {
+                "request": request_index + 1,
+                "run": run_index + 1,
+                "voice_id": reference["id"],
+                "text_id": text["id"],
+                "seed": args.seed + request_index if args.vary_seed else args.seed,
+            }
+            _append_request_attempt(
+                output_dir,
+                {
+                    "event": "started",
+                    "timestamp": request_started_at.isoformat(),
+                    **attempt_identity,
+                },
+            )
             reference_seconds = 0.0
             conditioning_stages: dict[str, Any] = {}
             prompt = stable_prompt
@@ -1526,6 +1663,8 @@ async def _run(args: argparse.Namespace) -> int:
             quality = _audio_quality(processed_audio, sample_rate)
             predictor_runtime_after = qwen_code_predictor_runtime_status(model)
             reference_hash = reference.get("sha256") or hashlib.sha256(reference["audio_path"].read_bytes()).hexdigest()
+            request_ended_at = datetime.now().astimezone()
+            device_event_check = _windows_device_events(request_started_at, request_ended_at)
             pipeline_stages = _pipeline_stages(
                 engine=args.engine,
                 stages=stages,
@@ -1536,7 +1675,11 @@ async def _run(args: argparse.Namespace) -> int:
             )
             record = {
                 "schema_version": 3,
-                "timestamp": datetime.now().astimezone().isoformat(),
+                "timestamp": request_ended_at.isoformat(),
+                "request_window": {
+                    "started_at": request_started_at.isoformat(),
+                    "ended_at": request_ended_at.isoformat(),
+                },
                 "label": args.label,
                 "run": run_index + 1,
                 "runtime_id": {
@@ -1625,6 +1768,7 @@ async def _run(args: argparse.Namespace) -> int:
                         - predictor_runtime_before["talker_graph_fallback_count"]
                     ),
                 },
+                "device_event_check": device_event_check,
                 "stages": stages,
                 "qwen_loop_diagnostics": (
                     _qwen_loop_report(stages)
@@ -1667,6 +1811,16 @@ async def _run(args: argparse.Namespace) -> int:
             }
             records.append(record)
             _write_record_checkpoint(output_dir, records)
+            _append_request_attempt(
+                output_dir,
+                {
+                    "event": "completed",
+                    "timestamp": request_ended_at.isoformat(),
+                    "device_event_count": len(device_event_check["events"]),
+                    "device_event_check_completed": device_event_check["checked"],
+                    **attempt_identity,
+                },
+            )
             print(
                 f"run {request_index + 1}/{len(request_plan)} engine={args.engine} "
                 f"voice={reference['id']} text={text['id']} "
@@ -1676,6 +1830,12 @@ async def _run(args: argparse.Namespace) -> int:
                 f"RTF={record['performance']['rtf']:.3f}",
                 flush=True,
             )
+            if device_event_check["events"]:
+                print(
+                    f"WARNING: request {request_index + 1} overlapped "
+                    f"{len(device_event_check['events'])} Windows device event(s).",
+                    flush=True,
+                )
         if args.profile_kernels:
             recorder.reset()
             profile_sample = await _profile_sample(

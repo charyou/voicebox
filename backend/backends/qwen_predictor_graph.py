@@ -86,6 +86,19 @@ class QwenCodePredictorGraph:
         self._create_sliding_window_causal_mask = create_sliding_window_causal_mask
         self._attention_masks: list[dict[str, torch.Tensor | None]] = []
         self.graph: torch.cuda.CUDAGraph | None = None
+        self._cache_data_ptrs: tuple[tuple[int, int], ...] | None = None
+        self._device_sentinel_value = 0x51505244
+        self._device_sentinel = torch.full(
+            (),
+            self._device_sentinel_value,
+            dtype=torch.int64,
+            device=self.device,
+        )
+        self._device_sentinel_data_ptr = self._device_sentinel.data_ptr()
+        self._replay_canary_input = torch.zeros((), dtype=torch.int64, device=self.device)
+        self._replay_canary_output = torch.full((), -1, dtype=torch.int64, device=self.device)
+        self._replay_epoch = 0
+        self._request_replayed = False
 
     @property
     def key(self) -> PredictorGraphKey:
@@ -117,6 +130,44 @@ class QwenCodePredictorGraph:
         for layer in self.static_cache.layers:
             if not layer.is_initialized:
                 layer.lazy_initialization(dummy)
+
+    def _cache_pointer_signature(self) -> tuple[tuple[int, int], ...]:
+        return tuple(
+            (layer.keys.data_ptr(), layer.values.data_ptr())
+            for layer in self.static_cache.layers
+            if layer.is_initialized
+        )
+
+    def _assert_cache_identity(self) -> None:
+        if self._cache_data_ptrs is None:
+            return
+        if self._cache_pointer_signature() != self._cache_data_ptrs:
+            raise RuntimeError(
+                "CodePredictor StaticCache tensor identity changed after graph capture."
+            )
+
+    def _assert_runtime_context(self) -> None:
+        if not torch.cuda.is_available() or self.device_index >= torch.cuda.device_count():
+            raise RuntimeError("CodePredictor graph CUDA/HIP device context is unavailable.")
+        if self._device_sentinel.data_ptr() != self._device_sentinel_data_ptr:
+            raise RuntimeError("CodePredictor graph device sentinel address changed.")
+
+    def begin_request(self) -> None:
+        self._assert_runtime_context()
+        self._assert_cache_identity()
+        self._request_replayed = False
+        self._replay_canary_output.fill_(-1)
+
+    def validate_request(self) -> None:
+        self._assert_runtime_context()
+        self._assert_cache_identity()
+        torch.cuda.synchronize(self.device)
+        if int(self._device_sentinel.item()) != self._device_sentinel_value:
+            raise RuntimeError("CodePredictor graph device sentinel was corrupted.")
+        if self._request_replayed and int(self._replay_canary_output.item()) != int(
+            self._replay_canary_input.item()
+        ):
+            raise RuntimeError("CodePredictor graph replay canary did not complete.")
 
     def _attention_mask(
         self,
@@ -204,10 +255,12 @@ class QwenCodePredictorGraph:
                 output_hidden_states=False,
             )
             hidden = output.last_hidden_state
+        self._replay_canary_output.copy_(self._replay_canary_input)
 
     @torch.inference_mode()
     def capture(self, *, warmup_runs: int = 3) -> None:
         self._initialize_cache()
+        self._cache_data_ptrs = self._cache_pointer_signature()
         self._build_attention_masks()
         self.input_buffer.copy_(torch.zeros_like(self.input_buffer))
         for _ in range(warmup_runs):
@@ -224,11 +277,14 @@ class QwenCodePredictorGraph:
                 self._full_loop()
         torch.cuda.current_stream(self.device).wait_stream(capture_stream)
         torch.cuda.synchronize(self.device)
+        self._assert_cache_identity()
 
     @torch.inference_mode()
     def run(self, inputs_embeds: torch.Tensor) -> torch.Tensor:
         if self.graph is None:
             raise RuntimeError("CodePredictor graph has not been captured.")
+        self._assert_runtime_context()
+        self._assert_cache_identity()
         if tuple(inputs_embeds.shape) != tuple(self.input_buffer.shape):
             raise RuntimeError(
                 f"Captured input shape {tuple(self.input_buffer.shape)} does not match "
@@ -240,5 +296,9 @@ class QwenCodePredictorGraph:
                 f"({inputs_embeds.dtype}/{inputs_embeds.device} versus {self.dtype}/{self.device})."
             )
         self.input_buffer.copy_(inputs_embeds)
+        self._replay_epoch += 1
+        self._replay_canary_input.fill_(self._replay_epoch)
+        self._replay_canary_output.fill_(-1)
         self.graph.replay()
+        self._request_replayed = True
         return self.output_tokens.clone()

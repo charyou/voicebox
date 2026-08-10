@@ -23,6 +23,8 @@ _FALLBACK_REASON_ATTR = "_voicebox_code_predictor_last_fallback_reason"
 _FAST_CONFIGURED_ATTR = "_voicebox_code_predictor_fast_configured"
 _GRAPH_CAPTURE_COUNT_ATTR = "_voicebox_code_predictor_graph_capture_count"
 _GRAPH_REPLAY_COUNT_ATTR = "_voicebox_code_predictor_graph_replay_count"
+_GRAPH_INSTANCE_ATTR = "_voicebox_code_predictor_graph_instance"
+_GRAPH_HEALTH_FAILURE_COUNT_ATTR = "_voicebox_graph_health_failure_count"
 _RUNTIME_DISABLED_ATTR = "_voicebox_code_predictor_runtime_disabled_reason"
 _TALKER_CAPTURE_COUNT_ATTR = "_voicebox_talker_graph_capture_count"
 _TALKER_REPLAY_COUNT_ATTR = "_voicebox_talker_graph_replay_count"
@@ -31,6 +33,8 @@ _TALKER_FALLBACK_REASON_ATTR = "_voicebox_talker_graph_last_fallback_reason"
 _TALKER_DISABLED_ATTR = "_voicebox_talker_graph_runtime_disabled_reason"
 _TALKER_PREFILL_LENGTH_ATTR = "_voicebox_talker_graph_last_prefill_length"
 _TALKER_MAX_POSITION_ATTR = "_voicebox_talker_graph_max_decode_position"
+_TALKER_GRAPH_INSTANCE_ATTR = "_voicebox_talker_graph_instance"
+_REQUEST_EPOCH_ATTR = "_voicebox_graph_request_epoch"
 
 
 class QwenCodePredictorRuntimeFallbackError(RuntimeError):
@@ -65,6 +69,9 @@ def qwen_code_predictor_runtime_status(model: Any) -> dict[str, Any]:
         "runtime_disabled_reason": getattr(predictor, _RUNTIME_DISABLED_ATTR, None),
         "graph_capture_count": int(getattr(predictor, _GRAPH_CAPTURE_COUNT_ATTR, 0)),
         "graph_replay_count": int(getattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)),
+        "graph_health_failure_count": int(
+            getattr(predictor, _GRAPH_HEALTH_FAILURE_COUNT_ATTR, 0)
+        ),
         "talker_graph_capture_count": int(getattr(talker, _TALKER_CAPTURE_COUNT_ATTR, 0)),
         "talker_graph_replay_count": int(getattr(talker, _TALKER_REPLAY_COUNT_ATTR, 0)),
         "talker_graph_fallback_count": int(getattr(talker, _TALKER_FALLBACK_COUNT_ATTR, 0)),
@@ -74,6 +81,62 @@ def qwen_code_predictor_runtime_status(model: Any) -> dict[str, Any]:
         "talker_graph_last_prefill_length": getattr(talker, _TALKER_PREFILL_LENGTH_ATTR, None),
         "talker_graph_max_decode_position": getattr(talker, _TALKER_MAX_POSITION_ATTR, None),
     }
+
+
+def _graph_instances(model: Any) -> tuple[Any | None, Any | None, Any | None]:
+    talker = getattr(getattr(model, "model", None), "talker", None)
+    predictor = getattr(talker, "code_predictor", None)
+    return (
+        predictor,
+        getattr(predictor, _GRAPH_INSTANCE_ATTR, None),
+        getattr(talker, _TALKER_GRAPH_INSTANCE_ATTR, None),
+    )
+
+
+def _disable_graph_health_failure(model: Any, error: Exception) -> None:
+    predictor, _predictor_graph, talker_graph = _graph_instances(model)
+    talker = getattr(getattr(model, "model", None), "talker", None)
+    reason = f"Graph device/context health failure ({type(error).__name__}: {error})."
+    _record_fallback(predictor, reason)
+    setattr(predictor, _RUNTIME_DISABLED_ATTR, reason)
+    setattr(
+        predictor,
+        _GRAPH_HEALTH_FAILURE_COUNT_ATTR,
+        int(getattr(predictor, _GRAPH_HEALTH_FAILURE_COUNT_ATTR, 0)) + 1,
+    )
+    if talker_graph is not None:
+        _record_talker_fallback(talker, reason)
+        setattr(talker, _TALKER_DISABLED_ATTR, reason)
+    logger.exception("Qwen graph health check failed; full request must retry: %s", reason)
+    raise QwenCodePredictorRuntimeFallbackError(reason) from error
+
+
+def _begin_graph_request(model: Any) -> None:
+    predictor, predictor_graph, talker_graph = _graph_instances(model)
+    talker = getattr(getattr(model, "model", None), "talker", None)
+    if predictor_graph is None and talker_graph is None:
+        if getattr(predictor, _FAST_CONFIGURED_ATTR, False):
+            setattr(talker, _REQUEST_EPOCH_ATTR, int(getattr(talker, _REQUEST_EPOCH_ATTR, 0)) + 1)
+        return
+    try:
+        setattr(talker, _REQUEST_EPOCH_ATTR, int(getattr(talker, _REQUEST_EPOCH_ATTR, 0)) + 1)
+        if predictor_graph is not None:
+            predictor_graph.begin_request()
+        if talker_graph is not None:
+            talker_graph.begin_request()
+    except Exception as error:
+        _disable_graph_health_failure(model, error)
+
+
+def _validate_graph_request(model: Any) -> None:
+    _predictor, predictor_graph, talker_graph = _graph_instances(model)
+    try:
+        if predictor_graph is not None:
+            predictor_graph.validate_request()
+        if talker_graph is not None:
+            talker_graph.validate_request()
+    except Exception as error:
+        _disable_graph_health_failure(model, error)
 
 
 def _record_fallback(predictor: Any, reason: str) -> None:
@@ -169,7 +232,10 @@ def execute_with_qwen_code_predictor_fallback[Result](
         return operation()
 
     try:
-        return operation()
+        _begin_graph_request(model)
+        result = operation()
+        _validate_graph_request(model)
+        return result
     except QwenCodePredictorRuntimeFallbackError:
         _restore_rng_state(rng_state)
         logger.warning(
@@ -319,6 +385,8 @@ def _configure_qwen_talker_graph(model: Any) -> tuple[bool, str]:
     setattr(talker, _TALKER_DISABLED_ATTR, None)
     setattr(talker, _TALKER_PREFILL_LENGTH_ATTR, None)
     setattr(talker, _TALKER_MAX_POSITION_ATTR, None)
+    setattr(talker, _TALKER_GRAPH_INSTANCE_ATTR, None)
+    setattr(talker, _REQUEST_EPOCH_ATTR, 0)
 
     def model_forward_graph(*args: Any, **kwargs: Any) -> Any:
         if getattr(talker, _TALKER_DISABLED_ATTR, None):
@@ -352,6 +420,7 @@ def _configure_qwen_talker_graph(model: Any) -> tuple[bool, str]:
                     model_forward=upstream_model_forward,
                 )
                 graph_holder["graph"] = graph
+                setattr(talker, _TALKER_GRAPH_INSTANCE_ATTR, graph)
             cache_position = kwargs.get("cache_position")
             if cache_position is None or cache_position.numel() != 1:
                 raise RuntimeError("Talker graph decode requires one cache position.")
@@ -362,6 +431,7 @@ def _configure_qwen_talker_graph(model: Any) -> tuple[bool, str]:
                     past_key_values,
                     attention_mask,
                     getattr(talker, "rope_deltas", None),
+                    int(getattr(talker, _REQUEST_EPOCH_ATTR, 0)),
                 )
                 if position != prefill_length:
                     raise RuntimeError(
@@ -375,7 +445,11 @@ def _configure_qwen_talker_graph(model: Any) -> tuple[bool, str]:
                     "Captured Qwen Talker legacy graph (max_sequence_length=%d).",
                     max_sequence_length,
                 )
-            hidden = graph.run(inputs_embeds, position=position).clone()
+            hidden = graph.run(
+                inputs_embeds,
+                position=position,
+                request_epoch=int(getattr(talker, _REQUEST_EPOCH_ATTR, 0)),
+            ).clone()
             setattr(
                 talker,
                 _TALKER_REPLAY_COUNT_ATTR,
@@ -487,6 +561,10 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
     setattr(predictor, _RUNTIME_DISABLED_ATTR, None)
     setattr(predictor, _GRAPH_CAPTURE_COUNT_ATTR, 0)
     setattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)
+    setattr(predictor, _GRAPH_INSTANCE_ATTR, None)
+    setattr(predictor, _GRAPH_HEALTH_FAILURE_COUNT_ATTR, 0)
+    talker = getattr(getattr(model, "model", None), "talker", None)
+    setattr(talker, _REQUEST_EPOCH_ATTR, 0)
 
     if normalized in {"graph", "full-graph"}:
         graph_holder: dict[str, Any] = {}
@@ -551,6 +629,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
                     )
                     graph.capture()
                     graph_holder["graph"] = graph
+                    setattr(predictor, _GRAPH_INSTANCE_ATTR, graph)
                     setattr(
                         predictor,
                         _GRAPH_CAPTURE_COUNT_ATTR,

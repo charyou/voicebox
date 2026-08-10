@@ -84,6 +84,69 @@ def _quality_dispersion(group: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _paired_quality_comparisons(
+    groups: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Pair labels by exact text/seed/reference identity and report deltas."""
+
+    def identity(item: dict[str, Any]) -> tuple[Any, ...]:
+        return (item.get("text_id"), item.get("seed"), item.get("reference_sha256"))
+
+    comparisons: list[dict[str, Any]] = []
+    for baseline_label, candidate_label in itertools.combinations(groups, 2):
+        baseline = {identity(item): item for item in groups[baseline_label]}
+        candidate = {identity(item): item for item in groups[candidate_label]}
+        pairs = [(baseline[key], candidate[key]) for key in baseline.keys() & candidate.keys()]
+        if not pairs:
+            continue
+
+        def metric(field: str, selected: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
+            deltas = [float(after[field]) - float(before[field]) for before, after in selected]
+            q1 = _percentile(deltas, 0.25)
+            q3 = _percentile(deltas, 0.75)
+            return {
+                "n": len(deltas),
+                "worse": sum(delta > 0 for delta in deltas),
+                "better": sum(delta < 0 for delta in deltas),
+                "equal": sum(delta == 0 for delta in deltas),
+                "median_delta": statistics.median(deltas),
+                "q1_delta": q1,
+                "q3_delta": q3,
+                "iqr_delta": q3 - q1,
+            }
+
+        buckets = sorted(
+            {
+                before.get("production_bucket")
+                for before, _ in pairs
+                if before.get("production_bucket")
+            }
+        )
+        comparisons.append(
+            {
+                "baseline": baseline_label,
+                "candidate": candidate_label,
+                "matched": len(pairs),
+                "wer": metric("word_error_rate", pairs),
+                "cer": metric("character_error_rate", pairs),
+                "by_bucket": {
+                    bucket: {
+                        "wer": metric(
+                            "word_error_rate",
+                            [pair for pair in pairs if pair[0].get("production_bucket") == bucket],
+                        ),
+                        "cer": metric(
+                            "character_error_rate",
+                            [pair for pair in pairs if pair[0].get("production_bucket") == bucket],
+                        ),
+                    }
+                    for bucket in buckets
+                },
+            }
+        )
+    return comparisons
+
+
 def _normalized_text(text: str) -> str:
     normalized = unicodedata.normalize("NFKC", text).casefold()
     normalized = "".join(character if character.isalnum() or character.isspace() else " " for character in normalized)
@@ -493,6 +556,7 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
         }
         for label, group in groups.items()
     }
+    paired_comparisons = _paired_quality_comparisons(groups)
     asr_repo = WHISPER_REPOS[args.asr_model]
     payload = {
         "schema_version": 2,
@@ -519,6 +583,7 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
         },
         "analyses": analyses,
         "summary": summary,
+        "paired_comparisons": paired_comparisons,
         "blind_seed": args.blind_seed,
     }
     (output_dir / "asr-quality.json").write_text(
@@ -593,6 +658,23 @@ async def _run_asr_quality(args: argparse.Namespace) -> int:
                 f"{wer['q1']:.4f} | {wer['q3']:.4f} | {wer['iqr']:.4f} | "
                 f"{cer['median']:.4f} | {cer['q1']:.4f} | {cer['q3']:.4f} | "
                 f"{cer['iqr']:.4f} |"
+            )
+    report.extend(
+        [
+            "",
+            "## Matched per-clip outcomes",
+            "",
+            "| Baseline | Candidate | Matched | Metric | Worse | Better | Equal | Median delta | Delta IQR |",
+            "|---|---|---:|---|---:|---:|---:|---:|---:|",
+        ]
+    )
+    for comparison in paired_comparisons:
+        for metric_name in ("wer", "cer"):
+            metric = comparison[metric_name]
+            report.append(
+                f"| {comparison['baseline']} | {comparison['candidate']} | {comparison['matched']} | "
+                f"{metric_name.upper()} | {metric['worse']} | {metric['better']} | {metric['equal']} | "
+                f"{metric['median_delta']:+.4f} | {metric['iqr_delta']:.4f} |"
             )
     report.extend(
         [

@@ -220,15 +220,50 @@ is 0.5. Convert before making any external comparison.
   Chatterbox materially on the same hardware. Treat engine-specific worker
   runtimes as a serious design candidate; do not force a single runtime merely
   for operational uniformity.
-- The CodePredictor graph's apparent long WER regression is not established.
-  Baseline D and graph used the same 30 text/seed/reference triples. Long WER
-  IQRs overlap substantially (baseline 0.0301-0.0502; graph 0.0206-0.0753),
-  and paired outcomes were six worse versus four better. The graph path is the
-  supported product default with capability-gated eager fallback; the benchmark
-  CLI continues to select upstream explicitly when producing baseline D.
+- The earlier CodePredictor graph 30-run did not establish a median/IQR
+  regression, but Session N+4 supersedes its promotion: a 100-request
+  audio-retaining varying-shape soak reproduced two WER-0.960 one-phrase
+  omissions, including a byte-identical fresh-process seed-42 reproduction.
+  Upstream scalar CodePredictor is the safe product default; graph is explicit
+  research mode with capability-gated eager fallback.
 
 ## Current verified state and continuation
 
+- The host has intermittent GPU driver resets on an hours-scale interval,
+  correlated with changing work tasks. Genuine WATCHDOG dumps occurred at
+  09:56 (117) and 11:03 (141) on 2026-08-10. Windows Error Reporting can
+  re-submit an old dump later, so correlate the embedded dump timestamp, not
+  only event report time. The old graph 30-run spans 11:03 at request 27, which
+  was non-anomalous; every N+3-labelled run is after both crashes.
+- Standing evidence rule: one anomalous observation is unattributed, not a
+  finding. Reproduce it or discard it from conclusions; do not use the crash as
+  a universal explanation. Every reported benchmark checkpoints request
+  start/end and checks the system event log. Schedule long runs while the
+  machine is otherwise idle.
+- Both graph paths permanently assert all-layer cache `data_ptr()` identity and
+  use request-boundary device sentinels, replay/output canaries, finite checks,
+  and RNG-restored whole-request eager retry. Talker additionally checks zero
+  reset tail, sequence length in the mask key, and a per-request load epoch.
+- Talker H1-H5 are eliminated for the bounded reproducer, but crash-free
+  request 6 still reaches the fixed 2,048-position capacity before the eager
+  retry returns 834 frames. The limit is preallocated KV/mask capacity; longer
+  text requires selecting a higher limit before capture and more memory.
+- The former full-graph 39.938/39.372/38.915 ms/frame figures are contaminated
+  by the rejected CodePredictor generator and superseded for qualification.
+  Record-based deconfounding models 54.657/54.089/52.681 ms/frame,
+  2.86x/2.90x/3.16x over baseline D, approximate RTF 0.683/0.676/0.659, and
+  marginal 1.40x/1.36x/1.37x over qualified CP graph. Talker-only about 1.84x
+  is an Amdahl estimate, not a clean direct measurement.
+- The formerly default graph completed two varying-shape 100-request runs with
+  one capture, zero fallbacks/health failures, and negligible live-memory
+  growth, yet the audio run produced WER/CER 0.960/0.956 omissions at requests
+  1 and 61. Waveform checks passed. Upstream is therefore the default;
+  `graph` and `full-graph` are research-only. Batching is blocked.
+- The test UI is built: it reuses persistent profiles/sample+transcript upload
+  and the serial queue; exposes `upstream`/`fast`/`graph`; persists and surfaces
+  fallback/device events; and provides randomized unlabeled matched A/B with
+  back-to-back playback and reveal. It adds no batching, streaming, or engine
+  switching.
 - Canonical Phase 0 is complete on the local Windows RX 9070 XT.
 - Canonical Phase 1 is complete for the active Windows scope: continue Qwen on
   ROCm 7.14/Torch 2.12 and keep Chatterbox on ROCm 7.2.1/Torch 2.9.1. Linux is
@@ -293,10 +328,10 @@ is 0.5. Convert before making any external comparison.
   peak allocation. That 30-request speed run also included a subsequently
   rejected explicit graph-generator reset, so it is mechanism evidence rather
   than a clean marginal Talker qualification. It is not product-safe:
-  reused-graph long WER was 0.0994 and
-  one matched clip omitted a middle passage (WER 0.424), while that exact clip
-  passed in a fresh graph (WER 0.029). Upstream Talker sampling produced
-  byte-identical outputs. After restoring the qualified CodePredictor RNG path,
+  reused-graph long WER was 0.0994. One matched clip omitted a middle passage
+  (WER 0.424) but passed fresh at WER 0.029; this unreproduced observation is
+  unattributed and withdrawn as independent evidence. Upstream Talker sampling
+  produced byte-identical outputs. After restoring the original CodePredictor RNG path,
   a six-request reuse diagnostic independently ran request 6 to the 2,048-token
   Talker capacity; the full-request fallback then returned the correct 834-frame
   output in 190.802 s. This isolates a request-history-dependent Talker
@@ -305,8 +340,9 @@ is 0.5. Convert before making any external comparison.
 - Reject the explicit separate CodePredictor graph-generator experiment. Its
   30-request run was fast (61.944 ms/frame short and 58.315 long) but produced
   catastrophic repeated-process omissions at runs 1 and 7 (WER 0.960); the
-  exact seed-42 request passed in a fresh process at WER 0.080. The qualified
-  original graph RNG behavior has been restored.
+  exact seed-42 request passed in a fresh process at WER 0.080. The original
+  graph RNG behavior was restored, but N+4 separately found reproduced
+  omissions in that path too; neither graph RNG path is product-qualified.
 - The pre-CodePredictor and post-CodePredictor Amdahl attribution remains useful
   context, not direct measurement of the full-graph result:
 
@@ -329,9 +365,9 @@ is 0.5. Convert before making any external comparison.
   requires full text, completes as a unit, does not improve TTFA, and is not a
   route to streaming or real-time translation. Its short/medium gain and human
   splice/prosody quality remain unknown.
-- Real-time translation is no longer speed-blocked: the supported CodePredictor
-  graph has median RTF below 1.0 in every bucket. The remaining blocker is a
-  true streaming endpoint; implement that before measuring real TTFA.
+- Explicit graph research runs have median RTF below 1.0, but the safe upstream
+  default is slower and the graph failed semantic quality. Do not claim the
+  product is real-time until the state defect is fixed and streaming exists.
 - Engineering optimization is scored against baseline D: ROCm 7.14/Torch 2.12,
   BF16, SDPA, upstream scalar CodePredictor, at 156.140/156.882/166.393 median
   ms/frame. The user's product gate is 2× versus the old CPU/eager Voicebox and
@@ -339,16 +375,12 @@ is 0.5. Convert before making any external comparison.
   not run, so do not invent a precise old-Voicebox multiplier. The
   accumulated 2.2–2.9× GPU+eager chain is only a projection from partly `n=1`
   components and must not be quoted as a measured result.
-- The UI gate is open. A later interface should reuse the FastAPI routes,
-  persistent custom voice profiles with sample/transcript upload, and serial
-  queue; expose `upstream`/`fast`/`graph` modes rather than a ROCm-version
-  dropdown. Do not build it in the performance critical path.
-- Exact next action: because Talker capture failed its reused-state quality gate,
-  return to the bounded CodePredictor-graph batch sweep at sizes 2/4/6/8 across
-  all buckets, with per-row EOS/runaway caps, fixed shape buckets, boundary
-  metadata, measured peak VRAM, concurrency safety, and eager fallback. Keep
-  `full-graph` research-only. Streaming endpoint work, UI implementation,
-  Chatterbox tuning, retrospective A/B/C/D, and Linux remain out of this path.
+- The test UI described above is implemented. Keep optimization modes separate
+  from engine-scoped ROCm runtime choice.
+- Exact next action: bisect the CodePredictor graph omission reproduced by
+  seed-42 fresh and soak requests 1/61. Keep upstream default, keep both graph
+  paths research-only, and do not batch. After a fix, repeat the
+  audio-retaining varying-shape 100-generation quality gate before promotion.
 
 Useful commands:
 

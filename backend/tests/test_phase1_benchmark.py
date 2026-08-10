@@ -12,16 +12,32 @@ from backend.backends.qwen_optimizations import (
     execute_with_qwen_code_predictor_fallback,
     qwen_code_predictor_runtime_status,
 )
+from backend.backends.qwen_predictor_graph import QwenCodePredictorGraph
+from backend.backends.qwen_talker_graph import QwenTalkerGraph
 from backend.benchmarks.phase1 import (
     _edit_distance,
     _error_rate,
     _normalized_text,
+    _paired_quality_comparisons,
     _pause_distribution,
     _quality_dispersion,
     _read_records,
     _sequence_diagnostics,
     _switch_summary,
 )
+
+
+def test_paired_quality_comparisons_match_exact_request_identity() -> None:
+    common = {"text_id": "short", "seed": 42, "reference_sha256": "abc", "production_bucket": "100-400"}
+    comparisons = _paired_quality_comparisons(
+        {
+            "baseline": [{**common, "word_error_rate": 0.1, "character_error_rate": 0.05}],
+            "candidate": [{**common, "word_error_rate": 0.3, "character_error_rate": 0.02}],
+        }
+    )
+    assert comparisons[0]["matched"] == 1
+    assert comparisons[0]["wer"]["worse"] == 1
+    assert comparisons[0]["cer"]["better"] == 1
 
 
 def test_text_normalization_and_error_rates_are_language_safe() -> None:
@@ -205,3 +221,87 @@ def test_incompatible_call_shape_records_pre_sampling_fallback() -> None:
 
     assert runtime["fallback_count"] == 1
     assert "Incompatible call shape" in runtime["last_fallback_reason"]
+
+
+def test_graph_health_failure_restores_rng_and_retries_upstream() -> None:
+    class FailingHealthCheck:
+        def begin_request(self) -> None:
+            pass
+
+        def validate_request(self) -> None:
+            raise RuntimeError("synthetic device reset")
+
+    predictor = _FailingFastPredictor()
+    model = _model_with_predictor(predictor)
+    configure_qwen_code_predictor(model, "fast")
+    setattr(predictor, qwen_optimizations._GRAPH_INSTANCE_ATTR, FailingHealthCheck())
+    torch.manual_seed(2718)
+    expected = torch.rand((1, 1))
+    torch.manual_seed(2718)
+
+    result = execute_with_qwen_code_predictor_fallback(
+        model,
+        "cpu",
+        lambda: SimpleNamespace(sequences=torch.rand((1, 1))),
+    )
+    runtime = qwen_code_predictor_runtime_status(model)
+
+    assert torch.equal(result.sequences, expected)
+    assert runtime["fallback_count"] == 1
+    assert runtime["graph_health_failure_count"] == 1
+    assert runtime["runtime_disabled"] is True
+    assert "synthetic device reset" in runtime["last_fallback_reason"]
+
+
+def test_static_cache_reset_preserves_tensor_identity_and_zeros_tail() -> None:
+    from transformers import Qwen2Config, StaticCache
+
+    config = Qwen2Config(
+        hidden_size=8,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        num_hidden_layers=2,
+    )
+    cache = StaticCache(config=config, max_cache_len=32)
+    keys = torch.ones((1, 1, 3, 4))
+    positions = torch.arange(3)
+    for layer_index in range(2):
+        cache.update(keys, keys, layer_index, {"cache_position": positions})
+    pointers = [(layer.keys.data_ptr(), layer.values.data_ptr()) for layer in cache.layers]
+
+    cache.reset()
+
+    assert [(layer.keys.data_ptr(), layer.values.data_ptr()) for layer in cache.layers] == pointers
+    assert all(layer.keys[0, 0, 13, 0].item() == 0 for layer in cache.layers)
+    assert all(layer.values[0, 0, 13, 0].item() == 0 for layer in cache.layers)
+
+
+def test_code_predictor_cache_identity_assertion_rejects_reallocation() -> None:
+    graph = QwenCodePredictorGraph.__new__(QwenCodePredictorGraph)
+    layer = SimpleNamespace(
+        is_initialized=True,
+        keys=torch.zeros(1),
+        values=torch.zeros(1),
+    )
+    graph.static_cache = SimpleNamespace(layers=[layer])
+    graph._cache_data_ptrs = graph._cache_pointer_signature()
+    layer.keys = torch.zeros(2)
+
+    with pytest.raises(RuntimeError, match="tensor identity changed"):
+        graph._assert_cache_identity()
+
+
+def test_talker_mask_key_includes_prefill_sequence_length() -> None:
+    graph = QwenTalkerGraph.__new__(QwenTalkerGraph)
+    graph.max_sequence_length = 2
+    graph._attention_masks = []
+    graph._mask_key = None
+    graph.attention_mask = None
+    graph._mask_for_position = lambda _position, _mask: None
+
+    graph._build_attention_masks(None, 3)
+    first_key = graph._mask_key
+    graph._build_attention_masks(None, 4)
+
+    assert first_key == (3, ())
+    assert graph._mask_key == (4, ())

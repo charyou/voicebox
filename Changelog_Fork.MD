@@ -6,6 +6,45 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 7 — 2026-08-10 — Graph state hygiene and test UI
+
+### Changes
+
+- Reconstructed the hardware timeline: genuine WATCHDOG dumps occurred at
+  09:56 and 11:03. The older graph 30-run spans the latter at a non-anomalous
+  request 27; all N+3-labelled runs are after it. WER re-report bursts at 14:18
+  and 18:00 referenced old dumps. Added per-request start/completion records and
+  dump-time-aware event filtering.
+- Corrected contaminated Talker arithmetic. The qualified combination is
+  modeled at 54.657/54.089/52.681 ms/frame, 2.86×/2.90×/3.16× over baseline D,
+  RTF about 0.683/0.676/0.659, and only 1.40×/1.36×/1.37× marginal over the CP
+  graph. Talker-only is an approximately 1.84× modeled speedup.
+- Added permanent graph cache-address, zero-tail, mask-geometry, request-epoch,
+  device-sentinel, replay-canary, and finite-output assertions. The crash-free
+  Talker request-6 reproducer still reached capacity, eliminating H1–H5 while
+  leaving the deeper defect unresolved.
+- Ran two 100-request varying-shape CodePredictor graph soaks. Operational
+  telemetry was clean, but the audio pass reproduced two one-phrase omissions
+  at WER/CER 0.960/0.956; seed 42 reproduced byte-identically fresh. Restored
+  upstream as the safe application/backend default and kept graphs explicit.
+- Built the test UI: persistent profile/sample/transcript reuse, normal
+  `upstream`/`fast`/`graph` selection, persisted and visible fallback/device
+  events, safe serial mode reload, and randomized unlabeled matched A/B
+  playback with reveal.
+- Added exact paired quality reporting to Phase 1. Focused validation passed 49
+  tests, scoped Ruff, frontend type-check, and Vite production build.
+
+### Files changed
+
+- `AGENTS.md`, `CLAUDE.md`, `HANDSOFF.md`, `ROADMAP-STATUS.md`,
+  `ROCM-714-EVALUATION.md`, `COMPATIBILITY-LEDGER.md`, `Changelog_Fork.MD`
+- `backend/backends/qwen_optimizations.py`
+- `backend/backends/qwen_predictor_graph.py`
+- `backend/backends/qwen_talker_graph.py`
+- `backend/benchmarks/phase0.py`, `backend/benchmarks/phase1.py`
+- generation API/service/database models and focused tests
+- generation form/progress/types plus `BlindABTest.tsx`
+
 ## Session 6 — 2026-08-10 — WER resolution and Talker capture
 
 ### Changes
@@ -129,53 +168,12 @@ transcripts, or secrets.
 
 ## Session 4 — 2026-08-03 — Diagnose before optimization
 
-### Changes
-
-- Repaired the benchmark comparison contract: primary ms/generated acoustic
-  frame, frame counts on every request, at least ten observations per compared
-  bucket, median/Q1/Q3/IQR, secondary wall/RTF, bucket selection, and
-  per-request JSONL checkpointing.
-- Added opt-in Qwen loop diagnostics with HIP event spans around AR,
-  CodePredictor, and all 15 residual codebook forwards, plus host completion
-  poll counts and explicit profiler limitations. Exact kernel counts remain
-  unavailable on native Windows.
-- Recorded a valid 30-request ROCm 7.14 Qwen baseline: median 156.140,
-  156.882, and 166.393 ms/frame across the exact production buckets.
-- Fixed the long-form quality evaluator by segmenting Whisper input. The old
-  0.594 long WER was one-window ASR truncation, not a generation defect; the
-  valid long baseline has median WER 0.043 with no loop or tail-drop flags.
-  Added pause data/plot, expected duration/frame ratios, repeated n-gram, and
-  final-segment diagnostics.
-- Found 15 serial Python residual layers at roughly 6.7–7.1 ms each; their HIP
-  spans cover 90–91% of CodePredictor wall. Because those spans also contain
-  launch gaps, compute/memory/launch classification remains unresolved and
-  graph work stays blocked. HIP spans are not mislabeled as GPU busy time.
-- Verified that installed qwen-tts supports padded batch AR decode and per-row
-  EOS. A benchmark-local two-chunk long batch measured 119.149 ms/frame versus
-  166.393 unchunked (1.40×), with median WER 0.040 and no automated loop/tail
-  flags. Human crossfade/prosody listening remains open.
-- Found the existing serial chunk path unsafe for this workload: one request
-  ran away to 677 seconds of audio and about 29 minutes of unusable generation.
-- Measured two concurrent model processes: aggregate throughput scaled 1.63×,
-  proving reclaimable interleaving while also showing sublinear device
-  contention. Batching now precedes graph work; no optimization or graph code
-  was written.
-- Kept Chatterbox held until its `n=1` attribution is replaced by medians and
-  retained the UI/product block until a stable cross-bucket 2× passes quality.
-
-### Files changed
-
-- `AGENTS.md`
-- `CLAUDE.md`
-- `ROADMAP-STATUS.md`
-- `ROCM-714-EVALUATION.md`
-- `HANDSOFF.md`
-- `Changelog_Fork.MD`
-- `backend/benchmarks/phase0.py`
-- `backend/benchmarks/phase1.py`
-- `backend/benchmarks/README.md`
-- `backend/tests/test_phase0_benchmark.py`
-- `backend/tests/test_phase1_benchmark.py`
+Established the normalized baseline (156.140/156.882/166.393 ms/frame), fixed
+long ASR truncation, added exact-bucket/dispersion/loop diagnostics, identified
+the 15-layer serial CodePredictor bottleneck, measured the 1.40× long-only batch
+diagnostic and 1.63× two-process aggregate throughput, and recorded the unsafe
+677-second serial-chunk runaway. Files: contracts/status/evaluation/handoff,
+Phase-0/Phase-1 benchmarks and README, and their focused tests.
 
 ## Session 3 — 2026-08-03 — Production workload and ROCm 7.14 evaluation
 
