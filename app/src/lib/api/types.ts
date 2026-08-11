@@ -114,6 +114,15 @@ export interface GenerationResponse {
   optimization_mode?: 'upstream' | 'fast' | 'graph';
   optimization_selected?: string;
   runtime_events: string[];
+  performance?: {
+    acoustic_frames?: number | null;
+    inference_ms_per_frame?: number | null;
+    inference_rtf?: number | null;
+    total_rtf?: number | null;
+    inference_seconds?: number | null;
+    total_seconds?: number | null;
+    audio_duration_seconds?: number | null;
+  };
   status: 'loading_model' | 'generating' | 'completed' | 'failed';
   error?: string;
   is_favorited?: boolean;

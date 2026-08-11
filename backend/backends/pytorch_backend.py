@@ -294,12 +294,37 @@ class PyTorchTTSBackend:
             def _generate_request():
                 # See _create_prompt_sync comment — inference runs with the
                 # process's default HF_HUB_OFFLINE state (issue #462).
-                return self.model.generate_voice_clone(
-                    text=text,
-                    voice_clone_prompt=voice_prompt,
-                    language=LANGUAGE_CODE_TO_NAME.get(language, "auto"),
-                    instruct=instruct,
-                )
+                internal = getattr(self.model, "model", None)
+                original_generate = getattr(internal, "generate", None)
+                captured_frames = {"value": None}
+
+                if original_generate is not None:
+                    def measured_generate(*args, **kwargs):
+                        result = original_generate(*args, **kwargs)
+                        try:
+                            codes = result[0]
+                            captured_frames["value"] = int(
+                                sum(item.shape[0] for item in codes)
+                            )
+                        except (IndexError, TypeError, AttributeError):
+                            captured_frames["value"] = None
+                        return result
+
+                    internal.generate = measured_generate
+                try:
+                    return self.model.generate_voice_clone(
+                        text=text,
+                        voice_clone_prompt=voice_prompt,
+                        language=LANGUAGE_CODE_TO_NAME.get(language, "auto"),
+                        instruct=instruct,
+                    )
+                finally:
+                    if original_generate is not None:
+                        internal.generate = original_generate
+                    frames = captured_frames["value"]
+                    if frames is not None:
+                        current = getattr(self, "request_acoustic_frames", 0)
+                        self.request_acoustic_frames = int(current) + frames
 
             from .qwen_optimizations import (
                 execute_with_qwen_code_predictor_fallback,

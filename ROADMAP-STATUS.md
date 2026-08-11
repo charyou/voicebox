@@ -24,6 +24,24 @@ phase numbers.
 | Phase 2 — low-risk runtime/cache | In progress | Qwen prompt caching is bounded and functional. SDPA is decisively better than eager. Full FP16 is rejected as a default. Stable profile/revision cache keys, reusable output/sampling buffers, and single-GPU `device_map` removal remain open. Chatterbox prepared conditioning is still low leverage. |
 | Phase 3+ | Both graph paths research-only; upstream restored as product default | CodePredictor graph retains its 2.04–2.31× mechanism evidence, but a new audio-retaining varying-shape soak reproduced two catastrophic one-phrase omissions at WER 0.960, including a byte-identical fresh-process seed-42 reproduction. Talker request 6 still reaches capacity after H1–H5 guards. Batching remains blocked until state hygiene is clean. |
 
+## Standalone studio and batching target
+
+`tools/studio/app.py` now provides the no-compile HTTP research harness and
+templated batch workflow. It reuses the existing FastAPI profiles, history,
+audio routes, retry/cancel operations, and serial TTS slot; it does not import
+an engine, load a second model, or create another store. Generation rows now
+persist exact acoustic frames, inference ms/frame, inference/total RTF, and
+wall components for the API, and the shared flag endpoint appends reproducible
+records to `data/flagged-outputs.jsonl`.
+
+The studio's batch workflow is orchestration over scalar queued requests, not
+cross-request model batching. Templated jobs are now the first real target use
+case for the deferred batching work: one prepared voice and many short texts
+make throughput the actual product metric. The CodePredictor graph semantic
+defect still blocks implementing that batching path; after a fix and a new
+100-request audio-retaining gate, evaluate batching against studio batch jobs,
+not interactive single-request latency.
+
 ## Session N+4 correction and gate result
 
 Crash forensics found real 09:56 (117) and 11:03 (141) WATCHDOG dumps. The

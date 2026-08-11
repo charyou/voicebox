@@ -6,13 +6,11 @@ import signal
 from pathlib import Path
 
 import torch
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
 
 from .. import config, models
 from ..services import tts
-from ..database import get_db
 from ..utils.platform_detect import get_backend_type, is_amd_gpu_windows
 
 router = APIRouter()
@@ -56,8 +54,9 @@ async def watchdog_disable():
 @router.get("/health", response_model=models.HealthResponse)
 async def health():
     """Health check endpoint."""
-    from huggingface_hub import constants as hf_constants
     from pathlib import Path
+
+    from huggingface_hub import constants as hf_constants
 
     tts_model = tts.get_tts_model()
     backend_type = get_backend_type()
@@ -188,6 +187,61 @@ async def health():
         backend_variant=os.environ.get("VOICEBOX_BACKEND_VARIANT", default_variant),
         supports_rocm=is_amd_gpu_windows(),
         gpu_compatibility_warning=gpu_compat_warning,
+    )
+
+
+@router.get("/health/runtime", response_model=models.RuntimeMetricsResponse)
+async def runtime_metrics():
+    """Return cheap, nullable live metrics suitable for UI polling."""
+    tts_model = tts.get_tts_model()
+    has_cuda = torch.cuda.is_available()
+    is_rocm = bool(getattr(torch.version, "hip", None))
+    default_variant = "rocm" if has_cuda and is_rocm else "cuda" if has_cuda else "cpu"
+
+    model_loaded = False
+    model_size = None
+    try:
+        model_loaded = bool(tts_model.is_loaded())
+        if model_loaded:
+            model_size = getattr(tts_model, "_current_model_size", None) or getattr(
+                tts_model, "model_size", None
+            )
+    except Exception:
+        pass
+
+    device = None
+    utilization = None
+    utilization_reason = None
+    allocated = None
+    reserved = None
+    total = None
+    if has_cuda:
+        try:
+            device = torch.cuda.get_device_name(0)
+            allocated = torch.cuda.memory_allocated(0) / 1024 / 1024
+            reserved = torch.cuda.memory_reserved(0) / 1024 / 1024
+            total = torch.cuda.get_device_properties(0).total_memory / 1024 / 1024
+        except Exception as error:
+            utilization_reason = f"GPU memory metrics unavailable: {type(error).__name__}: {error}"
+        try:
+            utilization = float(torch.cuda.utilization(0))
+        except Exception as error:
+            utilization_reason = (
+                f"GPU busy utilization unavailable: {type(error).__name__}: {error}"
+            )
+    else:
+        utilization_reason = "No CUDA-namespace GPU is available to this backend."
+
+    return models.RuntimeMetricsResponse(
+        backend_variant=os.environ.get("VOICEBOX_BACKEND_VARIANT", default_variant),
+        model_loaded=model_loaded,
+        model_size=model_size,
+        device=device,
+        gpu_utilization_percent=utilization,
+        gpu_utilization_unavailable_reason=utilization_reason,
+        vram_allocated_mb=allocated,
+        vram_reserved_mb=reserved,
+        vram_total_mb=total,
     )
 
 

@@ -128,6 +128,7 @@ async def run_generation(
         if crossfade_ms is not None:
             gen_kwargs["crossfade_ms"] = crossfade_ms
 
+        tts_model.request_acoustic_frames = 0
         stage_started = time.perf_counter()
         audio, sample_rate = await generate_chunked(tts_model, text, voice_prompt, **gen_kwargs)
         inference_seconds = time.perf_counter() - stage_started
@@ -168,6 +169,20 @@ async def run_generation(
                 db=bg_db,
             )
 
+        postprocess_seconds = time.perf_counter() - postprocess_started
+        total_seconds = time.perf_counter() - pipeline_started
+        acoustic_frames = int(getattr(tts_model, "request_acoustic_frames", 0)) or None
+        performance = {
+            "acoustic_frames": acoustic_frames,
+            "inference_ms_per_frame": (
+                inference_seconds * 1000 / acoustic_frames if acoustic_frames else None
+            ),
+            "inference_rtf": inference_seconds / duration if duration else None,
+            "total_rtf": total_seconds / duration if duration else None,
+            "inference_seconds": inference_seconds,
+            "total_seconds": total_seconds,
+            "audio_duration_seconds": duration,
+        }
         await history.update_generation_status(
             generation_id=generation_id,
             status="completed",
@@ -176,9 +191,8 @@ async def run_generation(
             duration=duration,
             optimization_selected=selected_optimization,
             runtime_events=runtime_events,
+            performance=performance,
         )
-        postprocess_seconds = time.perf_counter() - postprocess_started
-        total_seconds = time.perf_counter() - pipeline_started
         _log_generation_metrics(
             request_id=generation_id,
             engine=engine,

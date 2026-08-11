@@ -77,6 +77,7 @@ class Generation(Base):
     optimization_mode = Column(String, nullable=True)
     optimization_selected = Column(String, nullable=True)
     runtime_events = Column(JSON, nullable=False, default=list)
+    performance = Column(JSON, nullable=True)
     status = Column(String, default="completed")
     error = Column(Text, nullable=True)
     is_favorited = Column(Boolean, default=False)

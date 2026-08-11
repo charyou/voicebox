@@ -126,6 +126,7 @@ async def update_generation_status(
     error: Optional[str] = None,
     optimization_selected: Optional[str] = None,
     runtime_events: Optional[list[str]] = None,
+    performance: Optional[dict] = None,
 ) -> Optional[GenerationResponse]:
     """Update the status of a generation (used by async generation flow)."""
     generation = db.query(DBGeneration).filter_by(id=generation_id).first()
@@ -143,6 +144,8 @@ async def update_generation_status(
         generation.optimization_selected = optimization_selected
     if runtime_events is not None:
         generation.runtime_events = runtime_events
+    if performance is not None:
+        generation.performance = performance
 
     db.commit()
     db.refresh(generation)
@@ -233,6 +236,7 @@ async def list_generations(
             optimization_mode=generation.optimization_mode,
             optimization_selected=generation.optimization_selected,
             runtime_events=generation.runtime_events or [],
+            performance=generation.performance,
             status=generation.status or "completed",
             error=generation.error,
             is_favorited=bool(generation.is_favorited),

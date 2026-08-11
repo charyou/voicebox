@@ -201,6 +201,9 @@ def _migrate_generations(engine, inspector, tables: set[str]) -> None:
             "runtime_events JSON NOT NULL DEFAULT '[]'",
             "runtime_events",
         )
+    columns = _get_columns(inspector, "generations")
+    if "performance" not in columns:
+        _add_column(engine, "generations", "performance JSON", "performance")
 
 
 def _migrate_effect_presets(engine, inspector, tables: set[str]) -> None:

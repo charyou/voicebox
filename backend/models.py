@@ -123,6 +123,7 @@ class GenerationResponse(BaseModel):
     optimization_mode: Optional[str] = None
     optimization_selected: Optional[str] = None
     runtime_events: List[str] = Field(default_factory=list)
+    performance: Optional[dict] = None
     status: str = "completed"
     error: Optional[str] = None
     is_favorited: bool = False
@@ -158,6 +159,10 @@ class HistoryResponse(BaseModel):
     instruct: Optional[str] = None
     engine: Optional[str] = "qwen"
     model_size: Optional[str] = None
+    optimization_mode: Optional[str] = None
+    optimization_selected: Optional[str] = None
+    runtime_events: List[str] = Field(default_factory=list)
+    performance: Optional[dict] = None
     status: str = "completed"
     error: Optional[str] = None
     is_favorited: bool = False
@@ -453,6 +458,20 @@ class HealthResponse(BaseModel):
     backend_variant: Optional[str] = None  # Binary variant (cpu, cuda, or rocm)
     supports_rocm: bool = False  # AMD GPU on Windows — the ROCm backend is applicable
     gpu_compatibility_warning: Optional[str] = None  # Warning if GPU arch unsupported
+
+
+class RuntimeMetricsResponse(BaseModel):
+    """Lightweight live metrics for local generation monitoring."""
+
+    backend_variant: str
+    model_loaded: bool
+    model_size: Optional[str] = None
+    device: Optional[str] = None
+    gpu_utilization_percent: Optional[float] = None
+    gpu_utilization_unavailable_reason: Optional[str] = None
+    vram_allocated_mb: Optional[float] = None
+    vram_reserved_mb: Optional[float] = None
+    vram_total_mb: Optional[float] = None
 
 
 class DirectoryCheck(BaseModel):

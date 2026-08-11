@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from backend.backends.pytorch_backend import PyTorchTTSBackend
 from backend.models import GenerationRequest
 from backend.services.generation import (
     _looks_like_device_event,
@@ -87,3 +88,41 @@ def test_device_event_detection(message: str) -> None:
 
 def test_unrelated_generation_error_is_not_a_device_event() -> None:
     assert not _looks_like_device_event("Reference transcript is empty")
+
+
+@pytest.mark.asyncio
+async def test_qwen_adapter_records_exact_generated_acoustic_frames(monkeypatch) -> None:
+    class Code:
+        def __init__(self, frames: int) -> None:
+            self.shape = (frames, 16)
+
+    class Internal:
+        def generate(self):
+            return [Code(3), Code(4)], None
+
+    class Model:
+        def __init__(self) -> None:
+            self.model = Internal()
+
+        def generate_voice_clone(self, **_kwargs):
+            self.model.generate()
+            return ["audio"], 24_000
+
+    adapter = PyTorchTTSBackend.__new__(PyTorchTTSBackend)
+    adapter.model = Model()
+    adapter.device = "cpu"
+    adapter.request_acoustic_frames = 0
+
+    async def loaded(_size=None):
+        return None
+
+    adapter.load_model_async = loaded
+    monkeypatch.setattr(
+        "backend.backends.qwen_optimizations.execute_with_qwen_code_predictor_fallback",
+        lambda _model, _device, request: request(),
+    )
+
+    audio, sample_rate = await adapter.generate("hello", {}, seed=42)
+    assert audio == "audio"
+    assert sample_rate == 24_000
+    assert adapter.request_acoustic_frames == 7

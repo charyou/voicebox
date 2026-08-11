@@ -18,7 +18,109 @@ This is the context-free continuation point for a new session. `AGENTS.md` and
 Read them, then `ROADMAP.md`, `ROADMAP-STATUS.md`, and this file. Benchmark
 outputs and user reference data are intentionally ignored by Git.
 
-## Session N+4 current continuation
+## Session N+5 standalone Gradio studio
+
+### Confirmed implementation and decisions
+
+- `tools/studio/app.py` is a standalone Gradio 6 application launched with
+  Python. It imports only Gradio/httpx plus the standard library and talks HTTP
+  to the existing FastAPI backend at the configurable loopback URL. When that
+  endpoint is absent, it now starts the backend as a separate child process,
+  preferring an installed ROCm binary and working repository Python runtimes.
+  The packaged CPU server is a clearly labelled last fallback; non-loopback
+  URLs are never auto-started. It never imports an engine, loads a model, owns
+  a GPU slot, or creates profile/database state.
+- The research tab uses saved cloned profiles and exposes text, language,
+  `upstream`/`fast`/`graph`, seed, inline audio, exact request telemetry, and a
+  shared flag action. Blind A/B independently randomizes enqueue order and
+  playback labels; modes and detailed runtime-event text stay hidden until
+  reveal.
+- The studio now explains every mode beside the selector with measured warm
+  ms/frame ranges and qualification status. A live run monitor separates the
+  pre-run hardware/history expectation from final measured telemetry, shows
+  queue/model-load/inference/completion stage and elapsed wall time, and states
+  explicitly whether backend model batching is active (currently off).
+- Users can create a cloned voice or append samples to the selected profile
+  from uploaded/microphone audio plus an exact transcript. This calls the
+  existing profile/sample HTTP routes and rolls back a newly created empty
+  profile if sample validation/upload fails.
+- `GET /health/runtime` is a lightweight polling endpoint for backend/device,
+  model-loaded state, and allocated/reserved/total VRAM. GPU busy percentage is
+  nullable with a reason. On the current ROCm environment PyTorch requires the
+  absent `amdsmi`, so Studio reports that limitation instead of estimating.
+- The templated-batch tab expands named placeholders from a pasted single
+  variable, CSV rows, or a manual table. It previews every expansion, estimates
+  inference time only when measured ms/frame and frames/character evidence
+  exists, queues every scalar request through the existing serial TTS worker,
+  reports per-row health/fallback/failure status, supports cancel and failed-
+  only retry, and exports successful WAVs plus an all-row JSON manifest in ZIP.
+- Generation rows now persist exact Qwen acoustic-frame count, inference
+  ms/frame, inference and total RTF, inference/total seconds, and audio duration
+  in one nullable JSON field. The status/history APIs expose it. This is adapter
+  instrumentation around Qwen's core generation result; missing/unobservable
+  frames remain null rather than estimated.
+- `POST /generate/{id}/flag` derives the current profile-reference SHA-256,
+  and appends text, seed, reference hash, requested/selected mode, generation
+  id, and resolved output path to the shared
+  `data/flagged-outputs.jsonl` file under a process lock.
+- Voicebox compatibility remains the plan and Gradio remains a dev tool. The
+  implementation is easily extracted later as one Python file plus its
+  `gradio` and `httpx` dependencies.
+
+### Batching roadmap correction
+
+Templated generation is the first real target use case for deferred cross-
+request batching. The prior statement that batching is throughput-only and
+does not improve interactive single-request latency remains true but is not an
+objection to an explicit batch job. One prepared voice shared across many
+short texts is the ideal shape. The studio currently orchestrates scalar
+requests; no backend batch inference, graph-internal control, streaming, or
+engine switching was added. The reproduced CodePredictor graph semantic defect
+still blocks real batching work.
+
+### Validation
+
+- Focused backend/API/helper/queue/download tests: `28 passed`; the exact Qwen
+  acoustic-frame capture has a dedicated adapter test.
+- Gradio 6.17.3 constructed a 56-component `Blocks` tree successfully.
+- Studio/API helper tests now include loopback/start selection, custom voice,
+  mode guidance, live progress, source visibility, and nullable utilization
+  coverage (`15 passed` in the focused files).
+  Standalone studio and new tests pass Ruff; React API types pass TypeScript
+  checking; Python compilation and `git diff --check` pass.
+- A real auto-start smoke selected the ROCm 7.14 Python backend, reached a
+  healthy HTTP endpoint on loopback port 17494, and shut the child process down
+  afterward. No model was loaded and no generation was requested.
+- No real TTS generation or performance benchmark was run. There is therefore
+  no new speed, quality, VRAM, or runtime-stability claim.
+
+### Files changed and unresolved risks
+
+- Studio: `tools/studio/app.py`, `tools/studio/requirements.txt`, and its
+  README.
+- API/persistence: generation ORM/migration/Pydantic/history/routes/services,
+  Qwen adapter frame instrumentation, and the frontend response type.
+- Tests: `test_studio_api.py`, `test_studio_helpers.py`, and the exact-frame
+  addition to `test_generation_ui.py`.
+- Records: contracts, roadmap/status, compatibility ledger, changelog, and
+  this handoff.
+- Reference hashes are resolved when the flag action occurs; changing a
+  profile's sample between generation and flagging could make that hash differ
+  from the generation-time reference. Normal immediate flagging is exact, but
+  a future immutable generation-reference field would remove this race.
+- Studio output/ZIP downloads live in OS temporary directories and are not a
+  second persistent store. OS cleanup policy controls their lifetime.
+- `VOICEBOX_BACKEND_COMMAND` remains the explicit launcher override for unusual
+  local environments. Startup diagnostics are written to a named log in the OS
+  temporary directory and surfaced in the connection status.
+
+Exact next action remains the CodePredictor seed-42 omission bisect, followed
+by the audio-retaining varying-shape 100-generation gate. If that passes,
+evaluate real bounded cross-request batching against templated studio jobs with
+one prepared voice and many short texts; do not use interactive latency as the
+acceptance metric.
+
+## Session N+4 current continuation (superseded by N+5 above)
 
 ### Decision summary
 

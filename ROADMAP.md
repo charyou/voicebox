@@ -5,7 +5,7 @@
 **Primary platform:** Windows 11. Linux-specific work and execution are deferred to a recoverable backlog until test hardware is available.
 **Primary workloads:** Voice cloning with Qwen3-TTS 12 Hz 1.7B Base and Chatterbox Turbo  
 **Candidate runtime:** ROCm 7.14 / PyTorch 2.12  
-**Last updated:** 2026-07-30
+**Last updated:** 2026-08-10
 
 ---
 
@@ -325,6 +325,17 @@ with torch.inference_mode():
 - No per-token growth of the token or KV-cache tensors.
 - Lower kernel-launch and allocator overhead.
 - Static-cache output matches the eager baseline within defined tolerances.
+
+### Deferred batching use case
+
+Templated batch generation is the first real use case for cross-request
+batching. The earlier deferral remains correct for interactive work: batching
+is throughput-only and does not improve single-request latency. That objection
+is irrelevant to an explicit batch job. One prepared voice prompt shared by
+many short texts with the same reference is the ideal workload to evaluate.
+When batching is reconsidered, measure it against this templated-batch use case,
+including per-row EOS/runaway caps, health status, failure isolation, VRAM, and
+manifest correctness, rather than against interactive latency or TTFA.
 
 ---
 

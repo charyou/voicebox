@@ -100,6 +100,10 @@ async def get_generation(
         model_size=gen.model_size,
         status=gen.status or "completed",
         error=gen.error,
+        optimization_mode=gen.optimization_mode,
+        optimization_selected=gen.optimization_selected,
+        runtime_events=gen.runtime_events or [],
+        performance=gen.performance,
         is_favorited=bool(gen.is_favorited),
         created_at=gen.created_at,
     )

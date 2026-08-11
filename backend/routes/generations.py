@@ -1,7 +1,10 @@
 """TTS generation endpoints."""
 
 import asyncio
+import hashlib
+import json
 import logging
+import threading
 import time
 import uuid
 from contextlib import suppress
@@ -12,7 +15,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from .. import config, models
-from ..database import Generation as DBGeneration, VoiceProfile as DBVoiceProfile, get_db
+from ..database import (
+    Generation as DBGeneration,
+    ProfileSample as DBProfileSample,
+    VoiceProfile as DBVoiceProfile,
+    get_db,
+)
 from ..services import history, personality, profiles, tts
 from ..services.generation import run_generation
 from ..services.task_queue import (
@@ -24,6 +32,8 @@ from ..utils.audio import load_audio
 from ..utils.tasks import get_task_manager
 
 logger = logging.getLogger(__name__)
+
+_flagged_output_lock = threading.Lock()
 
 router = APIRouter()
 
@@ -195,6 +205,52 @@ async def retry_generation(generation_id: str, db: Session = Depends(get_db)):
     return models.GenerationResponse.model_validate(gen)
 
 
+@router.post("/generate/{generation_id}/flag")
+async def flag_generation(generation_id: str, db: Session = Depends(get_db)):
+    """Append a reproducible generation reference to the shared flag file."""
+    generation = db.query(DBGeneration).filter_by(id=generation_id).first()
+    if not generation:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    if (generation.status or "completed") != "completed" or not generation.audio_path:
+        raise HTTPException(status_code=400, detail="Only completed generations can be flagged")
+
+    audio_path = config.resolve_storage_path(generation.audio_path)
+    if audio_path is None or not audio_path.is_file():
+        raise HTTPException(status_code=404, detail="Generation audio file not found")
+
+    samples = (
+        db.query(DBProfileSample)
+        .filter_by(profile_id=generation.profile_id)
+        .order_by(DBProfileSample.id)
+        .all()
+    )
+    reference_hasher = hashlib.sha256()
+    hashed_samples = 0
+    for sample in samples:
+        sample_path = config.resolve_storage_path(sample.audio_path)
+        if sample_path is None or not sample_path.is_file():
+            continue
+        reference_hasher.update(sample_path.read_bytes())
+        hashed_samples += 1
+    reference_hash = reference_hasher.hexdigest() if hashed_samples else None
+
+    record = {
+        "flagged_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "generation_id": generation.id,
+        "text": generation.text,
+        "seed": generation.seed,
+        "reference_hash": reference_hash,
+        "requested_mode": generation.optimization_mode,
+        "selected_mode": generation.optimization_selected,
+        "output_path": str(audio_path),
+    }
+    flagged_path = config.get_data_dir() / "flagged-outputs.jsonl"
+    with _flagged_output_lock:
+        with flagged_path.open("a", encoding="utf-8") as output:
+            output.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return {"message": "Output flagged", "record": record}
+
+
 @router.post(
     "/generate/{generation_id}/regenerate",
     response_model=models.GenerationResponse,
@@ -306,6 +362,7 @@ async def get_generation_status(generation_id: str, db: Session = Depends(get_db
                     "optimization_mode": gen.optimization_mode,
                     "optimization_selected": gen.optimization_selected,
                     "runtime_events": gen.runtime_events or [],
+                    "performance": gen.performance,
                 }
                 yield f"data: {json.dumps(payload)}\n\n"
 

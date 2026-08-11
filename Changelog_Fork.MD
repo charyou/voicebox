@@ -6,6 +6,60 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 8 — 2026-08-10 — Standalone Gradio studio
+
+### Changes
+
+- Added `tools/studio/app.py`, a no-compile Gradio 6 dev tool that uses only
+  HTTP against the existing FastAPI backend. It reuses saved profiles, history,
+  audio routes, retry/cancel operations, and the shared serial GPU queue; no
+  second model, engine import, store, database, or migration path exists in the
+  studio.
+- Added loopback-only backend auto-start in a separate child process. It reuses
+  an already-running API, prefers ROCm and working Python launchers, identifies
+  the bundled CPU server as a last fallback, preserves the existing Voicebox
+  data directory, logs startup failures, and shuts down its own child on exit.
+- Reworked the Gradio UX around an explicit three-step flow: choose/create a
+  voice, understand/select a mode, then generate and inspect. Mode cards include
+  measured speed references and qualification warnings; custom voice creation
+  and additional samples use existing profile HTTP routes with exact
+  transcripts.
+- Added a live generation monitor separating expected from measured speed,
+  showing queue/model-load/inference state, elapsed time, scalar-vs-model
+  batching status, backend/device/model state, and live VRAM. Added the nullable
+  `/health/runtime` metric route; GPU busy percentage reports the concrete
+  missing-provider reason instead of being guessed.
+- Added single-request research controls with exact frames, ms/frame, RTF,
+  requested/selected mode, categorized semantic-health/eager-fallback/device
+  events, inline playback, and shared reproducibility flags.
+- Mirrored randomized blind A/B semantics with independent execution and
+  playback order and no mode/event-detail leak before reveal.
+- Added named-placeholder expansion from pasted list, CSV, or manual rows;
+  preview and evidence-based time estimates; all-row queue progress; cancel;
+  failed-only retry; per-row health state; and ZIP plus all-row manifest export.
+- Persisted nullable request performance telemetry on existing generation rows,
+  exposed it through status/history, and added the server-side shared flag
+  endpoint writing `data/flagged-outputs.jsonl`.
+- Recorded templated generation as the first real use case for deferred cross-
+  request batching. The studio currently queues scalar requests and leaves the
+  graph-quality batching block intact.
+- Validation passed 28 focused tests, scoped Ruff, TypeScript checking, Python
+  compilation/diff checks, and construction of the 56-component Gradio Blocks
+  tree. A separate-process ROCm 7.14 auto-start reached a healthy loopback API
+  and shut down cleanly; no model was loaded, generation run, or performance
+  claim made.
+
+### Files changed
+
+- `tools/studio/app.py`, `tools/studio/requirements.txt`,
+  `tools/studio/README.md`
+- generation backend adapter/service/API/ORM/migration/Pydantic/history files
+  and `app/src/lib/api/types.ts`
+- `backend/tests/test_studio_api.py`,
+  `backend/tests/test_studio_helpers.py`, `backend/tests/test_generation_ui.py`
+- `AGENTS.md`, `CLAUDE.md`, `ROADMAP.md`, `ROADMAP-STATUS.md`,
+  `COMPATIBILITY-LEDGER.md`, `HANDSOFF.md`, `Changelog_Fork.MD`
+
 ## Session 7 — 2026-08-10 — Graph state hygiene and test UI
 
 ### Changes
@@ -115,57 +169,12 @@ transcripts, or secrets.
 
 ## Session 5 — 2026-08-10 — CodePredictor graph spike
 
-### Changes
-
-- Inspected `faster-qwen3-tts` at commit `a70afc0` and confirmed coverage of
-  1.7B Base full-ICL cloning as well as CustomVoice. Kept its NVIDIA results
-  external and unverified, and did not vendor the repository.
-- Proved that one real Qwen 1.7B full-ICL CodePredictor residual loop captures
-  and replays with Transformers `StaticCache` and legacy CUDAGraph on gfx1201.
-  The component microbenchmark measured 138.848 ms upstream versus 19.412 ms
-  graphed (7.15×); changed input changed replayed tokens.
-- Added an opt-in, Qwen-specific, CodePredictor-only graph implementation with
-  lazy scalar shape-keyed capture, fixed buffers, cloned output, capability
-  reporting, and RNG-safe whole-request eager fallback. Talker is not captured.
-  Graph mode supersedes rather than composes with Fast CodePredictor.
-- Completed the 30-request production run. Graph medians were 76.663, 73.742,
-  and 72.081 ms/frame with IQR 5.594, 11.247, and 1.882: 2.04×, 2.13×, and
-  2.31× over baseline D. Median RTF was below 1.0 in all buckets. All waveform
-  checks passed, no fallback occurred, and peak allocated VRAM was 5.330 GiB.
-- Completed a 100-generation fixed-shape soak: 67.953 median ms/frame, 7.30%
-  maximum deviation, one capture, no fallback, and zero steady allocated or
-  reserved-memory growth.
-- Ran segmented ASR. Short and medium comparisons passed, but long median WER
-  regressed from 0.0430 to 0.0526, outside the 5% gate. Graph mode remains
-  opt-in pending blind listening and StaticCache/RNG/sampling isolation.
-- Deferred the 2/4/6/8 batching sweep so a second semantic change does not
-  obscure the graph quality result. Recorded that batching is long-form-only,
-  full-text, and does not improve TTFA or streaming.
-- Passed one Chatterbox waveform smoke in both environments. Cold `n=1` walls
-  were 28.126 s on ROCm 7.2.1 and 48.268 s on ROCm 7.14; these are correctness
-  smokes only.
-- Final Ruff and diff checks passed. Focused validation passed `27` tests on
-  ROCm 7.14 and `22` tests in each runtime; the practical broad suite reported
-  `183 passed, 7 skipped, 2` unchanged pre-existing failures.
-- Added the compatibility ledger, layer tags, upstream-readiness assessment,
-  successor-model harness assessment, RTF convention warning, and zero-context
-  exact continuation.
-
-### Files changed
-
-- `AGENTS.md`
-- `CLAUDE.md`
-- `COMPATIBILITY-LEDGER.md`
-- `ROADMAP-STATUS.md`
-- `ROCM-714-EVALUATION.md`
-- `HANDSOFF.md`
-- `Changelog_Fork.MD`
-- `backend/backends/qwen_predictor_graph.py`
-- `backend/backends/qwen_optimizations.py`
-- `backend/benchmarks/phase0.py`
-- `backend/benchmarks/README.md`
-- `backend/tests/test_phase1_benchmark.py`
-
+Proved real Qwen 1.7B CodePredictor StaticCache/CUDAGraph replay on gfx1201,
+measured the 7.15× component and 2.04–2.31× production mechanisms, passed a
+fixed-shape soak, and retained graph as research-only after the initial long
+quality gate. Added the compatibility ledger and successor-model/upstream
+assessment. Files: contracts/status/evaluation/handoff, Qwen predictor graph
+and optimization wrapper, Phase-0 benchmark/README, and Phase-1 tests.
 ## Session 4 — 2026-08-03 — Diagnose before optimization
 
 Established the normalized baseline (156.140/156.882/166.393 ms/frame), fixed

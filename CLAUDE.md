@@ -264,6 +264,12 @@ is 0.5. Convert before making any external comparison.
   fallback/device events; and provides randomized unlabeled matched A/B with
   back-to-back playback and reveal. It adds no batching, streaming, or engine
   switching.
+- The standalone `tools/studio/app.py` Gradio dev tool is built. It is an HTTP-
+  only client of the existing FastAPI backend, reuses profiles/history/the
+  serial GPU queue, and adds research telemetry, blind A/B, shared output
+  flags, and templated batch orchestration without loading a second model or
+  creating another store. It runs directly with Python plus its two declared
+  dependencies and remains easy to extract later.
 - Canonical Phase 0 is complete on the local Windows RX 9070 XT.
 - Canonical Phase 1 is complete for the active Windows scope: continue Qwen on
   ROCm 7.14/Torch 2.12 and keep Chatterbox on ROCm 7.2.1/Torch 2.9.1. Linux is
@@ -365,6 +371,12 @@ is 0.5. Convert before making any external comparison.
   requires full text, completes as a unit, does not improve TTFA, and is not a
   route to streaming or real-time translation. Its short/medium gain and human
   splice/prosody quality remain unknown.
+- Templated batch generation is the first real target use case for deferred
+  cross-request batching. The earlier throughput-only objection remains true
+  for interactive latency but is irrelevant to an explicit batch job; one
+  prepared voice shared by many short texts is the ideal evaluation shape.
+  The current studio queues scalar requests and does not change the standing
+  graph-quality block on implementing batching.
 - Explicit graph research runs have median RTF below 1.0, but the safe upstream
   default is slower and the graph failed semantic quality. Do not claim the
   product is real-time until the state defect is fixed and streaming exists.
