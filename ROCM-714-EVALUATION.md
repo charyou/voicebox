@@ -1,6 +1,6 @@
 # ROCm 7.14 Windows evaluation
 
-**Checked:** 2026-08-10
+**Checked:** 2026-08-11
 **Host:** Windows 11 `10.0.26200`, Radeon RX 9070 XT (`gfx1201`, 16 GiB)  
 **Active decision:** use ROCm 7.14/Torch 2.12 for Qwen; keep Chatterbox on
 ROCm 7.2.1/Torch 2.9.1. Linux is deferred to the backlog because it cannot be
@@ -9,6 +9,50 @@ tested on available hardware.
 Raw WAVs and machine-readable results are intentionally local and ignored
 under `backend/tests/results/`. This document records the reproducible facts
 needed by a clean session without committing user audio or benchmark output.
+
+## Session N+5: bounded upstream batching and graph root-cause narrowing
+
+The product-safe implementation now batches complete Qwen rows with upstream
+generation, independently of both unsafe graph modes. One resident 1.7B model,
+one serial GPU slot, prepared-voice reuse, per-row EOS and compatible-shape
+grouping support B1/B2/B4. A bounded screen used one warmup plus four rows per
+batch size (13 requests maximum, about 2.5 minutes):
+
+| Size | Tensor calls | Audio | Inference | RTF | ms/frame | Throughput vs B1 |
+|---|---:|---:|---:|---:|---:|---:|
+| B1 | 4 | 17.680 s | 37.432 s | 2.117 | 169.376 | 1.00x |
+| B2 | 2 | 17.840 s | 21.003 s | 1.177 | 94.182 | 1.78x |
+| B4 | 1 | 17.200 s | 13.511 s | 0.786 | 62.844 | 2.77x |
+
+All 12 retained WAVs were finite, non-silent, non-clipped mono 24 kHz PCM16.
+Fixed Whisper-small B1/B2/B4 median WER was 0.111/0.111/0.194 and median CER
+was 0/0/0.013. Paired median WER deltas for B2-B1 and B4-B1 were both zero;
+model-name and punctuation normalization explains much of the residual WER.
+This is a small same-voice throughput screen, not a varied-voice or long-form
+quality qualification. Human splice, prosody and voice-similarity listening
+remain open, as do stricter per-row runaway caps.
+
+The seed-42 graph probe compared the existing graph with an eager execution
+using exactly the same `StaticCache`: every tested frame/head logit comparison,
+deterministic token case and 24 stochastic cases matched exactly. Comparing
+that path to upstream `DynamicCache` diverged at residual codebook 1, with
+logit differences already at frame 0. The current defect is therefore the
+cache substitution, not graph replay or a stale captured output buffer. A
+duration-only guard cannot qualify graph: the two N+4 WER-0.960 failures had
+normal actual/expected ratios of 0.988 and 1.054. Upstream remains the default.
+
+Native PyTorch masked SDPA with `enable_gqa=True` was slower than explicit
+repeat-KV in every tested serving-representative case: 0.238x/0.376x/0.436x at
+decode lengths 64/256/1024 and 0.353x for prefill 128. BF16 numerical deltas
+were small, but performance rejects the change. Keep the installed repeat-KV
+masked-attention path.
+
+Serving verification reported Torch 2.12 + ROCm/HIP 7.14, actual model tensor
+device `cuda:0` (the PyTorch ROCm namespace), roughly 4.1 GiB allocated, and
+one Python model owner. AMD Adrenalin showed roughly 80-85% GPU activity and
+86-88 W board power during a diagnostic generation. The HTTP metric remains
+truthfully null for GPU busy because `amdsmi` is absent. Both repository venvs
+resolve to an existing Python 3.12 runtime and executed the focused tests.
 
 ## What ROCm 7.14 adds, and what works here
 
@@ -149,7 +193,8 @@ occupancy evidence.
 Installed qwen-tts is not hardcoded to batch one. Its public clone API accepts
 lists, left-pads embeddings, builds attention masks, keeps per-row unfinished
 sequence state, pads finished rows, and trims each row at its stop token. The
-Voicebox adapter and queue expose only scalar requests today. A benchmark-local
+At the time of this N+1 measurement the Voicebox adapter and queue exposed only
+scalar requests; N+5 supersedes that limitation. A benchmark-local
 two-chunk padded batch with 50 ms crossfade produced the following matched
 long-bucket result:
 
@@ -273,7 +318,7 @@ below 1%.
 | Rank | Option | Expected gain | Effort/risk | Evidence-based disposition |
 |---:|---|---|---|---|
 | 1 | Productize Qwen chunk batching with bounded shapes, crossfade, per-row EOS, and quality gates | Measured 1.40× on the long bucket | Medium; adapter/queue contract plus listening and runaway gates | Next Qwen experiment; batching must settle shapes before graphs |
-| 2 | Bounded batching informed by the two-process saturation result | Two workers delivered 1.63× aggregate throughput, proving reclaimable interleaving opportunity | Medium; sublinear scaling shows real contention too | Use as batching evidence; cross-request queue batching remains deferred |
+| 2 | Bounded batching informed by the two-process saturation result | Two workers delivered 1.63× aggregate throughput, proving reclaimable interleaving opportunity | Medium; sublinear scaling shows real contention too | Superseded by the N+5 upstream B1/B2/B4 implementation |
 | 3 | Qwen static buffers plus manual legacy CUDAGraph for CodePredictor only | Potential incremental gain after batching; bottleneck class is still unresolved | High; every batch shape needs a graph, EOS/RNG/cache parity, 100-run gate | Blocked until batching settles and valid launch-vs-active-kernel evidence exists; never capture Talker this round |
 | 4 | Productize/extend direct Fast CodePredictor and reduce serial host control | Proven 7.9% stable-short gain alone | Medium; portability and fallback work remains | Finish 7.2.1 and CPU/non-ROCm qualification |
 | 5 | Diagnose Chatterbox S3Gen changing-shape decode/workspaces on 7.2.1 | Potentially high for 400–1500 chars, but current 60% figure is `n=1` | Medium-high; needs ten-per-bucket baseline first | Hold; later consider T3(N+1)/S3Gen(N) pipeline |
@@ -653,26 +698,30 @@ WER 0.0552/0.0400/0.0998/0.0598 and CER
 better/4 equal, median delta 0; CER 10 worse/16 better/4 equal, median delta
 -0.0030. The catastrophic tail overrides favorable medians.
 
-This is a reproduced state/RNG defect in the formerly shipped graph path.
+This is a reproduced semantic defect in the formerly shipped graph path.
 `upstream` is restored as the product/application default; `graph` and
-`full-graph` are explicit research modes. Batching remains deferred.
+`full-graph` are explicit research modes. N+5 later proved safe upstream
+batching can proceed independently.
 
 ### UI and validation
 
-The UI now reuses existing profiles, sample/transcript uploads, routes, and the
+The original frontend UI reuses existing profiles, sample/transcript uploads, routes, and the
 serial queue. Normal generation exposes `upstream`/`fast`/`graph`; persisted
 history and SSE expose requested/selected mode plus fallback/device events.
 Blind A/B generates identical text/seed/profile under two modes, randomizes
 execution and unlabeled playback order, supports back-to-back playback, and
 reveals labels only on request. It adds no batching, streaming, or engine
-switching.
+switching. N+5 separately added true tensor batching and Podcast composition to
+the standalone Studio.
 
 Focused Python validation passed 49 tests and scoped Ruff. Frontend type-check and a
 Vite production build passed (the normal `dist` path was locked, so the final
-build used an ignored alternate output directory). The repository venv base
-Python was missing; GPU runs used the bundled Python 3.12.13 with the ROCm
-7.14 site packages and recorded that runtime explicitly.
+build used an ignored alternate output directory). The earlier base-Python
+diagnosis was stale; N+5 confirmed both repository venv launchers resolve and
+execute normally.
 
-Exact next action: debug the reproducible CodePredictor graph seed-42/seed-102
-one-phrase omission. Keep upstream default and both graph modes research-only;
-after a fix, repeat the audio-retaining varying-shape 100-generation gate.
+Exact next action: isolate why qwen-tts `StaticCache` diverges from upstream
+`DynamicCache` beginning at residual codebook 1. Keep upstream default and both
+graph modes research-only; after a fix, repeat the audio-retaining varying-
+shape 100-generation gate. Independently qualify safe upstream batching with
+varied voices, long-form Podcast input and blind human listening.

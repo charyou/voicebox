@@ -200,12 +200,16 @@ async def runtime_metrics():
 
     model_loaded = False
     model_size = None
+    model_device = None
     try:
         model_loaded = bool(tts_model.is_loaded())
         if model_loaded:
             model_size = getattr(tts_model, "_current_model_size", None) or getattr(
                 tts_model, "model_size", None
             )
+            wrapper = getattr(tts_model, "model", None)
+            parameter_root = getattr(wrapper, "model", wrapper)
+            model_device = str(next(parameter_root.parameters()).device)
     except Exception:
         pass
 
@@ -237,6 +241,10 @@ async def runtime_metrics():
         model_loaded=model_loaded,
         model_size=model_size,
         device=device,
+        model_device=model_device,
+        process_id=os.getpid(),
+        torch_version=torch.__version__,
+        hip_version=getattr(torch.version, "hip", None),
         gpu_utilization_percent=utilization,
         gpu_utilization_unavailable_reason=utilization_reason,
         vram_allocated_mb=allocated,

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import wave
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,8 +16,9 @@ from starlette.testclient import TestClient
 
 from backend import config
 from backend.database import Base, Generation, ProfileSample, VoiceProfile, get_db
-from backend.routes import health as health_routes
+from backend.routes import generations as generation_routes, health as health_routes
 from backend.routes.generations import router as generations_router
+from backend.routes.studio import router as studio_router
 
 
 @pytest.fixture
@@ -26,7 +30,11 @@ def studio_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient
     profiles.mkdir()
     audio = generations / "generation.wav"
     reference = profiles / "reference.wav"
-    audio.write_bytes(b"generated-audio")
+    with wave.open(str(audio), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(24_000)
+        output.writeframes(b"\x00\x00" * 2_400)
     reference.write_bytes(b"reference-audio")
 
     engine = create_engine(
@@ -70,6 +78,7 @@ def studio_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient
     app = FastAPI()
     app.include_router(generations_router)
     app.include_router(health_routes.router)
+    app.include_router(studio_router)
     monkeypatch.setattr(
         health_routes.tts,
         "get_tts_model",
@@ -124,3 +133,92 @@ def test_runtime_metrics_are_nullable_with_an_explicit_reason(studio_client: Tes
     assert payload["model_loaded"] is False
     assert payload["gpu_utilization_percent"] is None
     assert "No CUDA-namespace GPU" in payload["gpu_utilization_unavailable_reason"]
+
+
+def test_qwen_batch_route_creates_one_history_row_per_item(
+    studio_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queued = {}
+
+    def capture(batch_id, coroutine):
+        queued["batch_id"] = batch_id
+        coroutine.close()
+
+    monkeypatch.setattr(generation_routes, "enqueue_generation", capture)
+    response = studio_client.post(
+        "/generate/qwen-batch",
+        json={
+            "items": [
+                {"profile_id": "profile", "text": "First row", "language": "en", "seed": 42},
+                {"profile_id": "profile", "text": "Second row", "language": "de", "seed": 42},
+            ],
+            "batch_size": 2,
+            "optimization_mode": "graph",
+            "source": "studio_podcast",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["batch_id"] == queued["batch_id"]
+    assert len(payload["generations"]) == 2
+    assert all(item["source"] == "studio_podcast" for item in payload["generations"])
+    assert [item["batch_index"] for item in payload["generations"]] == [0, 1]
+    assert all(item["batch_id"] == payload["batch_id"] for item in payload["generations"])
+
+    restored = studio_client.get(f"/generate/qwen-batch/{payload['batch_id']}")
+    assert restored.status_code == 200
+    assert [item["text"] for item in restored.json()["items"]] == ["First row", "Second row"]
+
+    recent = studio_client.get("/generate/qwen-batches/recent")
+    assert recent.status_code == 200
+    assert recent.json()["items"][0]["batch_id"] == payload["batch_id"]
+    assert recent.json()["items"][0]["source"] == "studio_podcast"
+
+
+def test_qwen_batch_route_rejects_distinct_per_row_seeds(studio_client: TestClient) -> None:
+    response = studio_client.post(
+        "/generate/qwen-batch",
+        json={
+            "items": [
+                {"profile_id": "profile", "text": "First", "seed": 1},
+                {"profile_id": "profile", "text": "Second", "seed": 2},
+            ],
+        },
+    )
+    assert response.status_code == 400
+    assert "shared RNG seed" in response.json()["detail"]
+
+
+def test_podcast_export_returns_master_transcript_manifest_and_turns(
+    studio_client: TestClient,
+) -> None:
+    response = studio_client.post(
+        "/studio/podcast/export",
+        json={
+            "job_id": "podcast-job",
+            "title": "Studio check",
+            "rows": [
+                {
+                    "generation_id": "generation",
+                    "source_order": 1,
+                    "speaker": "Host",
+                    "text": "Hallo Ada",
+                    "language": "de",
+                    "pause_ms": 250,
+                }
+            ],
+        },
+    )
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.namelist() == [
+            "podcast.wav",
+            "transcript.csv",
+            "manifest.json",
+            "turns/0001-Host.wav",
+        ]
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["job_id"] == "podcast-job"
+        assert manifest["rows"][0]["profile_id"] == "profile"

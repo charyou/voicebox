@@ -7,12 +7,24 @@ python -m pip install -r tools/studio/requirements.txt
 python tools/studio/app.py
 ```
 
-The studio defaults to `http://127.0.0.1:17493`. Override it with
-`VOICEBOX_API_URL` or the field at the top of the page. If that local endpoint
-is not active, Studio starts the backend in a separate process. It prefers an
-installed ROCm backend, then a working repository Python environment. A
-bundled CPU server is the last fallback and is identified clearly in the UI.
-Remote URLs are never started.
+The command launches the React Studio at `http://127.0.0.1:7860/studio.html`
+and connects it to the backend at `http://127.0.0.1:17493`. Override either
+endpoint with `VOICEBOX_STUDIO_PORT` or `VOICEBOX_API_URL`. If the local backend
+is not active, Studio starts it in a separate process. It prefers an installed
+ROCm backend, then a working repository Python environment. Remote URLs are
+never started. The former Gradio screen remains available temporarily with
+`VOICEBOX_STUDIO_LEGACY_GRADIO=1`.
+
+The Studio shell starts immediately while cold backend discovery/import runs
+in the background. The connection state shows progress until the ROCm API is
+healthy; manual backend actions are serialized with automatic recovery.
+
+The connection chip opens Backend control. Studio automatically retries the
+preferred ROCm launcher when a health poll finds the API offline; the same
+panel can start or gracefully restart it. Restart unloads the model and
+interrupts active generations, while persisted history and Podcast batch state
+remain available. This control plane is loopback-only and protected by a
+per-launch random token injected by the Vite proxy.
 
 The studio remains an HTTP client only: it does not import or load a TTS
 engine, and it uses Voicebox's existing data directory, saved profiles,
@@ -42,3 +54,49 @@ GPU busy percentage is not.
 Custom cloned voices can be created from an uploaded or microphone-recorded
 sample plus its exact transcript. More samples can be appended to the selected
 shared Voicebox profile from the same panel.
+
+## Podcast and tensor batches
+
+Podcast creation is deliberately split into two independent workflows:
+
+1. **Prompt brief** creates a portable LLM prompt from editorial identities,
+   roles, topic, tone, and length. It contains no local profile IDs.
+2. **Produce script** imports the returned script, detects its speakers, and
+   maps every speaker to a local voice clone and default language.
+
+The imported script is therefore authoritative for speaker names, turn order,
+text, optional pauses, and optional per-row language. A row language overrides
+the speaker default. Input can be either:
+
+- CSV with `order,speaker,text,pause_ms,language`, or
+- pasted lines such as `[Maya]: Willkommen zur Sendung.`
+
+Oversized turns are sentence-chunked, compatible rows are submitted through
+the Qwen tensor endpoint, and WAVs are restored to transcript order. The API
+accepts up to 500 render rows, so a 215-line script is split into bounded model
+batches instead of being rejected by the former 200-item request limit. Studio
+exports a ZIP containing the stitched master WAV, individual turns,
+`transcript.csv`, and a machine-readable manifest.
+
+Script, cast, current step, batch ID, and generation IDs persist across reloads.
+The UI re-reads the batch rows from backend history, so the backend remains
+authoritative while work is running or after the browser restarts.
+
+Batching improves aggregate throughput, not streaming or time-to-first-audio.
+On the local RX 9070 XT bounded same-voice screening measured 1.78x for B2 and
+2.77x for B4 versus B1. B4 is the largest qualified configuration, not a hard
+implementation maximum. Studio exposes B6/B8 as clearly labelled, unmeasured
+experiments. Graph modes remain research-only because their `StaticCache`
+semantics are not quality-qualified.
+
+## Persistent shell
+
+The global activity dock is visible from every workflow. It combines live task
+state with persisted generating history rows, and the all-time statistics modal
+uses backend history totals. Create, Podcast, Batch, Research, Voices, and
+History use progressive disclosure rather than showing every developer control
+at once. The layout targets Windows widescreen use and collapses to a compact
+icon rail and bottom navigation at narrow breakpoints.
+
+The detailed workflow and architectural rationale live in
+[`tools/studio/HANDOFF.md`](HANDOFF.md).

@@ -2,9 +2,10 @@
 Pydantic models for request/response validation.
 """
 
-from pydantic import BaseModel, Field
-from typing import Optional, List
 from datetime import datetime
+from typing import List, Literal, Optional
+
+from pydantic import BaseModel, Field
 
 from .utils.capture_chords import (
     default_push_to_talk_chord,
@@ -124,6 +125,8 @@ class GenerationResponse(BaseModel):
     optimization_selected: Optional[str] = None
     runtime_events: List[str] = Field(default_factory=list)
     performance: Optional[dict] = None
+    batch_id: Optional[str] = None
+    batch_index: Optional[int] = None
     status: str = "completed"
     error: Optional[str] = None
     is_favorited: bool = False
@@ -134,6 +137,63 @@ class GenerationResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class QwenBatchItem(BaseModel):
+    """One independently persisted row inside a real Qwen tensor batch."""
+
+    profile_id: str
+    text: str = Field(..., min_length=1, max_length=5000)
+    language: str = Field(
+        default="en",
+        pattern="^(zh|en|ja|ko|de|fr|ru|pt|es|it|he|ar|da|el|fi|hi|ms|nl|no|pl|sv|sw|tr)$",
+    )
+    seed: int | None = Field(None, ge=0)
+
+
+class QwenBatchRequest(BaseModel):
+    """Bounded model-level Qwen batch for batch jobs and podcast turns."""
+
+    items: list[QwenBatchItem] = Field(..., min_length=1, max_length=500)
+    batch_size: Literal[1, 2, 4, 6, 8] = 2
+    model_size: Literal["1.7B", "0.6B"] = "1.7B"
+    optimization_mode: Literal["upstream", "graph"] = "upstream"
+    normalize: bool = True
+    sort_by_length: bool = True
+    source: Literal["qwen_batch", "studio_batch", "studio_podcast", "studio_research"] = "qwen_batch"
+
+
+class QwenBatchResponse(BaseModel):
+    """Queued batch identifier plus the history row created for every item."""
+
+    batch_id: str
+    batch_size: int
+    generations: list[GenerationResponse]
+
+
+class QwenBatchCancelRequest(BaseModel):
+    """History rows belonging to a queued Qwen batch job."""
+
+    generation_ids: list[str] = Field(..., min_length=1, max_length=500)
+
+
+class PodcastExportRow(BaseModel):
+    """One ordered, already-generated turn in a Studio podcast export."""
+
+    generation_id: str
+    speaker: str = Field(..., min_length=1, max_length=120)
+    text: str = Field(..., min_length=1, max_length=5000)
+    language: str = Field(default="en", max_length=12)
+    pause_ms: int = Field(default=350, ge=0, le=5000)
+    source_order: int = Field(..., ge=1)
+
+
+class PodcastExportRequest(BaseModel):
+    """Compose a resumable Studio podcast from completed history rows."""
+
+    job_id: str = Field(..., min_length=1, max_length=120)
+    title: str = Field(default="Voicebox Podcast", min_length=1, max_length=160)
+    rows: list[PodcastExportRow] = Field(..., min_length=1, max_length=1000)
 
 
 class HistoryQuery(BaseModel):
@@ -163,6 +223,8 @@ class HistoryResponse(BaseModel):
     optimization_selected: Optional[str] = None
     runtime_events: List[str] = Field(default_factory=list)
     performance: Optional[dict] = None
+    batch_id: Optional[str] = None
+    batch_index: Optional[int] = None
     status: str = "completed"
     error: Optional[str] = None
     is_favorited: bool = False
@@ -467,6 +529,10 @@ class RuntimeMetricsResponse(BaseModel):
     model_loaded: bool
     model_size: Optional[str] = None
     device: Optional[str] = None
+    model_device: Optional[str] = None
+    process_id: Optional[int] = None
+    torch_version: Optional[str] = None
+    hip_version: Optional[str] = None
     gpu_utilization_percent: Optional[float] = None
     gpu_utilization_unavailable_reason: Optional[str] = None
     vram_allocated_mb: Optional[float] = None

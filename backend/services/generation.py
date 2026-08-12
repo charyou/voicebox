@@ -20,7 +20,7 @@ import asyncio
 import logging
 import os
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from .. import config
 from ..database import get_db
@@ -28,6 +28,149 @@ from ..utils.tasks import get_task_manager
 from . import history, profiles
 
 logger = logging.getLogger(__name__)
+
+
+async def run_qwen_batch_generation(
+    *,
+    batch_id: str,
+    rows: list[dict[str, Any]],
+    batch_size: int,
+    model_size: str,
+    optimization_mode: str,
+    normalize: bool,
+    sort_by_length: bool,
+) -> None:
+    """Generate and persist scalar rows through bounded Qwen tensor batches."""
+    from ..backends import get_tts_backend_for_engine, load_engine_model
+    from ..utils.audio import normalize_audio, save_audio
+
+    bg_db = next(get_db())
+    tts_model = get_tts_backend_for_engine("qwen")
+    generation_ids = [str(row["generation_id"]) for row in rows]
+    selected_optimization: str | None = None
+    try:
+        _prepare_qwen_optimization_mode(tts_model, optimization_mode)
+        for generation_id in generation_ids:
+            await history.update_generation_status(generation_id, "loading_model", bg_db)
+        await load_engine_model("qwen", model_size)
+        selected_optimization = getattr(
+            tts_model,
+            "code_predictor_implementation",
+            "upstream",
+        )
+
+        prompt_by_profile: dict[str, Any] = {}
+        for profile_id in dict.fromkeys(str(row["profile_id"]) for row in rows):
+            prompt_by_profile[profile_id] = await profiles.create_voice_prompt_for_profile(
+                profile_id,
+                bg_db,
+                use_cache=True,
+                engine="qwen",
+            )
+
+        scheduled = list(rows)
+        if sort_by_length:
+            scheduled.sort(key=lambda item: len(str(item["text"])), reverse=True)
+
+        for offset in range(0, len(scheduled), batch_size):
+            group = scheduled[offset : offset + batch_size]
+            group_index = offset // batch_size
+            for row in group:
+                await history.update_generation_status(
+                    str(row["generation_id"]),
+                    "generating",
+                    bg_db,
+                    optimization_selected=selected_optimization,
+                )
+
+            telemetry_before = _qwen_runtime_snapshot(tts_model)
+            frames_before = int(getattr(tts_model, "request_acoustic_frames", 0))
+            started = time.perf_counter()
+            wavs, sample_rate = await tts_model.generate_batch(
+                [str(row["text"]) for row in group],
+                [prompt_by_profile[str(row["profile_id"])] for row in group],
+                [str(row["language"]) for row in group],
+                seed=next((row["seed"] for row in group if row.get("seed") is not None), None),
+            )
+            inference_seconds = time.perf_counter() - started
+            frames_after = int(getattr(tts_model, "request_acoustic_frames", 0))
+            batch_frames = frames_after - frames_before
+            runtime_events = _qwen_runtime_events(
+                telemetry_before,
+                _qwen_runtime_snapshot(tts_model),
+            )
+            if selected_optimization != optimization_mode:
+                runtime_events.insert(
+                    0,
+                    f"Fallback: requested {optimization_mode}, selected {selected_optimization}.",
+                )
+
+            for row_index, (row, audio) in enumerate(zip(group, wavs, strict=True)):
+                if normalize:
+                    audio = normalize_audio(audio)
+                duration = len(audio) / sample_rate
+                generation_id = str(row["generation_id"])
+                final_path = _save_generate(
+                    generation_id=generation_id,
+                    audio=audio,
+                    sample_rate=sample_rate,
+                    effects_chain=None,
+                    save_audio=save_audio,
+                    db=bg_db,
+                )
+                performance = {
+                    "acoustic_frames": None,
+                    "acoustic_frames_reason": (
+                        "Qwen exposes only the measured aggregate frame count for a tensor batch."
+                    ),
+                    "batch_acoustic_frames": batch_frames or None,
+                    "batch_inference_ms_per_frame": (
+                        inference_seconds * 1000 / batch_frames if batch_frames else None
+                    ),
+                    "batch_inference_seconds": inference_seconds,
+                    "batch_rows": len(group),
+                    "batch_group_index": group_index,
+                    "batch_requested_size": batch_size,
+                    "batch_scheduled_offset": offset,
+                    "batch_row_index": row_index,
+                    "batch_id": batch_id,
+                    "audio_duration_seconds": duration,
+                }
+                await history.update_generation_status(
+                    generation_id,
+                    "completed",
+                    bg_db,
+                    audio_path=final_path,
+                    duration=duration,
+                    optimization_selected=selected_optimization,
+                    runtime_events=runtime_events,
+                    performance=performance,
+                )
+    except asyncio.CancelledError:
+        for generation_id in generation_ids:
+            await history.update_generation_status(
+                generation_id,
+                "failed",
+                bg_db,
+                error="Batch generation cancelled",
+                optimization_selected=selected_optimization,
+            )
+    except Exception as error:
+        logger.exception("Qwen batch generation failed: batch_id=%s", batch_id)
+        for generation_id in generation_ids:
+            current = await history.get_generation(generation_id, bg_db)
+            if current and current.status not in {"completed", "failed"}:
+                await history.update_generation_status(
+                    generation_id,
+                    "failed",
+                    bg_db,
+                    error=str(error),
+                    optimization_selected=selected_optimization,
+                )
+    finally:
+        for generation_id in generation_ids:
+            get_task_manager().complete_generation(generation_id)
+        bg_db.close()
 
 
 async def run_generation(

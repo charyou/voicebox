@@ -24,15 +24,19 @@ import tempfile
 import threading
 import time
 import uuid
+import wave
 import zipfile
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import gradio as gr
 import httpx
+import numpy as np
 
 DEFAULT_API_URL = os.environ.get("VOICEBOX_API_URL", "http://127.0.0.1:17493")
 MODES = ("upstream", "fast", "graph")
@@ -80,24 +84,33 @@ RTF below 1.0 is faster than real time. The first request can be much slower bec
 model and prepare the voice. “Requested → selected” tells you whether the backend fell back to a safer mode.
 """
 STUDIO_CSS = """
-.gradio-container { max-width: 1280px !important; margin: 0 auto !important; }
-.studio-hero { padding: 12px 16px; border: 1px solid var(--border-color-primary); border-radius: 16px;
-  background: linear-gradient(135deg, rgba(76, 110, 245, .13), rgba(151, 71, 255, .08)); }
-.studio-section { border: 1px solid var(--border-color-primary); border-radius: 14px; padding: 16px !important;
-  background: var(--block-background-fill); }
+:root { --studio-accent: #7c5cff; --studio-cyan: #42d3c8; }
+.gradio-container { max-width: 1440px !important; margin: 0 auto !important; padding: 24px !important; }
+.studio-hero { padding: 28px 30px; border: 1px solid rgba(124,92,255,.3); border-radius: 24px;
+  background: radial-gradient(circle at 85% 0%, rgba(66,211,200,.2), transparent 34%),
+    linear-gradient(135deg, rgba(124,92,255,.2), rgba(25,28,45,.1)); box-shadow: 0 18px 55px rgba(20,20,35,.12); }
+.studio-section { border: 1px solid var(--border-color-primary); border-radius: 18px; padding: 18px !important;
+  background: color-mix(in srgb, var(--block-background-fill) 94%, var(--studio-accent) 6%); }
+.studio-runtime { border: 1px solid rgba(66,211,200,.34); border-radius: 16px; padding: 12px 16px !important;
+  background: rgba(66,211,200,.06); }
+.speaker-card { border-top: 3px solid var(--studio-accent) !important; border-radius: 16px !important; }
 .mode-guide { min-height: 158px; }
 .danger-note { border-left: 4px solid #dc3545; padding-left: 14px; }
 .muted-copy { opacity: .82; }
+.podcast-output audio { min-height: 56px; }
+button.primary { box-shadow: 0 8px 24px rgba(124,92,255,.25); }
 """
 TERMINAL_STATUSES = {"completed", "failed"}
 POLL_SECONDS = 0.75
+PODCAST_MAX_SECONDS = 20 * 60
 _BATCHES: dict[str, dict[str, Any]] = {}
 _BATCHES_LOCK = threading.Lock()
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_BACKEND_LOCK = threading.Lock()
+_BACKEND_LOCK = threading.RLock()
 _BACKEND_PROCESS: subprocess.Popen[bytes] | None = None
 _BACKEND_LOG: Any = None
 _BACKEND_DESCRIPTION = ""
+_BACKEND_LAST_MESSAGE = "Backend has not been checked yet."
 
 
 @dataclass(frozen=True)
@@ -148,7 +161,7 @@ def _python_can_start_backend(executable: Path, environment: dict[str, str] | No
         return False
     try:
         result = subprocess.run(
-            [str(executable), "-c", "import fastapi, uvicorn"],
+            [str(executable), "-c", "import fastapi, torch, uvicorn"],
             cwd=_REPO_ROOT,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -160,6 +173,27 @@ def _python_can_start_backend(executable: Path, environment: dict[str, str] | No
         return result.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def _python_bridge_environment(venv: Path) -> dict[str, str]:
+    """Build the Windows import/DLL search path for a compatible detached venv."""
+    site_packages = venv / "Lib" / "site-packages"
+    python_paths = [site_packages]
+    for candidate in (site_packages / "win32", site_packages / "win32" / "lib"):
+        if candidate.is_dir():
+            python_paths.append(candidate)
+
+    binary_paths = [venv / "Scripts"]
+    for candidate in (site_packages / "pywin32_system32", site_packages / "torch" / "lib"):
+        if candidate.is_dir():
+            binary_paths.append(candidate)
+
+    environment = os.environ.copy()
+    environment["VIRTUAL_ENV"] = str(venv)
+    environment["PATH"] = os.pathsep.join(str(path) for path in binary_paths) + os.pathsep + environment.get("PATH", "")
+    environment["PYTHONPATH"] = os.pathsep.join(str(path) for path in python_paths)
+    environment["VOICEBOX_BACKEND_VARIANT"] = "rocm"
+    return environment
 
 
 def _discover_backend_launch(host: str, port: int) -> BackendLaunch | None:
@@ -206,11 +240,7 @@ def _discover_backend_launch(host: str, port: int) -> BackendLaunch | None:
         compatible = version_match and tuple(map(int, version_match.groups())) == sys.version_info[:2]
         if not compatible:
             continue
-        environment = os.environ.copy()
-        environment["VIRTUAL_ENV"] = str(venv)
-        environment["PATH"] = f"{venv / 'Scripts'}{os.pathsep}{environment.get('PATH', '')}"
-        environment["PYTHONPATH"] = str(site_packages)
-        environment["VOICEBOX_BACKEND_VARIANT"] = "rocm"
+        environment = _python_bridge_environment(venv)
         current_python = Path(sys.executable)
         if _python_can_start_backend(current_python, environment):
             bootstrap = (
@@ -261,7 +291,7 @@ def _discover_backend_launch(host: str, port: int) -> BackendLaunch | None:
 
 
 def _stop_started_backend() -> None:
-    global _BACKEND_LOG
+    global _BACKEND_DESCRIPTION, _BACKEND_LOG, _BACKEND_PROCESS
     process = _BACKEND_PROCESS
     if process is not None and process.poll() is None:
         process.terminate()
@@ -272,6 +302,8 @@ def _stop_started_backend() -> None:
     if _BACKEND_LOG is not None:
         _BACKEND_LOG.close()
         _BACKEND_LOG = None
+    _BACKEND_PROCESS = None
+    _BACKEND_DESCRIPTION = ""
 
 
 atexit.register(_stop_started_backend)
@@ -279,23 +311,27 @@ atexit.register(_stop_started_backend)
 
 def ensure_backend(base_url: str) -> str:
     """Start a missing loopback backend as a separate process."""
-    global _BACKEND_DESCRIPTION, _BACKEND_LOG, _BACKEND_PROCESS
+    global _BACKEND_DESCRIPTION, _BACKEND_LAST_MESSAGE, _BACKEND_LOG, _BACKEND_PROCESS
     if _backend_healthy(base_url):
-        return "Backend is already running."
+        _BACKEND_LAST_MESSAGE = "Backend is already running."
+        return _BACKEND_LAST_MESSAGE
     target = _local_backend_target(base_url)
     if target is None:
-        return "Remote/non-loopback backends are never started by Studio."
+        _BACKEND_LAST_MESSAGE = "Remote/non-loopback backends are never started by Studio."
+        return _BACKEND_LAST_MESSAGE
 
     with _BACKEND_LOCK:
         if _backend_healthy(base_url):
-            return "Backend is already running."
+            _BACKEND_LAST_MESSAGE = "Backend is already running."
+            return _BACKEND_LAST_MESSAGE
         if _BACKEND_PROCESS is None or _BACKEND_PROCESS.poll() is not None:
             launch = _discover_backend_launch(*target)
             if launch is None:
-                return (
+                _BACKEND_LAST_MESSAGE = (
                     "No usable backend launcher was found. Install the backend environment "
                     "or set VOICEBOX_BACKEND_COMMAND."
                 )
+                return _BACKEND_LAST_MESSAGE
             log_path = Path(tempfile.gettempdir()) / f"voicebox-studio-backend-{os.getpid()}.log"
             _BACKEND_LOG = log_path.open("ab")
             try:
@@ -310,7 +346,8 @@ def ensure_backend(base_url: str) -> str:
             except OSError as error:
                 _BACKEND_LOG.close()
                 _BACKEND_LOG = None
-                return f"Backend start failed: {error}"
+                _BACKEND_LAST_MESSAGE = f"Backend start failed: {error}"
+                return _BACKEND_LAST_MESSAGE
             _BACKEND_DESCRIPTION = launch.description
             if launch.warning:
                 _BACKEND_DESCRIPTION += f". Warning: {launch.warning}"
@@ -318,14 +355,113 @@ def ensure_backend(base_url: str) -> str:
         deadline = time.monotonic() + float(os.environ.get("VOICEBOX_BACKEND_START_TIMEOUT", "60"))
         while time.monotonic() < deadline:
             if _backend_healthy(base_url):
-                return f"Started {_BACKEND_DESCRIPTION} in a separate process."
+                _BACKEND_LAST_MESSAGE = f"Started {_BACKEND_DESCRIPTION} in a separate process."
+                return _BACKEND_LAST_MESSAGE
             if _BACKEND_PROCESS.poll() is not None:
-                return (
+                _BACKEND_LAST_MESSAGE = (
                     f"Backend process exited with code {_BACKEND_PROCESS.returncode}. "
                     f"See {_BACKEND_LOG.name}."
                 )
+                return _BACKEND_LAST_MESSAGE
             time.sleep(0.5)
-        return f"Backend startup timed out. It may still be loading; see {_BACKEND_LOG.name}."
+        _BACKEND_LAST_MESSAGE = f"Backend startup timed out. It may still be loading; see {_BACKEND_LOG.name}."
+        return _BACKEND_LAST_MESSAGE
+
+
+def backend_control_status(base_url: str) -> dict[str, Any]:
+    process = _BACKEND_PROCESS
+    return {
+        "healthy": _backend_healthy(base_url),
+        "managed": process is not None,
+        "process_running": process is not None and process.poll() is None,
+        "description": _BACKEND_DESCRIPTION or None,
+        "message": _BACKEND_LAST_MESSAGE,
+        "log_path": str(_BACKEND_LOG.name) if _BACKEND_LOG is not None else None,
+    }
+
+
+def restart_backend(base_url: str) -> str:
+    """Gracefully stop the loopback API, then relaunch the preferred ROCm backend."""
+    global _BACKEND_LAST_MESSAGE
+    if _local_backend_target(base_url) is None:
+        _BACKEND_LAST_MESSAGE = "Remote/non-loopback backends are never restarted by Studio."
+        return _BACKEND_LAST_MESSAGE
+
+    with _BACKEND_LOCK:
+        if _backend_healthy(base_url):
+            try:
+                httpx.post(f"{base_url.rstrip('/')}/shutdown", timeout=3.0).raise_for_status()
+            except httpx.HTTPError as error:
+                _BACKEND_LAST_MESSAGE = f"Backend restart could not request a graceful shutdown: {error}"
+                return _BACKEND_LAST_MESSAGE
+
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline and _backend_healthy(base_url):
+                time.sleep(0.25)
+            if _backend_healthy(base_url):
+                _BACKEND_LAST_MESSAGE = "Backend restart timed out while waiting for shutdown."
+                return _BACKEND_LAST_MESSAGE
+
+        _stop_started_backend()
+        message = ensure_backend(base_url)
+        if message.startswith("Started "):
+            _BACKEND_LAST_MESSAGE = f"Restarted {message.removeprefix('Started ')}"
+            return _BACKEND_LAST_MESSAGE
+        if message == "Backend is already running.":
+            _BACKEND_LAST_MESSAGE = "Restart completed; backend is healthy."
+            return _BACKEND_LAST_MESSAGE
+        return message
+
+
+def _backend_control_handler(base_url: str, token: str) -> type[BaseHTTPRequestHandler]:
+    class BackendControlHandler(BaseHTTPRequestHandler):
+        def _send(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _authorized(self) -> bool:
+            if self.headers.get("X-Voicebox-Studio-Token") == token:
+                return True
+            self._send(403, {"detail": "Invalid Studio supervisor token"})
+            return False
+
+        def do_GET(self) -> None:
+            if not self._authorized():
+                return
+            if self.path.rstrip("/") != "/status":
+                self._send(404, {"detail": "Not found"})
+                return
+            self._send(200, backend_control_status(base_url))
+
+        def do_POST(self) -> None:
+            if not self._authorized():
+                return
+            action = self.path.rstrip("/")
+            if action == "/start":
+                message = ensure_backend(base_url)
+            elif action == "/restart":
+                message = restart_backend(base_url)
+            else:
+                self._send(404, {"detail": "Not found"})
+                return
+            self._send(200, {**backend_control_status(base_url), "message": message})
+
+        def log_message(self, _format: str, *_args: Any) -> None:
+            return
+
+    return BackendControlHandler
+
+
+def start_backend_control_server(base_url: str, token: str) -> ThreadingHTTPServer:
+    """Start the token-protected loopback supervisor used by the React Studio."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _backend_control_handler(base_url, token))
+    threading.Thread(target=server.serve_forever, name="voicebox-studio-supervisor", daemon=True).start()
+    return server
 
 
 class VoiceboxClient:
@@ -406,6 +542,42 @@ class VoiceboxClient:
                 "model_size": "1.7B",
                 "optimization_mode": mode,
             },
+        )
+
+    def generate_qwen_batch(
+        self,
+        *,
+        rows: list[dict[str, Any]],
+        batch_size: int,
+        mode: str,
+        seed: int,
+    ) -> dict[str, Any]:
+        return self._json(
+            "POST",
+            "/generate/qwen-batch",
+            json={
+                "items": [
+                    {
+                        "profile_id": row["profile_id"],
+                        "text": row["text"],
+                        "language": row["language"],
+                        "seed": seed,
+                    }
+                    for row in rows
+                ],
+                "batch_size": int(batch_size),
+                "model_size": "1.7B",
+                "optimization_mode": mode,
+                "normalize": True,
+                "sort_by_length": True,
+            },
+        )
+
+    def cancel_qwen_batch(self, batch_id: str, generation_ids: list[str]) -> dict[str, Any]:
+        return self._json(
+            "POST",
+            f"/generate/qwen-batch/{batch_id}/cancel",
+            json={"generation_ids": generation_ids},
         )
 
     def generation(self, generation_id: str) -> dict[str, Any]:
@@ -696,6 +868,11 @@ def _runtime_lines(runtime: dict[str, Any]) -> list[str]:
             f"**Device:** {runtime.get('backend_variant', 'unknown').upper()} · "
             f"{runtime.get('device') or 'CPU'} · model "
             f"{'loaded' if runtime.get('model_loaded') else 'not loaded'}"
+        ),
+        (
+            f"**Serving process:** PID {runtime.get('process_id') or 'unavailable'} · model tensor "
+            f"`{runtime.get('model_device') or 'not loaded'}` · HIP "
+            f"`{runtime.get('hip_version') or 'none'}`"
         ),
         f"**VRAM:** {memory}",
         f"**Compute utilization:** {utilization_text}",
@@ -1006,8 +1183,8 @@ def batch_progress_markdown(
             f"**Current queue:** {active} active/loading · {queued} queued · "
             f"{len(rows) - completed - failed - active - queued} not submitted"
         ),
-        "**Batching state:** Studio scalar orchestration **ON** · backend cross-request model batching **OFF**",
-        "Every row is a separate request in the existing serial GPU queue. No rows share a tensor batch.",
+        "**Batching state:** bounded Qwen tensor batching **ON** · length sorting **ON**",
+        "Rows share one prepared voice and are restored to their original order for export.",
         f"**Estimate prepared at start:** {expectation}",
         *_runtime_lines(runtime),
     ]
@@ -1047,20 +1224,38 @@ def _register_batch(rows: list[dict[str, Any]]) -> str:
     return batch_id
 
 
-def _run_rows(client: VoiceboxClient, batch_id: str, rows: list[dict[str, Any]], profile_id: str, mode: str, seed: int, language: str):
-    for offset, row in enumerate(rows):
-        try:
-            queued = client.generate(
-                profile_id=profile_id,
-                text=row["text"],
-                language=language,
-                seed=seed + offset,
-                mode=mode,
+def _run_rows(
+    client: VoiceboxClient,
+    batch_id: str,
+    rows: list[dict[str, Any]],
+    profile_id: str,
+    mode: str,
+    seed: int,
+    language: str,
+    batch_size: int,
+):
+    payload = [dict(row, profile_id=profile_id, language=language) for row in rows]
+    try:
+        queued = client.generate_qwen_batch(
+            rows=payload,
+            batch_size=batch_size,
+            mode=mode,
+            seed=seed,
+        )
+        with _BATCHES_LOCK:
+            if batch_id in _BATCHES:
+                _BATCHES[batch_id]["backend_batch_id"] = queued["batch_id"]
+        for row, generation in zip(rows, queued["generations"], strict=True):
+            row.update(
+                status=generation.get("status", "queued"),
+                generation_id=generation["id"],
+                error=None,
+                health="pending",
             )
-            row.update(status="queued", generation_id=queued["id"], error=None, health="pending")
-        except (RuntimeError, httpx.HTTPError) as error:
+    except (RuntimeError, httpx.HTTPError) as error:
+        for row in rows:
             row.update(status="failed", error=str(error), health="failed")
-        yield rows
+    yield rows
 
     pending = {
         row["generation_id"]: row
@@ -1083,9 +1278,11 @@ def _run_rows(client: VoiceboxClient, batch_id: str, rows: list[dict[str, Any]],
                 pending.pop(generation_id)
         yield rows
         if cancelled:
-            for generation_id in list(pending):
+            with _BATCHES_LOCK:
+                backend_batch_id = _BATCHES.get(batch_id, {}).get("backend_batch_id")
+            if backend_batch_id:
                 try:
-                    client.cancel(generation_id)
+                    client.cancel_qwen_batch(backend_batch_id, list(pending))
                 except (RuntimeError, httpx.HTTPError):
                     pass
             break
@@ -1114,7 +1311,15 @@ def _build_export(client: VoiceboxClient, rows: list[dict[str, Any]]) -> str:
     return str(zip_path)
 
 
-def run_batch(base_url: str, rows: list[dict[str, Any]], profile_id: str, mode: str, seed: float, language: str):
+def run_batch(
+    base_url: str,
+    rows: list[dict[str, Any]],
+    profile_id: str,
+    mode: str,
+    seed: float,
+    language: str,
+    batch_size: float,
+):
     if not rows:
         raise gr.Error("Preview a batch first.")
     if not profile_id:
@@ -1124,7 +1329,16 @@ def run_batch(base_url: str, rows: list[dict[str, Any]], profile_id: str, mode: 
     client = VoiceboxClient(base_url)
     try:
         expectation = _estimate(client, profile_id, mode, rows)
-        for current in _run_rows(client, batch_id, rows, profile_id, mode, int(seed), language):
+        for current in _run_rows(
+            client,
+            batch_id,
+            rows,
+            profile_id,
+            mode,
+            int(seed),
+            language,
+            int(batch_size),
+        ):
             yield (
                 _batch_table(current),
                 batch_progress_markdown(
@@ -1158,13 +1372,11 @@ def cancel_batch(base_url: str, batch_id: str) -> str:
             return "Batch is no longer active."
         batch["cancelled"] = True
         ids = [row.get("generation_id") for row in batch["rows"] if row.get("status") not in TERMINAL_STATUSES]
+        backend_batch_id = batch.get("backend_batch_id")
     client = VoiceboxClient(base_url)
     try:
-        for generation_id in filter(None, ids):
-            try:
-                client.cancel(generation_id)
-            except (RuntimeError, httpx.HTTPError):
-                pass
+        if backend_batch_id:
+            client.cancel_qwen_batch(backend_batch_id, list(filter(None, ids)))
         return "Cancellation requested for queued and running rows."
     finally:
         client.close()
@@ -1198,12 +1410,411 @@ def retry_failed(base_url: str, rows: list[dict[str, Any]]):
         client.close()
 
 
+def refresh_runtime_panel(base_url: str) -> str:
+    """Independent poller so ROCm telemetry remains visible during inference."""
+    client = VoiceboxClient(base_url)
+    try:
+        runtime = _safe_runtime_metrics(client)
+        return "### Live ROCm runtime\n\n" + "\n\n".join(_runtime_lines(runtime))
+    finally:
+        client.close()
+
+
+def refresh_podcast_profiles(base_url: str):
+    try:
+        choices, first = _profile_choices(base_url)
+        updates = [gr.update(choices=choices, value=first)]
+        updates.extend(gr.update(choices=choices, value=None) for _ in range(3))
+        return (*updates, f"{len(choices)} cloned voice profile(s) available for speakers.")
+    except (RuntimeError, httpx.HTTPError) as error:
+        empty = tuple(gr.update(choices=[], value=None) for _ in range(4))
+        return (*empty, f"Could not load podcast voices: {error}")
+
+
+def podcast_source_visibility(source_type: str):
+    return (
+        gr.update(visible=source_type == "Paste transcript"),
+        gr.update(visible=source_type == "CSV upload"),
+    )
+
+
+def _split_podcast_turn(text: str, max_chars: int = 800) -> list[str]:
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+    sentences = [part.strip() for part in re.split(r"(?<=[.!?…])\s+", cleaned) if part.strip()]
+    chunks: list[str] = []
+    current = ""
+    for sentence in sentences:
+        if len(sentence) > max_chars:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.extend(
+                sentence[start : start + max_chars].strip()
+                for start in range(0, len(sentence), max_chars)
+            )
+        elif not current:
+            current = sentence
+        elif len(current) + 1 + len(sentence) <= max_chars:
+            current += " " + sentence
+        else:
+            chunks.append(current)
+            current = sentence
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _podcast_speakers(
+    names: list[str],
+    roles: list[str],
+    voices: list[str | None],
+    host_slot: str,
+) -> list[dict[str, Any]]:
+    speakers = []
+    for index, (name, role, voice) in enumerate(zip(names, roles, voices, strict=True), start=1):
+        name = name.strip()
+        if not name:
+            continue
+        if not voice:
+            raise ValueError(f"Choose a Voicebox voice for speaker {index} ({name}).")
+        speakers.append(
+            {
+                "slot": f"S{index}",
+                "name": name,
+                "role": role.strip() or "Guest",
+                "profile_id": voice,
+                "host": host_slot == f"Speaker {index}",
+            }
+        )
+    if not speakers:
+        raise ValueError("Configure at least one speaker.")
+    if len({speaker["name"].casefold() for speaker in speakers}) != len(speakers):
+        raise ValueError("Speaker names must be unique.")
+    if not any(speaker["host"] for speaker in speakers):
+        raise ValueError("The selected host slot must contain a configured speaker.")
+    return speakers
+
+
+def _podcast_source_rows(
+    source_type: str,
+    pasted: str,
+    csv_path: str | None,
+) -> list[dict[str, str]]:
+    if source_type == "CSV upload":
+        rows = _rows_from_csv(csv_path)
+        required = {"speaker", "text"}
+        missing = required - set(rows[0] if rows else {})
+        if missing:
+            raise ValueError("Podcast CSV is missing column(s): " + ", ".join(sorted(missing)))
+        return rows
+
+    rows = []
+    for line_number, line in enumerate(pasted.splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        match = re.match(r"^(?:\[([^\]]+)\]|([^:|]+))\s*[:|]\s*(.+)$", line)
+        if not match:
+            raise ValueError(
+                f"Line {line_number} must look like '[Speaker]: text' or 'Speaker | text'."
+            )
+        rows.append(
+            {
+                "order": str(len(rows) + 1),
+                "speaker": (match.group(1) or match.group(2)).strip(),
+                "text": match.group(3).strip(),
+                "pause_ms": "350",
+                "language": "",
+            }
+        )
+    return rows
+
+
+def build_podcast_prompt(
+    base_url: str,
+    topic: str,
+    target_length: str,
+    tone: str,
+    host_slot: str,
+    *speaker_fields: str | None,
+) -> str:
+    names = [str(value or "") for value in speaker_fields[:4]]
+    roles = [str(value or "") for value in speaker_fields[4:8]]
+    voices = list(speaker_fields[8:12])
+    speakers = _podcast_speakers(names, roles, voices, host_slot)
+    client = VoiceboxClient(base_url)
+    try:
+        profile_names = {item["id"]: item["name"] for item in client.profiles()}
+    finally:
+        client.close()
+    setup = "\n".join(
+        f"- {speaker['slot']} / {speaker['name']}: role={speaker['role']}; "
+        f"host={'yes' if speaker['host'] else 'no'}; "
+        f"Voicebox voice={profile_names.get(speaker['profile_id'], speaker['profile_id'])}"
+        for speaker in speakers
+    )
+    names_text = ", ".join(speaker["name"] for speaker in speakers)
+    return f"""Create a complete podcast transcript for direct Voicebox/Qwen3-TTS rendering.
+
+Topic: {topic.strip() or 'Define a focused topic from the conversation context.'}
+Target length: {target_length.strip() or '10 minutes'}
+Tone and format: {tone.strip() or 'Modern, natural, concise, with clear handoffs.'}
+
+Speaker setup:
+{setup}
+
+Output only UTF-8 CSV inside one code block. Use exactly these columns:
+order,speaker,text,pause_ms,language
+
+Rules:
+- speaker must be one of: {names_text}
+- one row is one natural speaking turn; keep each turn below 800 characters
+- language must be a Voicebox code such as de or en
+- pause_ms should normally be 200-650; use larger pauses only for section transitions
+- preserve a coherent arc: cold open, introduction, substantive sections, recap, closing
+- let the host guide transitions and give every configured speaker a role-appropriate voice
+- write spoken text only: no markdown, stage directions, or sound-effect notation in text cells
+- quote and escape CSV fields correctly, especially commas and line breaks
+"""
+
+
+def prepare_podcast(
+    base_url: str,
+    source_type: str,
+    pasted: str,
+    csv_path: str | None,
+    topic: str,
+    target_length: str,
+    tone: str,
+    default_language: str,
+    host_slot: str,
+    *speaker_fields: str | None,
+):
+    try:
+        names = [str(value or "") for value in speaker_fields[:4]]
+        roles = [str(value or "") for value in speaker_fields[4:8]]
+        voices = list(speaker_fields[8:12])
+        speakers = _podcast_speakers(names, roles, voices, host_slot)
+        aliases = {}
+        for speaker in speakers:
+            aliases[speaker["slot"].casefold()] = speaker
+            aliases[speaker["name"].casefold()] = speaker
+        source_rows = _podcast_source_rows(source_type, pasted, csv_path)
+        if not source_rows:
+            raise ValueError("Add at least one podcast turn.")
+        source_rows.sort(key=lambda row: int(row.get("order") or 0))
+        prepared = []
+        for source_index, source in enumerate(source_rows, start=1):
+            speaker_key = str(source.get("speaker") or "").strip().casefold()
+            speaker = aliases.get(speaker_key)
+            if speaker is None:
+                raise ValueError(f"Unknown speaker in row {source_index}: {source.get('speaker')}")
+            try:
+                pause_ms = min(3000, max(0, int(source.get("pause_ms") or 350)))
+            except ValueError as error:
+                raise ValueError(f"Invalid pause_ms in row {source_index}.") from error
+            chunks = _split_podcast_turn(str(source.get("text") or ""))
+            if not chunks or not chunks[0]:
+                raise ValueError(f"Podcast row {source_index} has no spoken text.")
+            for chunk_index, chunk in enumerate(chunks):
+                prepared.append(
+                    {
+                        "order": len(prepared) + 1,
+                        "source_order": source_index,
+                        "speaker": speaker["name"],
+                        "role": speaker["role"],
+                        "host": speaker["host"],
+                        "profile_id": speaker["profile_id"],
+                        "text": chunk,
+                        "language": str(source.get("language") or default_language).strip().lower(),
+                        "pause_ms": pause_ms if chunk_index == len(chunks) - 1 else 120,
+                        "status": "ready",
+                        "generation_id": None,
+                    }
+                )
+        prompt = build_podcast_prompt(
+            base_url,
+            topic,
+            target_length,
+            tone,
+            host_slot,
+            *speaker_fields,
+        )
+        table = [
+            [row["order"], row["speaker"], row["text"], row["language"], row["pause_ms"], row["status"]]
+            for row in prepared
+        ]
+        summary = (
+            f"**Ready:** {len(prepared)} render chunks from {len(source_rows)} turns · "
+            f"{len(speakers)} speaker(s) · sentence-aware cap 800 chars · order preserved after batching."
+        )
+        return table, summary, prepared, prompt
+    except (ValueError, RuntimeError, OSError, csv.Error, httpx.HTTPError) as error:
+        return [], f"Podcast validation failed: {error}", [], ""
+
+
+def _stitch_podcast(
+    client: VoiceboxClient,
+    rows: list[dict[str, Any]],
+) -> tuple[str, str]:
+    output_dir = Path(tempfile.mkdtemp(prefix="voicebox-studio-podcast-"))
+    audio_dir = output_dir / "turns"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    segments: list[tuple[np.ndarray, int]] = []
+    sample_rate: int | None = None
+    for row in sorted(rows, key=lambda item: int(item["order"])):
+        path = client.download_audio(
+            row["generation_id"],
+            audio_dir / f"turn-{int(row['order']):04d}-{row['speaker']}.wav",
+        )
+        with wave.open(str(path), "rb") as source:
+            if source.getnchannels() != 1 or source.getsampwidth() != 2:
+                raise ValueError("Podcast stitching currently requires mono 16-bit Voicebox WAV output.")
+            current_rate = source.getframerate()
+            if sample_rate is None:
+                sample_rate = current_rate
+            elif current_rate != sample_rate:
+                raise ValueError("Podcast turns have mismatched sample rates.")
+            audio = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2").copy()
+        fade = min(len(audio) // 2, int(current_rate * 0.008))
+        if fade:
+            ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            audio[:fade] = (audio[:fade].astype(np.float32) * ramp).astype(np.int16)
+            audio[-fade:] = (audio[-fade:].astype(np.float32) * ramp[::-1]).astype(np.int16)
+        segments.append((audio, int(row["pause_ms"])))
+    if sample_rate is None:
+        raise ValueError("No completed podcast audio was available to stitch.")
+    joined: list[np.ndarray] = []
+    for index, (audio, pause_ms) in enumerate(segments):
+        joined.append(audio)
+        if index + 1 < len(segments) and pause_ms:
+            joined.append(np.zeros(round(sample_rate * pause_ms / 1000), dtype=np.int16))
+    podcast = np.concatenate(joined)
+    podcast_path = output_dir / "podcast.wav"
+    with wave.open(str(podcast_path), "wb") as destination:
+        destination.setnchannels(1)
+        destination.setsampwidth(2)
+        destination.setframerate(sample_rate)
+        destination.writeframes(podcast.astype("<i2", copy=False).tobytes())
+
+    transcript_path = output_dir / "transcript.csv"
+    with transcript_path.open("w", encoding="utf-8-sig", newline="") as destination:
+        writer = csv.DictWriter(
+            destination,
+            fieldnames=["order", "speaker", "role", "host", "text", "pause_ms", "language", "generation_id"],
+        )
+        writer.writeheader()
+        writer.writerows({key: row.get(key) for key in writer.fieldnames} for row in rows)
+    manifest_path = output_dir / "manifest.json"
+    manifest_path.write_text(json.dumps({"rows": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    zip_path = output_dir / "voicebox-podcast.zip"
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(podcast_path, "podcast.wav")
+        archive.write(transcript_path, "transcript.csv")
+        archive.write(manifest_path, "manifest.json")
+        for path in sorted(audio_dir.glob("*.wav")):
+            archive.write(path, f"turns/{path.name}")
+    return str(podcast_path), str(zip_path)
+
+
+def run_podcast(
+    base_url: str,
+    rows: list[dict[str, Any]],
+    batch_size: float,
+    mode: str,
+    seed: float,
+):
+    if not rows:
+        raise gr.Error("Validate a podcast transcript first.")
+    rows = [dict(row) for row in rows]
+    client = VoiceboxClient(base_url)
+    started = time.monotonic()
+    try:
+        queued = client.generate_qwen_batch(
+            rows=rows,
+            batch_size=int(batch_size),
+            mode=mode,
+            seed=int(seed),
+        )
+        for row, generation in zip(rows, queued["generations"], strict=True):
+            row["generation_id"] = generation["id"]
+            row["status"] = generation.get("status", "queued")
+        batch_state = {
+            "batch_id": queued["batch_id"],
+            "generation_ids": [row["generation_id"] for row in rows],
+        }
+        while True:
+            terminal = 0
+            for row in rows:
+                current = client.generation(row["generation_id"])
+                row["status"] = current.get("status", "unknown")
+                row["error"] = current.get("error")
+                row["runtime_events"] = current.get("runtime_events") or []
+                row["performance"] = current.get("performance")
+                terminal += row["status"] in TERMINAL_STATUSES
+            table = [
+                [row["order"], row["speaker"], row["text"], row["language"], row["pause_ms"], row["status"]]
+                for row in rows
+            ]
+            elapsed = time.monotonic() - started
+            status = (
+                f"### Rendering podcast · {terminal}/{len(rows)} terminal\n\n"
+                f"Real Qwen tensor batches: **B{int(batch_size)}** · mode **{mode}** · "
+                f"elapsed **{elapsed / 60:.1f} min** · hard limit **20 min**\n\n"
+                + "\n\n".join(_runtime_lines(_safe_runtime_metrics(client)))
+            )
+            yield None, None, table, status, rows, batch_state
+            if terminal == len(rows):
+                break
+            if elapsed >= PODCAST_MAX_SECONDS:
+                cancellation = client.cancel_qwen_batch(
+                    batch_state["batch_id"],
+                    batch_state["generation_ids"],
+                )
+                status += (
+                    "\n\n**Stopped at the 20-minute limit.** "
+                    f"{cancellation.get('message', 'Cancellation requested.')} The serial GPU slot remains "
+                    "held until any in-flight tensor call returns."
+                )
+                yield None, None, table, status, rows, batch_state
+                return
+            time.sleep(POLL_SECONDS)
+        failed = [row for row in rows if row["status"] != "completed"]
+        if failed:
+            status += f"\n\n**Stopped:** {len(failed)} turn(s) failed; no incomplete master WAV was assembled."
+            yield None, None, table, status, rows, batch_state
+            return
+        podcast_path, zip_path = _stitch_podcast(client, rows)
+        status += "\n\n**Complete:** ordered master WAV, source turns, transcript CSV, and manifest are ready."
+        yield podcast_path, zip_path, table, status, rows, batch_state
+    finally:
+        client.close()
+
+
+def cancel_podcast(base_url: str, batch_state: dict[str, Any] | None) -> str:
+    if not batch_state:
+        return "No active podcast batch."
+    client = VoiceboxClient(base_url)
+    try:
+        response = client.cancel_qwen_batch(
+            batch_state["batch_id"],
+            batch_state["generation_ids"],
+        )
+        return response.get("message", "Podcast cancellation requested.")
+    except (RuntimeError, httpx.HTTPError) as error:
+        return f"Cancellation failed: {error}"
+    finally:
+        client.close()
+
+
 def build_app() -> gr.Blocks:
     with gr.Blocks(title="Voicebox Studio") as demo:
         gr.Markdown(
-            "# Voicebox Studio\n"
-            "Compare Qwen execution modes, inspect real request telemetry, and generate repeatable voice batches. "
-            "Everything here uses the same Voicebox profiles, database, model process, and serial GPU queue.",
+            "# Voicebox Studio · AMD Lab\n"
+            "Create multi-speaker podcasts, render true Qwen batches, compare execution modes, and inspect "
+            "the active ROCm runtime—without loading a second model or creating a second voice store.",
             elem_classes=["studio-hero"],
         )
 
@@ -1216,6 +1827,12 @@ def build_app() -> gr.Blocks:
                 api_url = gr.Textbox(label="Backend URL", value=DEFAULT_API_URL, scale=3)
                 connect = gr.Button("Start / reconnect", scale=1)
             connection = gr.Markdown("Checking the local backend …")
+
+        live_runtime = gr.Markdown(
+            "### Live ROCm runtime\n\nConnecting …",
+            elem_classes=["studio-runtime"],
+        )
+        runtime_timer = gr.Timer(value=1.5, active=True)
 
         gr.Markdown("## 1 · Choose or create a voice")
         with gr.Group(elem_classes=["studio-section"]):
@@ -1264,6 +1881,122 @@ def build_app() -> gr.Blocks:
                     create_voice = gr.Button("Create new voice + sample", variant="primary")
                     add_sample = gr.Button("Add sample to selected voice")
                 sample_status = gr.Markdown()
+
+        with gr.Tab("Podcast studio"):
+            gr.Markdown(
+                "## Multi-speaker podcast\n"
+                "Map up to four roles to cloned voices, paste a transcript or upload CSV, then render "
+                "length-bucketed B1/B2/B4 tensors. The master WAV is rebuilt in script order with per-turn pauses."
+            )
+            with gr.Group(elem_classes=["studio-section"]):
+                with gr.Row():
+                    podcast_topic = gr.Textbox(
+                        label="Topic",
+                        placeholder="What should the episode explore?",
+                        scale=3,
+                    )
+                    podcast_length = gr.Textbox(label="Target length", value="10–15 minutes", scale=1)
+                podcast_tone = gr.Textbox(
+                    label="Tone & format",
+                    value="Natural expert conversation, clear structure, short cold open, practical conclusion.",
+                    lines=2,
+                )
+                podcast_host = gr.Radio(
+                    ["Speaker 1", "Speaker 2", "Speaker 3", "Speaker 4"],
+                    value="Speaker 1",
+                    label="Host",
+                )
+
+            speaker_names = []
+            speaker_roles = []
+            speaker_voices = []
+            speaker_defaults = [
+                ("Maya", "Host · guides sections and transitions"),
+                ("Jonas", "Guest · subject-matter expert"),
+                ("", "Guest or co-host"),
+                ("", "Guest or correspondent"),
+            ]
+            for row_start in range(0, len(speaker_defaults), 2):
+                with gr.Row(equal_height=True):
+                    for offset, defaults in enumerate(speaker_defaults[row_start : row_start + 2]):
+                        index = row_start + offset + 1
+                        with gr.Column(elem_classes=["studio-section", "speaker-card"]):
+                            gr.Markdown(f"### Speaker {index}")
+                            speaker_names.append(
+                                gr.Textbox(label="Name", value=defaults[0], placeholder=f"Speaker {index}")
+                            )
+                            speaker_roles.append(gr.Textbox(label="Role", value=defaults[1], lines=2))
+                            speaker_voices.append(
+                                gr.Dropdown(label="Cloned Voicebox voice", choices=[], interactive=True)
+                            )
+            podcast_voice_status = gr.Markdown()
+
+            with gr.Group(elem_classes=["studio-section"]):
+                with gr.Row():
+                    make_prompt = gr.Button("Build LLM transcript prompt")
+                    copy_prompt = gr.Button("Copy prompt to clipboard", variant="primary")
+                podcast_prompt = gr.Textbox(
+                    label="LLM-ready prompt · topic, length, roles, host, and selected voices",
+                    lines=12,
+                )
+
+            with gr.Group(elem_classes=["studio-section"]):
+                gr.Markdown(
+                    "### Transcript input\n"
+                    "Recommended CSV: `order,speaker,text,pause_ms,language`. For quick tests, paste one turn per "
+                    "line as `[Maya]: text`. Turns above 800 characters are sentence-chunked automatically."
+                )
+                podcast_source = gr.Radio(
+                    ["Paste transcript", "CSV upload"],
+                    value="Paste transcript",
+                    label="Input format",
+                )
+                podcast_paste = gr.Textbox(
+                    label="Speaker-labelled transcript",
+                    value=(
+                        "[Maya]: Willkommen bei Voicebox Studio. Heute testen wir einen echten Mehrsprecher-Podcast.\n"
+                        "[Jonas]: Entscheidend ist, dass die Stimmen warm bleiben und die Reihenfolge nach dem Batch wieder stimmt.\n"
+                        "[Maya]: Genau. Danach hören wir uns den automatisch zusammengesetzten Master an."
+                    ),
+                    lines=8,
+                )
+                podcast_csv = gr.File(
+                    label="UTF-8 CSV",
+                    file_types=[".csv"],
+                    type="filepath",
+                    visible=False,
+                )
+                with gr.Row():
+                    podcast_language = gr.Dropdown(LANGUAGES, value="de", label="Default language")
+                    podcast_batch_size = gr.Radio([1, 2, 4], value=2, label="Tensor batch size")
+                    podcast_mode = gr.Radio(
+                        [("Safe · Upstream", "upstream"), ("Fast research · Graph + guard", "graph")],
+                        value="upstream",
+                        label="Qwen mode",
+                    )
+                    podcast_seed = gr.Number(value=42, precision=0, label="Shared batch seed")
+                prepare_podcast_button = gr.Button("Validate & preview render plan", variant="primary")
+                podcast_summary = gr.Markdown(
+                    "Upstream is the safe default. Graph remains research-only: the duration guard catches "
+                    "runaways, but it cannot detect the two known normal-duration semantic omissions."
+                )
+                podcast_table = gr.Dataframe(
+                    headers=["Order", "Speaker", "Text", "Language", "Pause ms", "Status"],
+                    datatype=["number", "str", "str", "str", "number", "str"],
+                    interactive=False,
+                )
+                podcast_rows = gr.State([])
+                podcast_batch_state = gr.State(None)
+                with gr.Row():
+                    render_podcast = gr.Button("Render & auto-stitch podcast", variant="primary", size="lg")
+                    stop_podcast = gr.Button("Stop batch")
+                podcast_status = gr.Markdown(elem_classes=["studio-runtime"])
+                podcast_audio = gr.Audio(
+                    label="Ordered podcast master",
+                    type="filepath",
+                    elem_classes=["podcast-output"],
+                )
+                podcast_export = gr.File(label="ZIP · master WAV, turns, CSV, and manifest")
 
         with gr.Tab("Research harness"):
             gr.Markdown("## 2 · Choose how Qwen runs")
@@ -1334,8 +2067,8 @@ def build_app() -> gr.Blocks:
         with gr.Tab("Templated batch"):
             gr.Markdown(
                 "## Templated batch generation\n"
-                "Create many texts from one template and one prepared voice. Studio currently submits scalar "
-                "requests to the shared serial GPU queue; this is orchestration, not model-level batching yet."
+                "Create many texts from one template and one prepared voice. Rows are length-bucketed and sent "
+                "through real bounded Qwen tensor batches in the shared GPU queue."
             )
             with gr.Group(elem_classes=["studio-section"]):
                 gr.Markdown("### 1 · Define the template")
@@ -1383,6 +2116,7 @@ def build_app() -> gr.Blocks:
             batch_rows = gr.State([])
             batch_id = gr.State("")
             with gr.Row():
+                template_batch_size = gr.Radio([1, 2, 4], value=2, label="Tensor batch size")
                 run = gr.Button("Queue all rows", variant="primary")
                 cancel = gr.Button("Cancel remaining rows")
                 retry = gr.Button("Retry failed rows only")
@@ -1391,7 +2125,83 @@ def build_app() -> gr.Blocks:
 
         connect.click(refresh_profiles, [api_url], [profile, connection])
         refresh_voices.click(refresh_profiles, [api_url], [profile, connection])
-        demo.load(refresh_profiles, [api_url], [profile, connection])
+        startup = demo.load(refresh_profiles, [api_url], [profile, connection])
+        connect.click(
+            refresh_podcast_profiles,
+            [api_url],
+            [*speaker_voices, podcast_voice_status],
+        )
+        refresh_voices.click(
+            refresh_podcast_profiles,
+            [api_url],
+            [*speaker_voices, podcast_voice_status],
+        )
+        startup.then(
+            refresh_podcast_profiles,
+            [api_url],
+            [*speaker_voices, podcast_voice_status],
+        )
+        demo.load(refresh_runtime_panel, [api_url], [live_runtime])
+        runtime_timer.tick(refresh_runtime_panel, [api_url], [live_runtime], queue=False)
+        podcast_source.change(
+            podcast_source_visibility,
+            [podcast_source],
+            [podcast_paste, podcast_csv],
+            queue=False,
+        )
+        prompt_inputs = [
+            api_url,
+            podcast_topic,
+            podcast_length,
+            podcast_tone,
+            podcast_host,
+            *speaker_names,
+            *speaker_roles,
+            *speaker_voices,
+        ]
+        make_prompt.click(build_podcast_prompt, prompt_inputs, [podcast_prompt])
+        copy_prompt.click(build_podcast_prompt, prompt_inputs, [podcast_prompt]).then(
+            None,
+            [podcast_prompt],
+            None,
+            js="(text) => { navigator.clipboard.writeText(text); }",
+        )
+        prepare_podcast_button.click(
+            prepare_podcast,
+            [
+                api_url,
+                podcast_source,
+                podcast_paste,
+                podcast_csv,
+                podcast_topic,
+                podcast_length,
+                podcast_tone,
+                podcast_language,
+                podcast_host,
+                *speaker_names,
+                *speaker_roles,
+                *speaker_voices,
+            ],
+            [podcast_table, podcast_summary, podcast_rows, podcast_prompt],
+        )
+        render_podcast.click(
+            run_podcast,
+            [api_url, podcast_rows, podcast_batch_size, podcast_mode, podcast_seed],
+            [
+                podcast_audio,
+                podcast_export,
+                podcast_table,
+                podcast_status,
+                podcast_rows,
+                podcast_batch_state,
+            ],
+        )
+        stop_podcast.click(
+            cancel_podcast,
+            [api_url, podcast_batch_state],
+            [podcast_status],
+            queue=False,
+        )
         mode.change(mode_guidance, [mode], [mode_help], queue=False)
         source_type.change(
             batch_source_visibility,
@@ -1428,7 +2238,7 @@ def build_app() -> gr.Blocks:
         )
         run.click(
             run_batch,
-            [api_url, batch_rows, profile, mode, seed, language],
+            [api_url, batch_rows, profile, mode, seed, language, template_batch_size],
             [batch_table, batch_status, export, batch_id, batch_rows],
         )
         cancel.click(cancel_batch, [api_url, batch_id], [batch_status], queue=False)
@@ -1436,11 +2246,67 @@ def build_app() -> gr.Blocks:
     return demo
 
 
+def launch_react_studio() -> int:
+    """Run the professional React Studio while preserving the Python entrypoint."""
+    global _BACKEND_LAST_MESSAGE
+
+    import webbrowser
+
+    host = os.environ.get("VOICEBOX_STUDIO_HOST", "127.0.0.1")
+    port = int(os.environ.get("VOICEBOX_STUDIO_PORT", "7860"))
+    control_token = uuid.uuid4().hex
+    control_server = start_backend_control_server(DEFAULT_API_URL, control_token)
+    _BACKEND_LAST_MESSAGE = "Starting the preferred local ROCm backend…"
+
+    def start_initial_backend() -> None:
+        print(ensure_backend(DEFAULT_API_URL), flush=True)
+
+    threading.Thread(
+        target=start_initial_backend,
+        name="voicebox-studio-backend-start",
+        daemon=True,
+    ).start()
+    vite = _REPO_ROOT / "app" / "node_modules" / ".bin" / "vite.exe"
+    if not vite.is_file():
+        raise RuntimeError(
+            "The React Studio runtime is missing. Run `bun install` in the repository, "
+            "then start Studio again."
+        )
+    environment = os.environ.copy()
+    environment["VOICEBOX_API_URL"] = DEFAULT_API_URL
+    environment["VOICEBOX_STUDIO_CONTROL_URL"] = f"http://127.0.0.1:{control_server.server_port}"
+    environment["VOICEBOX_STUDIO_CONTROL_TOKEN"] = control_token
+    url = f"http://{host}:{port}/studio.html"
+    command = [
+        str(vite),
+        "--host", host,
+        "--port", str(port),
+        "--strictPort",
+    ]
+    process = subprocess.Popen(command, cwd=_REPO_ROOT / "app", env=environment)
+    print(f"Voicebox Studio: {url}")
+    if os.environ.get("VOICEBOX_STUDIO_INBROWSER", "1") == "1":
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    try:
+        return process.wait()
+    except KeyboardInterrupt:
+        process.terminate()
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=5)
+        return 130
+    finally:
+        control_server.shutdown()
+        control_server.server_close()
+
+
 if __name__ == "__main__":
-    build_app().queue(default_concurrency_limit=4).launch(
-        server_name=os.environ.get("VOICEBOX_STUDIO_HOST", "127.0.0.1"),
-        server_port=int(os.environ.get("VOICEBOX_STUDIO_PORT", "7860")),
-        inbrowser=os.environ.get("VOICEBOX_STUDIO_INBROWSER", "1") == "1",
-        theme=gr.themes.Soft(primary_hue="indigo", neutral_hue="slate"),
-        css=STUDIO_CSS,
-    )
+    if os.environ.get("VOICEBOX_STUDIO_LEGACY_GRADIO") == "1":
+        build_app().queue(default_concurrency_limit=4).launch(
+            server_name=os.environ.get("VOICEBOX_STUDIO_HOST", "127.0.0.1"),
+            server_port=int(os.environ.get("VOICEBOX_STUDIO_PORT", "7860")),
+            inbrowser=os.environ.get("VOICEBOX_STUDIO_INBROWSER", "1") == "1",
+            theme=gr.themes.Soft(primary_hue="indigo", neutral_hue="slate"),
+            css=STUDIO_CSS,
+        )
+    else:
+        raise SystemExit(launch_react_studio())

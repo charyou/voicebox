@@ -204,6 +204,11 @@ def _migrate_generations(engine, inspector, tables: set[str]) -> None:
     columns = _get_columns(inspector, "generations")
     if "performance" not in columns:
         _add_column(engine, "generations", "performance JSON", "performance")
+    columns = _get_columns(inspector, "generations")
+    if "batch_id" not in columns:
+        _add_column(engine, "generations", "batch_id VARCHAR", "batch_id")
+    if "batch_index" not in columns:
+        _add_column(engine, "generations", "batch_index INTEGER", "batch_index")
 
 
 def _migrate_effect_presets(engine, inspector, tables: set[str]) -> None:

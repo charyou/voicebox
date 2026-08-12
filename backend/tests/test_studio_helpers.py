@@ -103,6 +103,74 @@ def test_running_backend_is_never_restarted(studio_module, monkeypatch) -> None:
     assert studio_module.ensure_backend("http://127.0.0.1:17493") == "Backend is already running."
 
 
+def test_compatible_python_bridge_includes_windows_runtime_paths(studio_module, tmp_path) -> None:
+    venv = tmp_path / "venv-rocm714"
+    site_packages = venv / "Lib" / "site-packages"
+    for relative in ("win32", "win32/lib", "pywin32_system32", "torch/lib"):
+        (site_packages / relative).mkdir(parents=True, exist_ok=True)
+    (venv / "Scripts").mkdir(parents=True)
+
+    environment = studio_module._python_bridge_environment(venv)
+
+    python_paths = environment["PYTHONPATH"].split(studio_module.os.pathsep)
+    binary_paths = environment["PATH"].split(studio_module.os.pathsep)
+    assert str(site_packages) in python_paths
+    assert str(site_packages / "win32") in python_paths
+    assert str(site_packages / "win32" / "lib") in python_paths
+    assert str(site_packages / "pywin32_system32") in binary_paths
+    assert str(site_packages / "torch" / "lib") in binary_paths
+
+
+def test_backend_supervisor_requires_token_and_exposes_start(studio_module, monkeypatch) -> None:
+    monkeypatch.setattr(studio_module, "ensure_backend", lambda _url: "Started ROCm backend.")
+    monkeypatch.setattr(
+        studio_module,
+        "backend_control_status",
+        lambda _url: {
+            "healthy": True,
+            "managed": True,
+            "process_running": True,
+            "description": "ROCm 7.14 Python backend",
+            "message": "Started ROCm backend.",
+            "log_path": None,
+        },
+    )
+    server = studio_module.start_backend_control_server("http://127.0.0.1:17493", "secret")
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert studio_module.httpx.get(f"{base_url}/status").status_code == 403
+        response = studio_module.httpx.post(
+            f"{base_url}/start",
+            headers={"X-Voicebox-Studio-Token": "secret"},
+        )
+        assert response.status_code == 200
+        assert response.json()["healthy"] is True
+        assert response.json()["description"] == "ROCm 7.14 Python backend"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_restart_backend_requests_graceful_shutdown_before_relaunch(studio_module, monkeypatch) -> None:
+    health = iter([True, False, False])
+    shutdown_requested = []
+    monkeypatch.setattr(studio_module, "_backend_healthy", lambda _url: next(health))
+    monkeypatch.setattr(
+        studio_module.httpx,
+        "post",
+        lambda url, timeout: shutdown_requested.append((url, timeout)) or types.SimpleNamespace(
+            raise_for_status=lambda: None,
+        ),
+    )
+    monkeypatch.setattr(studio_module, "_stop_started_backend", lambda: None)
+    monkeypatch.setattr(studio_module, "ensure_backend", lambda _url: "Started preferred ROCm backend.")
+
+    message = studio_module.restart_backend("http://127.0.0.1:17493")
+
+    assert shutdown_requested == [("http://127.0.0.1:17493/shutdown", 3.0)]
+    assert message == "Restarted preferred ROCm backend."
+
+
 def test_remote_backend_is_never_started(studio_module, monkeypatch) -> None:
     monkeypatch.setattr(studio_module, "_backend_healthy", lambda _url: False)
     monkeypatch.setattr(
@@ -210,3 +278,36 @@ def test_create_voice_uploads_audio_and_exact_transcript(studio_module, monkeypa
     assert client.sample["audio_path"] == str(audio)
     assert client.sample["transcript"] == "Genau gesprochener Text."
     assert "now selected" in message
+
+
+def test_podcast_parser_accepts_labelled_text_and_chunks_long_turns(studio_module) -> None:
+    source = studio_module._podcast_source_rows(
+        "Paste transcript",
+        "[Maya]: Willkommen.\nJonas | Das ist ein Test.",
+        None,
+    )
+    assert [row["speaker"] for row in source] == ["Maya", "Jonas"]
+    assert source[1]["text"] == "Das ist ein Test."
+
+    chunks = studio_module._split_podcast_turn("Ein kurzer Satz. " * 100, max_chars=120)
+    assert len(chunks) > 1
+    assert all(len(chunk) <= 120 for chunk in chunks)
+
+
+def test_podcast_speaker_contract_requires_one_configured_host(studio_module) -> None:
+    speakers = studio_module._podcast_speakers(
+        ["Maya", "Jonas", "", ""],
+        ["Host", "Guest", "", ""],
+        ["voice-a", "voice-b", None, None],
+        "Speaker 1",
+    )
+    assert speakers[0]["host"] is True
+    assert speakers[1]["profile_id"] == "voice-b"
+
+    with pytest.raises(ValueError, match="host slot"):
+        studio_module._podcast_speakers(
+            ["Maya", "", "", ""],
+            ["Host", "", "", ""],
+            ["voice-a", None, None, None],
+            "Speaker 2",
+        )

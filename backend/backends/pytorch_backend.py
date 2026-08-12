@@ -5,6 +5,7 @@ PyTorch backend implementation for TTS and STT.
 import asyncio
 import logging
 import os
+import re
 from typing import Any
 
 import numpy as np
@@ -29,6 +30,90 @@ from .base import (
 )
 
 logger = logging.getLogger(__name__)
+
+_SEMANTIC_HEALTH_LANGUAGES = {"de", "en"}
+_SEMANTIC_SECONDS_PER_WORD = {"en": 0.416, "de": 0.425}
+
+
+async def _to_thread_without_orphaning_gpu_work(function, /, *args):
+    """Keep the serial inference slot until cancelled blocking work exits.
+
+    Cancelling ``asyncio.to_thread`` does not stop its worker thread. Shielding
+    the worker and awaiting it before re-raising prevents a cancelled request
+    from releasing the queue slot while ROCm kernels are still being launched.
+    """
+    worker = asyncio.create_task(asyncio.to_thread(function, *args))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError:
+        await worker
+        raise
+
+
+def _qwen_semantic_health_reason(
+    result: tuple[list[np.ndarray], int],
+    texts: list[str],
+    languages: list[str],
+    metadata: str = "",
+) -> str | None:
+    """Reject catastrophic graph truncation/runaway before it reaches a user.
+
+    This deliberately wide duration envelope is not a quality score. It catches
+    clear truncation/runaway classes, but not N+4's two normal-duration semantic
+    omissions; those still require audio/ASR qualification.
+    """
+    enabled = os.environ.get("VOICEBOX_QWEN_SEMANTIC_HEALTH_CHECK", "1").strip().lower()
+    if enabled in {"0", "false", "no", "off"}:
+        return None
+
+    wavs, sample_rate = result
+    if sample_rate <= 0 or len(wavs) != len(texts):
+        return (
+            "Semantic health fallback: invalid batch result "
+            f"(audio={len(wavs)}, text={len(texts)}, sample_rate={sample_rate})."
+        )
+
+    try:
+        minimum_ratio = float(os.environ.get("VOICEBOX_QWEN_SEMANTIC_MIN_RATIO", "0.5"))
+        maximum_ratio = float(os.environ.get("VOICEBOX_QWEN_SEMANTIC_MAX_RATIO", "2.0"))
+    except ValueError:
+        minimum_ratio, maximum_ratio = 0.5, 2.0
+
+    for index, (wav, text, language) in enumerate(zip(wavs, texts, languages, strict=True)):
+        if language not in _SEMANTIC_HEALTH_LANGUAGES:
+            continue
+        word_count = len(re.findall(r"\b\w+\b", text, flags=re.UNICODE))
+        if word_count < 4:
+            continue
+        samples = int(np.asarray(wav).size)
+        actual_seconds = samples / sample_rate
+        expected_seconds = _SEMANTIC_SECONDS_PER_WORD[language] * word_count
+        ratio = actual_seconds / expected_seconds
+        if not np.isfinite(ratio) or ratio < minimum_ratio or ratio > maximum_ratio:
+            reason = (
+                "Semantic health fallback: implausible graph duration "
+                f"(row={index}, language={language}, words={word_count}, "
+                f"actual={actual_seconds:.3f}s, expected={expected_seconds:.3f}s, "
+                f"ratio={ratio:.3f}, allowed={minimum_ratio:.3f}-{maximum_ratio:.3f})."
+            )
+            return f"{reason} {metadata}".rstrip()
+    return None
+
+
+def _qwen_batch_prompt_items(voice_prompts: list[Any]) -> list[Any]:
+    """Flatten one cached Qwen prompt item per requested batch row."""
+    items: list[Any] = []
+    for index, prompt in enumerate(voice_prompts):
+        if isinstance(prompt, (list, tuple)):
+            if len(prompt) != 1:
+                raise ValueError(
+                    "Batched Qwen synthesis requires exactly one prepared voice "
+                    f"prompt item per row (row {index} has {len(prompt)})."
+                )
+            items.append(prompt[0])
+        else:
+            items.append(prompt)
+    return items
 
 
 def _get_qwen_torch_dtype(device: str) -> torch.dtype:
@@ -70,6 +155,8 @@ class PyTorchTTSBackend:
         self.attention_implementation: str | None = None
         self.code_predictor_implementation: str = "upstream"
         self.code_predictor_status: dict | None = None
+        self._voice_prompt_reference_hashes: dict[int, str] = {}
+        self._serving_runtime_logged = False
 
     def _get_device(self) -> str:
         """Get the best available device."""
@@ -121,7 +208,7 @@ class PyTorchTTSBackend:
             self.unload_model()
 
         # Run blocking load in thread pool
-        await asyncio.to_thread(self._load_model_sync, model_size)
+        await _to_thread_without_orphaning_gpu_work(self._load_model_sync, model_size)
 
     # Alias for compatibility
     load_model = load_model_async
@@ -193,6 +280,8 @@ class PyTorchTTSBackend:
             self.attention_implementation = None
             self.code_predictor_implementation = "upstream"
             self.code_predictor_status = None
+            self._voice_prompt_reference_hashes.clear()
+            self._serving_runtime_logged = False
             clear_memory_voice_prompt_cache()
 
             empty_device_cache(self.device)
@@ -223,6 +312,7 @@ class PyTorchTTSBackend:
             cache_key = get_cache_key(audio_path, reference_text)
             cached_prompt = get_cached_voice_prompt(cache_key)
             if cached_prompt is not None:
+                self._voice_prompt_reference_hashes[id(cached_prompt)] = cache_key
                 if isinstance(cached_prompt, torch.Tensor):
                     # Legacy cache format - convert to dict
                     # This shouldn't happen in practice, but handle it
@@ -245,12 +335,13 @@ class PyTorchTTSBackend:
             )
 
         # Run blocking operation in thread pool
-        voice_prompt_items = await asyncio.to_thread(_create_prompt_sync)
+        voice_prompt_items = await _to_thread_without_orphaning_gpu_work(_create_prompt_sync)
 
         # Cache if enabled
         if use_cache:
             cache_key = get_cache_key(audio_path, reference_text)
             cache_voice_prompt(cache_key, voice_prompt_items)
+            self._voice_prompt_reference_hashes[id(voice_prompt_items)] = cache_key
 
         return voice_prompt_items, False
 
@@ -285,19 +376,21 @@ class PyTorchTTSBackend:
         # Load model
         await self.load_model_async(None)
 
+        self._log_serving_runtime()
+
         def _generate_sync():
             """Run synchronous generation in thread pool."""
             # Set seed if provided
             if seed is not None:
                 manual_seed(seed, self.device)
 
+            captured_frames = {"value": None}
+
             def _generate_request():
                 # See _create_prompt_sync comment — inference runs with the
                 # process's default HF_HUB_OFFLINE state (issue #462).
                 internal = getattr(self.model, "model", None)
                 original_generate = getattr(internal, "generate", None)
-                captured_frames = {"value": None}
-
                 if original_generate is not None:
                     def measured_generate(*args, **kwargs):
                         result = original_generate(*args, **kwargs)
@@ -321,26 +414,171 @@ class PyTorchTTSBackend:
                 finally:
                     if original_generate is not None:
                         internal.generate = original_generate
-                    frames = captured_frames["value"]
-                    if frames is not None:
-                        current = getattr(self, "request_acoustic_frames", 0)
-                        self.request_acoustic_frames = int(current) + frames
 
             from .qwen_optimizations import (
                 execute_with_qwen_code_predictor_fallback,
             )
 
+            def validate_result(result: tuple[list[np.ndarray], int]) -> str | None:
+                reference_hash = getattr(self, "_voice_prompt_reference_hashes", {}).get(
+                    id(voice_prompt),
+                    "unavailable",
+                )
+                return _qwen_semantic_health_reason(
+                    result,
+                    [text],
+                    [language],
+                    metadata=(
+                        f"mode={self.code_predictor_implementation}, seed={seed}, "
+                        f"text_chars={len(text)}, reference_hash={reference_hash}."
+                    ),
+                )
+
+            validator = None
+            if getattr(self, "code_predictor_implementation", "upstream") in {
+                "graph",
+                "full-graph",
+            }:
+                validator = validate_result
+
             wavs, sample_rate = execute_with_qwen_code_predictor_fallback(
                 self.model,
                 self.device,
                 _generate_request,
+                result_validator=validator,
             )
+            frames = captured_frames["value"]
+            if frames is not None:
+                current = getattr(self, "request_acoustic_frames", 0)
+                self.request_acoustic_frames = int(current) + frames
             return wavs[0], sample_rate
 
         # Run blocking inference in thread pool to avoid blocking event loop
-        audio, sample_rate = await asyncio.to_thread(_generate_sync)
+        audio, sample_rate = await _to_thread_without_orphaning_gpu_work(_generate_sync)
 
         return audio, sample_rate
+
+    async def generate_batch(
+        self,
+        texts: list[str],
+        voice_prompts: list[Any],
+        languages: list[str] | None = None,
+        seed: int | None = None,
+    ) -> tuple[list[np.ndarray], int]:
+        """Generate a bounded Qwen batch, including mixed prepared voices."""
+        if not texts:
+            raise ValueError("Batched Qwen synthesis requires at least one text.")
+        if len(texts) != len(voice_prompts):
+            raise ValueError("Batched Qwen text and voice-prompt counts must match.")
+        if languages is None:
+            languages = ["en"] * len(texts)
+        if len(texts) != len(languages):
+            raise ValueError("Batched Qwen text and language counts must match.")
+
+        await self.load_model_async(None)
+        self._log_serving_runtime()
+        prompt_items = _qwen_batch_prompt_items(voice_prompts)
+        language_names = [LANGUAGE_CODE_TO_NAME.get(value, "auto") for value in languages]
+
+        def _generate_sync() -> tuple[list[np.ndarray], int]:
+            if seed is not None:
+                manual_seed(seed, self.device)
+
+            captured_frames = {"value": None}
+
+            def _generate_request() -> tuple[list[np.ndarray], int]:
+                internal = getattr(self.model, "model", None)
+                original_generate = getattr(internal, "generate", None)
+                if original_generate is not None:
+                    def measured_generate(*args, **kwargs):
+                        result = original_generate(*args, **kwargs)
+                        try:
+                            codes = result[0]
+                            captured_frames["value"] = int(
+                                sum(item.shape[0] for item in codes)
+                            )
+                        except (IndexError, TypeError, AttributeError):
+                            captured_frames["value"] = None
+                        return result
+
+                    internal.generate = measured_generate
+                try:
+                    return self.model.generate_voice_clone(
+                        text=texts,
+                        voice_clone_prompt=prompt_items,
+                        language=language_names,
+                    )
+                finally:
+                    if original_generate is not None:
+                        internal.generate = original_generate
+
+            from .qwen_optimizations import execute_with_qwen_code_predictor_fallback
+
+            def validate_result(result: tuple[list[np.ndarray], int]) -> str | None:
+                hashes = [
+                    getattr(self, "_voice_prompt_reference_hashes", {}).get(
+                        id(prompt),
+                        "unavailable",
+                    )
+                    for prompt in voice_prompts
+                ]
+                return _qwen_semantic_health_reason(
+                    result,
+                    texts,
+                    languages,
+                    metadata=(
+                        f"mode={self.code_predictor_implementation}, seed={seed}, "
+                        f"text_chars={[len(text) for text in texts]}, reference_hashes={hashes}."
+                    ),
+                )
+
+            validator = None
+            if getattr(self, "code_predictor_implementation", "upstream") in {
+                "graph",
+                "full-graph",
+            }:
+                validator = validate_result
+            wavs, sample_rate = execute_with_qwen_code_predictor_fallback(
+                self.model,
+                self.device,
+                _generate_request,
+                result_validator=validator,
+            )
+            frames = captured_frames["value"]
+            if frames is not None:
+                current = getattr(self, "request_acoustic_frames", 0)
+                self.request_acoustic_frames = int(current) + frames
+            return wavs, sample_rate
+
+        return await _to_thread_without_orphaning_gpu_work(_generate_sync)
+
+    def _log_serving_runtime(self) -> None:
+        """Record actual serving placement once per resident model."""
+        if getattr(self, "_serving_runtime_logged", False):
+            return
+        wrapper = getattr(self, "model", None)
+        parameter_root = getattr(wrapper, "model", wrapper)
+        try:
+            model_device = str(next(parameter_root.parameters()).device)
+        except (AttributeError, StopIteration, TypeError):
+            model_device = "unavailable"
+        memory_allocated = None
+        device_name = None
+        if torch.cuda.is_available():
+            memory_allocated = int(torch.cuda.memory_allocated())
+            device_name = torch.cuda.get_device_name(0)
+        logger.info(
+            "Qwen serving runtime: pid=%d model_device=%s configured_device=%s "
+            "memory_allocated_bytes=%s hip=%s torch=%s gpu=%s",
+            os.getpid(),
+            model_device,
+            self.device,
+            memory_allocated,
+            getattr(torch.version, "hip", None),
+            torch.__version__,
+            device_name,
+        )
+        self._serving_runtime_logged = True
 
 
 class PyTorchSTTBackend:

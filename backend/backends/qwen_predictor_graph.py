@@ -36,6 +36,7 @@ class QwenCodePredictorGraph:
         temperature: float | None,
         top_k: int | None,
         top_p: float | None,
+        capture_diagnostics: bool = False,
     ) -> None:
         from transformers import StaticCache
         from transformers.masking_utils import (
@@ -60,6 +61,7 @@ class QwenCodePredictorGraph:
         self.temperature = temperature
         self.top_k = top_k
         self.top_p = top_p
+        self.capture_diagnostics = capture_diagnostics
         self.device = input_example.device
         self.device_index = self.device.index
         if self.device_index is None:
@@ -71,6 +73,17 @@ class QwenCodePredictorGraph:
             dtype=torch.long,
             device=self.device,
         )
+        self.diagnostic_logits: list[torch.Tensor] = []
+        if capture_diagnostics:
+            self.diagnostic_logits = [
+                torch.empty(
+                    input_example.shape[0],
+                    head.out_features,
+                    dtype=input_example.dtype,
+                    device=self.device,
+                )
+                for head in predictor.lm_head
+            ]
         self.cache_positions = [
             torch.arange(2, device=self.device),
             *[
@@ -238,6 +251,8 @@ class QwenCodePredictorGraph:
 
         for step in range(self.max_new_tokens):
             logits = self.predictor.lm_head[step](hidden[:, -1, :])
+            if self.capture_diagnostics:
+                self.diagnostic_logits[step].copy_(logits)
             token = self._sample(logits)
             self.output_tokens[:, step : step + 1].copy_(token)
             if step + 1 == self.max_new_tokens:
@@ -302,3 +317,16 @@ class QwenCodePredictorGraph:
         self.graph.replay()
         self._request_replayed = True
         return self.output_tokens.clone()
+
+    @torch.inference_mode()
+    def run_eager(
+        self,
+        inputs_embeds: torch.Tensor,
+    ) -> tuple[torch.Tensor, list[torch.Tensor]]:
+        """Diagnostic host-launched twin using the graph's exact static buffers."""
+        if not self.capture_diagnostics:
+            raise RuntimeError("Eager parity tracing requires capture_diagnostics=True.")
+        self.input_buffer.copy_(inputs_embeds)
+        self._full_loop()
+        torch.cuda.synchronize(self.device)
+        return self.output_tokens.clone(), [value.clone() for value in self.diagnostic_logits]

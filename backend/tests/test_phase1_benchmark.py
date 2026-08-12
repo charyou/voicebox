@@ -253,6 +253,34 @@ def test_graph_health_failure_restores_rng_and_retries_upstream() -> None:
     assert "synthetic device reset" in runtime["last_fallback_reason"]
 
 
+def test_semantic_health_failure_restores_rng_and_retries_upstream() -> None:
+    predictor = _FailingFastPredictor()
+    model = _model_with_predictor(predictor)
+    configure_qwen_code_predictor(model, "fast")
+    calls = 0
+
+    def operation():
+        nonlocal calls
+        calls += 1
+        return SimpleNamespace(sequences=torch.rand((1, 1)))
+
+    torch.manual_seed(1618)
+    expected = torch.rand((1, 1))
+    torch.manual_seed(1618)
+    result = execute_with_qwen_code_predictor_fallback(
+        model,
+        "cpu",
+        operation,
+        result_validator=lambda _result: "Semantic health fallback: truncated output.",
+    )
+    runtime = qwen_code_predictor_runtime_status(model)
+
+    assert calls == 2
+    assert torch.equal(result.sequences, expected)
+    assert runtime["graph_semantic_fallback_count"] == 1
+    assert "truncated output" in runtime["graph_semantic_fallback_reason"]
+
+
 def test_static_cache_reset_preserves_tensor_identity_and_zeros_tail() -> None:
     from transformers import Qwen2Config, StaticCache
 

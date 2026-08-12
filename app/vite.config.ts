@@ -4,11 +4,41 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { changelogPlugin } from './plugins/changelog';
 
+const proxy: Record<string, object> = {
+  '/api': {
+    target: process.env.VOICEBOX_API_URL || 'http://127.0.0.1:17493',
+    changeOrigin: true,
+    rewrite: (requestPath: string) => requestPath.replace(/^\/api/, ''),
+  },
+};
+
+if (process.env.VOICEBOX_STUDIO_CONTROL_URL) {
+  proxy['/studio-control'] = {
+    target: process.env.VOICEBOX_STUDIO_CONTROL_URL,
+    changeOrigin: true,
+    headers: {
+      'X-Voicebox-Studio-Token': process.env.VOICEBOX_STUDIO_CONTROL_TOKEN || '',
+    },
+    rewrite: (requestPath: string) => requestPath.replace(/^\/studio-control/, ''),
+  };
+}
+
 export default defineConfig({
   plugins: [tailwindcss(), react(), changelogPlugin(path.resolve(__dirname, '..'))],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
+    },
+  },
+  server: {
+    proxy,
+  },
+  build: {
+    rollupOptions: {
+      input: {
+        app: path.resolve(__dirname, 'index.html'),
+        studio: path.resolve(__dirname, 'studio.html'),
+      },
     },
   },
 });

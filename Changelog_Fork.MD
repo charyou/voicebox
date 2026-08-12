@@ -6,6 +6,99 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 10 — 2026-08-12 — Professional workflow-first Studio
+
+### Changes
+
+- Replaced the default Gradio Studio surface with a React/Vite application on
+  the repository's existing React, Tailwind, Radix, Lucide, Framer Motion, and
+  Zustand stack. The Python command remains the launcher and the legacy Gradio
+  screen is opt-in.
+- Added a responsive Windows-first shell with Create, Podcast, Batch, Research,
+  Voices, and History workspaces, global backend activity, and all-time stats.
+  Advanced/debug controls use progressive disclosure.
+- Split Podcast into an independent editorial prompt brief and four production
+  steps: import script, map detected speakers to profiles/default languages,
+  review the render plan, then render/resume/export. Per-row script language
+  overrides the mapped speaker default.
+- Persisted batch identity and order in generation history, added batch restore
+  and recent-job endpoints, and raised the bounded request maximum from 200 to
+  500 so the reported 215-turn script is accepted.
+- Added a backend podcast composer that validates completed rows and exports a
+  master WAV, individual turns, transcript CSV, and manifest ZIP.
+- Expanded Research with independent batching/chunking selection, documented
+  recipe cards, and speed/risk/claim boundaries. B6/B8 are available only as
+  explicit unmeasured experiments; B4 remains the largest qualified size.
+- Browser QA exercised prompt/production separation, speaker detection,
+  reload persistence, global stats, and 1920/1280/900/700-pixel layouts. The
+  exact Python launcher was separately tested from a verified stopped backend.
+- Added a token-protected loopback supervisor outside FastAPI so Studio can
+  auto-start a missing backend and expose manual start/restart while `/api` is
+  unavailable. Restart requests graceful shutdown and then reuses the preferred
+  ROCm discovery order. Fixed compatible-Python pywin32/Torch DLL paths and
+  rejected web-only Python runtimes that cannot import Torch.
+- Made cold backend startup asynchronous so the Studio shell appears
+  immediately, serialized lifecycle actions, and prevented health polling from
+  racing automatic recovery against a manual restart. Browser QA confirmed an
+  explicit restart state and reconnect to a new healthy backend PID.
+- Validation passed 36 focused tests, scoped Ruff, TypeScript checking, and a
+  Vite multi-entry production build. No model generation or new benchmark was
+  run.
+
+### Files changed
+
+- `app/studio.html`, `app/src/studio/*`, `app/vite.config.ts`
+- `tools/studio/app.py`, `tools/studio/README.md`, `tools/studio/UX.md`,
+  `tools/studio/HANDOFF.md`
+- generation/history ORM, migrations, Pydantic models, routes/services, focused
+  tests, and `backend/routes/studio.py`
+- `HANDSOFF.md`, `ROADMAP-STATUS.md`, `Changelog_Fork.MD`
+
+## Session 9 — 2026-08-11 — Safe Qwen batching and Podcast Studio
+
+### Changes
+
+- Added real Qwen padded tensor batching at B1/B2/B4 behind one resident model
+  and the existing serial GPU slot. Mixed prepared voices are supported,
+  compatible rows can be length-sorted, and per-row WAV/history results retain
+  original request order.
+- Added a bounded batch screen and ASR companion. The 13-request maximum run
+  completed in about 2.5 minutes: B1/B2/B4 measured
+  169.376/94.182/62.844 ms/generated frame, yielding 1.78x and 2.77x aggregate
+  throughput gains; B4 inference RTF was 0.786. All 12 retained waveform checks
+  passed and no catastrophic ASR omission appeared.
+- Built a clean four-speaker Podcast Studio with host/role/voice setup, CSV or
+  speaker-labelled input, oversized-turn chunking, original-order WAV
+  stitching, transcript/manifest ZIP, and a copyable LLM prompt derived from
+  the current topic, length, tone and speaker configuration. Podcast work has
+  a hard 20-minute cancellation deadline.
+- Added independent live runtime polling and corrected it to report the actual
+  model tensor device, serving PID, Torch/HIP and PyTorch VRAM. Browser testing
+  exercised a real mixed-voice B2+B1 Podcast render without a second model.
+- Added a semantic-health hook with RNG-restored whole-request upstream retry.
+  The cheap duration guard catches obvious truncation/runaway only: both known
+  graph WER-0.960 omissions had normal duration ratios, so graph remains
+  research-only.
+- Added a seed-42 CodePredictor parity harness. Graph replay was exact against
+  an eager `StaticCache` twin; divergence starts when replacing upstream
+  `DynamicCache`, at residual codebook 1. This redirects the graph investigation
+  from replay/buffer state to cache semantics.
+- Tested native masked SDPA `enable_gqa=True` and rejected it after a 2.3x-4.2x
+  slowdown versus repeat-KV SDPA. Retained BF16 + existing masked attention.
+- Kept full ICL cloning as the default, skipped a new Talker-only graph mode,
+  and rejected a custom C++ mini-library flight because the measured leverage
+  is in GPU autoregressive execution/batching rather than CPU adapter work.
+
+### Files changed
+
+- `AGENTS.md`, `CLAUDE.md`, `HANDSOFF.md`, `ROADMAP-STATUS.md`,
+  `ROCM-714-EVALUATION.md`, `COMPATIBILITY-LEDGER.md`, `Changelog_Fork.MD`
+- Qwen backend/optimization/graph adapter, batch API models/routes/services,
+  runtime health route, and focused tests
+- `backend/benchmarks/qwen_predictor_parity.py`, `qwen_gqa.py`,
+  `qwen_batch_screen.py`, and `qwen_batch_asr_screen.py`
+- `tools/studio/app.py`
+
 ## Session 8 — 2026-08-10 — Standalone Gradio studio
 
 ### Changes
@@ -62,110 +155,22 @@ transcripts, or secrets.
 
 ## Session 7 — 2026-08-10 — Graph state hygiene and test UI
 
-### Changes
-
-- Reconstructed the hardware timeline: genuine WATCHDOG dumps occurred at
-  09:56 and 11:03. The older graph 30-run spans the latter at a non-anomalous
-  request 27; all N+3-labelled runs are after it. WER re-report bursts at 14:18
-  and 18:00 referenced old dumps. Added per-request start/completion records and
-  dump-time-aware event filtering.
-- Corrected contaminated Talker arithmetic. The qualified combination is
-  modeled at 54.657/54.089/52.681 ms/frame, 2.86×/2.90×/3.16× over baseline D,
-  RTF about 0.683/0.676/0.659, and only 1.40×/1.36×/1.37× marginal over the CP
-  graph. Talker-only is an approximately 1.84× modeled speedup.
-- Added permanent graph cache-address, zero-tail, mask-geometry, request-epoch,
-  device-sentinel, replay-canary, and finite-output assertions. The crash-free
-  Talker request-6 reproducer still reached capacity, eliminating H1–H5 while
-  leaving the deeper defect unresolved.
-- Ran two 100-request varying-shape CodePredictor graph soaks. Operational
-  telemetry was clean, but the audio pass reproduced two one-phrase omissions
-  at WER/CER 0.960/0.956; seed 42 reproduced byte-identically fresh. Restored
-  upstream as the safe application/backend default and kept graphs explicit.
-- Built the test UI: persistent profile/sample/transcript reuse, normal
-  `upstream`/`fast`/`graph` selection, persisted and visible fallback/device
-  events, safe serial mode reload, and randomized unlabeled matched A/B
-  playback with reveal.
-- Added exact paired quality reporting to Phase 1. Focused validation passed 49
-  tests, scoped Ruff, frontend type-check, and Vite production build.
-
-### Files changed
-
-- `AGENTS.md`, `CLAUDE.md`, `HANDSOFF.md`, `ROADMAP-STATUS.md`,
-  `ROCM-714-EVALUATION.md`, `COMPATIBILITY-LEDGER.md`, `Changelog_Fork.MD`
-- `backend/backends/qwen_optimizations.py`
-- `backend/backends/qwen_predictor_graph.py`
-- `backend/backends/qwen_talker_graph.py`
-- `backend/benchmarks/phase0.py`, `backend/benchmarks/phase1.py`
-- generation API/service/database models and focused tests
-- generation form/progress/types plus `BlindABTest.tsx`
+Reconstructed the hardware timeline, corrected contaminated Talker arithmetic,
+added permanent graph-state guards, and rejected graph promotion after two
+100-request soaks reproduced severe semantic omissions. Restored upstream as
+the safe default and added the first persistent test UI plus paired quality
+reporting. Changes covered the AMD handoff/evaluation documents, Qwen graph
+implementations, benchmark tooling, generation API/database/tests, and the
+original generation UI.
 
 ## Session 6 — 2026-08-10 — WER resolution and Talker capture
 
-### Changes
-
-- Confirmed that baseline D and CodePredictor graph used exactly the same 30
-  text/seed/reference triples. Added WER/CER Q1/Q3/IQR reporting and persisted
-  seed/reference identity in quality analyses.
-- Reported paired WER deltas. The long distributions overlap substantially and
-  split six worse/four better, so the apparent 0.0430 to 0.0526 regression is
-  not established. Promoted capability-gated CodePredictor graph to the product
-  default while retaining eager whole-request fallback and explicit upstream
-  benchmark mode.
-- Tested and rejected a separately registered graph-safe CodePredictor
-  generator/reset. A 30-request reused process omitted nearly all content on
-  requests 1 and 7 at WER 0.960, while exact seed 42 scored 0.080 fresh. The
-  previously qualified graph RNG behavior was restored.
-- Inspected `faster-qwen3-tts` Talker handling and added research-only
-  `full-graph`: eager prefill copied into one 2,048-position `StaticCache`, a
-  position-mask table, and one legacy Talker graph. Upstream Talker sampling is
-  retained.
-- Measured final full-graph medians 39.938/39.372/38.915 ms/frame (IQR
-  0.682/0.511/0.222), 3.91×/3.99×/4.28× over baseline D and
-  1.92×/1.87×/1.85× over CodePredictor-only. Median RTF was
-  0.509/0.497/0.488; all waveform checks passed, captures stayed 1/1,
-  fallbacks 0/0, and peak allocation was 5.216 GiB. Because that run included
-  the rejected separate generator, it is mechanism evidence rather than a clean
-  marginal Talker qualification.
-- Rejected full-graph for product use. Long median WER was 0.0994 and one
-  reused-graph clip omitted a middle passage at WER 0.424; the exact fresh graph
-  scored 0.029. Upstream sampling produced byte-identical 30-clip output, so
-  reusable fixed-cache/position state is the remaining defect. With the
-  qualified CodePredictor RNG restored, a six-request diagnostic independently
-  ran request 6 to Talker's 2,048-position capacity; safe upstream retry
-  returned the correct 834-frame output. No 100-run soak or batching was
-  stacked onto the failed path.
-- Corrected H-AMD-1: the local 7.15× component result versus an external,
-  unverified approximately 6.8× wider-path figure is a scope comparison, not a
-  hardware verdict.
-- Recommended reopening the UI gate without building it. The minimum later UI
-  reuses FastAPI routes, persistent uploaded voice profiles, and the serial
-  queue with an `upstream`/`fast`/`graph` selector.
-- Recorded the shape of a possible `faster-qwen3-tts` CodePredictor contribution;
-  no PR, outreach, branch, or vendoring occurred.
-- Chatterbox waveform smokes passed in both runtimes. The n=1 walls remain
-  correctness observations only; 7.2.1 stays selected.
-- Focused validation passed 28 tests in both runtimes and Ruff passed. The
-  remaining practical non-slow suite passed 182 with 7 skipped/1 deselected;
-  the two unchanged failures and known package-context collection defect were
-  explicitly isolated.
-
-### Files changed
-
-- `AGENTS.md`
-- `CLAUDE.md`
-- `COMPATIBILITY-LEDGER.md`
-- `ROADMAP-STATUS.md`
-- `ROCM-714-EVALUATION.md`
-- `HANDSOFF.md`
-- `Changelog_Fork.MD`
-- `backend/backends/pytorch_backend.py`
-- `backend/backends/qwen_optimizations.py`
-- `backend/backends/qwen_predictor_graph.py`
-- `backend/backends/qwen_talker_graph.py`
-- `backend/benchmarks/phase0.py`
-- `backend/benchmarks/phase1.py`
-- `backend/benchmarks/README.md`
-- `backend/tests/test_phase1_benchmark.py`
+Added paired WER/CER distribution reporting, rejected a separate graph RNG
+reset after repeated WER-0.960 omissions, and built the research-only Talker
+`full-graph` mechanism. It measured 3.91x-4.28x over baseline but failed reused-
+state quality/capacity diagnostics, so upstream sampling and safe fallback were
+retained. Changed the graph backends/benchmarks/tests and the performance
+handoff/status/ledger documents.
 
 ## Session 5 — 2026-08-10 — CodePredictor graph spike
 

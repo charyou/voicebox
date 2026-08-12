@@ -78,6 +78,8 @@ class Generation(Base):
     optimization_selected = Column(String, nullable=True)
     runtime_events = Column(JSON, nullable=False, default=list)
     performance = Column(JSON, nullable=True)
+    batch_id = Column(String, nullable=True, index=True)
+    batch_index = Column(Integer, nullable=True)
     status = Column(String, default="completed")
     error = Column(Text, nullable=True)
     is_favorited = Column(Boolean, default=False)

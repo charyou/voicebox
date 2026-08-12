@@ -1,6 +1,6 @@
 # AMD/ROCm roadmap status
 
-**Updated:** 2026-08-10
+**Updated:** 2026-08-12
 **Canonical plan:** `ROADMAP.md`  
 **Detailed current evidence:** `ROCM-714-EVALUATION.md`
 **Imported historical snapshot:** `Roadmap-Initial.md`
@@ -22,25 +22,64 @@ phase numbers.
 | Phase 0 — baseline | Complete for the active Windows gate; normalized production series recorded | The harness now makes ms/generated acoustic frame primary, enforces ten observations per compared bucket, reports median/IQR and frames, and checkpoints each request. A 30-request ROCm 7.14 Qwen baseline is complete. Segmented fixed ASR, pause plots, duration/frame expectations, and loop/tail diagnostics replace the defective one-window long-form evaluation. |
 | Phase 1 — ROCm 7.14 characterization | Complete for the active Windows scope; engine-scoped adoption | Isolated 7.2.1/2.9.1 and 7.14/2.12 environments, matched realistic workload, dtype/attention A/B, allocator, graph, compiler, profiler, and sparsity probes are recorded. Use 7.14 for Qwen; keep Chatterbox on 7.2.1. Linux is backlog, not an active exit criterion. |
 | Phase 2 — low-risk runtime/cache | In progress | Qwen prompt caching is bounded and functional. SDPA is decisively better than eager. Full FP16 is rejected as a default. Stable profile/revision cache keys, reusable output/sampling buffers, and single-GPU `device_map` removal remain open. Chatterbox prepared conditioning is still low leverage. |
-| Phase 3+ | Both graph paths research-only; upstream restored as product default | CodePredictor graph retains its 2.04–2.31× mechanism evidence, but a new audio-retaining varying-shape soak reproduced two catastrophic one-phrase omissions at WER 0.960, including a byte-identical fresh-process seed-42 reproduction. Talker request 6 still reaches capacity after H1–H5 guards. Batching remains blocked until state hygiene is clean. |
+| Phase 3+ | Safe upstream batching implemented; both graph paths remain research-only | CodePredictor graph retains its 2.04–2.31× mechanism evidence, but N+5 parity testing isolates semantic divergence to replacing upstream `DynamicCache` with `StaticCache`, beginning at residual codebook 1. Talker request 6 still reaches capacity after H1–H5 guards. Independent upstream B1/B2/B4 batching is available without composing either graph. |
 
-## Standalone studio and batching target
+## Session N+6 Studio productization
 
-`tools/studio/app.py` now provides the no-compile HTTP research harness and
-templated batch workflow. It reuses the existing FastAPI profiles, history,
-audio routes, retry/cancel operations, and serial TTS slot; it does not import
-an engine, load a second model, or create another store. Generation rows now
-persist exact acoustic frames, inference ms/frame, inference/total RTF, and
-wall components for the API, and the shared flag endpoint appends reproducible
-records to `data/flagged-outputs.jsonl`.
+The standalone Studio is now a React/Vite application launched by the existing
+`python tools/studio/app.py` command. Its information architecture is organized
+around Create, Podcast, Batch, Research, Voices, and History rather than a
+single always-expanded developer panel. Global activity and all-time generation
+statistics remain accessible in every workflow, and responsive browser checks
+passed from 1920x1080 down to a 700-pixel compact navigation layout.
 
-The studio's batch workflow is orchestration over scalar queued requests, not
-cross-request model batching. Templated jobs are now the first real target use
-case for the deferred batching work: one prepared voice and many short texts
-make throughput the actual product metric. The CodePredictor graph semantic
-defect still blocks implementing that batching path; after a fix and a new
-100-request audio-retaining gate, evaluate batching against studio batch jobs,
-not interactive single-request latency.
+Podcast prompt creation no longer captures local voice setup. Production starts
+from an imported script, detects its cast, then assigns a local profile and
+default language per speaker; optional row language remains authoritative. The
+script/cast/step persists locally while `batch_id` and `batch_index` persist in
+backend history, allowing reload and resume from backend truth. The request
+limit is now 500 rows, eliminating the observed 215-over-200 validation failure.
+
+Research and production expose B1/B2/B4 plus explicit B6/B8 experiments. B4 is
+the largest measured/qualified configuration, not a proven implementation
+maximum. Chunking is independently selectable and carries the exact 1.40x
+long-form diagnostic boundary; Graph retains its known severe-omission warning.
+No new performance claim was made in this session.
+
+Operationally, the Python launcher now owns a token-protected loopback
+supervisor that remains reachable while FastAPI is down. Studio health failure
+triggers a cooldown-bounded start request, and the connection modal supports
+manual start plus graceful restart through `/shutdown` followed by the same
+preferred ROCm discovery path. A stopped-port test selected the ROCm 7.14
+Python backend. The shell now starts before cold backend import completes, and
+automatic recovery is suppressed while a serialized manual lifecycle action
+is active. Browser QA observed the explicit restart state and a new healthy
+backend PID after reconnect. This is reliability evidence, not performance evidence. See
+`tools/studio/HANDOFF.md` for the UX/state reasoning and failure lessons.
+
+## Session N+5 batching, graph diagnosis, and Studio result
+
+`tools/studio/app.py` now provides the no-compile HTTP research harness, real
+bounded Qwen tensor batching, and a four-speaker Podcast workflow. It reuses
+the existing FastAPI profiles, history, audio routes, retry/cancel operations,
+and one serial TTS slot; it does not import an engine, load a second model, or
+create another store. CSV or speaker-labelled text is chunked, compatible rows
+are grouped at B1/B2/B4, and outputs are restored to transcript order for a
+stitched WAV/manifest ZIP. The UI can copy an LLM-ready transcript prompt from
+the selected topic, target length, tone, host, speaker roles and voice names.
+
+A bounded same-voice screen used at most 13 requests and completed in about
+2.5 minutes. B1/B2/B4 measured 169.376/94.182/62.844 ms/generated frame;
+B2 and B4 therefore delivered 1.78x and 2.77x aggregate throughput. B4
+inference RTF was 0.786. All retained waveforms passed and fixed Whisper-small
+found no catastrophic omission. This small same-voice screen does not close
+varied-voice, long-form, splice/prosody, similarity or per-row runaway gates.
+
+Graph promotion remains separately blocked. Replay was bit-exact against an
+eager `StaticCache` twin, while upstream `DynamicCache` diverged already at
+residual codebook 1. A duration detector cannot make graph safe: both known
+WER-0.960 clips had normal duration ratios. Native masked `enable_gqa=True`
+was also 2.3x-4.2x slower than repeat-KV SDPA and was rejected.
 
 ## Session N+4 correction and gate result
 
@@ -73,9 +112,10 @@ Therefore upstream is restored as the application/backend default and graph is
 explicit research mode. The UI is now built with the three product-visible
 modes, persistent profiles, surfaced runtime events, and blind matched A/B.
 
-Exact next action: debug the CodePredictor graph omission reproducer, then
-repeat an audio-retaining varying-shape 100-generation gate. Do not batch while
-the shipped graph state class is unresolved.
+Exact next action: isolate the qwen-tts `DynamicCache`/`StaticCache` difference,
+then repeat the graph audio-retaining varying-shape 100-generation gate only
+after a fix. Independently extend safe upstream batching to varied voices and
+long Podcast rows with per-row caps and blind human listening.
 
 ## Windows ROCm 7.14 decision
 

@@ -104,6 +104,8 @@ async def get_generation(
         optimization_selected=gen.optimization_selected,
         runtime_events=gen.runtime_events or [],
         performance=gen.performance,
+        batch_id=gen.batch_id,
+        batch_index=gen.batch_index,
         is_favorited=bool(gen.is_favorited),
         created_at=gen.created_at,
     )

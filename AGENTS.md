@@ -37,6 +37,10 @@ runtime/environment work, and log every deliberate divergence in
 - Read `ROADMAP.md`, then `ROADMAP-STATUS.md`, then `HANDSOFF.md` before
   continuing performance work. `ROADMAP.md` is the canonical user-provided
   plan; status and evidence never silently redefine its phase numbers.
+- Read `tools/studio/HANDOFF.md` before changing Studio UX, workflow boundaries,
+  persistence, backend supervision, or its React/FastAPI contracts. It records
+  the product reasoning and failure lessons that do not belong in the
+  performance roadmap.
 - `Roadmap-Initial.md` is the historical imported snapshot; `ROADMAP.md` now
   includes the user's Windows-only active-scope update. `Handsoff-Phase1.MD`
   is a legacy-named optimization record, not proof that canonical roadmap
@@ -135,6 +139,48 @@ class TTSEngine(Protocol):
 - Do not let `/generate/stream` bypass the shared inference slot. Do not call a
   completed-WAV response streaming or claim time-to-first-audio from it.
 
+## Studio contract
+
+- `python tools/studio/app.py` is the supported Studio entry point. It launches
+  the React/Vite app and remains an HTTP client/supervisor; it must not import a
+  TTS engine or own a second model. The old Gradio surface is temporary and
+  opt-in through `VOICEBOX_STUDIO_LEGACY_GRADIO=1`.
+- Studio information architecture is workflow-first: Create, Podcast, Batch,
+  Research, Voices, and History. Keep advanced/research details progressively
+  disclosed. Keep global activity and all-time statistics reachable from every
+  workflow. Preserve Windows/full-HD quality and responsive breakpoints.
+- Podcast prompt creation and production are independent. The portable LLM
+  prompt contains editorial identities/roles, never local profile IDs. The
+  imported script owns speaker names/order/text/optional pause and row language;
+  production separately maps each detected speaker to a profile and default
+  language. A row language overrides the speaker default.
+- Browser state may persist drafts, mappings, and the current step. Backend
+  history is authoritative for jobs. Persist `batch_id` and `batch_index`, and
+  merge persisted generating rows with `/tasks/active`; the in-memory task
+  manager alone does not represent all batch work.
+- B1/B2/B4 are the measured family. B4 is the largest qualified configuration,
+  not a hard model maximum. B6/B8 may remain explicit unmeasured experiments.
+  Batching and chunking are orthogonal; never multiply their published speedups.
+- The Studio supervisor is a separate token-protected loopback control plane so
+  it remains reachable while FastAPI is down. It may start/restart only a
+  loopback backend, must prefer ROCm launchers, and must request graceful
+  `/shutdown` before restart. Direct plain Vite has no supervisor by design.
+- Launch the Studio shell before cold backend discovery/import completes so the
+  user sees a truthful starting state instead of a blocked launcher. Serialize
+  supervisor lifecycle actions, and suppress polling-triggered recovery while
+  a manual start/restart is active; its intentional offline interval must not
+  race another start request.
+- On Windows, a compatible-Python bridge into a detached venv needs
+  `site-packages`, `win32`, and `win32/lib` on `PYTHONPATH`, plus
+  `pywin32_system32` and `torch/lib` on `PATH`. A launcher probe must import
+  Torch as well as FastAPI/Uvicorn; a shallow web-only probe can select a Python
+  that cannot start Voicebox.
+- Autostart evidence requires confirming the backend port is closed before the
+  Studio command begins. A successful launch while an API is already running
+  proves only reuse, not autostart. Browser QA must exercise interactions and
+  reload/resume, not only screenshots. Manual restart evidence should include
+  the progress state and a newly healthy backend process after reconnect.
+
 ## Benchmark contract
 
 All performance changes start with the standalone Phase-0 harness, outside the
@@ -229,12 +275,14 @@ is 0.5. Convert before making any external comparison.
 
 ## Current verified state and continuation
 
-- The host has intermittent GPU driver resets on an hours-scale interval,
+- The host has intermittent GPU driver timeouts on an hours-scale interval,
   correlated with changing work tasks. Genuine WATCHDOG dumps occurred at
   09:56 (117) and 11:03 (141) on 2026-08-10. Windows Error Reporting can
   re-submit an old dump later, so correlate the embedded dump timestamp, not
-  only event report time. The old graph 30-run spans 11:03 at request 27, which
-  was non-anomalous; every N+3-labelled run is after both crashes.
+  only event report time. The old graph 30-run spans the 11:03 dump at request
+  27, whose clip and latency were ordinary; no matching Display/TDR reset or
+  observed compute-context loss is present in the System log. Every
+  N+3-labelled run is after both dumps.
 - Standing evidence rule: one anomalous observation is unattributed, not a
   finding. Reproduce it or discard it from conclusions; do not use the crash as
   a universal explanation. Every reported benchmark checkpoints request
@@ -258,18 +306,28 @@ is 0.5. Convert before making any external comparison.
   one capture, zero fallbacks/health failures, and negligible live-memory
   growth, yet the audio run produced WER/CER 0.960/0.956 omissions at requests
   1 and 61. Waveform checks passed. Upstream is therefore the default;
-  `graph` and `full-graph` are research-only. Batching is blocked.
+  `graph` and `full-graph` are research-only. A duration plausibility guard is
+  retained for obvious truncations/runaways, but it does not catch these known
+  omissions: both failed clips had normal duration ratios (0.988 and 1.054).
 - The test UI is built: it reuses persistent profiles/sample+transcript upload
   and the serial queue; exposes `upstream`/`fast`/`graph`; persists and surfaces
   fallback/device events; and provides randomized unlabeled matched A/B with
   back-to-back playback and reveal. It adds no batching, streaming, or engine
   switching.
-- The standalone `tools/studio/app.py` Gradio dev tool is built. It is an HTTP-
-  only client of the existing FastAPI backend, reuses profiles/history/the
-  serial GPU queue, and adds research telemetry, blind A/B, shared output
-  flags, and templated batch orchestration without loading a second model or
-  creating another store. It runs directly with Python plus its two declared
-  dependencies and remains easy to extract later.
+- The standalone Studio is now a React/Vite app launched by
+  `tools/studio/app.py`. It is an HTTP-only client of the existing FastAPI
+  backend, reuses profiles/history/the serial GPU queue, and provides focused
+  Create, Podcast, Batch, Research, Voices, and History workflows. Podcast
+  editorial prompting is independent from production casting; imported CSV or
+  speaker-labelled text defines the cast, then each speaker gets a local profile
+  and default language. Batch rows persist identity/order for reload/resume,
+  Podcast accepts up to 500 render rows, and export produces a master WAV,
+  individual turns, transcript CSV, and manifest ZIP.
+- Studio backend supervision is now available while FastAPI is absent through a
+  token-protected loopback control server owned by the Python launcher. Health
+  failure triggers a cooldown-bounded start attempt; the connection modal can
+  start or gracefully restart the preferred ROCm backend. Restart interrupts
+  active work but preserves history and resumable Podcast state.
 - Canonical Phase 0 is complete on the local Windows RX 9070 XT.
 - Canonical Phase 1 is complete for the active Windows scope: continue Qwen on
   ROCm 7.14/Torch 2.12 and keep Chatterbox on ROCm 7.2.1/Torch 2.9.1. Linux is
@@ -312,6 +370,27 @@ is 0.5. Convert before making any external comparison.
   be used without per-row runaway caps.
 - Two concurrent model processes delivered 1.63× aggregate throughput. This
   supports bounded batching while showing sublinear device contention.
+- Session N+5 added safe upstream padded tensor batching behind one resident
+  model and one serial GPU slot. A bounded same-voice screen (one warmup plus
+  four rows, no more than 20 requests/20 minutes) measured B1 169.376,
+  B2 94.182, and B4 62.844 ms/generated frame: 1.78x and 2.77x aggregate
+  throughput gains. B4 inference RTF was 0.786. All 12 WAV checks passed;
+  Whisper-small found no catastrophic omission, but the four-row-per-size
+  sample and automated transcripts do not replace varied-voice human
+  splice/prosody/similarity listening.
+- A seed-42 CodePredictor parity probe found graph replay bit-exact against an
+  eager twin using the same `StaticCache`, across every tested frame/head and
+  24 stochastic cases. Divergence begins when replacing upstream
+  `DynamicCache` with `StaticCache` (already at residual codebook 1), so replay
+  or stale output buffers are not the current root cause. Keep graph research-
+  only until that semantic difference is fixed.
+- Native PyTorch `enable_gqa=True` was 2.3x-4.2x slower than the installed
+  repeat-KV SDPA path on gfx1201 across decode/prefill microcases. Keep the
+  existing masked-attention repeat-KV implementation.
+- Serving telemetry now reports the actual model tensor device, process id,
+  Torch/HIP versions, and PyTorch VRAM. Windows process counters and AMD
+  Adrenalin confirmed one Python model owner and active inference load; Python
+  GPU-utilization remains null because `amdsmi` is unavailable.
 - A Qwen-specific, CodePredictor-only legacy CUDAGraph path now uses
   Transformers `StaticCache`, fixed input/output buffers, and an eager scalar
   fallback. It measured 76.663, 73.742, and 72.081 median ms/frame across the
@@ -323,8 +402,9 @@ is 0.5. Convert before making any external comparison.
   report WER/CER median, Q1, Q3, IQR, and paired deltas for future comparisons.
 - The CodePredictor graph implementation supersedes the selected Fast
   CodePredictor path rather than composing two patches: it reuses the direct
-  15-step structure but replaces each request's forwards with replay. Batch size
-  greater than one currently selects eager upstream fallback.
+  15-step structure but replaces each request's forwards with replay. Graph
+  mechanics can now key bounded B1/B2/B4 shapes, but this is research-only and
+  is not selected by the safe upstream batch endpoint.
 - A research-only `full-graph` mode also captures the Talker backbone with one
   fixed 2,048-position `StaticCache`; capture count stayed one through position
   1,064. It measured 39.938/39.372/38.915 median ms/frame (IQR
@@ -367,16 +447,16 @@ is 0.5. Convert before making any external comparison.
 - CodePredictor graph replay reduces per-decode-step cost and measured gains in
   all three buckets, including short requests. It does not create streaming or
   real TTFA; the current endpoint still returns a completed WAV.
-- Chunk batching is currently supported only as a long-form diagnostic. It
-  requires full text, completes as a unit, does not improve TTFA, and is not a
-  route to streaming or real-time translation. Its short/medium gain and human
-  splice/prosody quality remain unknown.
+- Bounded upstream Qwen B1/B2/B4 batching is available to explicit Studio
+  batch and Podcast jobs. It requires complete rows, returns each tensor group
+  as a unit, does not improve TTFA, and is not streaming or real-time
+  translation. Long-form and varied-voice splice/prosody quality remain open.
 - Templated batch generation is the first real target use case for deferred
   cross-request batching. The earlier throughput-only objection remains true
   for interactive latency but is irrelevant to an explicit batch job; one
   prepared voice shared by many short texts is the ideal evaluation shape.
-  The current studio queues scalar requests and does not change the standing
-  graph-quality block on implementing batching.
+  The current Studio uses true tensor batches, groups compatible rows, reuses
+  prepared voices, and restores original transcript order for stitching.
 - Explicit graph research runs have median RTF below 1.0, but the safe upstream
   default is slower and the graph failed semantic quality. Do not claim the
   product is real-time until the state defect is fixed and streaming exists.
@@ -389,10 +469,13 @@ is 0.5. Convert before making any external comparison.
   components and must not be quoted as a measured result.
 - The test UI described above is implemented. Keep optimization modes separate
   from engine-scoped ROCm runtime choice.
-- Exact next action: bisect the CodePredictor graph omission reproduced by
-  seed-42 fresh and soak requests 1/61. Keep upstream default, keep both graph
-  paths research-only, and do not batch. After a fix, repeat the
-  audio-retaining varying-shape 100-generation quality gate before promotion.
+- Exact next action: isolate why qwen-tts `StaticCache` diverges from upstream
+  `DynamicCache` beginning at residual codebook 1. Keep upstream default and
+  both graph paths research-only. Independently broaden upstream batching with
+  varied voices, long-form/podcast rows, per-row runaway limits, and blind
+  human splice/prosody/similarity listening before treating it as a production
+  default. After a graph fix, repeat the audio-retaining varying-shape
+  100-generation quality gate before promotion.
 
 Useful commands:
 
@@ -435,6 +518,10 @@ backend\venv\Scripts\python.exe -m ruff check `
 - Update `ROADMAP-STATUS.md` when phase evidence or ordering changes, and add
   the session to `Changelog_Fork.MD`. Keep the newest three sessions detailed.
 - Verify `AGENTS.md` and `CLAUDE.md` are byte-identical before handoff.
+- For Studio launcher work, test two distinct cases: reuse of a healthy backend
+  and startup from a verified closed backend port. Then exercise offline/start/
+  restart/reconnect through the Browser UI. Do not report one case as evidence
+  for the other.
 - Do not broaden server exposure. Local use defaults to loopback; remote access
   requires deliberate configuration and proper authentication outside this
   optimization work.

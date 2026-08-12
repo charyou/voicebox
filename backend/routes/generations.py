@@ -22,7 +22,7 @@ from ..database import (
     get_db,
 )
 from ..services import history, personality, profiles, tts
-from ..services.generation import run_generation
+from ..services.generation import run_generation, run_qwen_batch_generation
 from ..services.task_queue import (
     cancel_generation as cancel_generation_job,
     enqueue_generation,
@@ -162,6 +162,190 @@ async def generate_speech(
     return generation
 
 
+@router.post("/generate/qwen-batch", response_model=models.QwenBatchResponse)
+async def generate_qwen_batch(
+    data: models.QwenBatchRequest,
+    db: Session = Depends(get_db),
+):
+    """Queue one bounded, length-bucketed Qwen tensor-batch job."""
+    batch_id = str(uuid.uuid4())
+    generations: list[models.GenerationResponse] = []
+    rows: list[dict] = []
+    total_characters = sum(len(item.text) for item in data.items)
+    if total_characters > 100_000:
+        raise HTTPException(status_code=400, detail="Batch text is limited to 100,000 characters")
+    distinct_seeds = {item.seed for item in data.items if item.seed is not None}
+    if len(distinct_seeds) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail="A tensor batch uses one shared RNG seed; all explicit row seeds must match",
+        )
+
+    for index, item in enumerate(data.items):
+        profile = await profiles.get_profile(item.profile_id, db)
+        if not profile:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Profile not found for batch row {index + 1}: {item.profile_id}",
+            )
+        try:
+            profiles.validate_profile_engine(profile, "qwen")
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    for index, item in enumerate(data.items):
+        generation_id = str(uuid.uuid4())
+        generation = await history.create_generation(
+            profile_id=item.profile_id,
+            text=item.text,
+            language=item.language,
+            audio_path="",
+            duration=0,
+            seed=item.seed,
+            db=db,
+            generation_id=generation_id,
+            status="generating",
+            engine="qwen",
+            model_size=data.model_size,
+            source=data.source,
+            optimization_mode=data.optimization_mode,
+            batch_id=batch_id,
+            batch_index=index,
+        )
+        generations.append(generation)
+        rows.append(
+            {
+                "index": index,
+                "generation_id": generation_id,
+                "profile_id": item.profile_id,
+                "text": item.text,
+                "language": item.language,
+                "seed": item.seed,
+            }
+        )
+
+    enqueue_generation(
+        batch_id,
+        run_qwen_batch_generation(
+            batch_id=batch_id,
+            rows=rows,
+            batch_size=data.batch_size,
+            model_size=data.model_size,
+            optimization_mode=data.optimization_mode,
+            normalize=data.normalize,
+            sort_by_length=data.sort_by_length,
+        ),
+    )
+    return models.QwenBatchResponse(
+        batch_id=batch_id,
+        batch_size=data.batch_size,
+        generations=generations,
+    )
+
+
+@router.get("/generate/qwen-batch/{batch_id}")
+async def get_qwen_batch(batch_id: str, db: Session = Depends(get_db)):
+    """Restore every persisted row for a batch after a Studio reload."""
+    rows = (
+        db.query(DBGeneration, DBVoiceProfile.name.label("profile_name"))
+        .join(DBVoiceProfile, DBGeneration.profile_id == DBVoiceProfile.id)
+        .filter(DBGeneration.batch_id == batch_id)
+        .order_by(DBGeneration.batch_index, DBGeneration.created_at)
+        .all()
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return {
+        "batch_id": batch_id,
+        "items": [
+            models.HistoryResponse(
+                id=row.id,
+                profile_id=row.profile_id,
+                profile_name=profile_name,
+                text=row.text,
+                language=row.language,
+                audio_path=row.audio_path,
+                duration=row.duration,
+                seed=row.seed,
+                instruct=row.instruct,
+                engine=row.engine or "qwen",
+                model_size=row.model_size,
+                optimization_mode=row.optimization_mode,
+                optimization_selected=row.optimization_selected,
+                runtime_events=row.runtime_events or [],
+                performance=row.performance,
+                batch_id=row.batch_id,
+                batch_index=row.batch_index,
+                status=row.status or "completed",
+                error=row.error,
+                is_favorited=bool(row.is_favorited),
+                created_at=row.created_at,
+            )
+            for row, profile_name in rows
+        ],
+    }
+
+
+@router.get("/generate/qwen-batches/recent")
+async def recent_qwen_batches(limit: int = 12, db: Session = Depends(get_db)):
+    """Return compact persisted batch summaries for Studio's resume menu."""
+    limit = min(50, max(1, limit))
+    rows = (
+        db.query(DBGeneration)
+        .filter(DBGeneration.batch_id.isnot(None))
+        .order_by(DBGeneration.created_at.desc())
+        .all()
+    )
+    grouped: dict[str, dict] = {}
+    for row in rows:
+        if row.batch_id not in grouped:
+            if len(grouped) >= limit:
+                continue
+            grouped[row.batch_id] = {
+                "batch_id": row.batch_id,
+                "source": row.source,
+                "created_at": row.created_at,
+                "total": 0,
+                "completed": 0,
+                "failed": 0,
+                "active": 0,
+            }
+        summary = grouped.get(row.batch_id)
+        if summary is None:
+            continue
+        summary["total"] += 1
+        status = row.status or "completed"
+        if status == "completed":
+            summary["completed"] += 1
+        elif status == "failed":
+            summary["failed"] += 1
+        else:
+            summary["active"] += 1
+    return {"items": list(grouped.values())}
+
+
+@router.post("/generate/qwen-batch/{batch_id}/cancel")
+async def cancel_qwen_batch(
+    batch_id: str,
+    data: models.QwenBatchCancelRequest,
+    db: Session = Depends(get_db),
+):
+    """Cancel one queued/running batch and close all non-terminal history rows."""
+    cancellation_state = cancel_generation_job(batch_id)
+    for generation_id in data.generation_ids:
+        generation = db.query(DBGeneration).filter_by(id=generation_id).first()
+        if generation and (generation.status or "completed") in {"loading_model", "generating"}:
+            await history.update_generation_status(
+                generation_id,
+                "failed",
+                db,
+                error="Batch generation cancelled",
+            )
+    if cancellation_state is None:
+        return {"message": "Batch was no longer active; remaining rows were closed"}
+    return {"message": f"Batch cancellation requested ({cancellation_state})"}
+
+
 @router.post("/generate/{generation_id}/retry", response_model=models.GenerationResponse)
 async def retry_generation(generation_id: str, db: Session = Depends(get_db)):
     """Retry a failed generation using the same parameters."""
@@ -245,9 +429,8 @@ async def flag_generation(generation_id: str, db: Session = Depends(get_db)):
         "output_path": str(audio_path),
     }
     flagged_path = config.get_data_dir() / "flagged-outputs.jsonl"
-    with _flagged_output_lock:
-        with flagged_path.open("a", encoding="utf-8") as output:
-            output.write(json.dumps(record, ensure_ascii=False) + "\n")
+    with _flagged_output_lock, flagged_path.open("a", encoding="utf-8") as output:
+        output.write(json.dumps(record, ensure_ascii=False) + "\n")
     return {"message": "Output flagged", "record": record}
 
 

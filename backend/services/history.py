@@ -67,6 +67,8 @@ async def create_generation(
     model_size: Optional[str] = None,
     source: str = "manual",
     optimization_mode: Optional[str] = None,
+    batch_id: Optional[str] = None,
+    batch_index: Optional[int] = None,
 ) -> GenerationResponse:
     """
     Create a new generation history entry.
@@ -106,6 +108,8 @@ async def create_generation(
         status=status,
         source=source,
         optimization_mode=optimization_mode,
+        batch_id=batch_id,
+        batch_index=batch_index,
         runtime_events=[],
         created_at=datetime.utcnow(),
     )
@@ -237,6 +241,8 @@ async def list_generations(
             optimization_selected=generation.optimization_selected,
             runtime_events=generation.runtime_events or [],
             performance=generation.performance,
+            batch_id=generation.batch_id,
+            batch_index=generation.batch_index,
             status=generation.status or "completed",
             error=generation.error,
             is_favorited=bool(generation.is_favorited),

@@ -25,6 +25,9 @@ _GRAPH_CAPTURE_COUNT_ATTR = "_voicebox_code_predictor_graph_capture_count"
 _GRAPH_REPLAY_COUNT_ATTR = "_voicebox_code_predictor_graph_replay_count"
 _GRAPH_INSTANCE_ATTR = "_voicebox_code_predictor_graph_instance"
 _GRAPH_HEALTH_FAILURE_COUNT_ATTR = "_voicebox_graph_health_failure_count"
+_GRAPH_SEMANTIC_FALLBACK_COUNT_ATTR = "_voicebox_graph_semantic_fallback_count"
+_GRAPH_SEMANTIC_FALLBACK_REASON_ATTR = "_voicebox_graph_semantic_fallback_reason"
+_REQUEST_FORCE_UPSTREAM_ATTR = "_voicebox_code_predictor_request_force_upstream"
 _RUNTIME_DISABLED_ATTR = "_voicebox_code_predictor_runtime_disabled_reason"
 _TALKER_CAPTURE_COUNT_ATTR = "_voicebox_talker_graph_capture_count"
 _TALKER_REPLAY_COUNT_ATTR = "_voicebox_talker_graph_replay_count"
@@ -39,6 +42,10 @@ _REQUEST_EPOCH_ATTR = "_voicebox_graph_request_epoch"
 
 class QwenCodePredictorRuntimeFallbackError(RuntimeError):
     """Signal that the full synthesis request must restart through upstream."""
+
+
+class QwenSemanticHealthError(QwenCodePredictorRuntimeFallbackError):
+    """Signal that a valid graph replay produced implausible request output."""
 
 
 @dataclass(frozen=True)
@@ -71,6 +78,14 @@ def qwen_code_predictor_runtime_status(model: Any) -> dict[str, Any]:
         "graph_replay_count": int(getattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)),
         "graph_health_failure_count": int(
             getattr(predictor, _GRAPH_HEALTH_FAILURE_COUNT_ATTR, 0)
+        ),
+        "graph_semantic_fallback_count": int(
+            getattr(predictor, _GRAPH_SEMANTIC_FALLBACK_COUNT_ATTR, 0)
+        ),
+        "graph_semantic_fallback_reason": getattr(
+            predictor,
+            _GRAPH_SEMANTIC_FALLBACK_REASON_ATTR,
+            None,
         ),
         "talker_graph_capture_count": int(getattr(talker, _TALKER_CAPTURE_COUNT_ATTR, 0)),
         "talker_graph_replay_count": int(getattr(talker, _TALKER_REPLAY_COUNT_ATTR, 0)),
@@ -202,6 +217,8 @@ def execute_with_qwen_code_predictor_fallback[Result](
     model: Any,
     device: torch.device | str,
     operation: Callable[[], Result],
+    *,
+    result_validator: Callable[[Result], str | None] | None = None,
 ) -> Result:
     """Execute one full request with deterministic upstream retry on fast failure.
 
@@ -235,13 +252,29 @@ def execute_with_qwen_code_predictor_fallback[Result](
         _begin_graph_request(model)
         result = operation()
         _validate_graph_request(model)
+        if result_validator is not None:
+            reason = result_validator(result)
+            if reason:
+                _record_fallback(predictor, reason)
+                setattr(
+                    predictor,
+                    _GRAPH_SEMANTIC_FALLBACK_COUNT_ATTR,
+                    int(getattr(predictor, _GRAPH_SEMANTIC_FALLBACK_COUNT_ATTR, 0)) + 1,
+                )
+                setattr(predictor, _GRAPH_SEMANTIC_FALLBACK_REASON_ATTR, reason)
+                raise QwenSemanticHealthError(reason)
         return result
-    except QwenCodePredictorRuntimeFallbackError:
+    except QwenCodePredictorRuntimeFallbackError as error:
         _restore_rng_state(rng_state)
         logger.warning(
-            "Qwen experimental CodePredictor restored request RNG state; retrying upstream.",
+            "Qwen experimental CodePredictor restored request RNG state; retrying upstream (%s).",
+            error,
         )
-        return operation()
+        setattr(predictor, _REQUEST_FORCE_UPSTREAM_ATTR, True)
+        try:
+            return operation()
+        finally:
+            setattr(predictor, _REQUEST_FORCE_UPSTREAM_ATTR, False)
 
 
 def _sample_token(
@@ -563,14 +596,27 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
     setattr(predictor, _GRAPH_REPLAY_COUNT_ATTR, 0)
     setattr(predictor, _GRAPH_INSTANCE_ATTR, None)
     setattr(predictor, _GRAPH_HEALTH_FAILURE_COUNT_ATTR, 0)
+    setattr(predictor, _GRAPH_SEMANTIC_FALLBACK_COUNT_ATTR, 0)
+    setattr(predictor, _GRAPH_SEMANTIC_FALLBACK_REASON_ATTR, None)
+    setattr(predictor, _REQUEST_FORCE_UPSTREAM_ATTR, False)
     talker = getattr(getattr(model, "model", None), "talker", None)
     setattr(talker, _REQUEST_EPOCH_ATTR, 0)
 
     if normalized in {"graph", "full-graph"}:
-        graph_holder: dict[str, Any] = {}
+        import os
+
+        graph_holder: dict[Any, Any] = {}
+        try:
+            max_graph_keys = max(1, int(os.environ.get("VOICEBOX_QWEN_GRAPH_MAX_KEYS", "2")))
+        except ValueError:
+            max_graph_keys = 2
 
         def generate_graph(*args: Any, **kwargs: Any) -> Any:
-            if getattr(predictor, _RUNTIME_DISABLED_ATTR, None):
+            if getattr(predictor, _RUNTIME_DISABLED_ATTR, None) or getattr(
+                predictor,
+                _REQUEST_FORCE_UPSTREAM_ATTR,
+                False,
+            ):
                 return upstream_generate(*args, **kwargs)
             if args or "max_new_tokens" not in kwargs or "inputs_embeds" not in kwargs:
                 reason = "Graph CodePredictor requires keyword-only generate inputs."
@@ -591,7 +637,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
             if (
                 max_new_tokens != expected_steps
                 or inputs_embeds.ndim != 3
-                or inputs_embeds.shape[0] != 1
+                or inputs_embeds.shape[0] < 1
                 or unsupported
             ):
                 reason = (
@@ -616,8 +662,16 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
                     top_k=top_k,
                     top_p=top_p,
                 )
-                graph = graph_holder.get("graph")
+                graph = graph_holder.get(requested_key)
                 if graph is None:
+                    if len(graph_holder) >= max_graph_keys:
+                        reason = (
+                            "CodePredictor graph-key budget exhausted "
+                            f"({len(graph_holder)}/{max_graph_keys}); requested {requested_key}."
+                        )
+                        _record_fallback(predictor, reason)
+                        logger.info("Qwen graph CodePredictor fell back: %s", reason)
+                        return upstream_generate(**original_kwargs)
                     graph = QwenCodePredictorGraph(
                         predictor,
                         inputs_embeds,
@@ -628,7 +682,7 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
                         top_p=top_p,
                     )
                     graph.capture()
-                    graph_holder["graph"] = graph
+                    graph_holder[requested_key] = graph
                     setattr(predictor, _GRAPH_INSTANCE_ATTR, graph)
                     setattr(
                         predictor,
@@ -639,15 +693,13 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
                         "Captured Qwen CodePredictor legacy graph (key=%s).",
                         requested_key,
                     )
-                elif graph.key != requested_key:
-                    reason = (
-                        f"Sampling/shape class changed after graph capture "
-                        f"({requested_key} versus {graph.key})."
-                    )
-                    _record_fallback(predictor, reason)
-                    logger.info("Qwen graph CodePredictor fell back: %s", reason)
-                    return upstream_generate(**original_kwargs)
-
+                # A request can alternate between scalar and batched graph keys.
+                # Make the selected instance active before replay so the shared
+                # request-boundary health validation inspects the graph that
+                # actually produced this result.
+                if getattr(predictor, _GRAPH_INSTANCE_ATTR, None) is not graph:
+                    graph.begin_request()
+                setattr(predictor, _GRAPH_INSTANCE_ATTR, graph)
                 sequences = graph.run(inputs_embeds)
                 setattr(
                     predictor,
