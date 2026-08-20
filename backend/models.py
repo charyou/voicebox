@@ -72,6 +72,9 @@ class ProfileSampleResponse(BaseModel):
     profile_id: str
     audio_path: str
     reference_text: str
+    sample_rate: int | None = None
+    channels: int | None = None
+    duration_seconds: float | None = None
 
     class Config:
         from_attributes = True
@@ -184,16 +187,72 @@ class PodcastExportRow(BaseModel):
     speaker: str = Field(..., min_length=1, max_length=120)
     text: str = Field(..., min_length=1, max_length=5000)
     language: str = Field(default="en", max_length=12)
-    pause_ms: int = Field(default=350, ge=0, le=5000)
+    # Negative values deliberately start the next speaker before this turn
+    # finishes. The Studio compositor applies a short cutoff fade to avoid a
+    # click while retaining the interrupted-conversation effect.
+    pause_ms: int = Field(default=350, ge=-5000, le=5000)
     source_order: int = Field(..., ge=1)
+
+
+class PodcastMixSettings(BaseModel):
+    """Deterministic transition settings for Studio podcast composition."""
+
+    preset: Literal["off", "normal", "dynamic", "advanced"] = "normal"
+    curve: Literal["equal_power", "linear", "s_curve"] = "equal_power"
+    default_crossfade_ms: int = Field(default=70, ge=0, le=1000)
+    short_line_chars: int = Field(default=70, ge=1, le=800)
+    short_crossfade_ms: int = Field(default=180, ge=0, le=1000)
+    long_line_chars: int = Field(default=260, ge=1, le=2000)
+    long_crossfade_ms: int = Field(default=35, ge=0, le=1000)
+    cutoff_fade_ms: int = Field(default=45, ge=2, le=500)
 
 
 class PodcastExportRequest(BaseModel):
     """Compose a resumable Studio podcast from completed history rows."""
 
     job_id: str = Field(..., min_length=1, max_length=120)
+    batch_id: Optional[str] = Field(default=None, max_length=120)
     title: str = Field(default="Voicebox Podcast", min_length=1, max_length=160)
     rows: list[PodcastExportRow] = Field(..., min_length=1, max_length=1000)
+    mix: PodcastMixSettings = Field(default_factory=PodcastMixSettings)
+    include_mp3: bool = False
+    mp3_bitrate_kbps: Literal[128, 192, 256, 320] = 192
+
+
+class PodcastJobRow(BaseModel):
+    """One editable row in a durable Studio Podcast job."""
+
+    generation_id: str
+    source_order: int = Field(..., ge=1)
+    speaker: str = Field(..., min_length=1, max_length=120)
+    text: str = Field(..., min_length=1, max_length=5000)
+    language: str = Field(default="en", max_length=12)
+    pause_ms: int = Field(default=350, ge=-5000, le=5000)
+    profile_id: str
+    previous_generation_ids: list[str] = Field(default_factory=list)
+
+
+class PodcastJobUpsert(BaseModel):
+    """Exact production settings saved immediately after a Podcast is queued."""
+
+    job_id: str = Field(..., min_length=1, max_length=120)
+    title: str = Field(default="Voicebox Podcast", min_length=1, max_length=160)
+    batch_size: Literal[1, 2, 4, 6, 8] = 2
+    mode: Literal["upstream", "graph"] = "upstream"
+    mix: PodcastMixSettings = Field(default_factory=PodcastMixSettings)
+    include_mp3: bool = False
+    mp3_bitrate_kbps: Literal[128, 192, 256, 320] = 192
+    rows: list[PodcastJobRow] = Field(..., min_length=1, max_length=1000)
+
+
+class PodcastJobRerenderRequest(BaseModel):
+    """Editable production fields for a replacement take of one Podcast row."""
+
+    profile_id: str
+    speaker: str = Field(..., min_length=1, max_length=120)
+    text: str = Field(..., min_length=1, max_length=5000)
+    language: str = Field(default="en", max_length=12)
+    pause_ms: int = Field(default=350, ge=-5000, le=5000)
 
 
 class HistoryQuery(BaseModel):

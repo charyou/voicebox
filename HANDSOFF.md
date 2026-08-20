@@ -19,6 +19,139 @@ This is the context-free continuation point for a new session. `AGENTS.md` and
 Read them, then `ROADMAP.md`, `ROADMAP-STATUS.md`, and this file. Benchmark
 outputs and user reference data are intentionally ignored by Git.
 
+## Session N+8 durable Podcast jobs and remix workflow
+
+### Confirmed implementation
+
+- A Podcast is now a durable backend job keyed by `batch_id`, not only one
+  browser draft plus hundreds of generation rows. Atomic JSON snapshots store
+  the exact title, cast/profile mapping, text, row language, pause, B-size,
+  execution mode, mix settings, replacement generations, and export revisions.
+- Returning to Podcast selects an active job by default. History opens any
+  Podcast into the same production matrix. "Prepare another Podcast" preserves
+  the selected job while the next draft is prepared; both full jobs and line
+  replacements continue through the one existing serial GPU queue.
+- Legacy batches are reconstructible from generation history. The UI labels
+  the limitation: text/voice/language/order/mode/status/metrics are recovered,
+  but original editorial speaker labels and pauses did not exist and therefore
+  fall back to profile names and 350 ms.
+- Each line exposes its current audio, editable speaker/voice/text/language/
+  pause, exact Repeat through the existing generation-version path, and an
+  edited Rerender that queues one replacement take while retaining the prior
+  generation ID. Original tensor-batch rows remain immutable.
+- Podcast export creates an immutable timestamped revision. Alternate Off/
+  Normal/Dynamic/Advanced settings recompose the already-generated turn WAVs;
+  no TTS/model call is made. The job view can download the ZIP and open the
+  constrained job export directory.
+- A React crash found during browser QA was caused by validation that could
+  throw inside a functional state updater. Validation now runs before the
+  setter, and the project contract records that updater callbacks stay pure.
+  The shared API client also reads error bodies once before parsing so a
+  restart-time non-JSON response cannot produce a misleading consumed-stream
+  error.
+
+### Live evidence and validation
+
+- The active 282-turn job was not interrupted. It finished 282/282 with zero
+  failed rows, 887.6 s generated audio, 1,684.6 s deduplicated batch inference,
+  and aggregate RTF 1.898. This is historical job telemetry, not a new
+  performance claim or Graph qualification.
+- Only after completion, the Studio supervisor performed a graceful restart
+  and reconnected to a healthy ROCm 7.14 backend.
+- The in-app browser opened the latest job from History, rendered all 282 rows
+  with B4/Graph metadata and remix controls, navigated Research -> Podcast back
+  to the selected job, and logged no frontend warnings/errors.
+- `13 passed` in `backend/tests/test_studio_api.py`; TypeScript passed; scoped
+  Ruff passed; Vite produced both entries in a temporary output directory.
+  The normal `app/dist` build directory was locked by the live Vite process,
+  so it was deliberately not deleted or overwritten.
+
+### Files and next action
+
+Key additions are `backend/services/podcast_jobs.py`, Podcast job models/routes,
+the History/Podcast matrix in `app/src/studio/pages.tsx`, API/type contracts,
+responsive CSS, focused tests, and Studio/project handoffs. Exact next action:
+run a small safe-upstream varied-voice Podcast, compare retained Off/Normal/
+Dynamic/Advanced revisions blind, and add per-row runaway limits before broad
+long-form qualification. Keep Graph research-only.
+
+## Session N+7 Podcast post-production, history, and voice maintenance
+
+### Confirmed facts and implementation
+
+- The reported old/new voice mixture was a frontend state-ownership defect,
+  not a backend profile collision. Changing a Podcast mapping did not clear
+  prepared generation rows, batch/job IDs, or the render step, so the UI could
+  continue displaying and exporting generation IDs from the prior cast. Script
+  or mapping changes now invalidate every derived render field and prevent
+  forward stepper jumps.
+- Live inspection before restart found one Vite/Studio listener (PID 1472) and
+  one actual ROCm FastAPI model owner (PID 3000). The visible second Python PID
+  was a Windows venv launcher shim, not another model server. The backend
+  reported one resident Qwen 1.7B model and 4,310 MiB allocated PyTorch VRAM.
+- B4 means up to four compatible tensor rows through one resident model and
+  one serial GPU slot; it does not load four voices or four models. The active
+  282-turn job used three profile IDs consistently. `graph` remains a
+  research-only mode with known semantic omissions and can also add capture/
+  changing-shape overhead; it is not the recommended production default.
+- A manual supervisor restart completed with a new backend PID 24216. After
+  restart the ROCm 7.14/Torch 2.12 process reported no loaded model and 0 MiB
+  allocated/reserved PyTorch VRAM. The queue was empty and only one process
+  listened on the API port.
+- Podcast history now clusters rows by persisted `batch_id` and reports one
+  job-level throughput RTF. Tensor-batch inference wall is deduplicated by
+  group index before division by total generated duration. Existing live data
+  showed the latest 282-turn job as 894.96 s audio, 1,422.01 s inference, RTF
+  1.5889; this describes that historical job and is not a new benchmark.
+- Export-time post-production adds Off/Normal/Dynamic/Advanced transition
+  presets, equal-power/S-curve/linear fades, line-length-aware overlap, and
+  negative CSV pauses with early entry plus an outgoing-speaker cutoff fade.
+  The manifest records resolved transitions. WAV remains default; optional MP3
+  uses a capability-gated local FFmpeg executable.
+- Existing clone profiles are editable. Samples expose playback, WAV download,
+  exact-transcript editing, replacement, and explicit mono conversion. New
+  uploads were already canonicalized to 24 kHz mono; the UI now makes this
+  visible. Audio mutation keeps a timestamped backup and clears combined and
+  prepared-voice caches.
+- The Podcast prompt is now a structured writer's-room handoff with reusable
+  format contracts and presets. New series return a `PODCAST_FORMAT` block;
+  saved series pass it as authoritative context and skip format/worldbuilding
+  reconstruction on later episodes.
+- Voice Designer was not faked with CustomVoice. It is a distinct qwen-tts
+  generation path and remains deferred until the mandatory new-engine
+  dependency/model/generation/packaging/hardware gate is completed.
+
+### Validation
+
+- 32 focused backend/Studio tests passed, including dynamic/fixed transitions,
+  negative-pause cutoff, manifest metrics, and export composition.
+- TypeScript checking and the Vite production build passed. Scoped Ruff passed
+  for the new Studio route, profile service, and focused tests; the existing
+  legacy profiles route/models still contain unrelated pre-existing Ruff debt.
+- Browser QA used the live `http://127.0.0.1:7860/studio.html` shell: graceful
+  restart/progress/reconnect, Voice metadata/actions, prompt presets/series,
+  Podcast review, clustered History/RTF expansion, 1920x1080 layout, and reload
+  persistence were exercised without starting a generation.
+
+### Files changed and unresolved risks
+
+- Studio frontend: `app/src/studio/{api,pages,podcast,types}.ts*` and
+  `studio.css`.
+- Backend contracts/routes/services/tests: `backend/models.py`,
+  `backend/routes/{generations,profiles,studio}.py`,
+  `backend/services/profiles.py`, and `backend/tests/test_studio_api.py`.
+- Crossfade defaults need retained-audio listening across fast interruptions,
+  short banter, long monologues, and varied voices. MP3 export still depends on
+  FFmpeg availability. Job RTF is aggregate throughput, not per-turn latency.
+
+### Exact next action
+
+Run a small safe-upstream varied-voice Podcast with retained turn WAVs and
+compare Off/Normal/Dynamic/Advanced exports blind for splice naturalness,
+interruption behavior, clipping, and loudness. Keep graph out of that product
+qualification. Separately add per-row runaway limits before broader long-form
+Podcast qualification.
+
 ## Session N+6 Studio rebuild
 
 ### Confirmed implementation and decisions

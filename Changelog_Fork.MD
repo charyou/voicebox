@@ -6,6 +6,75 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 12 — 2026-08-12 — Durable Podcast jobs and remix workspace
+
+### Changes
+
+- Added atomic backend Podcast job snapshots keyed by `batch_id`, preserving
+  the exact production matrix, B-size/mode, mix settings, replacement takes,
+  and immutable export revisions independently of browser drafts.
+- Podcast now reopens an active/selected job by default; History opens any
+  Podcast into the same editable matrix with progress, aggregate RTF, cancel,
+  bundle export, and constrained export-folder access.
+- Added Crossfade-only re-export from existing turn WAVs, exact Repeat through
+  generation versioning, and edited per-line Rerender through the shared serial
+  GPU queue while preserving prior generation IDs.
+- Added explicit legacy-job reconstruction. Authoritative generation fields
+  are restored; unavailable historical speaker labels/pauses are visibly
+  marked as inferred rather than fabricated.
+- Fixed a Studio crash caused by throwing validation inside a replayable React
+  functional state updater and recorded purity as a project contract. Error
+  responses are now read once before JSON parsing, avoiding consumed-body
+  failures during the supervisor's intentional restart interval.
+- Waited for the live 282-turn job to finish 282/282 before gracefully
+  restarting. In-app browser QA reopened the matrix, verified RTF 1.898 and
+  navigation resume, and found no frontend warnings/errors.
+- Validation passed 13 focused API tests, TypeScript, scoped Ruff, and a Vite
+  multi-entry build to a temporary output directory.
+
+### Files changed
+
+- `backend/services/podcast_jobs.py`, `backend/models.py`,
+  `backend/routes/studio.py`, `backend/tests/test_studio_api.py`
+- `app/src/studio/{api,pages,types}.ts*`, `app/src/studio/studio.css`
+- `AGENTS.md`, `CLAUDE.md`, `tools/studio/HANDOFF.md`, `HANDSOFF.md`,
+  `ROADMAP-STATUS.md`, `Changelog_Fork.MD`
+
+## Session 11 — 2026-08-12 — Podcast finishing and voice maintenance
+
+### Changes
+
+- Fixed stale Podcast render identity after script/cast edits by invalidating
+  prepared rows, batch/job IDs, and generation IDs, and by preventing forward
+  stepper jumps into old output.
+- Clustered History rows into Podcast jobs and added aggregate throughput RTF
+  from deduplicated tensor-batch inference wall over total generated duration.
+- Added Off/Normal/Dynamic/Advanced Podcast transition presets, equal-power/
+  S-curve/linear fades, line-length-aware overlaps, and negative-pause
+  interruption cutoffs. Export manifests record the applied transitions.
+- Added optional FFmpeg-gated MP3 alongside the existing WAV/turn/transcript/
+  manifest bundle.
+- Added editing for cloned profiles and their samples: metadata, exact
+  transcript, playback/download, replacement, additional samples, and explicit
+  mono conversion. Audio mutations keep backups and invalidate voice caches.
+- Replaced the small Podcast prompt with a structured writer's-room handoff,
+  format presets, and reusable podcast-series contracts stored independently
+  from local voice casting.
+- Diagnosed the live runtime as one real ROCm backend/model owner; B4 uses one
+  resident model with four tensor rows, not duplicate models. Graceful restart
+  returned with a new healthy model-unloaded backend PID.
+- Validation passed 32 focused tests, TypeScript checking, Vite build, scoped
+  Ruff, live API checks, and interaction/reload/Full-HD browser QA. No model
+  generation or new performance benchmark was run.
+
+### Files changed
+
+- `app/src/studio/{api,pages,podcast,types}.ts*`, `app/src/studio/studio.css`
+- `backend/models.py`, `backend/routes/{generations,profiles,studio}.py`,
+  `backend/services/profiles.py`, `backend/tests/test_studio_api.py`
+- `tools/studio/HANDOFF.md`, `HANDSOFF.md`, `ROADMAP-STATUS.md`,
+  `Changelog_Fork.MD`
+
 ## Session 10 — 2026-08-12 — Professional workflow-first Studio
 
 ### Changes
@@ -56,91 +125,24 @@ transcripts, or secrets.
 
 ## Session 9 — 2026-08-11 — Safe Qwen batching and Podcast Studio
 
-### Changes
-
-- Added real Qwen padded tensor batching at B1/B2/B4 behind one resident model
-  and the existing serial GPU slot. Mixed prepared voices are supported,
-  compatible rows can be length-sorted, and per-row WAV/history results retain
-  original request order.
-- Added a bounded batch screen and ASR companion. The 13-request maximum run
-  completed in about 2.5 minutes: B1/B2/B4 measured
-  169.376/94.182/62.844 ms/generated frame, yielding 1.78x and 2.77x aggregate
-  throughput gains; B4 inference RTF was 0.786. All 12 retained waveform checks
-  passed and no catastrophic ASR omission appeared.
-- Built a clean four-speaker Podcast Studio with host/role/voice setup, CSV or
-  speaker-labelled input, oversized-turn chunking, original-order WAV
-  stitching, transcript/manifest ZIP, and a copyable LLM prompt derived from
-  the current topic, length, tone and speaker configuration. Podcast work has
-  a hard 20-minute cancellation deadline.
-- Added independent live runtime polling and corrected it to report the actual
-  model tensor device, serving PID, Torch/HIP and PyTorch VRAM. Browser testing
-  exercised a real mixed-voice B2+B1 Podcast render without a second model.
-- Added a semantic-health hook with RNG-restored whole-request upstream retry.
-  The cheap duration guard catches obvious truncation/runaway only: both known
-  graph WER-0.960 omissions had normal duration ratios, so graph remains
-  research-only.
-- Added a seed-42 CodePredictor parity harness. Graph replay was exact against
-  an eager `StaticCache` twin; divergence starts when replacing upstream
-  `DynamicCache`, at residual codebook 1. This redirects the graph investigation
-  from replay/buffer state to cache semantics.
-- Tested native masked SDPA `enable_gqa=True` and rejected it after a 2.3x-4.2x
-  slowdown versus repeat-KV SDPA. Retained BF16 + existing masked attention.
-- Kept full ICL cloning as the default, skipped a new Talker-only graph mode,
-  and rejected a custom C++ mini-library flight because the measured leverage
-  is in GPU autoregressive execution/batching rather than CPU adapter work.
+Added safe B1/B2/B4 padded Qwen batching behind one resident model and serial
+GPU slot, the first four-speaker Podcast flow, accurate serving telemetry, and
+the cache-parity diagnosis that keeps Graph research-only. The bounded screen
+measured B4 at 2.77x aggregate throughput with all retained waveform checks
+passing; broader varied-voice and long-form listening remained open.
 
 ### Files changed
 
-- `AGENTS.md`, `CLAUDE.md`, `HANDSOFF.md`, `ROADMAP-STATUS.md`,
-  `ROCM-714-EVALUATION.md`, `COMPATIBILITY-LEDGER.md`, `Changelog_Fork.MD`
-- Qwen backend/optimization/graph adapter, batch API models/routes/services,
-  runtime health route, and focused tests
-- `backend/benchmarks/qwen_predictor_parity.py`, `qwen_gqa.py`,
-  `qwen_batch_screen.py`, and `qwen_batch_asr_screen.py`
-- `tools/studio/app.py`
+- Qwen batching/backend/telemetry, Podcast Studio, parity/ASR/benchmark tools,
+  focused tests, and project handoff/evaluation documents.
 
 ## Session 8 — 2026-08-10 — Standalone Gradio studio
 
-### Changes
-
-- Added `tools/studio/app.py`, a no-compile Gradio 6 dev tool that uses only
-  HTTP against the existing FastAPI backend. It reuses saved profiles, history,
-  audio routes, retry/cancel operations, and the shared serial GPU queue; no
-  second model, engine import, store, database, or migration path exists in the
-  studio.
-- Added loopback-only backend auto-start in a separate child process. It reuses
-  an already-running API, prefers ROCm and working Python launchers, identifies
-  the bundled CPU server as a last fallback, preserves the existing Voicebox
-  data directory, logs startup failures, and shuts down its own child on exit.
-- Reworked the Gradio UX around an explicit three-step flow: choose/create a
-  voice, understand/select a mode, then generate and inspect. Mode cards include
-  measured speed references and qualification warnings; custom voice creation
-  and additional samples use existing profile HTTP routes with exact
-  transcripts.
-- Added a live generation monitor separating expected from measured speed,
-  showing queue/model-load/inference state, elapsed time, scalar-vs-model
-  batching status, backend/device/model state, and live VRAM. Added the nullable
-  `/health/runtime` metric route; GPU busy percentage reports the concrete
-  missing-provider reason instead of being guessed.
-- Added single-request research controls with exact frames, ms/frame, RTF,
-  requested/selected mode, categorized semantic-health/eager-fallback/device
-  events, inline playback, and shared reproducibility flags.
-- Mirrored randomized blind A/B semantics with independent execution and
-  playback order and no mode/event-detail leak before reveal.
-- Added named-placeholder expansion from pasted list, CSV, or manual rows;
-  preview and evidence-based time estimates; all-row queue progress; cancel;
-  failed-only retry; per-row health state; and ZIP plus all-row manifest export.
-- Persisted nullable request performance telemetry on existing generation rows,
-  exposed it through status/history, and added the server-side shared flag
-  endpoint writing `data/flagged-outputs.jsonl`.
-- Recorded templated generation as the first real use case for deferred cross-
-  request batching. The studio currently queues scalar requests and leaves the
-  graph-quality batching block intact.
-- Validation passed 28 focused tests, scoped Ruff, TypeScript checking, Python
-  compilation/diff checks, and construction of the 56-component Gradio Blocks
-  tree. A separate-process ROCm 7.14 auto-start reached a healthy loopback API
-  and shut down cleanly; no model was loaded, generation run, or performance
-  claim made.
+- Added the first standalone HTTP-only Studio with loopback ROCm backend
+  auto-start, saved profiles/history, single generation, blind A/B, templated
+  batch workflow, live runtime/performance telemetry, retry/cancel/flagging,
+  and manifest export. It reused the shared backend queue and never loaded a
+  second model. Validation passed 28 focused tests plus scoped static checks.
 
 ### Files changed
 

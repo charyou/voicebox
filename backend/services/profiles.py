@@ -5,8 +5,8 @@ import logging
 import shutil
 import uuid
 from datetime import datetime
-from pathlib import Path
 
+import soundfile as sf
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -19,12 +19,37 @@ from ..models import (
     VoiceProfileResponse,
 )
 from ..utils.audio import save_audio, validate_and_load_reference_audio
-from ..utils.cache import _get_cache_dir, clear_profile_cache
+from ..utils.cache import _get_cache_dir, clear_memory_voice_prompt_cache, clear_profile_cache
 from ..utils.images import process_avatar, validate_image
 
 logger = logging.getLogger(__name__)
 
 CLONING_ENGINES = {"qwen", "luxtts", "chatterbox", "chatterbox_turbo", "tada"}
+
+
+def _sample_to_response(sample: DBProfileSample) -> ProfileSampleResponse:
+    """Return sample metadata from the canonical on-disk reference file."""
+    sample_rate = None
+    channels = None
+    duration_seconds = None
+    audio_path = config.resolve_storage_path(sample.audio_path)
+    if audio_path is not None and audio_path.is_file():
+        try:
+            info = sf.info(str(audio_path))
+            sample_rate = int(info.samplerate)
+            channels = int(info.channels)
+            duration_seconds = float(info.duration)
+        except (OSError, RuntimeError):
+            logger.warning("Could not inspect profile sample %s", sample.id, exc_info=True)
+    return ProfileSampleResponse(
+        id=sample.id,
+        profile_id=sample.profile_id,
+        audio_path=sample.audio_path,
+        reference_text=sample.reference_text,
+        sample_rate=sample_rate,
+        channels=channels,
+        duration_seconds=duration_seconds,
+    )
 
 
 def _profile_to_response(
@@ -252,8 +277,9 @@ async def add_profile_sample(
     # Invalidate combined audio cache for this profile
     # Since a new sample was added, any cached combined audio is now stale
     clear_profile_cache(profile_id)
+    clear_memory_voice_prompt_cache(clear_key_memo=True)
 
-    return ProfileSampleResponse.model_validate(db_sample)
+    return _sample_to_response(db_sample)
 
 
 async def get_profile(
@@ -313,7 +339,7 @@ async def get_profile_samples(
         List of samples
     """
     samples = db.query(DBProfileSample).filter_by(profile_id=profile_id).all()
-    return [ProfileSampleResponse.model_validate(s) for s in samples]
+    return [_sample_to_response(sample) for sample in samples]
 
 
 async def list_profiles(db: Session) -> list[VoiceProfileResponse]:
@@ -475,6 +501,7 @@ async def delete_profile_sample(
     # Invalidate combined audio cache for this profile
     # Since the sample set changed, any cached combined audio is now stale
     clear_profile_cache(profile_id)
+    clear_memory_voice_prompt_cache(clear_key_memo=True)
 
     return True
 
@@ -510,7 +537,84 @@ async def update_profile_sample(
     # Since the reference text changed, cache keys and combined text are now stale
     clear_profile_cache(profile_id)
 
-    return ProfileSampleResponse.model_validate(sample)
+    clear_memory_voice_prompt_cache(clear_key_memo=True)
+    return _sample_to_response(sample)
+
+
+async def replace_profile_sample_audio(
+    sample_id: str,
+    audio_path: str,
+    db: Session,
+) -> ProfileSampleResponse | None:
+    """Replace one canonical sample with validated 24 kHz mono PCM.
+
+    The prior WAV is copied into a profile-local backups directory before the
+    atomic replacement. Backups are outside the active sample set and can be
+    recovered manually if a replacement turns out to be worse.
+    """
+    import asyncio
+
+    sample = db.query(DBProfileSample).filter_by(id=sample_id).first()
+    if not sample:
+        return None
+    is_valid, error_msg, audio, sample_rate = await asyncio.to_thread(
+        validate_and_load_reference_audio,
+        audio_path,
+    )
+    if not is_valid or audio is None or sample_rate is None:
+        raise ValueError(f"Invalid reference audio: {error_msg}")
+
+    destination = config.resolve_storage_path(sample.audio_path)
+    if destination is None:
+        raise ValueError(f"Sample audio path is invalid for {sample_id}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_file():
+        backup_dir = destination.parent / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.utcnow().strftime("%Y%m%dT%H%M%S%f")
+        await asyncio.to_thread(
+            shutil.copy2,
+            destination,
+            backup_dir / f"{sample.id}-{timestamp}.wav",
+        )
+    await asyncio.to_thread(save_audio, audio, str(destination), sample_rate)
+
+    profile = db.query(DBVoiceProfile).filter_by(id=sample.profile_id).first()
+    if profile:
+        profile.updated_at = datetime.utcnow()
+        db.commit()
+    clear_profile_cache(sample.profile_id)
+    clear_memory_voice_prompt_cache(clear_key_memo=True)
+    return _sample_to_response(sample)
+
+
+async def convert_profile_sample_to_mono(
+    sample_id: str,
+    db: Session,
+) -> tuple[ProfileSampleResponse | None, bool]:
+    """Convert an existing sample to mono in place when it is not mono yet."""
+    import asyncio
+
+    sample = db.query(DBProfileSample).filter_by(id=sample_id).first()
+    if not sample:
+        return None, False
+    path = config.resolve_storage_path(sample.audio_path)
+    if path is None or not path.is_file():
+        raise ValueError(f"Sample audio file is missing for {sample_id}")
+
+    audio, sample_rate = await asyncio.to_thread(sf.read, str(path), dtype="float32", always_2d=True)
+    if audio.shape[1] == 1:
+        return _sample_to_response(sample), False
+
+    backup_dir = path.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.utcnow().strftime("%Y%m%dT%H%M%S%f")
+    await asyncio.to_thread(shutil.copy2, path, backup_dir / f"{sample.id}-{timestamp}-stereo.wav")
+    mono = audio.mean(axis=1, dtype="float32")
+    await asyncio.to_thread(save_audio, mono, str(path), int(sample_rate))
+    clear_profile_cache(sample.profile_id)
+    clear_memory_voice_prompt_cache(clear_key_memo=True)
+    return _sample_to_response(sample), True
 
 
 async def create_voice_prompt_for_profile(

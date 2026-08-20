@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from .. import config, models
 from ..app import safe_content_disposition
-from ..database import VoiceProfile as DBVoiceProfile, get_db
+from ..database import ProfileSample as DBProfileSample, VoiceProfile as DBVoiceProfile, get_db
 from ..services import channels, export_import, personality, profiles
 from ..services.profiles import _profile_to_response
 
@@ -223,6 +223,69 @@ async def update_profile_sample(
     if not sample:
         raise HTTPException(status_code=404, detail="Sample not found")
     return sample
+
+
+@router.get("/profiles/samples/{sample_id}/audio")
+async def download_profile_sample(
+    sample_id: str,
+    db: Session = Depends(get_db),
+):
+    """Play or download the canonical sample used by the cloning backend."""
+    sample = db.query(DBProfileSample).filter_by(id=sample_id).first()
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Sample not found")
+    path = config.resolve_storage_path(sample.audio_path)
+    if path is None or not path.is_file():
+        raise HTTPException(status_code=404, detail="Sample audio file not found")
+    return FileResponse(path, media_type="audio/wav", filename=f"voice-sample-{sample_id}.wav")
+
+
+@router.put("/profiles/samples/{sample_id}/audio", response_model=models.ProfileSampleResponse)
+async def replace_profile_sample_audio(
+    sample_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """Replace a sample while retaining a recoverable copy of the prior WAV."""
+    suffix = Path(file.filename or "sample.wav").suffix.lower()
+    if suffix not in {".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".webm", ".opus"}:
+        suffix = ".wav"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temporary:
+        total_size = 0
+        while chunk := await file.read(SAMPLE_UPLOAD_CHUNK_SIZE):
+            total_size += len(chunk)
+            if total_size > SAMPLE_MAX_FILE_SIZE:
+                Path(temporary.name).unlink(missing_ok=True)
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File too large (max {SAMPLE_MAX_FILE_SIZE // (1024 * 1024)} MB)",
+                )
+            temporary.write(chunk)
+        temporary_path = temporary.name
+    try:
+        sample = await profiles.replace_profile_sample_audio(sample_id, temporary_path, db)
+        if sample is None:
+            raise HTTPException(status_code=404, detail="Sample not found")
+        return sample
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    finally:
+        Path(temporary_path).unlink(missing_ok=True)
+
+
+@router.post("/profiles/samples/{sample_id}/mono")
+async def convert_profile_sample_to_mono(
+    sample_id: str,
+    db: Session = Depends(get_db),
+):
+    """Normalize channel layout to mono and invalidate prepared voice prompts."""
+    try:
+        sample, changed = await profiles.convert_profile_sample_to_mono(sample_id, db)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Sample not found")
+    return {"sample": sample, "changed": changed}
 
 
 @router.post("/profiles/{profile_id}/avatar", response_model=models.VoiceProfileResponse)

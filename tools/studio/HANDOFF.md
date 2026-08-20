@@ -96,11 +96,89 @@ Production has four explicit steps:
 4. **Render.** Show persisted progress, resume/recent jobs, cancellation, and
    export. Do not return the user to setup while a job is running.
 
+### Podcast state invalidation and post-production
+
+Changing the imported script or any speaker-to-profile mapping invalidates all
+derived render state: prepared rows, batch ID, job ID, and generation IDs. The
+stepper allows backward navigation but never a forward jump into stale review
+or render data. This fixes the observed case where a user rendered with one
+cast, went back, selected another cast, and then heard generation IDs belonging
+to the old cast.
+
+Podcast export is an explicit post-production pass and does not alter the
+generated turn WAVs. It supports four transition presets:
+
+- **Off** preserves the CSV timing;
+- **Normal** uses one consistent overlap/fade;
+- **Dynamic** interpolates overlap by outgoing line length;
+- **Advanced** exposes the short/long thresholds, three fade durations, curve,
+  and interruption cutoff.
+
+Equal-power is the default curve; S-curve and linear are alternatives.
+Positive `pause_ms` is reduced by the chosen overlap. Negative `pause_ms`
+starts the incoming speaker early and applies a configurable cutoff fade to the
+outgoing speaker so an interruption sounds intentional. The manifest records
+the resolved transition applied after every turn. MP3 is capability-gated on a
+local FFmpeg executable and is optional alongside the lossless WAV bundle.
+
+Podcast history groups persisted generation rows by `batch_id` for display.
+Job RTF is throughput-oriented: sum unique tensor-batch-group inference wall
+times (plus scalar rows) and divide by the sum of generated turn durations.
+Never sum the same tensor-group wall time once per row, and never present this
+number as individual latency or real TTFA.
+
 The browser persists editorial text, imported script, detected cast, mappings,
 current step, batch ID, and generation IDs. Backend history is authoritative
 for generation status. `batch_id` plus `batch_index` allows the browser to
 reconstruct the exact job after reload; local storage never fabricates a
 completed backend state.
+
+Every newly queued Podcast also writes an atomic JSON job snapshot under the
+data directory, keyed by `batch_id`. It owns the title, exact speaker/profile/
+text/language/pause matrix, selected B-size/mode, mix settings, replacement
+generation IDs, and export revision records. History opens this same job
+workspace. When a job is active, Podcast selects it by default after navigation;
+"Prepare another Podcast" keeps the existing job reachable while a new draft
+is prepared and queued through the same serial GPU slot.
+
+Older batches predate these snapshots. They are reconstructed from generation
+history with an explicit warning: voice, text, language, mode, order, status,
+and metrics are authoritative, while unavailable editorial speaker labels and
+pauses fall back to the profile name and 350 ms. Never present inferred fields
+as original settings.
+
+Post-production exports are immutable revisions below one job directory. A
+different Crossfade preset recomposes completed turn WAVs without TTS. Exact
+"Repeat" uses generation versioning with the same settings; edited line text,
+voice, language, speaker, or pause creates a queued replacement generation and
+retains the prior generation ID in the job snapshot. Replacement takes do not
+reuse `batch_index`, because the original tensor batch remains immutable.
+
+The editorial prompt builder now uses a structured writer's-room brief with
+format contract, continuity/world facts, character engines, scene/dramatic
+arc, dialogue/TTS passes, adversarial review, and a strict CSV handoff. New
+series request a reusable `PODCAST_FORMAT` JSON block before the episode CSV.
+Saved series keep that block in browser storage and pass it back as
+authoritative context, instructing later LLM sessions to skip format/world
+reconstruction. Presets change the format brief without coupling it to local
+voice profiles.
+
+## Voice sample ownership
+
+New cloned-voice uploads have always passed through backend reference
+validation and are stored as canonical 24 kHz mono WAVs. The Voices workspace
+now exposes that metadata rather than leaving the normalization implicit. A
+profile can be renamed and described; each sample can be played, downloaded,
+given a corrected transcript, replaced, or explicitly converted to mono.
+Replacement and stereo-to-mono conversion keep a timestamped profile-local
+backup of the prior WAV and invalidate combined-reference and prepared-prompt
+caches so the next generation cannot reuse old conditioning.
+
+Do not label Qwen CustomVoice as a "Voice Designer". Installed qwen-tts has a
+separate `generate_voice_design` capability, but adding it to Voicebox is a new
+engine/backend integration and must pass the repository's add-engine Phase-0
+dependency, model-load, generation, packaging, and hardware checks before a UI
+tab is exposed.
 
 The API accepts up to 500 render rows. The reported 215-turn Podcast failed
 because the former request model stopped at 200 even though execution was
@@ -228,6 +306,8 @@ feedback. It indicates state change rather than decorating static controls.
 - `tools/studio/app.py` — legacy helpers, backend discovery, supervisor, Vite launcher.
 - `backend/routes/generations.py` — batch submit/restore/recent/cancel.
 - `backend/routes/studio.py` — validated Podcast composition/export.
+- `backend/services/podcast_jobs.py` — atomic job snapshots, legacy inference,
+  row replacement history, and export revisions.
 - `backend/database/models.py` and `migrations.py` — persisted batch identity/order.
 
 ## Validation completed
@@ -242,6 +322,11 @@ feedback. It indicates state change rather than decorating static controls.
   backend and selected the ROCm 7.14 Python backend. Vite was available before
   the cold backend finished starting; the backend-control modal exposed its
   progress and completed state.
+- The job-workspace addition passed 13 focused Studio API tests, scoped Ruff,
+  TypeScript checking, and a Vite build to a temporary output directory. The
+  in-app browser reopened the completed 282-turn job from History, showed B4/
+  Graph plus aggregate RTF 1.898, survived Research -> Podcast navigation, and
+  reported no console warnings/errors.
 
 No new performance claim follows from this UI work. A full retained-audio
 generation was deliberately not started during backend lifecycle QA; existing
@@ -280,6 +365,13 @@ profiles and persisted history were visible after reconnect.
     recovery with a manual-action ref (not only render state), serialize the
     supervisor, and show a truthful restarting status until a new healthy
     process is confirmed.
+11. React functional updater callbacks can be replayed during development/HMR.
+    A Podcast validation that threw inside `setDraft(current => ...)` crashed
+    the entire Studio when replayed. Derive and validate outside the setter;
+    keep the updater itself pure.
+12. A failed fetch body is a one-shot stream. Read it as text once and parse
+    that string as JSON; trying `response.json()` and then `response.text()`
+    can hide the real restart-time error behind "body stream already read".
 
 ## Remaining risks and next work
 

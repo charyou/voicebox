@@ -5,6 +5,18 @@ export type Profile = {
   voice_type?: string;
   sample_count?: number;
   description?: string | null;
+  default_engine?: string | null;
+  generation_count?: number;
+};
+
+export type ProfileSample = {
+  id: string;
+  profile_id: string;
+  audio_path: string;
+  reference_text: string;
+  sample_rate?: number | null;
+  channels?: number | null;
+  duration_seconds?: number | null;
 };
 
 export type Performance = {
@@ -19,6 +31,7 @@ export type Performance = {
   batch_inference_seconds?: number | null;
   batch_rows?: number | null;
   batch_requested_size?: number | null;
+  batch_group_index?: number | null;
   batch_id?: string | null;
 };
 
@@ -81,6 +94,12 @@ export type BatchSummary = {
   completed: number;
   failed: number;
   active: number;
+  preview?: string | null;
+  total_audio_duration_seconds?: number;
+  inference_seconds?: number;
+  inference_rtf?: number | null;
+  optimization_modes?: string[];
+  profile_ids?: string[];
 };
 
 export type BackendControlState = {
@@ -100,12 +119,27 @@ export type ScriptRow = {
   pauseMs: number;
 };
 
+export type PodcastMixSettings = {
+  preset: 'off' | 'normal' | 'dynamic' | 'advanced';
+  curve: 'equal_power' | 'linear' | 's_curve';
+  defaultCrossfadeMs: number;
+  shortLineChars: number;
+  shortCrossfadeMs: number;
+  longLineChars: number;
+  longCrossfadeMs: number;
+  cutoffFadeMs: number;
+  includeMp3: boolean;
+  mp3BitrateKbps: 128 | 192 | 256 | 320;
+};
+
 export type PreparedPodcastRow = ScriptRow & {
   order: number;
   profileId: string;
   generationId?: string;
   status?: string;
   error?: string | null;
+  performance?: Performance | null;
+  duration?: number | null;
 };
 
 export type SpeakerMapping = {
@@ -120,13 +154,39 @@ export type PodcastDraft = {
   topic: string;
   targetLength: string;
   tone: string;
+  formatPreset?: string;
+  formatBrief?: string;
+  seriesId?: string;
+  seriesName?: string;
   promptSpeakers: Array<{ name: string; role: string }>;
   scriptText: string;
   scriptRows: ScriptRow[];
   mappings: SpeakerMapping[];
   batchSize: number;
   mode: 'upstream' | 'graph';
+  mixSettings?: PodcastMixSettings;
   jobId?: string;
   batchId?: string;
   preparedRows: PreparedPodcastRow[];
+};
+
+export type PodcastJob = {
+  batchId: string;
+  jobId: string;
+  title: string;
+  batchSize: number;
+  mode: 'upstream' | 'graph';
+  mixSettings: PodcastMixSettings;
+  rows: Array<PreparedPodcastRow & { previousGenerationIds: string[] }>;
+  createdAt: string;
+  updatedAt: string;
+  inferred: boolean;
+  exports: Array<{ created_at: string; revision: string; zip_path: string }>;
+};
+
+export type PodcastJobDetail = {
+  job: PodcastJob;
+  generations: Generation[];
+  hasExports: boolean;
+  exportDirectory: string;
 };

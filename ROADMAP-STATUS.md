@@ -24,6 +24,63 @@ phase numbers.
 | Phase 2 — low-risk runtime/cache | In progress | Qwen prompt caching is bounded and functional. SDPA is decisively better than eager. Full FP16 is rejected as a default. Stable profile/revision cache keys, reusable output/sampling buffers, and single-GPU `device_map` removal remain open. Chatterbox prepared conditioning is still low leverage. |
 | Phase 3+ | Safe upstream batching implemented; both graph paths remain research-only | CodePredictor graph retains its 2.04–2.31× mechanism evidence, but N+5 parity testing isolates semantic divergence to replacing upstream `DynamicCache` with `StaticCache`, beginning at residual codebook 1. Talker request 6 still reaches capacity after H1–H5 guards. Independent upstream B1/B2/B4 batching is available without composing either graph. |
 
+## Session N+8 durable Podcast jobs and remix workflow
+
+This session made no new model-performance claim. Podcast production now has a
+durable backend job snapshot keyed by the generation `batch_id`, in addition to
+authoritative generation history. New jobs persist the exact speaker/profile/
+text/language/pause matrix, B-size/mode, mix settings, replacement takes, and
+immutable export revisions. Existing pre-snapshot batches remain openable via
+explicitly labelled inference from their generation rows.
+
+Podcast prefers the active job when the user returns from another workspace;
+History opens any old job into the same editable matrix. The shared serial GPU
+queue already supports preparing and queuing another job without loading a
+second model. Active work can be cancelled from the job view. Completed turn
+assets can be recomposed under alternate Crossfade settings without new TTS;
+exact Repeat uses generation versions, while edited lines enqueue only a new
+replacement take and retain the previous generation reference.
+
+The live 282-turn Graph job finished 282/282 with no failed rows and aggregate
+inference RTF 1.898. This is a historical job observation, not a benchmark or
+Graph qualification. After it completed, browser-driven graceful restart
+returned one healthy ROCm 7.14 backend. In-app browser QA reopened that job,
+verified its matrix/metrics/remix controls, and confirmed navigation away and
+back returns to the selected job. The new work passed 13 focused API tests,
+TypeScript, scoped Ruff, and a Vite build.
+
+The next evidence gate remains retained-audio, varied-voice listening across
+transition presets plus per-row runaway limits. Graph remains research-only.
+
+## Session N+7 Studio production reliability
+
+This session made no new model-performance claim. Live diagnosis found one
+actual ROCm backend/model owner; the second visible Python process was the
+Windows virtual-environment launcher shim. B4 remains one resident model with
+up to four tensor rows, not four loaded models or voices. After a graceful
+Studio restart, one new ROCm backend process was healthy with the model
+unloaded and PyTorch VRAM at zero.
+
+The apparent Podcast cast mixture was traced to stale frontend-derived state:
+mapping changes did not invalidate old prepared rows and generation IDs.
+Script/cast edits now clear render identity and the stepper forbids jumping
+forward into stale output. Podcast history groups persisted rows by job and
+computes aggregate throughput RTF using unique batch-group inference wall over
+total generated audio duration.
+
+Podcast export now supports optional fixed or line-length-aware transitions,
+negative-pause interruption cutoffs, multiple fade curves, manifest evidence,
+and capability-gated MP3. Voice profiles and canonical reference samples are
+editable/downloadable/replaceable, with an explicit mono conversion action and
+cache invalidation. New uploads remain canonical 24 kHz mono. The editorial
+prompt builder now emits a detailed writer's-room handoff plus reusable series
+format contracts; it remains independent of local casting.
+
+The next evidence gate is retained-audio, varied-voice listening across the
+transition presets, followed by the existing long-form/runaway qualification.
+Graph remains excluded from product qualification because its known omissions
+are unchanged.
+
 ## Session N+6 Studio productization
 
 The standalone Studio is now a React/Vite application launched by the existing

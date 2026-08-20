@@ -158,6 +158,15 @@ class TTSEngine(Protocol):
   history is authoritative for jobs. Persist `batch_id` and `batch_index`, and
   merge persisted generating rows with `/tasks/active`; the in-memory task
   manager alone does not represent all batch work.
+- Persist the exact Podcast production matrix and mix settings as a backend job
+  snapshot keyed by `batch_id`. Podcast and History must reopen that job,
+  prefer the active job by default, cancel active work, re-export alternate
+  mixes from existing turn assets, and support queued per-line replacement
+  takes without mutating the original batch rows. Legacy jobs may be inferred
+  from generation history only when unavailable fields are labelled as such.
+- React functional state updaters must be pure. Parse, validate, and perform any
+  operation that may throw before calling a setter; development replay of an
+  updater must never repeat side effects or crash a workflow after hot reload.
 - B1/B2/B4 are the measured family. B4 is the largest qualified configuration,
   not a hard model maximum. B6/B8 may remain explicit unmeasured experiments.
   Batching and chunking are orthogonal; never multiply their published speedups.

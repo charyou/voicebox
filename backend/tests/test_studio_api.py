@@ -8,7 +8,9 @@ import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+import soundfile as sf
 from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -16,9 +18,11 @@ from starlette.testclient import TestClient
 
 from backend import config
 from backend.database import Base, Generation, ProfileSample, VoiceProfile, get_db
-from backend.routes import generations as generation_routes, health as health_routes
+from backend.models import PodcastMixSettings
+from backend.routes import generations as generation_routes, health as health_routes, studio as studio_routes
 from backend.routes.generations import router as generations_router
-from backend.routes.studio import router as studio_router
+from backend.routes.studio import _compose_podcast_audio, _transition_crossfade_ms, router as studio_router
+from backend.services import podcast_jobs, profiles as profile_services
 
 
 @pytest.fixture
@@ -126,6 +130,48 @@ def test_flag_rejects_incomplete_generation(studio_client: TestClient) -> None:
     assert response.status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_existing_profile_sample_can_be_converted_to_mono(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "_data_dir", tmp_path)
+    reference = tmp_path / "profiles" / "profile" / "sample.wav"
+    reference.parent.mkdir(parents=True)
+    stereo = np.column_stack(
+        (
+            np.linspace(-0.25, 0.25, 2_400, dtype=np.float32),
+            np.linspace(0.25, -0.25, 2_400, dtype=np.float32),
+        )
+    )
+    sf.write(reference, stereo, 24_000)
+    engine = create_engine(f"sqlite:///{tmp_path / 'profile.db'}")
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    session.add(VoiceProfile(id="profile", name="Stereo profile"))
+    session.add(
+        ProfileSample(
+            id="sample",
+            profile_id="profile",
+            audio_path="profiles/profile/sample.wav",
+            reference_text="stereo reference",
+        )
+    )
+    session.commit()
+
+    sample, converted = await profile_services.convert_profile_sample_to_mono("sample", session)
+
+    assert converted is True
+    assert sample is not None
+    assert sample.channels == 1
+    assert sample.sample_rate == 24_000
+    assert list((reference.parent / "backups").glob("sample-*-stereo.wav"))
+    audio, sample_rate = sf.read(reference, always_2d=True)
+    assert audio.shape == (2_400, 1)
+    assert sample_rate == 24_000
+    session.close()
+
+
 def test_runtime_metrics_are_nullable_with_an_explicit_reason(studio_client: TestClient) -> None:
     response = studio_client.get("/health/runtime")
     assert response.status_code == 200
@@ -191,6 +237,88 @@ def test_qwen_batch_route_rejects_distinct_per_row_seeds(studio_client: TestClie
     assert "shared RNG seed" in response.json()["detail"]
 
 
+def test_podcast_job_snapshot_reopens_matrix_and_replaces_one_take(
+    studio_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def capture(_task_id, coroutine):
+        coroutine.close()
+
+    monkeypatch.setattr(generation_routes, "enqueue_generation", capture)
+    queued = studio_client.post(
+        "/generate/qwen-batch",
+        json={
+            "items": [{"profile_id": "profile", "text": "Original line", "language": "de", "seed": 42}],
+            "batch_size": 1,
+            "source": "studio_podcast",
+        },
+    ).json()
+    batch_id = queued["batch_id"]
+    generation_id = queued["generations"][0]["id"]
+
+    saved = studio_client.put(
+        f"/studio/podcast/jobs/{batch_id}",
+        json={
+            "job_id": batch_id,
+            "title": "Exact episode settings",
+            "batch_size": 1,
+            "mode": "upstream",
+            "mix": {"preset": "dynamic"},
+            "rows": [{
+                "generation_id": generation_id,
+                "source_order": 1,
+                "speaker": "Host",
+                "text": "Original line",
+                "language": "de",
+                "pause_ms": -120,
+                "profile_id": "profile",
+            }],
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["job"]["rows"][0]["pause_ms"] == -120
+    assert saved.json()["job"]["mix"]["preset"] == "dynamic"
+    assert saved.json()["job"]["inferred"] is False
+
+    monkeypatch.setattr(studio_routes, "enqueue_generation", capture)
+    replacement = studio_client.post(
+        f"/studio/podcast/jobs/{batch_id}/rows/1/rerender",
+        json={
+            "profile_id": "profile",
+            "speaker": "Host",
+            "text": "Edited line",
+            "language": "en",
+            "pause_ms": 80,
+        },
+    )
+    assert replacement.status_code == 200
+    assert replacement.json()["id"] != generation_id
+
+    reopened = studio_client.get(f"/studio/podcast/jobs/{batch_id}")
+    assert reopened.status_code == 200
+    row = reopened.json()["job"]["rows"][0]
+    assert row["text"] == "Edited line"
+    assert row["language"] == "en"
+    assert row["pause_ms"] == 80
+    assert row["previous_generation_ids"] == [generation_id]
+    assert reopened.json()["generations"][0]["id"] == replacement.json()["id"]
+
+
+def test_podcast_export_revision_is_recorded_without_losing_job_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "_data_dir", tmp_path)
+    podcast_jobs.save_job("batch", {"job_id": "batch", "title": "Revision episode", "rows": []})
+
+    podcast_jobs.record_export("batch", {"revision": "revision-normal"}, None)
+
+    reopened = podcast_jobs.load_job("batch")
+    assert reopened is not None
+    assert reopened["title"] == "Revision episode"
+    assert reopened["exports"] == [{"revision": "revision-normal"}]
+
+
 def test_podcast_export_returns_master_transcript_manifest_and_turns(
     studio_client: TestClient,
 ) -> None:
@@ -222,3 +350,57 @@ def test_podcast_export_returns_master_transcript_manifest_and_turns(
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["job_id"] == "podcast-job"
         assert manifest["rows"][0]["profile_id"] == "profile"
+        assert manifest["mix"]["preset"] == "normal"
+        assert manifest["performance"]["rtf_definition"].startswith("inference wall time")
+
+
+def test_dynamic_crossfade_uses_more_overlap_for_short_lines() -> None:
+    settings = PodcastMixSettings(preset="dynamic")
+    assert _transition_crossfade_ms(settings, 20) == settings.short_crossfade_ms
+    assert _transition_crossfade_ms(settings, 500) == settings.long_crossfade_ms
+    assert settings.short_crossfade_ms > _transition_crossfade_ms(settings, 150)
+
+
+def test_podcast_compositor_overlaps_quick_handoffs_and_records_transition() -> None:
+    sample_rate = 1_000
+    first = np.full(1_000, 8_000, dtype=np.int16)
+    second = np.full(1_000, 8_000, dtype=np.int16)
+    settings = PodcastMixSettings(preset="normal", default_crossfade_ms=100)
+
+    composed, transitions = _compose_podcast_audio(
+        [(first, 0, 20), (second, 0, 20)],
+        sample_rate,
+        settings,
+    )
+
+    assert len(composed) == 1_900
+    assert transitions == [
+        {
+            "after_turn": 1,
+            "kind": "overlap",
+            "requested_pause_ms": 0,
+            "effective_gap_ms": -100.0,
+            "crossfade_ms": 100,
+            "curve": "equal_power",
+        }
+    ]
+    assert np.isfinite(composed).all()
+
+
+def test_negative_pause_creates_cutoff_interruption_without_click_or_overflow() -> None:
+    sample_rate = 1_000
+    first = np.full(1_000, 12_000, dtype=np.int16)
+    second = np.full(600, -12_000, dtype=np.int16)
+    settings = PodcastMixSettings(preset="dynamic", cutoff_fade_ms=40)
+
+    composed, transitions = _compose_podcast_audio(
+        [(first, -250, 30), (second, 0, 30)],
+        sample_rate,
+        settings,
+    )
+
+    assert len(composed) == 1_350
+    assert transitions[0]["kind"] == "interruption"
+    assert transitions[0]["overlap_ms"] == 250.0
+    assert np.isfinite(composed).all()
+    assert np.max(np.abs(composed.astype(np.int32))) <= 32767

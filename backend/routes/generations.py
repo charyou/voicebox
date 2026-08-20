@@ -309,19 +309,47 @@ async def recent_qwen_batches(limit: int = 12, db: Session = Depends(get_db)):
                 "completed": 0,
                 "failed": 0,
                 "active": 0,
+                "preview": None,
+                "total_audio_duration_seconds": 0.0,
+                "inference_seconds": 0.0,
+                "inference_rtf": None,
+                "optimization_modes": set(),
+                "profile_ids": set(),
+                "_performance_groups": {},
             }
         summary = grouped.get(row.batch_id)
         if summary is None:
             continue
         summary["total"] += 1
+        if row.batch_index == 0:
+            summary["preview"] = row.text
+        summary["profile_ids"].add(row.profile_id)
+        if row.optimization_selected or row.optimization_mode:
+            summary["optimization_modes"].add(row.optimization_selected or row.optimization_mode)
         status = row.status or "completed"
         if status == "completed":
             summary["completed"] += 1
+            summary["total_audio_duration_seconds"] += float(row.duration or 0.0)
+            performance = row.performance or {}
+            group_index = performance.get("batch_group_index")
+            batch_seconds = performance.get("batch_inference_seconds")
+            if group_index is not None and batch_seconds is not None:
+                summary["_performance_groups"][int(group_index)] = float(batch_seconds)
+            elif performance.get("inference_seconds") is not None:
+                summary["inference_seconds"] += float(performance["inference_seconds"])
         elif status == "failed":
             summary["failed"] += 1
         else:
             summary["active"] += 1
-    return {"items": list(grouped.values())}
+    items = []
+    for summary in grouped.values():
+        summary["inference_seconds"] += sum(summary.pop("_performance_groups").values())
+        duration = summary["total_audio_duration_seconds"]
+        summary["inference_rtf"] = summary["inference_seconds"] / duration if duration else None
+        summary["optimization_modes"] = sorted(summary["optimization_modes"])
+        summary["profile_ids"] = sorted(summary["profile_ids"])
+        items.append(summary)
+    return {"items": items}
 
 
 @router.post("/generate/qwen-batch/{batch_id}/cancel")
