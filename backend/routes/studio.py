@@ -30,6 +30,29 @@ from ..utils.tasks import get_task_manager
 router = APIRouter()
 
 
+@router.get("/studio/capabilities", response_model=models.VoiceboxServerCapabilities)
+async def studio_capabilities() -> models.VoiceboxServerCapabilities:
+    """Advertise fork extensions without probing or initializing a TTS engine."""
+    from .. import __version__
+
+    return models.VoiceboxServerCapabilities(
+        server_version=__version__,
+        features=models.VoiceboxServerFeatureSet(
+            single_generation=True,
+            generation_cancel=True,
+            profile_samples=True,
+            runtime_metrics=True,
+            tensor_batch=True,
+            podcast_jobs=True,
+            research_modes=["upstream", "fast", "graph"],
+            sample_maintenance=True,
+            research_output_flagging=True,
+            # /generate/stream chunks an already completed WAV response.
+            true_audio_streaming=False,
+        ),
+    )
+
+
 def _history_payload(generation: DBGeneration, profile_name: str | None = None) -> dict:
     return models.HistoryResponse(
         id=generation.id,
@@ -515,7 +538,7 @@ async def export_podcast(data: models.PodcastExportRequest, db: Session = Depend
             "revision": revision,
             "mix": data.mix.model_dump(),
             "include_mp3": data.include_mp3,
-            "zip_path": str(zip_path),
+            "artifact_name": zip_path.name,
         },
         db,
     )

@@ -15,6 +15,7 @@ from .. import config
 from ..database import Generation, VoiceProfile
 
 _job_lock = threading.Lock()
+PODCAST_JOB_SCHEMA_VERSION = 1
 
 
 def _now() -> str:
@@ -31,12 +32,31 @@ def _job_path(batch_id: str) -> Path:
     return config.get_data_dir() / "studio-podcast-jobs" / f"{_safe_id(batch_id)}.json"
 
 
+def migrate_job_snapshot(record: dict) -> dict:
+    """Migrate persisted snapshots to the portable v1 contract on read."""
+    version = int(record.get("schema_version", 0))
+    if version not in {0, PODCAST_JOB_SCHEMA_VERSION}:
+        raise ValueError(f"Unsupported Podcast job schema version {version}")
+    migrated = {**record}
+    migrated["schema_version"] = PODCAST_JOB_SCHEMA_VERSION
+    migrated["kind"] = "durable-job-snapshot"
+    migrated["id"] = migrated.get("id") or migrated.get("job_id") or migrated.get("batch_id")
+    migrated["exports"] = [
+        {
+            **{key: value for key, value in export.items() if key != "zip_path"},
+            "artifact_name": export.get("artifact_name") or Path(export.get("zip_path", "podcast.zip")).name,
+        }
+        for export in migrated.get("exports", [])
+    ]
+    return migrated
+
+
 def load_job(batch_id: str) -> dict | None:
     path = _job_path(batch_id)
     if not path.is_file():
         return None
     with _job_lock:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return migrate_job_snapshot(json.loads(path.read_text(encoding="utf-8")))
 
 
 def save_job(batch_id: str, payload: dict) -> dict:
@@ -54,6 +74,7 @@ def save_job(batch_id: str, payload: dict) -> dict:
         "inferred": payload.get("inferred", existing.get("inferred", False)),
         "exports": payload.get("exports", existing.get("exports", [])),
     }
+    record = migrate_job_snapshot(record)
     temporary = path.with_suffix(f".{os.getpid()}.tmp")
     with _job_lock:
         temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -81,6 +102,9 @@ def infer_job(batch_id: str, db: Session) -> dict | None:
         1,
     )
     return {
+        "schema_version": PODCAST_JOB_SCHEMA_VERSION,
+        "kind": "durable-job-snapshot",
+        "id": batch_id,
         "batch_id": batch_id,
         "job_id": batch_id,
         "title": f"Podcast {first.created_at:%Y-%m-%d %H:%M}",

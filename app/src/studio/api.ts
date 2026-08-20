@@ -13,6 +13,145 @@ import type {
 
 const API = '/api';
 
+export type VoiceboxResearchMode = 'upstream' | 'fast' | 'graph';
+
+export type VoiceboxServerCapabilities = {
+  schema_version: 1;
+  api_contract: 'voicebox-http/1';
+  server_version: string | null;
+  features: {
+    single_generation: boolean;
+    generation_cancel: boolean;
+    profile_samples: boolean;
+    runtime_metrics: boolean;
+    tensor_batch: boolean;
+    podcast_jobs: boolean;
+    research_modes: VoiceboxResearchMode[];
+    sample_maintenance: boolean;
+    research_output_flagging: boolean;
+    true_audio_streaming: boolean;
+  };
+};
+
+export type StudioFeatureAvailability = {
+  runtime: boolean;
+  tensorBatch: boolean;
+  podcastSerial: boolean;
+  podcastDurable: boolean;
+  researchModes: VoiceboxResearchMode[];
+  sampleMaintenance: boolean;
+  outputFlagging: boolean;
+  singleGeneration: boolean;
+};
+
+type OpenApiDocument = { paths?: Record<string, Record<string, unknown>> };
+
+class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class UnsupportedServerFeatureError extends Error {}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseAdvertisedCapabilities(value: unknown): VoiceboxServerCapabilities {
+  if (!isRecord(value) || value.schema_version !== 1 || value.api_contract !== 'voicebox-http/1' || !isRecord(value.features)) {
+    throw new Error('Voicebox returned an unsupported capabilities contract.');
+  }
+  const features = value.features;
+  const booleans = [
+    'single_generation', 'generation_cancel', 'profile_samples', 'runtime_metrics', 'tensor_batch',
+    'podcast_jobs', 'sample_maintenance', 'research_output_flagging', 'true_audio_streaming',
+  ];
+  if (booleans.some((key) => typeof features[key] !== 'boolean') || !Array.isArray(features.research_modes)) {
+    throw new Error('Voicebox returned an invalid capabilities document.');
+  }
+  const researchModes = features.research_modes.filter(
+    (mode): mode is VoiceboxResearchMode => mode === 'upstream' || mode === 'fast' || mode === 'graph',
+  );
+  if (researchModes.length !== features.research_modes.length) {
+    throw new Error('Voicebox advertised an unknown research mode.');
+  }
+  return {
+    schema_version: 1,
+    api_contract: 'voicebox-http/1',
+    server_version: typeof value.server_version === 'string' ? value.server_version : null,
+    features: {
+      single_generation: features.single_generation as boolean,
+      generation_cancel: features.generation_cancel as boolean,
+      profile_samples: features.profile_samples as boolean,
+      runtime_metrics: features.runtime_metrics as boolean,
+      tensor_batch: features.tensor_batch as boolean,
+      podcast_jobs: features.podcast_jobs as boolean,
+      research_modes: researchModes,
+      sample_maintenance: features.sample_maintenance as boolean,
+      research_output_flagging: features.research_output_flagging as boolean,
+      true_audio_streaming: features.true_audio_streaming as boolean,
+    },
+  };
+}
+
+function hasOperation(document: OpenApiDocument, path: string, method: string): boolean {
+  return Boolean(document.paths?.[path]?.[method.toLowerCase()]);
+}
+
+function baselineCapabilities(document: OpenApiDocument): VoiceboxServerCapabilities {
+  const singleGeneration = hasOperation(document, '/generate', 'post')
+    && hasOperation(document, '/profiles', 'get')
+    && hasOperation(document, '/history', 'get');
+  return {
+    schema_version: 1,
+    api_contract: 'voicebox-http/1',
+    server_version: null,
+    features: {
+      single_generation: singleGeneration,
+      generation_cancel: hasOperation(document, '/generate/{generation_id}/cancel', 'post'),
+      profile_samples: hasOperation(document, '/profiles/{profile_id}/samples', 'get')
+        && hasOperation(document, '/profiles/{profile_id}/samples', 'post'),
+      runtime_metrics: false,
+      tensor_batch: false,
+      podcast_jobs: false,
+      research_modes: singleGeneration ? ['upstream'] : [],
+      sample_maintenance: false,
+      research_output_flagging: false,
+      true_audio_streaming: false,
+    },
+  };
+}
+
+export function studioFeatureAvailability(capabilities: VoiceboxServerCapabilities | null): StudioFeatureAvailability {
+  const features = capabilities?.features;
+  return {
+    runtime: Boolean(features?.runtime_metrics),
+    tensorBatch: Boolean(features?.tensor_batch),
+    podcastSerial: Boolean(features?.single_generation && features.profile_samples),
+    podcastDurable: Boolean(features?.podcast_jobs),
+    researchModes: features?.research_modes || [],
+    sampleMaintenance: Boolean(features?.sample_maintenance),
+    outputFlagging: Boolean(features?.research_output_flagging),
+    singleGeneration: Boolean(features?.single_generation),
+  };
+}
+
+export function voiceboxConnectionLabel(capabilities: VoiceboxServerCapabilities | null): string {
+  if (!capabilities) return 'Disconnected';
+  const features = capabilities.features;
+  const enhanced = features.runtime_metrics || features.tensor_batch || features.podcast_jobs
+    || features.sample_maintenance || features.research_output_flagging
+    || features.research_modes.some((mode) => mode !== 'upstream');
+  return enhanced ? 'Voicebox enhanced' : 'Voicebox baseline';
+}
+
+type ServerAdapter = { kind: 'baseline' | 'enhanced'; capabilities: VoiceboxServerCapabilities };
+let serverAdapter: ServerAdapter | null = null;
+
 const mixToApi = (mix = {} as NonNullable<PodcastDraft['mixSettings']>) => ({
   preset: mix.preset || 'normal',
   curve: mix.curve || 'equal_power',
@@ -29,6 +168,9 @@ function podcastJobFromApi(payload: any): PodcastJobDetail {
   const generationById = new Map<string, Generation>((payload.generations || []).map((item: Generation) => [item.id, item]));
   return {
     job: {
+      schemaVersion: 1,
+      kind: 'durable-job-snapshot',
+      id: payload.job.id || payload.job.job_id || payload.job.batch_id,
       batchId: payload.job.batch_id,
       jobId: payload.job.job_id,
       title: payload.job.title,
@@ -54,7 +196,12 @@ function podcastJobFromApi(payload: any): PodcastJobDetail {
         };
       }),
       createdAt: payload.job.created_at, updatedAt: payload.job.updated_at,
-      inferred: Boolean(payload.job.inferred), exports: payload.job.exports || [],
+      inferred: Boolean(payload.job.inferred),
+      exports: (payload.job.exports || []).map((item: { created_at?: string; revision: string; artifact_name?: string }) => ({
+        createdAt: item.created_at || payload.job.updated_at,
+        revision: item.revision,
+        artifactName: item.artifact_name || 'podcast.zip',
+      })),
     },
     generations: payload.generations || [],
     hasExports: Boolean(payload.has_exports),
@@ -73,9 +220,39 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     } catch {
       detail = raw;
     }
-    throw new Error(detail || `Request failed (${response.status})`);
+    throw new ApiError(detail || `Request failed (${response.status})`, response.status);
   }
   return response.json() as Promise<T>;
+}
+
+export async function negotiateVoiceboxCapabilities(): Promise<VoiceboxServerCapabilities> {
+  try {
+    const advertised = parseAdvertisedCapabilities(await request<unknown>('/studio/capabilities'));
+    serverAdapter = { kind: 'enhanced', capabilities: advertised };
+    return advertised;
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 404) throw error;
+  }
+
+  // A 404 means an older server. Health and OpenAPI are read-only and let us
+  // prove exact baseline operations without guessing from vendor or version.
+  const [health, openApi] = await Promise.all([
+    request<Record<string, unknown>>('/health'),
+    request<OpenApiDocument>('/openapi.json'),
+  ]);
+  if (health.status !== 'healthy') throw new Error('Voicebox health probe did not report a healthy server.');
+  const capabilities = baselineCapabilities(openApi);
+  serverAdapter = { kind: 'baseline', capabilities };
+  return capabilities;
+}
+
+function activeCapabilities(): VoiceboxServerCapabilities {
+  if (!serverAdapter) throw new Error('Voicebox capabilities have not been negotiated.');
+  return serverAdapter.capabilities;
+}
+
+function requireFeature(feature: keyof StudioFeatureAvailability, message: string): void {
+  if (!studioFeatureAvailability(activeCapabilities())[feature]) throw new UnsupportedServerFeatureError(message);
 }
 
 async function controlRequest<T>(path: string, options?: RequestInit): Promise<T> {
@@ -90,20 +267,26 @@ async function controlRequest<T>(path: string, options?: RequestInit): Promise<T
 }
 
 export const studioApi = {
+  connect: negotiateVoiceboxCapabilities,
+  capabilities: () => serverAdapter?.capabilities || null,
   backendStatus: () => controlRequest<BackendControlState>('/status'),
   startBackend: () => controlRequest<BackendControlState>('/start', { method: 'POST' }),
   restartBackend: () => controlRequest<BackendControlState>('/restart', { method: 'POST' }),
   health: () => request<Record<string, unknown>>('/health'),
-  runtime: () => request<RuntimeMetrics>('/health/runtime'),
+  runtime: () => activeCapabilities().features.runtime_metrics
+    ? request<RuntimeMetrics>('/health/runtime')
+    : Promise.resolve(null),
   profiles: () => request<Profile[]>('/profiles'),
   stats: () => request<Stats>('/history/stats'),
   active: () => request<ActiveTasks>('/tasks/active'),
   history: (limit = 40, offset = 0) =>
     request<{ items: Generation[]; total: number }>(`/history?limit=${limit}&offset=${offset}`),
   generation: (id: string) => request<Generation>(`/history/${id}`),
-  recentBatches: () => request<{ items: BatchSummary[] }>('/generate/qwen-batches/recent'),
+  recentBatches: () => activeCapabilities().features.tensor_batch
+    ? request<{ items: BatchSummary[] }>('/generate/qwen-batches/recent')
+    : Promise.resolve({ items: [] }),
   batch: (id: string) => request<{ batch_id: string; items: Generation[] }>(`/generate/qwen-batch/${id}`),
-  generate: (payload: {
+  generate: async (payload: {
     profile_id: string;
     text: string;
     language: string;
@@ -112,39 +295,74 @@ export const studioApi = {
     max_chunk_chars: number;
     crossfade_ms: number;
     normalize: boolean;
-  }) =>
-    request<Generation>('/generate', {
+  }) => {
+    requireFeature('singleGeneration', 'This Voicebox server does not expose the core generation contract.');
+    const allowedModes = activeCapabilities().features.research_modes;
+    const optimizationMode = allowedModes.includes(payload.optimization_mode as VoiceboxResearchMode)
+      ? payload.optimization_mode
+      : 'upstream';
+    const requestPayload = serverAdapter?.kind === 'enhanced'
+      ? { ...payload, optimization_mode: optimizationMode, engine: 'qwen', model_size: '1.7B' }
+      : {
+        profile_id: payload.profile_id, text: payload.text, language: payload.language, seed: payload.seed,
+        max_chunk_chars: payload.max_chunk_chars, crossfade_ms: payload.crossfade_ms,
+        normalize: payload.normalize, engine: 'qwen', model_size: '1.7B',
+      };
+    return request<Generation>('/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...payload, engine: 'qwen', model_size: '1.7B' }),
-    }),
-  generateBatch: (
+      body: JSON.stringify(requestPayload),
+    });
+  },
+  generateBatch: async (
     items: Array<{ profile_id: string; text: string; language: string; seed: number }>,
     options: { batchSize: number; mode: string; source: string; sortByLength?: boolean },
-  ) =>
-    request<{ batch_id: string; batch_size: number; generations: Generation[] }>('/generate/qwen-batch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        items,
-        batch_size: options.batchSize,
-        model_size: '1.7B',
-        optimization_mode: options.mode,
+  ) => {
+    if (activeCapabilities().features.tensor_batch) {
+      return request<{ batch_id: string; batch_size: number; generations: Generation[] }>('/generate/qwen-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items,
+          batch_size: options.batchSize,
+          model_size: '1.7B',
+          optimization_mode: options.mode,
+          normalize: true,
+          sort_by_length: options.sortByLength ?? true,
+          source: options.source,
+        }),
+      });
+    }
+    const generations: Generation[] = [];
+    for (const item of items) {
+      generations.push(await studioApi.generate({
+        ...item,
+        optimization_mode: 'upstream',
+        max_chunk_chars: 5000,
+        crossfade_ms: 0,
         normalize: true,
-        sort_by_length: options.sortByLength ?? true,
-        source: options.source,
-      }),
-    }),
-  cancelBatch: (batchId: string, generationIds: string[]) =>
-    request<{ message: string }>(`/generate/qwen-batch/${batchId}/cancel`, {
+      }));
+    }
+    return { batch_id: `baseline-${crypto.randomUUID()}`, batch_size: 1, generations };
+  },
+  cancelBatch: async (batchId: string, generationIds: string[]) => {
+    if (!activeCapabilities().features.tensor_batch) {
+      await Promise.all(generationIds.map((id) => studioApi.cancelGeneration(id)));
+      return { message: 'Baseline generation cancellations requested' };
+    }
+    return request<{ message: string }>(`/generate/qwen-batch/${batchId}/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ generation_ids: generationIds }),
-    }),
+    });
+  },
   retry: (id: string) => request<Generation>(`/generate/${id}/retry`, { method: 'POST' }),
   regenerate: (id: string) => request<Generation>(`/generate/${id}/regenerate`, { method: 'POST' }),
   cancelGeneration: (id: string) => request<{ message: string }>(`/generate/${id}/cancel`, { method: 'POST' }),
-  flag: (id: string) => request<{ message: string }>(`/generate/${id}/flag`, { method: 'POST' }),
+  flag: (id: string) => {
+    requireFeature('outputFlagging', 'Research output flagging requires Voicebox enhanced.');
+    return request<{ message: string }>(`/generate/${id}/flag`, { method: 'POST' });
+  },
   createProfile: (name: string, language: string) =>
     request<Profile>('/profiles', {
       method: 'POST',
@@ -183,20 +401,28 @@ export const studioApi = {
       body: JSON.stringify({ reference_text: referenceText }),
     }),
   replaceSampleAudio: async (sampleId: string, file: File) => {
+    requireFeature('sampleMaintenance', 'Sample audio replacement requires Voicebox enhanced.');
     const body = new FormData();
     body.append('file', file);
     return request<ProfileSample>(`/profiles/samples/${sampleId}/audio`, { method: 'PUT', body });
   },
-  convertSampleToMono: (sampleId: string) =>
-    request<{ sample: ProfileSample; changed: boolean }>(`/profiles/samples/${sampleId}/mono`, { method: 'POST' }),
+  convertSampleToMono: (sampleId: string) => {
+    requireFeature('sampleMaintenance', 'Sample conversion requires Voicebox enhanced.');
+    return request<{ sample: ProfileSample; changed: boolean }>(`/profiles/samples/${sampleId}/mono`, { method: 'POST' });
+  },
   deleteSample: (sampleId: string) =>
     request<{ message: string }>(`/profiles/samples/${sampleId}`, { method: 'DELETE' }),
-  podcastJob: async (batchId: string) => podcastJobFromApi(await request<any>(`/studio/podcast/jobs/${batchId}`)),
+  podcastJob: async (batchId: string) => {
+    requireFeature('podcastDurable', 'Durable Podcast jobs require Voicebox enhanced.');
+    return podcastJobFromApi(await request<any>(`/studio/podcast/jobs/${batchId}`));
+  },
   savePodcastJob: async (draft: PodcastDraft) => {
+    requireFeature('podcastDurable', 'Durable Podcast jobs require Voicebox enhanced.');
     if (!draft.batchId) throw new Error('Podcast batch id is missing.');
     const payload = await request<any>(`/studio/podcast/jobs/${draft.batchId}`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        schema_version: 1,
         job_id: draft.batchId,
         title: draft.title || 'Voicebox Podcast', batch_size: draft.batchSize, mode: draft.mode,
         mix: mixToApi(draft.mixSettings),
@@ -211,13 +437,19 @@ export const studioApi = {
     });
     return podcastJobFromApi(payload);
   },
-  rerenderPodcastRow: (batchId: string, row: { order: number; profileId: string; speaker: string; text: string; language: string; pauseMs: number }) =>
-    request<Generation>(`/studio/podcast/jobs/${batchId}/rows/${row.order}/rerender`, {
+  rerenderPodcastRow: (batchId: string, row: { order: number; profileId: string; speaker: string; text: string; language: string; pauseMs: number }) => {
+    requireFeature('podcastDurable', 'Replacement takes require Voicebox enhanced.');
+    return request<Generation>(`/studio/podcast/jobs/${batchId}/rows/${row.order}/rerender`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ profile_id: row.profileId, speaker: row.speaker, text: row.text, language: row.language, pause_ms: row.pauseMs }),
-    }),
-  openPodcastDirectory: (batchId: string) => request<{ path: string }>(`/studio/podcast/jobs/${batchId}/open-directory`, { method: 'POST' }),
+    });
+  },
+  openPodcastDirectory: (batchId: string) => {
+    requireFeature('podcastDurable', 'Podcast export directories require Voicebox enhanced.');
+    return request<{ path: string }>(`/studio/podcast/jobs/${batchId}/open-directory`, { method: 'POST' });
+  },
   podcastExport: async (draft: Pick<PodcastDraft, 'jobId' | 'batchId' | 'title' | 'preparedRows' | 'mixSettings'>) => {
+    requireFeature('podcastDurable', 'Podcast remix and export require Voicebox enhanced.');
     const rows = draft.preparedRows.map((row) => ({
       generation_id: row.generationId,
       speaker: row.speaker,

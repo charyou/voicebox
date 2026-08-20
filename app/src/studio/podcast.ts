@@ -1,4 +1,6 @@
 import type { ScriptRow } from './types';
+import { migratePodcastContract } from './podcastContracts';
+import type { FormatPreset } from './podcastContracts';
 
 function parseCsvRecords(value: string): string[][] {
   const records: string[][] = [];
@@ -98,7 +100,7 @@ export function splitTurn(text: string, maxChars = 800): string[] {
   return chunks;
 }
 
-export const PODCAST_FORMAT_PRESETS = [
+const LEGACY_PODCAST_FORMAT_PRESETS = [
   {
     id: 'writers-room',
     name: 'Universal writer’s room',
@@ -120,6 +122,10 @@ export const PODCAST_FORMAT_PRESETS = [
     brief: 'Fast ensemble comedy with distinct joke engines, strategic interruptions, escalating motifs, earned callbacks, and enough sincere tension to keep the satire grounded.',
   },
 ] as const;
+
+export const PODCAST_FORMAT_PRESETS: FormatPreset[] = LEGACY_PODCAST_FORMAT_PRESETS.map(
+  (preset) => migratePodcastContract('format-preset', preset) as FormatPreset,
+);
 
 export function buildPodcastPrompt(input: {
   topic: string;

@@ -150,6 +150,8 @@ export type SpeakerMapping = {
 
 export type PodcastDraft = {
   step: number;
+  episodeId?: string;
+  importedScriptId?: string;
   title: string;
   topic: string;
   targetLength: string;
@@ -171,6 +173,9 @@ export type PodcastDraft = {
 };
 
 export type PodcastJob = {
+  schemaVersion: 1;
+  kind: 'durable-job-snapshot';
+  id: string;
   batchId: string;
   jobId: string;
   title: string;
@@ -181,7 +186,7 @@ export type PodcastJob = {
   createdAt: string;
   updatedAt: string;
   inferred: boolean;
-  exports: Array<{ created_at: string; revision: string; zip_path: string }>;
+  exports: Array<{ createdAt: string; revision: string; artifactName: string }>;
 };
 
 export type PodcastJobDetail = {

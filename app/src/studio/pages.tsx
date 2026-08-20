@@ -31,9 +31,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { audioUrl, sampleAudioUrl, studioApi } from './api';
+import { audioUrl, sampleAudioUrl, studioApi, studioFeatureAvailability } from './api';
+import type { VoiceboxServerCapabilities } from './api';
 import { Button, Disclosure, Field, Notice, Pill, SectionTitle } from './components';
 import { buildPodcastPrompt, parsePodcastScript, PODCAST_FORMAT_PRESETS, splitTurn } from './podcast';
+import { createImportedScriptContract } from './podcastContracts';
 import type {
   BatchSummary,
   Generation,
@@ -52,6 +54,7 @@ type PageProps = {
   history: Generation[];
   runtime: RuntimeMetrics | null;
   recentBatches: BatchSummary[];
+  capabilities: VoiceboxServerCapabilities | null;
   notify: (message: string) => void;
   refresh: () => Promise<void>;
 };
@@ -149,9 +152,10 @@ function LanguageSelect({ value, onChange, label = 'Language' }: {
   );
 }
 
-function GenerationCard({ generation, compact = false, notify, onRefresh }: {
+function GenerationCard({ generation, compact = false, allowFlag = false, notify, onRefresh }: {
   generation: Generation;
   compact?: boolean;
+  allowFlag?: boolean;
   notify: (message: string) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -196,7 +200,7 @@ function GenerationCard({ generation, compact = false, notify, onRefresh }: {
       </div>
       <div className="card-actions">
         {generation.status === 'failed' && <Button variant="ghost" onClick={retry}><RotateCcw size={15} /> Retry</Button>}
-        {generation.status === 'completed' && <Button variant="ghost" onClick={flag}><Flag size={15} /> Flag</Button>}
+        {generation.status === 'completed' && allowFlag && <Button variant="ghost" onClick={flag}><Flag size={15} /> Flag</Button>}
         {generation.status === 'completed' && (
           <a className="studio-button ghost" href={audioUrl(generation.id)} download><Download size={15} /> WAV</a>
         )}
@@ -210,7 +214,8 @@ function GenerationCard({ generation, compact = false, notify, onRefresh }: {
   );
 }
 
-export function CreatePage({ profiles, history, notify, refresh }: PageProps) {
+export function CreatePage({ profiles, history, capabilities, notify, refresh }: PageProps) {
+  const available = studioFeatureAvailability(capabilities);
   const [profileId, setProfileId] = useState(profiles[0]?.id || '');
   const [text, setText] = usePersistentState('voicebox-studio-create-text', '');
   const [language, setLanguage] = useState('de');
@@ -226,6 +231,9 @@ export function CreatePage({ profiles, history, notify, refresh }: PageProps) {
   useEffect(() => {
     if (!profileId && profiles[0]) setProfileId(profiles[0].id);
   }, [profileId, profiles]);
+  useEffect(() => {
+    if (!available.researchModes.includes(mode as 'upstream' | 'fast' | 'graph')) setMode('upstream');
+  }, [available.researchModes, mode]);
   const submitted = history.find((generation) => generation.id === submittedId);
   const submit = async () => {
     if (!profileId || !text.trim()) return notify('Choose a voice and enter text first.');
@@ -273,7 +281,7 @@ export function CreatePage({ profiles, history, notify, refresh }: PageProps) {
           </Field>
           <div className="composer-footer">
             <div className="quality-lock"><ShieldCheck size={16} /><span><strong>Safe reference</strong>Upstream quality path</span></div>
-            <Button variant="primary" onClick={submit} disabled={pending || !profiles.length}>
+            <Button variant="primary" onClick={submit} disabled={pending || !profiles.length || !available.singleGeneration}>
               {pending ? <LoaderCircle className="spin" size={17} /> : <Play size={17} fill="currentColor" />}
               Generate audio
             </Button>
@@ -284,8 +292,8 @@ export function CreatePage({ profiles, history, notify, refresh }: PageProps) {
             <Field label="Execution mode">
               <select value={mode} onChange={(event) => setMode(event.target.value)}>
                 <option value="upstream">Upstream · safe</option>
-                <option value="fast">Fast · experimental</option>
-                <option value="graph">Graph · known omissions</option>
+                {available.researchModes.includes('fast') && <option value="fast">Fast · experimental</option>}
+                {available.researchModes.includes('graph') && <option value="graph">Graph · known omissions</option>}
               </select>
             </Field>
             <Field label="Seed"><input type="number" value={seed} min={0} onChange={(event) => setSeed(Number(event.target.value))} /></Field>
@@ -301,7 +309,7 @@ export function CreatePage({ profiles, history, notify, refresh }: PageProps) {
       </section>
       <aside className="result-column">
         <div className="aside-heading"><span className="eyebrow">Current output</span><strong>Listen and inspect</strong></div>
-        {submitted ? <GenerationCard generation={submitted} notify={notify} onRefresh={refresh} /> : (
+        {submitted ? <GenerationCard generation={submitted} allowFlag={available.outputFlagging} notify={notify} onRefresh={refresh} /> : (
           <div className="empty-result"><AudioWaveform size={34} /><strong>Your next take appears here</strong><p>Audio, timing and fallback details update from backend history—even after a reload.</p></div>
         )}
       </aside>
@@ -309,7 +317,8 @@ export function CreatePage({ profiles, history, notify, refresh }: PageProps) {
   );
 }
 
-export function HistoryPage({ history, total, recentBatches, notify, refresh }: PageProps & { total: number }) {
+export function HistoryPage({ history, total, recentBatches, capabilities, notify, refresh }: PageProps & { total: number }) {
+  const available = studioFeatureAvailability(capabilities);
   const [filter, setFilter] = useState('all');
   const [expandedBatch, setExpandedBatch] = useState<string | null>(null);
   const [batchRows, setBatchRows] = useState<Record<string, Generation[]>>({});
@@ -355,20 +364,21 @@ export function HistoryPage({ history, total, recentBatches, notify, refresh }: 
             </button>
             <div className="podcast-history-actions"><Button variant="ghost" onClick={() => { localStorage.setItem('voicebox-studio-selected-podcast-job', JSON.stringify(batch.batch_id)); window.location.hash = '/podcast'; }}><Pencil size={14} /> Open job matrix</Button></div>
             {open && <div className="podcast-history-rows">
-              {!rows.length ? <LoaderCircle className="spin" size={18} /> : rows.map((generation) => <GenerationCard key={generation.id} generation={generation} compact notify={notify} onRefresh={refresh} />)}
+              {!rows.length ? <LoaderCircle className="spin" size={18} /> : rows.map((generation) => <GenerationCard key={generation.id} generation={generation} compact allowFlag={available.outputFlagging} notify={notify} onRefresh={refresh} />)}
             </div>}
           </article>;
         })}
       </div>}
       <div className="history-grid">
-        {visible.map((generation) => <GenerationCard key={generation.id} generation={generation} compact notify={notify} onRefresh={refresh} />)}
+        {visible.map((generation) => <GenerationCard key={generation.id} generation={generation} compact allowFlag={available.outputFlagging} notify={notify} onRefresh={refresh} />)}
         {!visible.length && !visiblePodcastBatches.length && <div className="empty-result"><Clock3 size={30} /><strong>No matching generations</strong></div>}
       </div>
     </section>
   );
 }
 
-export function VoicesPage({ profiles, notify, refresh }: PageProps) {
+export function VoicesPage({ profiles, capabilities, notify, refresh }: PageProps) {
+  const available = studioFeatureAvailability(capabilities);
   const [selectedId, setSelectedId] = useState(profiles[0]?.id || '');
   const selected = profiles.find((profile) => profile.id === selectedId);
   const [samples, setSamples] = useState<ProfileSample[]>([]);
@@ -473,16 +483,17 @@ export function VoicesPage({ profiles, notify, refresh }: PageProps) {
         <div className="step-heading"><i><Pencil size={16} /></i><div><h2>Edit {selected.name}</h2><p>Profile metadata and the exact canonical samples used to prepare this clone.</p></div></div>
         <div className="control-grid three"><Field label="Voice name"><input value={editName} onChange={(event) => setEditName(event.target.value)} /></Field><LanguageSelect value={editLanguage} onChange={setEditLanguage} /><Field label="Description"><input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} /></Field></div>
         <div className="form-actions"><Button onClick={saveProfile} disabled={pending}><Save size={15} /> Save profile</Button></div>
+        {!available.sampleMaintenance && <Notice tone="info">Voicebox baseline supports profiles, samples and transcript edits. Sample playback/download, audio replacement and mono conversion require Voicebox enhanced.</Notice>}
         <div className="sample-list">
           {samples.map((sample, index) => <article className="sample-editor" key={sample.id}>
             <div className="sample-heading"><strong>Sample {index + 1}</strong><span>{formatNumber(sample.duration_seconds)} s · {sample.sample_rate || '—'} Hz · {sample.channels === 1 ? 'mono' : sample.channels ? `${sample.channels} channels` : 'unknown channels'}</span></div>
-            <audio controls preload="none" src={sampleAudioUrl(sample.id)} />
+            {available.sampleMaintenance && <audio controls preload="none" src={sampleAudioUrl(sample.id)} />}
             <Field label="Exact transcript"><textarea rows={3} value={sampleTexts[sample.id] ?? sample.reference_text} onChange={(event) => setSampleTexts((current) => ({ ...current, [sample.id]: event.target.value }))} /></Field>
             <div className="card-actions">
               <Button variant="ghost" disabled={samplePending === sample.id} onClick={() => void mutateSample(sample.id, () => studioApi.updateSampleText(sample.id, sampleTexts[sample.id] || sample.reference_text), 'Reference transcript updated.')}><Save size={14} /> Save transcript</Button>
-              <a className="studio-button ghost" href={sampleAudioUrl(sample.id)} download><Download size={14} /> WAV</a>
+              {available.sampleMaintenance && <><a className="studio-button ghost" href={sampleAudioUrl(sample.id)} download><Download size={14} /> WAV</a>
               <label className="studio-button ghost file-button"><Upload size={14} /> Replace audio<input type="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.webm" onChange={(event) => { const replacement = event.target.files?.[0]; if (replacement) void mutateSample(sample.id, () => studioApi.replaceSampleAudio(sample.id, replacement), 'Sample replaced; the previous WAV was backed up and the voice cache invalidated.'); event.currentTarget.value = ''; }} /></label>
-              <Button variant="ghost" disabled={samplePending === sample.id || sample.channels === 1} onClick={() => void mutateSample(sample.id, () => studioApi.convertSampleToMono(sample.id), sample.channels === 1 ? 'Sample is already mono.' : 'Sample converted to mono and the voice cache invalidated.')}><Scissors size={14} /> Convert to mono</Button>
+              <Button variant="ghost" disabled={samplePending === sample.id || sample.channels === 1} onClick={() => void mutateSample(sample.id, () => studioApi.convertSampleToMono(sample.id), sample.channels === 1 ? 'Sample is already mono.' : 'Sample converted to mono and the voice cache invalidated.')}><Scissors size={14} /> Convert to mono</Button></>}
             </div>
           </article>)}
           {!samples.length && <Notice tone="warning">This clone has no reference samples yet.</Notice>}
@@ -496,7 +507,8 @@ export function VoicesPage({ profiles, notify, refresh }: PageProps) {
   );
 }
 
-export function BatchPage({ profiles, recentBatches, notify, refresh }: PageProps) {
+export function BatchPage({ profiles, recentBatches, capabilities, notify, refresh }: PageProps) {
+  const available = studioFeatureAvailability(capabilities);
   const [profileId, setProfileId] = useState(profiles[0]?.id || '');
   const [template, setTemplate] = usePersistentState('voicebox-studio-batch-template', 'Hello {value}, this is a Voicebox batch test.');
   const [values, setValues] = usePersistentState('voicebox-studio-batch-values', 'Ada\nGrace\nMargaret\nKatherine');
@@ -508,6 +520,10 @@ export function BatchPage({ profiles, recentBatches, notify, refresh }: PageProp
   useEffect(() => {
     if (!profileId && profiles[0]) setProfileId(profiles[0].id);
   }, [profileId, profiles]);
+  useEffect(() => {
+    if (!available.tensorBatch) setBatchSize(1);
+    if (!available.researchModes.includes(mode as 'upstream' | 'fast' | 'graph')) setMode('upstream');
+  }, [available.researchModes, available.tensorBatch, mode]);
   const run = async () => {
     if (!profileId || !preview.length) return notify('Choose a voice and add at least one value.');
     setPending(true);
@@ -517,7 +533,9 @@ export function BatchPage({ profiles, recentBatches, notify, refresh }: PageProp
         { batchSize, mode, source: 'studio_batch' },
       );
       localStorage.setItem('voicebox-studio-last-batch', queued.batch_id);
-      notify(`${preview.length} rows queued as B${batchSize}.`);
+      notify(available.tensorBatch
+        ? `${preview.length} rows queued as B${batchSize}.`
+        : `${preview.length} rows queued through the baseline /generate path.`);
       await refresh();
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Batch could not be queued.');
@@ -527,14 +545,14 @@ export function BatchPage({ profiles, recentBatches, notify, refresh }: PageProp
   };
   return (
     <section>
-      <SectionTitle eyebrow="Batch production" title="One voice, many outputs" description="Preview a template once, then use the shared prepared voice across a real Qwen tensor batch." />
+      <SectionTitle eyebrow="Batch production" title="One voice, many outputs" description={available.tensorBatch ? 'Preview a template once, then use the shared prepared voice across a real Qwen tensor batch.' : 'Voicebox baseline queues the previewed rows through the core /generate route in source order.'} />
       <div className="batch-layout">
         <div className="studio-card">
           <div className="control-grid three">
             <ProfileSelect profiles={profiles} value={profileId} onChange={setProfileId} />
             <LanguageSelect value={language} onChange={setLanguage} />
-            <Field label="Tensor batch size">
-              <select value={batchSize} onChange={(event) => setBatchSize(Number(event.target.value))}>
+            <Field label={available.tensorBatch ? 'Tensor batch size' : 'Scheduling'}>
+              <select value={batchSize} disabled={!available.tensorBatch} onChange={(event) => setBatchSize(Number(event.target.value))}>
                 <option value={1}>B1 · scalar reference</option><option value={2}>B2 · qualified</option><option value={4}>B4 · qualified maximum</option>
                 <option value={6}>B6 · experimental</option><option value={8}>B8 · experimental</option>
               </select>
@@ -543,9 +561,9 @@ export function BatchPage({ profiles, recentBatches, notify, refresh }: PageProp
           <Field label="Template" hint="Use {value} where each row should be inserted."><textarea rows={4} value={template} onChange={(event) => setTemplate(event.target.value)} /></Field>
           <Field label="Values" hint={`${preview.length} output rows`}><textarea rows={8} value={values} onChange={(event) => setValues(event.target.value)} /></Field>
           <Disclosure title="Execution details" summary="Mode and scheduling">
-            <div className="control-grid two"><Field label="Optimization mode"><select value={mode} onChange={(event) => setMode(event.target.value)}><option value="upstream">Upstream · safe</option><option value="graph">Graph · research only</option></select></Field></div>
+            <div className="control-grid two"><Field label="Optimization mode"><select value={mode} disabled={!available.researchModes.includes('graph')} onChange={(event) => setMode(event.target.value)}><option value="upstream">Upstream · safe</option>{available.researchModes.includes('graph') && <option value="graph">Graph · research only</option>}</select></Field></div>
           </Disclosure>
-          {batchSize > 4 ? <Notice tone="warning">B6/B8 are shape experiments, not qualified settings. Monitor VRAM and failures. B4 is the largest measured configuration, not a model hard limit.</Notice> : (
+          {!available.tensorBatch ? <Notice tone="info">Baseline mode has no tensor-batch or batch-restore contract. Studio safely submits scalar requests in source order; the Voicebox queue remains the only inference owner.</Notice> : batchSize > 4 ? <Notice tone="warning">B6/B8 are shape experiments, not qualified settings. Monitor VRAM and failures. B4 is the largest measured configuration, not a model hard limit.</Notice> : (
             <Notice tone="success">B2 and B4 measured 1.78× and 2.77× aggregate throughput in the bounded same-voice screen. This does not improve interactive latency or TTFA.</Notice>
           )}
           <Button variant="primary" onClick={run} disabled={pending}>{pending ? <LoaderCircle className="spin" size={16} /> : <Zap size={16} />} Queue {preview.length || 0} outputs</Button>
@@ -568,7 +586,8 @@ const RESEARCH_PRESETS = [
   { id: 'graph', name: 'Graph mechanism', mode: 'graph', batch: 1, chunk: false, risk: 'Critical', speed: '2.04–2.31×', detail: 'Known severe omissions. Controlled A/B research only.' },
 ] as const;
 
-export function ResearchPage({ profiles, notify, refresh }: PageProps) {
+export function ResearchPage({ profiles, capabilities, notify, refresh }: PageProps) {
+  const available = studioFeatureAvailability(capabilities);
   const [profileId, setProfileId] = useState(profiles[0]?.id || '');
   const [texts, setTexts] = usePersistentState('voicebox-studio-research-texts', 'This is a controlled Voicebox research generation.');
   const [language, setLanguage] = useState('en');
@@ -580,6 +599,10 @@ export function ResearchPage({ profiles, notify, refresh }: PageProps) {
   const [seed, setSeed] = useState(42);
   const [pending, setPending] = useState(false);
   useEffect(() => { if (!profileId && profiles[0]) setProfileId(profiles[0].id); }, [profileId, profiles]);
+  useEffect(() => {
+    if (!available.tensorBatch) setBatchSize(1);
+    if (!available.researchModes.includes(mode as 'upstream' | 'fast' | 'graph')) setMode('upstream');
+  }, [available.researchModes, available.tensorBatch, mode]);
   const rows = useMemo(() => {
     const source = texts.split(/\r?\n/).map((text) => text.trim()).filter(Boolean);
     return chunking ? source.flatMap((text) => splitTurn(text, chunkChars)) : source;
@@ -604,10 +627,11 @@ export function ResearchPage({ profiles, notify, refresh }: PageProps) {
   return (
     <section>
       <SectionTitle eyebrow="Research harness" title="Compose a test configuration" description="Start from a documented recipe or combine batching and chunking deliberately. Every speed label maps to an actual benchmark result." />
-      <div className="preset-grid">{RESEARCH_PRESETS.map((preset) => <button key={preset.id} onClick={() => applyPreset(preset)} className={mode === preset.mode && batchSize === preset.batch && chunking === preset.chunk ? 'selected' : ''}><div><CircleGauge size={20} /><Pill tone={preset.risk === 'Low' ? 'success' : preset.risk === 'Critical' ? 'danger' : 'warning'}>{preset.risk} risk</Pill></div><strong>{preset.name}</strong><span>{preset.speed}</span><p>{preset.detail}</p></button>)}</div>
+      {!available.tensorBatch && <Notice tone="info">Voicebox baseline exposes only the safe upstream scalar path. Enhanced tensor and graph recipes are hidden.</Notice>}
+      <div className="preset-grid">{RESEARCH_PRESETS.filter((preset) => available.researchModes.includes(preset.mode) && (preset.batch === 1 || available.tensorBatch)).map((preset) => <button key={preset.id} onClick={() => applyPreset(preset)} className={mode === preset.mode && batchSize === preset.batch && chunking === preset.chunk ? 'selected' : ''}><div><CircleGauge size={20} /><Pill tone={preset.risk === 'Low' ? 'success' : preset.risk === 'Critical' ? 'danger' : 'warning'}>{preset.risk} risk</Pill></div><strong>{preset.name}</strong><span>{preset.speed}</span><p>{preset.detail}</p></button>)}</div>
       <div className="research-layout">
         <div className="studio-card">
-          <div className="control-grid four"><ProfileSelect profiles={profiles} value={profileId} onChange={setProfileId} /><LanguageSelect value={language} onChange={setLanguage} /><Field label="Mode"><select value={mode} onChange={(event) => setMode(event.target.value)}><option value="upstream">Upstream</option><option value="graph">Graph research</option></select></Field><Field label="Batch"><select value={batchSize} onChange={(event) => setBatchSize(Number(event.target.value))}>{[1, 2, 4, 6, 8].map((size) => <option key={size} value={size}>B{size}{size > 4 ? ' · experimental' : ''}</option>)}</select></Field></div>
+          <div className="control-grid four"><ProfileSelect profiles={profiles} value={profileId} onChange={setProfileId} /><LanguageSelect value={language} onChange={setLanguage} /><Field label="Mode"><select value={mode} disabled={!available.researchModes.includes('graph')} onChange={(event) => setMode(event.target.value)}><option value="upstream">Upstream</option>{available.researchModes.includes('graph') && <option value="graph">Graph research</option>}</select></Field><Field label="Batch"><select value={batchSize} disabled={!available.tensorBatch} onChange={(event) => setBatchSize(Number(event.target.value))}>{[1, 2, 4, 6, 8].map((size) => <option key={size} value={size}>B{size}{size > 4 ? ' · experimental' : ''}</option>)}</select></Field></div>
           <Field label="Input rows" hint={`${rows.length} rendered row(s) after optional splitting`}><textarea rows={9} value={texts} onChange={(event) => setTexts(event.target.value)} /></Field>
           <div className="toggle-row"><label><input type="checkbox" checked={chunking} onChange={(event) => setChunking(event.target.checked)} /><span>Split long rows before tensor batching</span></label></div>
           {chunking && <div className="control-grid three"><Field label="Chunk characters"><input type="number" min={100} max={5000} value={chunkChars} onChange={(event) => setChunkChars(Number(event.target.value))} /></Field><Field label="Crossfade ms"><input type="number" min={0} max={500} value={crossfade} onChange={(event) => setCrossfade(Number(event.target.value))} /></Field><Field label="Seed"><input type="number" min={0} value={seed} onChange={(event) => setSeed(Number(event.target.value))} /></Field></div>}
@@ -799,7 +823,8 @@ function PodcastJobWorkspace({ batchId, profiles, notify, refresh, onNew }: {
   </section>;
 }
 
-export function PodcastPage({ profiles, recentBatches, notify, refresh }: PageProps) {
+export function PodcastPage({ profiles, recentBatches, capabilities, notify, refresh }: PageProps) {
+  const available = studioFeatureAvailability(capabilities);
   const [view, setView] = usePersistentState<'prompt' | 'produce'>('voicebox-studio-podcast-view', 'prompt');
   const [draft, setDraft] = usePersistentState<PodcastDraft>('voicebox-studio-podcast-draft-v2', EMPTY_PODCAST);
   const [busy, setBusy] = useState(false);
@@ -820,26 +845,40 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
   }));
 
   useEffect(() => {
+    if (!available.tensorBatch && draft.batchSize !== 1) setDraft((current) => ({ ...current, batchSize: 1 }));
+    if (!available.researchModes.includes(draft.mode)) setDraft((current) => ({ ...current, mode: 'upstream' }));
+    if (!available.podcastDurable && selectedJobId) {
+      setSelectedJobId(null);
+      setShowDraft(true);
+    }
+  }, [available.podcastDurable, available.researchModes, available.tensorBatch, draft.batchSize, draft.mode, selectedJobId, setDraft, setSelectedJobId]);
+
+  useEffect(() => {
+    if (!available.podcastDurable) return;
     if (selectedJobId) return;
     if (draft.batchId && draft.step === 4) setSelectedJobId(draft.batchId);
     else {
       const active = recentBatches.find((batch) => batch.source === 'studio_podcast' && batch.active > 0);
       if (active) setSelectedJobId(active.batch_id);
     }
-  }, [draft.batchId, draft.step, recentBatches, selectedJobId, setSelectedJobId]);
+  }, [available.podcastDurable, draft.batchId, draft.step, recentBatches, selectedJobId, setSelectedJobId]);
 
   useEffect(() => {
-    if (!draft.batchId || draft.step !== 4 || !draft.preparedRows.length || draft.preparedRows.some((row) => !row.generationId)) return;
+    if (!available.podcastDurable || !draft.batchId || draft.step !== 4 || !draft.preparedRows.length || draft.preparedRows.some((row) => !row.generationId)) return;
     void studioApi.savePodcastJob({ ...draft, jobId: draft.batchId }).catch(() => undefined);
-  }, [draft.batchId]);
+  }, [available.podcastDurable, draft.batchId]);
 
   const updateFromScript = () => {
     try {
       const rows = parsePodcastScript(draft.scriptText).sort((left, right) => left.sourceOrder - right.sourceOrder);
+      const episodeId = draft.episodeId || `episode-${crypto.randomUUID()}`;
+      const importedScriptId = draft.importedScriptId || `script-${crypto.randomUUID()}`;
+      const sourceFormat = /^\s*(?:```(?:csv)?\s*)?order\s*,/i.test(draft.scriptText) ? 'csv' : 'speaker-labelled';
+      createImportedScriptContract({ id: importedScriptId, episodeId, sourceFormat, rows });
       const speakers = [...new Set(rows.map((row) => row.speaker))];
       const existing = new Map(draft.mappings.map((mapping) => [mapping.speaker, mapping]));
       const mappings = speakers.map((speaker) => existing.get(speaker) || { speaker, profileId: '', defaultLanguage: 'de' });
-      setDraft((current) => ({ ...current, scriptRows: rows, mappings, step: 2, preparedRows: [], batchId: undefined, jobId: undefined }));
+      setDraft((current) => ({ ...current, episodeId, importedScriptId, scriptRows: rows, mappings, step: 2, preparedRows: [], batchId: undefined, jobId: undefined }));
       notify(`${rows.length} turns and ${speakers.length} speakers detected.`);
     } catch (error) { notify(error instanceof Error ? error.message : 'Script could not be parsed.'); }
   };
@@ -867,15 +906,17 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
       const mapping = mappingBySpeaker.get(source.speaker);
       if (!mapping?.profileId) throw new Error(`Choose a voice profile for ${source.speaker}.`);
       const chunks = splitTurn(source.text, 800);
-      chunks.forEach((text, chunkIndex) => rows.push({
-        ...source,
-        order: rows.length + 1,
-        text,
-        profileId: mapping.profileId,
-        language: source.language || mapping.defaultLanguage,
-        pauseMs: chunkIndex === chunks.length - 1 ? source.pauseMs : 120,
-        status: 'ready',
-      }));
+      chunks.forEach((text, chunkIndex) => {
+        rows.push({
+          ...source,
+          order: rows.length + 1,
+          text,
+          profileId: mapping.profileId,
+          language: source.language || mapping.defaultLanguage,
+          pauseMs: chunkIndex === chunks.length - 1 ? source.pauseMs : 120,
+          status: 'ready',
+        });
+      });
     }
     return rows;
   };
@@ -889,19 +930,24 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
   };
 
   const render = async () => {
+    if (!available.podcastSerial) return notify('This server is missing the core generation or profile-sample contract required by Podcast.');
     let rows: PreparedPodcastRow[];
     try { rows = prepareRows(); } catch (error) { return notify(error instanceof Error ? error.message : 'Podcast is not ready.'); }
     if (rows.length > 500) return notify(`This script expands to ${rows.length} chunks. The resumable job limit is 500.`);
     setBusy(true);
     try {
-      const queued = await studioApi.generateBatch(rows.map((row) => ({ profile_id: row.profileId, text: row.text, language: row.language, seed: 42 })), { batchSize: draft.batchSize, mode: draft.mode, source: 'studio_podcast' });
+      const queued = await studioApi.generateBatch(rows.map((row) => ({ profile_id: row.profileId, text: row.text, language: row.language, seed: 42 })), { batchSize: available.tensorBatch ? draft.batchSize : 1, mode: draft.mode, source: 'studio_podcast' });
       const preparedRows = rows.map((row, index) => ({ ...row, generationId: queued.generations[index].id, status: queued.generations[index].status }));
       const queuedDraft = { ...draft, step: 4, jobId: queued.batch_id, batchId: queued.batch_id, preparedRows };
       setDraft(queuedDraft);
-      await studioApi.savePodcastJob(queuedDraft);
-      setSelectedJobId(queued.batch_id);
-      setShowDraft(false);
-      notify(`${rows.length} podcast chunks queued. The workflow can now survive a reload.`);
+      if (available.podcastDurable) {
+        await studioApi.savePodcastJob(queuedDraft);
+        setSelectedJobId(queued.batch_id);
+        setShowDraft(false);
+        notify(`${rows.length} podcast chunks queued as a durable enhanced job.`);
+      } else {
+        notify(`${rows.length} podcast chunks queued through baseline /generate. Draft and generation IDs remain in this browser; remix/export are unavailable.`);
+      }
       await refresh();
     } catch (error) { notify(error instanceof Error ? error.message : 'Podcast render could not be queued.'); }
     finally { setBusy(false); }
@@ -912,10 +958,12 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
     let cancelled = false;
     const poll = async () => {
       try {
-        const batch = await studioApi.batch(draft.batchId as string);
+        const batch = available.tensorBatch
+          ? await studioApi.batch(draft.batchId as string)
+          : { items: await Promise.all(draft.preparedRows.map((row) => row.generationId ? studioApi.generation(row.generationId) : Promise.resolve(null))) };
         if (cancelled) return;
         setDraft((current) => ({ ...current, preparedRows: current.preparedRows.map((row, index) => {
-          const generation = batch.items.find((item) => item.batch_index === index) || batch.items[index];
+          const generation = batch.items.find((item) => item?.batch_index === index) || batch.items[index];
           return generation ? { ...row, generationId: generation.id, status: generation.status, error: generation.error, performance: generation.performance, duration: generation.duration } : row;
         }) }));
       } catch { /* backend may still be starting */ }
@@ -923,7 +971,7 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
     void poll();
     const timer = window.setInterval(() => void poll(), 2200);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [draft.batchId, draft.step, setDraft]);
+  }, [available.tensorBatch, draft.batchId, draft.preparedRows, draft.step, setDraft]);
 
   const completed = draft.preparedRows.filter((row) => row.status === 'completed').length;
   const failed = draft.preparedRows.filter((row) => row.status === 'failed').length;
@@ -960,11 +1008,12 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
   };
   const reset = () => { setDraft({ ...EMPTY_PODCAST }); notify('Podcast production draft reset.'); };
 
-  if (selectedJobId && !showDraft) return <PodcastJobWorkspace key={selectedJobId} batchId={selectedJobId} profiles={profiles} notify={notify} refresh={refresh} onNew={() => setShowDraft(true)} />;
+  if (available.podcastDurable && selectedJobId && !showDraft) return <PodcastJobWorkspace key={selectedJobId} batchId={selectedJobId} profiles={profiles} notify={notify} refresh={refresh} onNew={() => setShowDraft(true)} />;
 
   return (
     <section>
       <SectionTitle eyebrow="Podcast studio" title="From editorial brief to mastered episode" description="Prompt creation and TTS production are independent. Import any compatible script, then map its speakers to local voices." action={<div className="segmented large">{selectedJobId && <button onClick={() => setShowDraft(false)}><Clock3 size={15} /> Current job</button>}<button className={view === 'prompt' ? 'active' : ''} onClick={() => setView('prompt')}><WandSparkles size={15} /> Prompt brief</button><button className={view === 'produce' ? 'active' : ''} onClick={() => setView('produce')}><Mic2 size={15} /> Produce script</button></div>} />
+      {!available.podcastDurable && <Notice tone="info">Voicebox baseline can import, cast and queue Podcast rows through scalar /generate. Durable jobs, tensor batching, replacement takes, remix and export require Voicebox enhanced or a future Studio companion.</Notice>}
       {view === 'prompt' ? <PromptStudio draft={draft} setDraft={setDraft} notify={notify} /> : (
         <div className="podcast-production">
           <div className="podcast-toolbar"><PodcastStepper step={draft.step} onStep={(step) => setDraft((current) => ({ ...current, step }))} /><Button variant="ghost" onClick={reset}><Trash2 size={15} /> Reset draft</Button></div>
@@ -975,8 +1024,8 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
               <div className="studio-card">
                 <div className="step-heading"><i>3</i><div><h2>Review the render plan</h2><p>Long turns are sentence-split to 800 characters; order is restored after length-bucketed generation.</p></div></div>
                 <div className="control-grid two">
-                  <Field label="Batch strategy"><select value={draft.batchSize} onChange={(event) => setDraft((current) => ({ ...current, batchSize: Number(event.target.value) }))}><option value={1}>B1 · scalar</option><option value={2}>B2 · qualified</option><option value={4}>B4 · qualified maximum</option><option value={6}>B6 · experimental</option><option value={8}>B8 · experimental</option></select></Field>
-                  <Field label="Execution mode"><select value={draft.mode} onChange={(event) => setDraft((current) => ({ ...current, mode: event.target.value as 'upstream' | 'graph' }))}><option value="upstream">Upstream · safe</option><option value="graph">Graph · known omissions</option></select></Field>
+                  <Field label="Batch strategy"><select value={draft.batchSize} disabled={!available.tensorBatch} onChange={(event) => setDraft((current) => ({ ...current, batchSize: Number(event.target.value) }))}><option value={1}>B1 · scalar</option><option value={2}>B2 · qualified</option><option value={4}>B4 · qualified maximum</option><option value={6}>B6 · experimental</option><option value={8}>B8 · experimental</option></select></Field>
+                  <Field label="Execution mode"><select value={draft.mode} disabled={!available.researchModes.includes('graph')} onChange={(event) => setDraft((current) => ({ ...current, mode: event.target.value as 'upstream' | 'graph' }))}><option value="upstream">Upstream · safe</option>{available.researchModes.includes('graph') && <option value="graph">Graph · known omissions</option>}</select></Field>
                 </div>
                 <Disclosure title="Podcast transitions" summary={`${mixSettings.preset} · ${mixSettings.curve} · ${mixSettings.includeMp3 ? 'WAV + MP3' : 'WAV'}`}>
                   <div className="control-grid three">
@@ -997,8 +1046,8 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
                   </div>
                   <Notice tone="info">The selected crossfade shortens positive CSV pauses. If it exceeds the pause, turns overlap. Negative pause_ms always starts the next speaker early and fades the outgoing speaker down over the cutoff window.</Notice>
                 </Disclosure>
-                {(draft.batchSize > 4 || draft.mode === 'graph') ? <Notice tone="warning">This selection is not production-qualified. B6/B8 are unmeasured shape experiments; Graph has known severe semantic failures.</Notice> : <Notice tone="success">B{draft.batchSize} uses the safe upstream model path. B4 measured 2.77× aggregate throughput in a bounded same-voice screen.</Notice>}
-                <div className="form-actions"><Button onClick={() => setDraft((current) => ({ ...current, step: 2 }))}>Back</Button><Button variant="primary" onClick={render} disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />} Render {draft.preparedRows.length} chunks</Button></div>
+                {!available.tensorBatch ? <Notice tone="info">Baseline scheduling uses B1 upstream requests in source order.</Notice> : (draft.batchSize > 4 || draft.mode === 'graph') ? <Notice tone="warning">This selection is not production-qualified. B6/B8 are unmeasured shape experiments; Graph has known severe semantic failures.</Notice> : <Notice tone="success">B{draft.batchSize} uses the safe upstream model path. B4 measured 2.77× aggregate throughput in a bounded same-voice screen.</Notice>}
+                <div className="form-actions"><Button onClick={() => setDraft((current) => ({ ...current, step: 2 }))}>Back</Button><Button variant="primary" onClick={render} disabled={busy || !available.podcastSerial}>{busy ? <LoaderCircle className="spin" size={16} /> : <Play size={16} />} Render {draft.preparedRows.length} chunks</Button></div>
               </div>
               <aside className="review-summary"><span className="eyebrow">Production summary</span><div className="metric-grid two"><div className="metric-card"><span>Script turns</span><strong>{draft.scriptRows.length}</strong></div><div className="metric-card"><span>Render chunks</span><strong>{draft.preparedRows.length}</strong></div><div className="metric-card"><span>Speakers</span><strong>{draft.mappings.length}</strong></div><div className="metric-card"><span>Batch</span><strong>B{draft.batchSize}</strong></div></div><div className="turn-preview">{draft.preparedRows.slice(0, 10).map((row) => <div key={row.order}><span>{row.speaker}</span><p>{row.text}</p><em>{row.language}</em></div>)}</div></aside>
             </div>
@@ -1006,15 +1055,15 @@ export function PodcastPage({ profiles, recentBatches, notify, refresh }: PagePr
           {draft.step === 4 && (
             <div className="render-layout">
               <div className="studio-card render-status">
-                <div className="step-heading"><i>{allComplete ? <Check size={18} /> : <LoaderCircle className={failed ? '' : 'spin'} size={18} />}</i><div><h2>{allComplete ? 'Episode rendering complete' : failed ? 'Render needs attention' : 'Rendering in the shared backend'}</h2><p>{draft.batchId ? `Batch ${draft.batchId.slice(0, 8)} · persists across reloads` : 'Restoring batch state…'}</p></div></div>
+                <div className="step-heading"><i>{allComplete ? <Check size={18} /> : <LoaderCircle className={failed ? '' : 'spin'} size={18} />}</i><div><h2>{allComplete ? 'Episode rendering complete' : failed ? 'Render needs attention' : 'Rendering in the shared backend'}</h2><p>{available.podcastDurable && draft.batchId ? `Batch ${draft.batchId.slice(0, 8)} · durable backend snapshot` : 'Baseline rows · browser draft plus authoritative generation history'}</p></div></div>
                 <div className="render-progress"><div><span style={{ width: `${draft.preparedRows.length ? ((completed + failed) / draft.preparedRows.length) * 100 : 0}%` }} /></div><strong>{completed + failed} / {draft.preparedRows.length}</strong></div>
                 <div className="render-stats"><span><Check size={15} /> {completed} complete</span><span><LoaderCircle size={15} /> {Math.max(0, draft.preparedRows.length - completed - failed)} active</span><span><TriangleAlert size={15} /> {failed} failed</span></div>
                 <div className="metric-grid three podcast-live-metrics"><div className="metric-card"><span>Generated turns</span><strong>{formatNumber(podcastMetrics.duration)} s</strong></div><div className="metric-card"><span>Batch inference wall</span><strong>{formatNumber(podcastMetrics.inference)} s</strong></div><div className="metric-card"><span>Accumulated RTF</span><strong>{formatNumber(podcastMetrics.rtf, 3)}</strong></div></div>
                 <div className="render-turns">{draft.preparedRows.slice(0, 24).map((row) => <div key={row.order} className={row.status || 'ready'}><span>{String(row.order).padStart(3, '0')}</span><strong>{row.speaker}</strong><p>{row.text}</p><Pill tone={statusTone(row.status || 'ready')}>{row.status || 'ready'}</Pill></div>)}</div>
                 {draft.preparedRows.length > 24 && <p className="muted-copy">Showing 24 of {draft.preparedRows.length} turns. All rows continue in the backend.</p>}
-                <div className="form-actions"><Button variant="danger" onClick={cancel} disabled={allComplete}>Cancel active render</Button><Button variant="primary" onClick={exportPodcast} disabled={!allComplete || exporting}>{exporting ? <LoaderCircle className="spin" size={16} /> : <ArrowDownToLine size={16} />} Export {mixSettings.includeMp3 ? 'WAV + MP3' : 'WAV'} bundle</Button></div>
+                <div className="form-actions"><Button variant="danger" onClick={cancel} disabled={allComplete || !capabilities?.features.generation_cancel}>Cancel active render</Button><Button variant="primary" onClick={exportPodcast} disabled={!available.podcastDurable || !allComplete || exporting}>{exporting ? <LoaderCircle className="spin" size={16} /> : <ArrowDownToLine size={16} />} Export {mixSettings.includeMp3 ? 'WAV + MP3' : 'WAV'} bundle</Button></div>
               </div>
-              <aside className="resume-panel"><span className="eyebrow">Resume & recent</span><h2>Nothing gets lost on reload</h2><p>The browser restores this script and cast. Backend history remains authoritative for every generated turn. RTF is inference wall divided by total generated turn duration.</p>{recentBatches.filter((batch) => batch.source === 'studio_podcast').slice(0, 5).map((batch) => <div className="resume-job" key={batch.batch_id}><div><strong>{batch.batch_id.slice(0, 8)}</strong><span>{new Date(batch.created_at).toLocaleString()} · RTF {formatNumber(batch.inference_rtf, 3)}</span></div><Pill tone={batch.failed ? 'danger' : batch.active ? 'active' : 'success'}>{batch.completed}/{batch.total}</Pill></div>)}<Button variant="ghost" onClick={() => void refresh()}><RefreshCw size={15} /> Refresh backend truth</Button></aside>
+              <aside className="resume-panel"><span className="eyebrow">Resume & recent</span><h2>{available.podcastDurable ? 'Nothing gets lost on reload' : 'Baseline continuity'}</h2><p>{available.podcastDurable ? 'The browser restores this script and cast. Backend history remains authoritative for every generated turn. RTF is inference wall divided by total generated turn duration.' : 'The browser retains the draft and generation IDs; Voicebox history remains authoritative for each row. Durable job matrices and exports are not advertised.'}</p>{recentBatches.filter((batch) => batch.source === 'studio_podcast').slice(0, 5).map((batch) => <div className="resume-job" key={batch.batch_id}><div><strong>{batch.batch_id.slice(0, 8)}</strong><span>{new Date(batch.created_at).toLocaleString()} · RTF {formatNumber(batch.inference_rtf, 3)}</span></div><Pill tone={batch.failed ? 'danger' : batch.active ? 'active' : 'success'}>{batch.completed}/{batch.total}</Pill></div>)}<Button variant="ghost" onClick={() => void refresh()}><RefreshCw size={15} /> Refresh backend truth</Button></aside>
             </div>
           )}
         </div>

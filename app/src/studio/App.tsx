@@ -21,7 +21,8 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { studioApi } from './api';
+import { studioApi, studioFeatureAvailability, voiceboxConnectionLabel } from './api';
+import type { VoiceboxServerCapabilities } from './api';
 import { Button, Modal, Pill, Toast } from './components';
 import {
   BatchPage,
@@ -137,6 +138,7 @@ export function StudioApp() {
   const [backendAction, setBackendAction] = useState<'start' | 'restart' | null>(null);
   const [backendState, setBackendState] = useState<BackendControlState | null>(null);
   const [connected, setConnected] = useState(false);
+  const [capabilities, setCapabilities] = useState<VoiceboxServerCapabilities | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [history, setHistory] = useState<Generation[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
@@ -169,9 +171,11 @@ export function StudioApp() {
 
   const refreshSlow = useCallback(async () => {
     try {
+      const nextCapabilities = await studioApi.connect();
       const [nextProfiles, nextHistory, nextStats, batches] = await Promise.all([
         studioApi.profiles(), studioApi.history(100), studioApi.stats(), studioApi.recentBatches(),
       ]);
+      setCapabilities(nextCapabilities);
       setProfiles(nextProfiles.filter((profile) => (profile.voice_type || 'cloned') === 'cloned'));
       setHistory(nextHistory.items);
       setHistoryTotal(nextHistory.total);
@@ -180,11 +184,13 @@ export function StudioApp() {
       setConnected(true);
     } catch {
       setConnected(false);
+      setCapabilities(null);
       void recoverBackend();
     }
   }, [recoverBackend]);
 
   const refreshFast = useCallback(async () => {
+    if (!studioApi.capabilities()) return;
     try {
       const [nextRuntime, nextTasks] = await Promise.all([studioApi.runtime(), studioApi.active()]);
       setRuntime(nextRuntime);
@@ -266,7 +272,8 @@ export function StudioApp() {
     }
   };
 
-  const shared = { profiles, history, runtime, recentBatches, notify, refresh: refreshSlow };
+  const shared = { profiles, history, runtime, recentBatches, capabilities, notify, refresh: refreshSlow };
+  const available = studioFeatureAvailability(capabilities);
 
   return (
     <div className={`studio-shell ${railCollapsed ? 'rail-collapsed' : ''}`}>
@@ -308,8 +315,8 @@ export function StudioApp() {
               title="Open backend controls"
             >
               {connected ? <Wifi size={14} /> : <WifiOff size={14} />}
-              <span>{connected ? runtime?.device_name || runtime?.device || 'Backend connected' : 'Backend unavailable'}</span>
-              {runtime?.model_loaded && <i>Model loaded</i>}
+              <span>{voiceboxConnectionLabel(connected ? capabilities : null)}</span>
+              {connected && <i>{available.runtime ? runtime?.device_name || runtime?.device || 'Runtime available' : 'Core HTTP API'}</i>}
               <ServerCog size={14} />
             </button>
             <Button variant="ghost" onClick={() => setStatsOpen(true)}>
@@ -350,8 +357,10 @@ export function StudioApp() {
         <StatsPanel stats={stats} profiles={profiles} />
         <div className="runtime-summary">
           <span><Mic2 size={15} /> {profiles.length} cloned voices</span>
-          <span>VRAM {formatBytes(runtime?.allocated_vram_bytes)} allocated</span>
-          <Pill tone={runtime?.model_loaded ? 'success' : 'neutral'}>{runtime?.model_loaded ? 'Model resident' : 'Model idle'}</Pill>
+          {available.runtime ? <>
+            <span>VRAM {formatBytes(runtime?.allocated_vram_bytes)} allocated</span>
+            <Pill tone={runtime?.model_loaded ? 'success' : 'neutral'}>{runtime?.model_loaded ? 'Model resident' : 'Model idle'}</Pill>
+          </> : <Pill tone="neutral">Runtime details unavailable in baseline mode</Pill>}
         </div>
       </Modal>
       <Modal

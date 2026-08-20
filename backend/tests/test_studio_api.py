@@ -181,6 +181,29 @@ def test_runtime_metrics_are_nullable_with_an_explicit_reason(studio_client: Tes
     assert "No CUDA-namespace GPU" in payload["gpu_utilization_unavailable_reason"]
 
 
+def test_studio_capabilities_are_stable_versioned_and_truthful(studio_client: TestClient) -> None:
+    response = studio_client.get("/studio/capabilities")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "schema_version": 1,
+        "api_contract": "voicebox-http/1",
+        "server_version": "0.5.0",
+        "features": {
+            "single_generation": True,
+            "generation_cancel": True,
+            "profile_samples": True,
+            "runtime_metrics": True,
+            "tensor_batch": True,
+            "podcast_jobs": True,
+            "research_modes": ["upstream", "fast", "graph"],
+            "sample_maintenance": True,
+            "research_output_flagging": True,
+            "true_audio_streaming": False,
+        },
+    }
+
+
 def test_qwen_batch_route_creates_one_history_row_per_item(
     studio_client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -276,6 +299,9 @@ def test_podcast_job_snapshot_reopens_matrix_and_replaces_one_take(
         },
     )
     assert saved.status_code == 200
+    assert saved.json()["job"]["schema_version"] == 1
+    assert saved.json()["job"]["kind"] == "durable-job-snapshot"
+    assert saved.json()["job"]["id"] == batch_id
     assert saved.json()["job"]["rows"][0]["pause_ms"] == -120
     assert saved.json()["job"]["mix"]["preset"] == "dynamic"
     assert saved.json()["job"]["inferred"] is False
@@ -316,7 +342,31 @@ def test_podcast_export_revision_is_recorded_without_losing_job_snapshot(
     reopened = podcast_jobs.load_job("batch")
     assert reopened is not None
     assert reopened["title"] == "Revision episode"
-    assert reopened["exports"] == [{"revision": "revision-normal"}]
+    assert reopened["exports"] == [{"revision": "revision-normal", "artifact_name": "podcast.zip"}]
+
+
+def test_legacy_podcast_snapshot_migrates_without_machine_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "_data_dir", tmp_path)
+    jobs = tmp_path / "studio-podcast-jobs"
+    jobs.mkdir()
+    (jobs / "legacy.json").write_text(
+        json.dumps({
+            "batch_id": "legacy",
+            "job_id": "legacy",
+            "rows": [],
+            "exports": [{"revision": "r1", "zip_path": r"C:\\voicebox\\podcast.zip"}],
+        }),
+        encoding="utf-8",
+    )
+
+    migrated = podcast_jobs.load_job("legacy")
+
+    assert migrated is not None
+    assert migrated["schema_version"] == 1
+    assert migrated["kind"] == "durable-job-snapshot"
+    assert migrated["id"] == "legacy"
+    assert migrated["exports"] == [{"revision": "r1", "artifact_name": "podcast.zip"}]
+    assert "C:\\" not in json.dumps(migrated)
 
 
 def test_podcast_export_returns_master_transcript_manifest_and_turns(

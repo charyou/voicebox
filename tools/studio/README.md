@@ -100,3 +100,10 @@ icon rail and bottom navigation at narrow breakpoints.
 
 The detailed workflow and architectural rationale live in
 [`tools/studio/HANDOFF.md`](HANDOFF.md).
+
+The planned separation into a baseline-compatible standalone client, optional
+local companion, and Podcast MCP surface is documented in
+[`tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`](SEPARATION-RELEASE-MCP-PLAN.md).
+
+A context-free prompt for the next implementation session is available in
+[`tools/studio/NEXT-SESSION-PROMPT.md`](NEXT-SESSION-PROMPT.md).

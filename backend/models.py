@@ -180,6 +180,30 @@ class QwenBatchCancelRequest(BaseModel):
     generation_ids: list[str] = Field(..., min_length=1, max_length=500)
 
 
+class VoiceboxServerFeatureSet(BaseModel):
+    """Versioned feature flags consumed by the standalone Studio client."""
+
+    single_generation: bool
+    generation_cancel: bool
+    profile_samples: bool
+    runtime_metrics: bool
+    tensor_batch: bool
+    podcast_jobs: bool
+    research_modes: list[Literal["upstream", "fast", "graph"]]
+    sample_maintenance: bool
+    research_output_flagging: bool
+    true_audio_streaming: bool = False
+
+
+class VoiceboxServerCapabilities(BaseModel):
+    """Stable read-only Studio negotiation document."""
+
+    schema_version: Literal[1] = 1
+    api_contract: Literal["voicebox-http/1"] = "voicebox-http/1"
+    server_version: str
+    features: VoiceboxServerFeatureSet
+
+
 class PodcastExportRow(BaseModel):
     """One ordered, already-generated turn in a Studio podcast export."""
 
@@ -235,6 +259,7 @@ class PodcastJobRow(BaseModel):
 class PodcastJobUpsert(BaseModel):
     """Exact production settings saved immediately after a Podcast is queued."""
 
+    schema_version: Literal[1] = 1
     job_id: str = Field(..., min_length=1, max_length=120)
     title: str = Field(default="Voicebox Podcast", min_length=1, max_length=160)
     batch_size: Literal[1, 2, 4, 6, 8] = 2

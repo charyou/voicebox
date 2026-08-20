@@ -1,6 +1,6 @@
 # AMD/ROCm Performance Handoff
 
-**Updated:** 2026-08-12
+**Updated:** 2026-08-20
 **Branch:** `codex/windows-amd-rocm` (starting commit `5e17e71`)
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
 Canonical Phase 1 is complete for the active Windows scope with an
@@ -14,10 +14,113 @@ evidence and the full ROCm 7.14 feature
 audit are in `ROCM-714-EVALUATION.md`; read `ROADMAP-STATUS.md` for the current
 requirement mapping.
 
+The Studio release boundary and Priority-A baseline/enhanced negotiation are
+implemented; the optional loopback companion and Podcast MCP remain planned in
+`tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`. This adds no performance evidence
+and does not change the exact Qwen StaticCache investigation. It is a parallel
+no-GPU release track that keeps model/runtime work out of Studio.
+
 This is the context-free continuation point for a new session. `AGENTS.md` and
 `CLAUDE.md` are byte-identical and contain the binding contracts and commands.
 Read them, then `ROADMAP.md`, `ROADMAP-STATUS.md`, and this file. Benchmark
 outputs and user reference data are intentionally ignored by Git.
+
+## Session N+10 Studio Priority A compatibility boundary
+
+### Confirmed implementation and decisions
+
+- The fork exposes a stable read-only `/studio/capabilities` schema-v1 document
+  with `voicebox-http/1` identity and explicit core/enhanced features. It does
+  not load an engine. `true_audio_streaming` is false because the existing
+  stream route chunks a completed WAV.
+- A 404 enters a conservative baseline adapter that reads only `/health` and
+  `/openapi.json`. Exact route/method presence controls core support; no GPU,
+  vendor, version, OS, or backend heuristic is used. Missing core routes do not
+  invent generation or Podcast support.
+- One React build reports Disconnected/Baseline/Enhanced. Baseline preserves
+  profiles, samples, Create/history, ordered scalar Batch, and scalar Podcast
+  generation through `/generate`; runtime telemetry, tensor batching, durable
+  Podcast jobs/remix/export, fork research modes/flagging, and fork-only sample
+  maintenance are hidden or disabled. Enhanced retains the prior full flow.
+- Runtime schemas now define versioned Format Preset, Series Bible, Guest
+  Dossier, Episode Brief, Writer Handoff, Imported Script, and Durable Job
+  Snapshot contracts. Stable IDs and portability validation exclude machine
+  paths. Editorial writer/import contracts exclude local profile IDs; those
+  first enter the local Production Cast. Guided and exploratory topics require
+  explicit selection before writer handoff.
+- The existing Podcast parser and row types remain authoritative. Legacy format
+  presets and backend Podcast snapshots migrate to schema v1. Saved export
+  metadata now retains a portable artifact filename rather than a machine path.
+- No Podcast MCP was scaffolded. The actual Studio MCP surface remains absent;
+  the global frontend lint gate is red on pre-existing repository diagnostics,
+  so Priority B did not start.
+
+### Evidence, risks, and exact continuation
+
+- 7 Node contract tests passed; 15 focused Studio backend tests passed using
+  bundled Python 3.12.13 plus reference-venv packages. TypeScript passed.
+- The normal build failed only when Vite tried to clear the locked
+  `app/dist/assets`; the equivalent multi-entry production build passed to the
+  ignored `backend/tests/.tmp-priority-a-build` target.
+- Required `npm run lint` was executed and failed on existing application-wide
+  Biome accessibility/style findings. Scoped Ruff passed for touched route,
+  service, and test files; whole-file `backend/models.py` Ruff remains blocked
+  by its pre-existing typing/line-length debt. `git diff --check` is part of the
+  final handoff gate.
+- No browser/stock-server interaction smoke ran. Baseline multi-row submission
+  can partially queue if the HTTP connection fails mid-loop; a future companion
+  should own idempotent durable orchestration before claiming equivalent job
+  guarantees.
+- No model, GPU, audio generation, benchmark, push, PR, or external mutation
+  ran. No performance conclusion changed and `ROADMAP-STATUS.md` was not
+  modified.
+
+Exact next release-track action: resolve or baseline the global Biome gate,
+then run one live stock-server Create and small serial Podcast interaction
+smoke. After both are green, implement read-only companion MCP resources and
+`get_podcast_writer_handoff` against schema v1. Keep script submit and all
+render/remix/export mutations out until validation and idempotency are tested.
+
+## Session N+9 Studio separation and MCP release plan
+
+### Confirmed facts and decisions
+
+- The root license is MIT and permits a separate modified/distributed Studio
+  repository when the copyright and permission notice are retained. Public
+  release still needs a third-party asset/dependency audit and clear unofficial
+  attribution/naming.
+- The present React Studio is fully compatible with this fork but only partly
+  compatible with stock upstream Voicebox. Core health, profiles, individual
+  generation, cancellation/retry, history, audio, stats, and active tasks are
+  reusable. Runtime telemetry, Qwen tensor batches, durable Podcast jobs,
+  research flags, and selected sample maintenance are extensions.
+- The selected boundary keeps Voicebox as the only model/API owner. A future
+  optional loopback Studio companion remains an HTTP client and may own Studio
+  presets/job state, audio composition, local supervision, compatibility
+  fallbacks, and Studio MCP without importing a TTS engine.
+- A stock server should receive a useful baseline: serial Podcast rows through
+  `/generate` and graceful hiding/fallback of unsupported features. The fork
+  activates enhanced capabilities through negotiation, not server-name or
+  version guesses.
+- Podcast MCP starts with one read call for a portable writer handoff and one
+  validated script-submit call. Series worldbuilding/format stays reusable;
+  guests and topics belong to episode briefs; local Voicebox profile IDs enter
+  only during production casting.
+- Current `/generate/stream` is completed-WAV response chunking, not true audio
+  generation streaming. MCP transport streaming must remain a separate label.
+
+### Exact release-track continuation
+
+1. Add a conservative baseline/enhanced capability contract and client adapter.
+2. Define versioned schemas for format preset, series bible, guest dossier,
+   episode brief, writer handoff, imported script, and durable job snapshot.
+3. Implement read-only Podcast MCP resources plus
+   `get_podcast_writer_handoff`, then `submit_podcast_script`.
+4. Test against baseline and enhanced mocks before extracting a focused release
+   branch. Keep the existing small Podcast/quality smoke as the later GPU gate.
+
+This work is documentation only so far; no server, frontend, or MCP behavior
+was changed and no runtime test was claimed.
 
 ## Session N+8 durable Podcast jobs and remix workflow
 

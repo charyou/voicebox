@@ -33,6 +33,72 @@ The React Studio is the default. The former Gradio UI remains temporarily
 available through `VOICEBOX_STUDIO_LEGACY_GRADIO=1`, but it is not the product
 surface and should not drive new UX decisions.
 
+## 2026-08-20 Priority A compatibility and Podcast contracts
+
+### Decisions and contracts
+
+- The fork now exposes one read-only `GET /studio/capabilities` document with
+  `schema_version: 1` and `api_contract: voicebox-http/1`. This endpoint does
+  not inspect or initialize an engine. Its enhanced fields are explicit;
+  `true_audio_streaming` is false.
+- A capabilities 404 means an older server. The client verifies `/health` and
+  reads `/openapi.json`, then derives only exact baseline path/method support.
+  Missing core operations fail closed. Server version, GPU, vendor, runtime,
+  and backend strings never activate a feature.
+- The same React build renders `Disconnected`, `Voicebox baseline`, or
+  `Voicebox enhanced`. Baseline retains profiles, samples, Create, history,
+  scalar Batch, and scalar Podcast production. Runtime details, tensor batch,
+  durable Podcast jobs/remix/export, research-only modes/flagging, sample audio
+  download/replacement/mono conversion are hidden or disabled. Enhanced keeps
+  the complete existing fork flow.
+- Baseline Batch/Podcast submits ordered `/generate` requests with `upstream`
+  semantics and omits the fork-only optimization field. Voicebox remains the
+  only queue/model owner. Browser draft plus recorded generation IDs permit a
+  baseline Podcast to poll authoritative history across reload; this is not a
+  durable backend job and the UI says so.
+- `podcastContracts.ts` is the runtime-validated schema-v1 contract source for
+  Format Preset, Series Bible, Guest Dossier, Episode Brief, Writer Handoff,
+  Imported Script, and Durable Job Snapshot. Existing `ScriptRow` and
+  `parsePodcastScript` remain the import domain; no second parser was added.
+  Series owns reusable world/hosts/tone/rules/continuity, Episode owns topic
+  and guest selection, and Guest Dossiers are independently reusable.
+- Guided/exploratory briefs require an explicit selected-topic checkpoint
+  before `createWriterHandoff`. Writer handoff and Imported Script are strict
+  editorial contracts and reject local profile IDs. The local Production Cast
+  is the first place profiles appear. Portable contracts reject Windows/UNC/
+  common absolute Unix/file-URI paths.
+- Backend Podcast snapshots now carry schema version 1, kind, and stable ID.
+  Legacy snapshots migrate on read; absolute `zip_path` fields become portable
+  `artifact_name` values. Internal filesystem resolution remains private to
+  the backend.
+
+### Validated flows and failures
+
+- `npm run test:studio-contracts`: 7 passed. This covers 404 baseline fallback,
+  missing-core fail-closed behavior, ordered scalar fallback without
+  `optimization_mode`, Enhanced tensor routing, capability-driven Runtime/
+  Batch/Podcast availability, guided/exploratory checkpoints, portable writer
+  handoff, parser-row reuse, and schema migration.
+- `backend/tests/test_studio_api.py`: 15 passed with the documented bundled
+  Python 3.12.13 plus the reference venv packages; no model was initialized.
+- `npm run typecheck` passed. `npm run build` reached output cleanup but failed
+  because `app/dist/assets` is locked; the same Vite multi-entry build passed
+  to `backend/tests/.tmp-priority-a-build`.
+- `npm run lint` was executed and failed on existing repository-wide Biome
+  accessibility/style diagnostics outside Priority A. Scoped Ruff passed for
+  route/service/test files; `backend/models.py` still has its pre-existing
+  whole-file modernization debt. No unrelated lint rewrite was attempted.
+- No browser interaction smoke and no live stock Voicebox server smoke ran.
+  No GPU, model, audio generation, benchmark, push, PR, or external action ran.
+
+The optional Podcast MCP was not started. The real Studio MCP surface is still
+empty: no resources, HTTP mount, or `get_podcast_writer_handoff` tool exists.
+Exact next action: clear/waive the global lint gate and run one stock-server
+Create plus small serial Podcast interaction smoke; then implement read-only
+companion resources and `get_podcast_writer_handoff` against the schema-v1
+contracts. Do not add `submit_podcast_script` until parser validation and
+idempotency are specified and tested.
+
 ## Information architecture
 
 The persistent shell contains six workspaces:
@@ -375,6 +441,14 @@ profiles and persisted history were visible after reconnect.
 
 ## Remaining risks and next work
 
+The release boundary and MCP direction are now specified in
+[`SEPARATION-RELEASE-MCP-PLAN.md`](SEPARATION-RELEASE-MCP-PLAN.md). The key
+decision is to keep Voicebox as the model/API owner and make Studio plus an
+optional loopback companion responsible for workflow state, compatibility
+fallbacks, Podcast context, composition, and Studio MCP. Stock servers get a
+baseline serial workflow; enhanced fork capabilities are negotiated rather
+than assumed.
+
 - Add per-row runaway limits before treating long Podcast batches as robust.
 - Run varied-voice, long-form retained-audio batches and blind human
   splice/prosody/similarity listening.
@@ -391,3 +465,9 @@ Exact next action: run the Studio with an existing cloned profile, execute a
 small safe upstream Podcast job, kill/restart the backend during an idle period,
 verify resume/export from backend history, then proceed to the retained-audio
 varied-voice quality gate.
+
+Before that GPU-backed qualification, use the current no-inference development
+window to add capability negotiation, baseline/enhanced client adapters, and
+versioned Podcast writer-handoff schemas. Then scaffold the read-only
+`get_podcast_writer_handoff` MCP operation. This is a parallel release track;
+it does not supersede the performance roadmap's StaticCache investigation.

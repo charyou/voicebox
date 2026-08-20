@@ -6,6 +6,67 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 14 — 2026-08-20 — Studio Priority A compatibility contracts
+
+### Changes
+
+- Added the schema-v1 `GET /studio/capabilities` fork endpoint and a single
+  baseline/enhanced client adapter. A 404 falls back through read-only health
+  and exact OpenAPI path/method probes; no vendor, GPU, or version heuristic is
+  used and true audio streaming remains false.
+- Added truthful Disconnected/Baseline/Enhanced UI states. Baseline retains
+  core Create/history/profiles and safely queues Batch/Podcast rows through
+  ordered scalar `/generate`; fork-only runtime, tensor, durable Podcast,
+  research, and sample-audio actions are hidden or disabled. Enhanced retains
+  the existing full flow.
+- Added runtime-validated schema-v1 contracts and migration for Format Preset,
+  Series Bible, Guest Dossier, Episode Brief, Writer Handoff, Imported Script,
+  and Durable Job Snapshot. Editorial contracts exclude local profile IDs and
+  machine paths; guided/exploratory modes require topic selection before the
+  writer handoff.
+- Versioned existing backend Podcast snapshots and migrated absolute export
+  paths to portable artifact names. Existing parser/row types remain the one
+  script domain.
+- Added short Node contract tests and backend capability/snapshot tests. Seven
+  Node and fifteen Python tests passed; TypeScript and an alternate-output
+  production build passed. The required global lint remains red on pre-existing
+  repository diagnostics, so the optional MCP scaffold was not started. No GPU
+  or performance work ran.
+
+### Files changed
+
+- `app/src/studio/{App,api,pages,podcast,podcastContracts,types}.ts*`,
+  `app/tests/studio-contracts.test.mjs`, `app/package.json`
+- `backend/models.py`, `backend/routes/studio.py`,
+  `backend/services/podcast_jobs.py`, `backend/tests/test_studio_api.py`
+- `tools/studio/{SEPARATION-RELEASE-MCP-PLAN,HANDOFF}.md`, `HANDSOFF.md`,
+  `Changelog_Fork.MD`
+
+## Session 13 — 2026-08-20 — Studio separation and Podcast MCP plan
+
+### Changes
+
+- Documented a strict boundary between the Voicebox model server, the React
+  Studio, and an optional loopback Studio companion that remains HTTP-only.
+- Audited present Studio calls into stock versus fork-only API capabilities and
+  defined baseline/enhanced compatibility with graceful serial Podcast
+  fallbacks.
+- Defined release gates for a focused branch first and a possible standalone
+  GitHub repository later, including MIT attribution and third-party license
+  checks.
+- Specified a Podcast MCP workflow based on reusable series bibles, per-episode
+  guests/topics, a one-call portable writer handoff, validated script import,
+  explicit production casting, and durable render/remix/export jobs.
+- Prioritized capability negotiation, versioned Podcast schemas, mock contract
+  tests, and a read-only MCP adapter before any additional GPU-backed work.
+
+### Files changed
+
+- `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`
+- `tools/studio/NEXT-SESSION-PROMPT.md`
+- `tools/studio/{README,HANDOFF}.md`
+- `HANDSOFF.md`, `Changelog_Fork.MD`
+
 ## Session 12 — 2026-08-12 — Durable Podcast jobs and remix workspace
 
 ### Changes
@@ -42,86 +103,29 @@ transcripts, or secrets.
 
 ## Session 11 — 2026-08-12 — Podcast finishing and voice maintenance
 
-### Changes
-
-- Fixed stale Podcast render identity after script/cast edits by invalidating
-  prepared rows, batch/job IDs, and generation IDs, and by preventing forward
-  stepper jumps into old output.
-- Clustered History rows into Podcast jobs and added aggregate throughput RTF
-  from deduplicated tensor-batch inference wall over total generated duration.
-- Added Off/Normal/Dynamic/Advanced Podcast transition presets, equal-power/
-  S-curve/linear fades, line-length-aware overlaps, and negative-pause
-  interruption cutoffs. Export manifests record the applied transitions.
-- Added optional FFmpeg-gated MP3 alongside the existing WAV/turn/transcript/
-  manifest bundle.
-- Added editing for cloned profiles and their samples: metadata, exact
-  transcript, playback/download, replacement, additional samples, and explicit
-  mono conversion. Audio mutations keep backups and invalidate voice caches.
-- Replaced the small Podcast prompt with a structured writer's-room handoff,
-  format presets, and reusable podcast-series contracts stored independently
-  from local voice casting.
-- Diagnosed the live runtime as one real ROCm backend/model owner; B4 uses one
-  resident model with four tensor rows, not duplicate models. Graceful restart
-  returned with a new healthy model-unloaded backend PID.
-- Validation passed 32 focused tests, TypeScript checking, Vite build, scoped
-  Ruff, live API checks, and interaction/reload/Full-HD browser QA. No model
-  generation or new performance benchmark was run.
-
-### Files changed
-
-- `app/src/studio/{api,pages,podcast,types}.ts*`, `app/src/studio/studio.css`
-- `backend/models.py`, `backend/routes/{generations,profiles,studio}.py`,
-  `backend/services/profiles.py`, `backend/tests/test_studio_api.py`
-- `tools/studio/HANDOFF.md`, `HANDSOFF.md`, `ROADMAP-STATUS.md`,
-  `Changelog_Fork.MD`
+Fixed stale Podcast cast/output identity, added clustered job history and
+correct aggregate RTF, introduced deterministic transition/remix presets plus
+optional MP3, and added recoverable sample maintenance. The structured
+writer's-room prompt kept editorial identity separate from local casting.
+Focused tests, TypeScript, build, Ruff, live API, restart, responsive browser,
+and reload QA passed; no new performance benchmark ran. Files: Studio
+API/pages/podcast/types/CSS, Podcast/profile backend models/routes/services and
+tests, plus Studio/project handoff/status documentation.
 
 ## Session 10 — 2026-08-12 — Professional workflow-first Studio
 
-### Changes
-
-- Replaced the default Gradio Studio surface with a React/Vite application on
-  the repository's existing React, Tailwind, Radix, Lucide, Framer Motion, and
-  Zustand stack. The Python command remains the launcher and the legacy Gradio
-  screen is opt-in.
-- Added a responsive Windows-first shell with Create, Podcast, Batch, Research,
-  Voices, and History workspaces, global backend activity, and all-time stats.
-  Advanced/debug controls use progressive disclosure.
-- Split Podcast into an independent editorial prompt brief and four production
-  steps: import script, map detected speakers to profiles/default languages,
-  review the render plan, then render/resume/export. Per-row script language
-  overrides the mapped speaker default.
-- Persisted batch identity and order in generation history, added batch restore
-  and recent-job endpoints, and raised the bounded request maximum from 200 to
-  500 so the reported 215-turn script is accepted.
-- Added a backend podcast composer that validates completed rows and exports a
-  master WAV, individual turns, transcript CSV, and manifest ZIP.
-- Expanded Research with independent batching/chunking selection, documented
-  recipe cards, and speed/risk/claim boundaries. B6/B8 are available only as
-  explicit unmeasured experiments; B4 remains the largest qualified size.
-- Browser QA exercised prompt/production separation, speaker detection,
-  reload persistence, global stats, and 1920/1280/900/700-pixel layouts. The
-  exact Python launcher was separately tested from a verified stopped backend.
-- Added a token-protected loopback supervisor outside FastAPI so Studio can
-  auto-start a missing backend and expose manual start/restart while `/api` is
-  unavailable. Restart requests graceful shutdown and then reuses the preferred
-  ROCm discovery order. Fixed compatible-Python pywin32/Torch DLL paths and
-  rejected web-only Python runtimes that cannot import Torch.
-- Made cold backend startup asynchronous so the Studio shell appears
-  immediately, serialized lifecycle actions, and prevented health polling from
-  racing automatic recovery against a manual restart. Browser QA confirmed an
-  explicit restart state and reconnect to a new healthy backend PID.
-- Validation passed 36 focused tests, scoped Ruff, TypeScript checking, and a
-  Vite multi-entry production build. No model generation or new benchmark was
-  run.
+Added the workflow-first React/Vite Studio, Podcast editorial/production split,
+durable batch identity, Podcast export, responsive shell, and token-protected
+loopback backend supervision. The Studio remained an HTTP-only client and the
+legacy Gradio UI became opt-in. Focused tests, TypeScript, Ruff, builds, browser
+breakpoints, stopped-port autostart, and manual restart/reconnect passed; no new
+model benchmark was run.
 
 ### Files changed
 
 - `app/studio.html`, `app/src/studio/*`, `app/vite.config.ts`
-- `tools/studio/app.py`, `tools/studio/README.md`, `tools/studio/UX.md`,
-  `tools/studio/HANDOFF.md`
-- generation/history ORM, migrations, Pydantic models, routes/services, focused
-  tests, and `backend/routes/studio.py`
-- `HANDSOFF.md`, `ROADMAP-STATUS.md`, `Changelog_Fork.MD`
+- `tools/studio/*`, generation/history persistence and routes,
+  `backend/routes/studio.py`, focused tests, and handoff/status documentation
 
 ## Session 9 — 2026-08-11 — Safe Qwen batching and Podcast Studio
 

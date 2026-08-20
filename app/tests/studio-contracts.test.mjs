@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  negotiateVoiceboxCapabilities,
+  studioApi,
+  studioFeatureAvailability,
+  voiceboxConnectionLabel,
+} from '../src/studio/api.ts';
+import {
+  createImportedScriptContract,
+  createWriterHandoff,
+  migratePodcastContract,
+  validatePodcastContract,
+} from '../src/studio/podcastContracts.ts';
+
+const jsonResponse = (value, status = 200) => new Response(JSON.stringify(value), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+const baselineOpenApi = (includeGenerate = true) => ({
+  paths: {
+    ...(includeGenerate ? { '/generate': { post: {} } } : {}),
+    '/generate/{generation_id}/cancel': { post: {} },
+    '/profiles': { get: {}, post: {} },
+    '/profiles/{profile_id}/samples': { get: {}, post: {} },
+    '/history': { get: {} },
+    '/tasks/active': { get: {} },
+  },
+});
+
+const enhancedDocument = {
+  schema_version: 1,
+  api_contract: 'voicebox-http/1',
+  server_version: '0.5.0',
+  features: {
+    single_generation: true,
+    generation_cancel: true,
+    profile_samples: true,
+    runtime_metrics: true,
+    tensor_batch: true,
+    podcast_jobs: true,
+    research_modes: ['upstream', 'fast', 'graph'],
+    sample_maintenance: true,
+    research_output_flagging: true,
+    true_audio_streaming: false,
+  },
+};
+
+test('404 capabilities fallback proves a conservative baseline with read-only probes', async () => {
+  const generationBodies = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/studio/capabilities')) return jsonResponse({ detail: 'Not Found' }, 404);
+    if (url.endsWith('/health')) return jsonResponse({ status: 'healthy' });
+    if (url.endsWith('/openapi.json')) return jsonResponse(baselineOpenApi());
+    if (url.endsWith('/generate')) {
+      generationBodies.push(JSON.parse(init.body));
+      return jsonResponse({ id: `generation-${generationBodies.length}`, profile_id: 'profile-1', text: generationBodies.at(-1).text, language: 'en', status: 'generating', created_at: '2026-08-20T00:00:00Z' });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+
+  const capabilities = await negotiateVoiceboxCapabilities();
+  const available = studioFeatureAvailability(capabilities);
+
+  assert.equal(voiceboxConnectionLabel(capabilities), 'Voicebox baseline');
+  assert.equal(available.singleGeneration, true);
+  assert.equal(available.podcastSerial, true);
+  assert.equal(available.runtime, false);
+  assert.equal(available.tensorBatch, false);
+  assert.equal(available.podcastDurable, false);
+  assert.deepEqual(available.researchModes, ['upstream']);
+  assert.equal(capabilities.features.true_audio_streaming, false);
+
+  const queued = await studioApi.generateBatch(
+    [
+      { profile_id: 'profile-1', text: 'First', language: 'en', seed: 42 },
+      { profile_id: 'profile-1', text: 'Second', language: 'en', seed: 42 },
+    ],
+    { batchSize: 4, mode: 'graph', source: 'studio_podcast' },
+  );
+  assert.equal(queued.batch_size, 1);
+  assert.deepEqual(generationBodies.map((body) => body.text), ['First', 'Second']);
+  assert.ok(generationBodies.every((body) => !('optimization_mode' in body)));
+});
+
+test('fallback does not invent generation or Podcast support when core routes are missing', async () => {
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/studio/capabilities')) return jsonResponse({}, 404);
+    if (url.endsWith('/health')) return jsonResponse({ status: 'healthy' });
+    if (url.endsWith('/openapi.json')) return jsonResponse(baselineOpenApi(false));
+    throw new Error(`Unexpected request ${url}`);
+  };
+
+  const available = studioFeatureAvailability(await negotiateVoiceboxCapabilities());
+
+  assert.equal(available.singleGeneration, false);
+  assert.equal(available.podcastSerial, false);
+  assert.deepEqual(available.researchModes, []);
+});
+
+test('enhanced negotiation preserves the tensor-batch flow without a second client build', async () => {
+  const calls = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url.endsWith('/studio/capabilities')) return jsonResponse(enhancedDocument);
+    if (url.endsWith('/generate/qwen-batch')) {
+      return jsonResponse({
+        batch_id: 'batch-1',
+        batch_size: 2,
+        generations: [{ id: 'generation-1', profile_id: 'profile-1', text: 'Hello', language: 'en', status: 'generating', created_at: '2026-08-20T00:00:00Z' }],
+      });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+
+  const capabilities = await studioApi.connect();
+  const result = await studioApi.generateBatch(
+    [{ profile_id: 'profile-1', text: 'Hello', language: 'en', seed: 42 }],
+    { batchSize: 2, mode: 'upstream', source: 'studio_batch' },
+  );
+
+  assert.equal(voiceboxConnectionLabel(capabilities), 'Voicebox enhanced');
+  assert.equal(studioFeatureAvailability(capabilities).podcastDurable, true);
+  assert.equal(result.batch_id, 'batch-1');
+  assert.equal(calls.at(-1).url, '/api/generate/qwen-batch');
+  assert.equal(JSON.parse(calls.at(-1).init.body).batch_size, 2);
+});
+
+const series = migratePodcastContract('series-bible', {
+  id: 'series-ada',
+  name: 'Ada on Systems',
+  oneSentencePromise: 'Rigorous conversations about systems and their consequences.',
+  worldbuilding: ['The show treats technical choices as human choices.'],
+  hosts: [{ id: 'host-ada', name: 'Ada', role: 'Recurring host and continuity anchor' }],
+  tone: 'Curious, precise, and candid.',
+  rules: ['Distinguish evidence from inference.'],
+  continuity: ['Season one follows the cost of hidden complexity.'],
+});
+const guest = migratePodcastContract('guest-dossier', {
+  id: 'guest-grace',
+  name: 'Grace',
+  editorialIdentity: 'A pragmatic compiler engineer.',
+  expertise: ['Language tooling'],
+  worldview: 'Readable systems survive longer.',
+  boundaries: ['Do not invent employers or credentials.'],
+  speakingTraits: ['Short examples before abstractions.'],
+});
+const guidedEpisode = (status, selectedTopic) => migratePodcastContract('episode-brief', {
+  id: 'episode-compiler-costs',
+  seriesBibleId: 'series-ada',
+  title: 'The Cost of Convenience',
+  goal: 'Explain how convenience layers move complexity.',
+  topicMode: 'guided',
+  topicGuidance: 'Choose one concrete compiler or runtime trade-off.',
+  topicSelection: { status, selectedTopic },
+  requiredFacts: ['Claims must stay inside approved context.'],
+  guestDossierIds: ['guest-grace'],
+  language: 'en',
+  targetLength: '12 minutes',
+  approvedContextReferences: [{ id: 'context-notes', label: 'Approved research notes', reference: 'https://example.invalid/notes', approved: true }],
+  continuityNotes: ['Return to the season theme without repeating episode one.'],
+});
+
+test('guided and exploratory topics require an explicit checkpoint before a writer handoff', () => {
+  assert.throws(
+    () => createWriterHandoff({ id: 'handoff-pending', seriesBible: series, episodeBrief: guidedEpisode('pending', null), guests: [guest] }),
+    /topic-selection checkpoint/,
+  );
+  const exploratory = { ...guidedEpisode('pending', null), id: 'episode-exploration', topicMode: 'exploratory' };
+  assert.throws(
+    () => createWriterHandoff({ id: 'handoff-exploratory', seriesBible: series, episodeBrief: exploratory, guests: [guest] }),
+    /topic-selection checkpoint/,
+  );
+});
+
+test('writer handoff contains Series, Episode and Guest context without local profile IDs', () => {
+  const handoff = createWriterHandoff({
+    id: 'handoff-selected',
+    seriesBible: series,
+    episodeBrief: guidedEpisode('selected', 'When compiler convenience becomes runtime debt'),
+    guests: [guest],
+  });
+  const serialized = JSON.stringify(handoff);
+
+  assert.equal(handoff.seriesBible.id, 'series-ada');
+  assert.equal(handoff.episodeBrief.topicSelection.status, 'selected');
+  assert.equal(handoff.guests[0].id, 'guest-grace');
+  assert.deepEqual(handoff.outputFormat.columns, ['order', 'speaker', 'text', 'pause_ms', 'language']);
+  assert.doesNotMatch(serialized, /profile_?id|profileId|[A-Za-z]:\\/i);
+});
+
+test('imported scripts reuse parsed row shape and reject production-cast fields', () => {
+  const script = createImportedScriptContract({
+    id: 'script-1',
+    episodeId: 'episode-compiler-costs',
+    sourceFormat: 'csv',
+    rows: [{ sourceOrder: 1, speaker: 'Ada', text: 'Welcome.', language: 'en', pauseMs: 250 }],
+  });
+  assert.equal(script.rows[0].sourceOrder, 1);
+  assert.throws(
+    () => validatePodcastContract('imported-script', { ...script, profileId: 'local-profile' }),
+    /unrecognized key/i,
+  );
+});
+
+test('legacy format presets migrate to the versioned portable contract', () => {
+  const preset = migratePodcastContract('format-preset', { id: 'interview', name: 'Interview', brief: 'A focused interview.' });
+  assert.equal(preset.schemaVersion, 1);
+  assert.equal(preset.kind, 'format-preset');
+  assert.equal(preset.outputFormat.mediaType, 'text/csv');
+  assert.throws(() => migratePodcastContract('format-preset', { ...preset, schemaVersion: 99 }), /Unsupported/);
+});
