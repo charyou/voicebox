@@ -6,100 +6,116 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
-## Session 14 — 2026-08-20 — Studio Priority A compatibility contracts
+## Session 17 — 2026-08-21 — Studio MCP setup workspace
 
 ### Changes
 
-- Added the schema-v1 `GET /studio/capabilities` fork endpoint and a single
-  baseline/enhanced client adapter. A 404 falls back through read-only health
-  and exact OpenAPI path/method probes; no vendor, GPU, or version heuristic is
-  used and true audio streaming remains false.
-- Added truthful Disconnected/Baseline/Enhanced UI states. Baseline retains
-  core Create/history/profiles and safely queues Batch/Podcast rows through
-  ordered scalar `/generate`; fork-only runtime, tensor, durable Podcast,
-  research, and sample-audio actions are hidden or disabled. Enhanced retains
-  the existing full flow.
-- Added runtime-validated schema-v1 contracts and migration for Format Preset,
-  Series Bible, Guest Dossier, Episode Brief, Writer Handoff, Imported Script,
-  and Durable Job Snapshot. Editorial contracts exclude local profile IDs and
-  machine paths; guided/exploratory modes require topic selection before the
-  writer handoff.
-- Versioned existing backend Podcast snapshots and migrated absolute export
-  paths to portable artifact names. Existing parser/row types remain the one
-  script domain.
-- Added short Node contract tests and backend capability/snapshot tests. Seven
-  Node and fifteen Python tests passed; TypeScript and an alternate-output
-  production build passed. The required global lint remains red on pre-existing
-  repository diagnostics, so the optional MCP scaffold was not started. No GPU
-  or performance work ran.
+- Added a seventh Studio workspace for the existing Voicebox Streamable HTTP
+  MCP endpoint, including the configured host, port, path, and backend state.
+- Added copy-ready Claude Code CLI, Codex TOML, OpenCode JSON, and generic JSON
+  presets with distinct per-client binding headers.
+- Added a real MCP initialize-handshake connection test, the registered core
+  tool summary, official client documentation links, responsive layout, and
+  contract coverage for custom backend ports and preset generation.
+- Studio contracts, TypeScript checking, scoped lint, and the Vite multi-entry
+  production build passed. No model, GPU, generation, benchmark, push, or PR
+  work ran.
 
 ### Files changed
 
-- `app/src/studio/{App,api,pages,podcast,podcastContracts,types}.ts*`,
-  `app/tests/studio-contracts.test.mjs`, `app/package.json`
-- `backend/models.py`, `backend/routes/studio.py`,
-  `backend/services/podcast_jobs.py`, `backend/tests/test_studio_api.py`
-- `tools/studio/{SEPARATION-RELEASE-MCP-PLAN,HANDOFF}.md`, `HANDSOFF.md`,
+- `app/src/studio/App.tsx`, `app/src/studio/McpPage.tsx`,
+  `app/src/studio/mcpConfig.ts`, `app/src/studio/studio.css`
+- `app/src/global.d.ts`, `app/vite.config.ts`,
+  `app/tests/studio-contracts.test.mjs`
+- `CHANGELOG.md`, `Changelog_Fork.MD`, `tools/studio/HANDOFF.md`,
+  `tools/studio/README.md`, `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`
+
+## Session 16 — 2026-08-21 — Studio cold-start regression and ROCm launch audit
+
+### Changes
+
+- Reproduced the post-`6cbe967` Podcast failure with the backend unavailable:
+  `PodcastPage` repeatedly rewrote its persisted draft while capabilities were
+  unknown, producing `Maximum update depth exceeded` and an apparent internal
+  runtime/blank-screen failure.
+- Made capability reconciliation inert during connection startup, idempotent
+  once capabilities are known, and reference-preserving when no downgrade is
+  required. Existing B-size/mode choices now survive the unknown-capability
+  interval.
+- Added disconnected, enhanced, baseline-downgrade, and idempotency coverage.
+  Nine Studio contract tests, TypeScript checking, a production build, and an
+  offline browser cold-start passed without update-depth warnings.
+- Repeated the supported launcher test from closed ports with normal AppData
+  access. Studio rendered before backend import completed, then selected the
+  ROCm 7.14 environment and reported Torch 2.12.0/ROCm 7.14 on the RX 9070 XT.
+  Capability, model-load, tensor-batch, and Podcast snapshot writes returned
+  successfully. The earlier reported 500s were SQLite `readonly database`
+  failures from a Codex-sandboxed test launch, not HIP/ROCm runtime failures.
+
+### Files changed
+
+- `app/src/studio/api.ts`, `app/src/studio/pages.tsx`
+- `app/tests/studio-contracts.test.mjs`
+- `CHANGELOG.md`, `Changelog_Fork.MD`, `HANDSOFF.md`,
+  `tools/studio/HANDOFF.md`
+
+## Session 15 — 2026-08-20 — Studio packaging and documentation audit
+
+### Changes
+
+- Confirmed that baseline/enhanced is a non-restrictive API-behavior boundary,
+  independent of ROCm/CUDA/CPU or fork naming. Recorded that v1 advertises
+  server routes, not universal support by every selected engine/profile.
+- Corrected the standalone claim: Studio is model-free and HTTP-only at
+  runtime, but still shares the Voicebox app package/build, uses a
+  repository-aware launcher, and keeps durable Podcast composition in fork
+  backend routes. Defined the companion-first ownership boundary before MCP.
+- Confirmed from local refs that `main`, `origin/main`, and `upstream/main`
+  resolve to the same commit while the ROCm/Studio aggregate branch is eleven
+  commits ahead; no network fetch or remote-state claim was made.
+- Made documentation a binding completion gate in byte-identical
+  `AGENTS.md`/`CLAUDE.md`: every material session must update relevant handoffs
+  and the fork changelog, assess generated release notes, preserve only three
+  detailed fork sessions, and inspect the documentation diff before handoff.
+- Updated the generated `[Unreleased]` release narrative through the repository
+  release-notes workflow. No implementation, model, GPU, benchmark, push, or PR
+  work ran.
+
+### Files changed
+
+- `AGENTS.md`, `CLAUDE.md`, `HANDSOFF.md`, `CHANGELOG.md`,
   `Changelog_Fork.MD`
+- `tools/studio/HANDOFF.md`,
+  `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`,
+  `tools/studio/NEXT-SESSION-PROMPT.md`, `tools/studio/README.md`
+
+## Session 14 — 2026-08-20 — Studio Priority A compatibility contracts
+
+Added capability-driven baseline/enhanced Studio adapters, portable schema-v1
+Podcast contracts and migrations, truthful fallback workflows, and focused
+frontend/backend coverage without GPU or performance work.
+
+Files: `app/src/studio`, `app/tests/studio-contracts.test.mjs`,
+`backend/{models.py,routes/studio.py,services/podcast_jobs.py}`, Studio backend
+tests, and the Studio planning/handoff documentation.
 
 ## Session 13 — 2026-08-20 — Studio separation and Podcast MCP plan
 
-### Changes
-
-- Documented a strict boundary between the Voicebox model server, the React
-  Studio, and an optional loopback Studio companion that remains HTTP-only.
-- Audited present Studio calls into stock versus fork-only API capabilities and
-  defined baseline/enhanced compatibility with graceful serial Podcast
-  fallbacks.
-- Defined release gates for a focused branch first and a possible standalone
-  GitHub repository later, including MIT attribution and third-party license
-  checks.
-- Specified a Podcast MCP workflow based on reusable series bibles, per-episode
-  guests/topics, a one-call portable writer handoff, validated script import,
-  explicit production casting, and durable render/remix/export jobs.
-- Prioritized capability negotiation, versioned Podcast schemas, mock contract
-  tests, and a read-only MCP adapter before any additional GPU-backed work.
-
-### Files changed
-
-- `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`
-- `tools/studio/NEXT-SESSION-PROMPT.md`
-- `tools/studio/{README,HANDOFF}.md`
-- `HANDSOFF.md`, `Changelog_Fork.MD`
+- Defined the Voicebox server, React Studio, and optional HTTP-only companion
+  ownership boundary; mapped baseline/enhanced compatibility and the future
+  Podcast MCP flow.
+- Changed `tools/studio/{SEPARATION-RELEASE-MCP-PLAN,NEXT-SESSION-PROMPT,
+  README,HANDOFF}.md`, `HANDSOFF.md`, and `Changelog_Fork.MD`.
 
 ## Session 12 — 2026-08-12 — Durable Podcast jobs and remix workspace
 
-### Changes
-
-- Added atomic backend Podcast job snapshots keyed by `batch_id`, preserving
-  the exact production matrix, B-size/mode, mix settings, replacement takes,
-  and immutable export revisions independently of browser drafts.
-- Podcast now reopens an active/selected job by default; History opens any
-  Podcast into the same editable matrix with progress, aggregate RTF, cancel,
-  bundle export, and constrained export-folder access.
-- Added Crossfade-only re-export from existing turn WAVs, exact Repeat through
-  generation versioning, and edited per-line Rerender through the shared serial
-  GPU queue while preserving prior generation IDs.
-- Added explicit legacy-job reconstruction. Authoritative generation fields
-  are restored; unavailable historical speaker labels/pauses are visibly
-  marked as inferred rather than fabricated.
-- Fixed a Studio crash caused by throwing validation inside a replayable React
-  functional state updater and recorded purity as a project contract. Error
-  responses are now read once before JSON parsing, avoiding consumed-body
-  failures during the supervisor's intentional restart interval.
-- Waited for the live 282-turn job to finish 282/282 before gracefully
-  restarting. In-app browser QA reopened the matrix, verified RTF 1.898 and
-  navigation resume, and found no frontend warnings/errors.
-- Validation passed 13 focused API tests, TypeScript, scoped Ruff, and a Vite
-  multi-entry build to a temporary output directory.
-
-### Files changed
-
-- `backend/services/podcast_jobs.py`, `backend/models.py`,
-  `backend/routes/studio.py`, `backend/tests/test_studio_api.py`
-- `app/src/studio/{api,pages,types}.ts*`, `app/src/studio/studio.css`
-- `AGENTS.md`, `CLAUDE.md`, `tools/studio/HANDOFF.md`, `HANDSOFF.md`,
-  `ROADMAP-STATUS.md`, `Changelog_Fork.MD`
+Added atomic Podcast job snapshots, reopen/cancel/remix/export and queued
+replacement takes without mutating original rows. Legacy reconstruction labels
+unknown fields instead of inventing them, and React updater/error parsing fixes
+prevent replay/restart crashes. Focused API, TypeScript, Ruff, build, live-job
+completion and browser resume checks passed. Files: Podcast backend
+models/routes/services/tests, Studio API/pages/types/CSS, and project/Studio
+handoff and status documents.
 
 ## Session 11 — 2026-08-12 — Podcast finishing and voice maintenance
 
@@ -225,40 +241,9 @@ Files changed: `.gitignore`, `AGENTS.md`, `CLAUDE.md`, `ROADMAP.md`,
 
 ## Session 1 — 2026-07-30 — AMD/ROCm Phase 1
 
-### Changes
-
-- Added the opt-in, guarded, RNG-preserving Fast CodePredictor path with eager
-  request fallback. It retained bit-identical Tiny output, measured 13.4%
-  faster on Tiny and 7.9% faster on the stable Short series, and showed no
-  fallback or steady-VRAM growth in qualification.
-- Added Phase-1 Whisper/blind/voice-switch tooling and recorded the completed
-  human blind gate. Rejected aligned Torch 2.11/ROCm 7.14 for Chatterbox because
-  its T3 regression remained.
-- Included the prior Phase-0 harness, ROCm 7.14 modular setup, tests, and
-  repository contracts in the aggregate backup branch.
-
-### Files changed
-
-- `.gitignore`
-- `AGENTS.md`
-- `backend/backends/pytorch_backend.py`
-- `backend/backends/qwen_optimizations.py`
-- `backend/benchmarks/__init__.py`
-- `backend/benchmarks/phase0.py`
-- `backend/benchmarks/phase0_corpus.json`
-- `backend/benchmarks/phase1.py`
-- `backend/benchmarks/README.md`
-- `backend/requirements-rocm.txt`
-- `backend/tests/test_phase0_benchmark.py`
-- `backend/tests/test_phase1_benchmark.py`
-- `backend/tests/test_rocm_requirements.py`
-- `CLAUDE.md`
-- `HANDSOFF.md`
-- `Handsoff-Phase1.MD`
-- `Changelog_Fork.MD`
-- `justfile`
-- `scripts/setup-rocm-linux.sh`
-- `scripts/setup-rocm-windows.ps1`
-
-Local-only metadata update, intentionally ignored and never committed:
-`test data/manifest.local.json`.
+Added the guarded, RNG-preserving Fast CodePredictor with eager fallback plus
+Phase-1 Whisper/blind/voice-switch tooling, and rejected the aligned ROCm 7.14
+Chatterbox stack after its T3 regression remained. The aggregate branch also
+received the Phase-0 harness, modular ROCm setup, focused tests, repository
+contracts, and Windows/Linux setup scripts. Local reference metadata remained
+ignored and uncommitted.

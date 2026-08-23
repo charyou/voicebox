@@ -89,6 +89,33 @@ passed outside the pre-existing `backend/models.py` modernization debt. The
 required global `npm run lint` was executed and failed on existing application
 accessibility/style diagnostics, so it is an open release gate.
 
+## Post-Priority-A packaging audit — 2026-08-20
+
+Priority A establishes a behavioral boundary, not a completed repository or
+installer split.
+
+- Capabilities identify API behavior, never ROCm/CUDA/CPU hardware or fork
+  identity, and do not restrict the Enhanced server. The current v1 document is
+  route/build-level; a later contract may separately describe selected-engine
+  or profile support without vendor heuristics.
+- Studio is already model-free at runtime, but the React entry point still
+  shares the Voicebox app package/build and the launcher assumes monorepo paths.
+  Durable Podcast persistence/composition also remains in fork backend routes.
+  Therefore the checkout must not yet be described as a separately packaged
+  standalone Studio release.
+- The target split is UI plus optional loopback companion plus a separately
+  supplied Voicebox-compatible TTS server. Server-owned models/profiles/history/
+  queues/runtime/batching must not be duplicated merely to make packaging look
+  independent.
+- Priority B starts with the companion package/API/static-proxy boundary and
+  ownership tests, then moves Studio-specific durable jobs and composition
+  behind companion interfaces while retaining Enhanced route adapters. The
+  read-only Podcast MCP follows that boundary rather than defining it.
+- At audit time the local `main`, `origin/main`, and `upstream/main` refs were
+  identical at `51f49de`; the ROCm/Studio aggregate branch was eleven commits
+  ahead. This corrects the assumption that fork `main` already contained the
+  aggregate ROCm work, but does not replace a future fetch.
+
 ## What is compatible today
 
 The current Studio request schema preserves the normal `/generate` route and
@@ -364,9 +391,11 @@ exposed beyond loopback.
 3. Implement `submit_podcast_script` with parser/validation tests.
 4. Add mutation/render tools only after durable snapshots and idempotency keys
    are defined.
-5. Add a Studio Integrations page with copyable MCP JSON/commands and explicit
-   connection/capability status. Browser “install” buttons may deep-link only
-   where a client officially supports it; otherwise copy exact config.
+5. **Implemented for the existing Voicebox MCP:** Studio now has an MCP
+   integrations page with a configured endpoint/port display, copyable Claude
+   Code, Codex, OpenCode, and generic presets, plus a real initialize-handshake
+   test. Remote-authenticated deployment guidance and the companion-owned
+   Podcast MCP remain deferred; no client configuration is edited silently.
 
 ### Priority C — release extraction
 

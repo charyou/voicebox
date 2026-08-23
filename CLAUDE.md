@@ -41,6 +41,9 @@ runtime/environment work, and log every deliberate divergence in
   persistence, backend supervision, or its React/FastAPI contracts. It records
   the product reasoning and failure lessons that do not belong in the
   performance roadmap.
+- Treat documentation as part of completion, not optional cleanup. Before every
+  material handoff, reconcile the durable contracts, current evidence,
+  changelogs, and exact continuation as specified in the validation section.
 - `Roadmap-Initial.md` is the historical imported snapshot; `ROADMAP.md` now
   includes the user's Windows-only active-scope update. `Handsoff-Phase1.MD`
   is a legacy-named optimization record, not proof that canonical roadmap
@@ -145,6 +148,14 @@ class TTSEngine(Protocol):
   the React/Vite app and remains an HTTP client/supervisor; it must not import a
   TTS engine or own a second model. The old Gradio surface is temporary and
   opt-in through `VOICEBOX_STUDIO_LEGACY_GRADIO=1`.
+- Capability negotiation describes observable API behavior, never fork name,
+  GPU vendor, or ROCm/CUDA/CPU identity. Server-route availability and the
+  selected engine/profile's support are distinct; do not claim every engine
+  supports a server extension merely because its route exists.
+- "Standalone Studio" means a separately shippable UI plus optional HTTP-only
+  companion that still depends on a Voicebox-compatible TTS server. Do not
+  duplicate model ownership or move TTS inference into Studio to achieve that
+  packaging boundary.
 - Studio information architecture is workflow-first: Create, Podcast, Batch,
   Research, Voices, and History. Keep advanced/research details progressively
   disclosed. Keep global activity and all-time statistics reachable from every
@@ -521,11 +532,19 @@ backend\venv\Scripts\python.exe -m ruff check `
   to be portable.
 - For runtime/performance changes, attach cold and warm A/B results plus
   varied-shape coverage, runtime records, quality status, and fallbacks.
-- Update `HANDSOFF.md` with confirmed facts, assumptions, rejected assumptions,
-  commands/tests, results, files changed, unresolved risks, and the exact next
-  action.
-- Update `ROADMAP-STATUS.md` when phase evidence or ordering changes, and add
-  the session to `Changelog_Fork.MD`. Keep the newest three sessions detailed.
+- Update `HANDSOFF.md` for every material session with confirmed facts,
+  assumptions and corrected assumptions, commands/tests run and not run,
+  results, files changed, unresolved risks, and one exact next action. Update
+  the narrower component handoff too when its product boundary or failure
+  lessons changed.
+- Add every material fork session to `Changelog_Fork.MD`; keep only the newest
+  three sessions detailed. Assess `CHANGELOG.md` whenever user-visible release
+  behavior changed. It is generated: use the `draft-release-notes` workflow and
+  modify only `[Unreleased]`, or record why no release-note change is warranted.
+- Update `ROADMAP-STATUS.md` only when phase evidence or ordering changes.
+- Change `AGENTS.md`/`CLAUDE.md` only for a new durable project rule, then make
+  the files byte-identical. Before the final response, inspect the documentation
+  diff rather than assuming an earlier handoff entry is still accurate.
 - Verify `AGENTS.md` and `CLAUDE.md` are byte-identical before handoff.
 - For Studio launcher work, test two distinct cases: reuse of a healthy backend
   and startup from a verified closed backend port. Then exercise offline/start/

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   negotiateVoiceboxCapabilities,
+  reconcilePodcastDraftCapabilities,
   studioApi,
   studioFeatureAvailability,
   voiceboxConnectionLabel,
@@ -13,6 +14,40 @@ import {
   migratePodcastContract,
   validatePodcastContract,
 } from '../src/studio/podcastContracts.ts';
+import {
+  genericMcpConfig,
+  voiceboxMcpEndpoint,
+  voiceboxMcpPresets,
+} from '../src/studio/mcpConfig.ts';
+
+test('MCP presets follow the configured backend URL and isolate client bindings', () => {
+  const endpoint = voiceboxMcpEndpoint('http://127.0.0.1:18888/');
+  assert.equal(endpoint, 'http://127.0.0.1:18888/mcp');
+
+  const presets = voiceboxMcpPresets(endpoint);
+  assert.deepEqual(presets.map((preset) => preset.id), ['claude-code', 'codex', 'opencode']);
+  for (const preset of presets) assert.match(preset.config, /http:\/\/127\.0\.0\.1:18888\/mcp/);
+  assert.match(presets[0].config, /X-Voicebox-Client-Id: claude-code/);
+  assert.match(presets[1].config, /"X-Voicebox-Client-Id" = "codex"/);
+  assert.equal(JSON.parse(presets[2].config).mcp.voicebox.headers['X-Voicebox-Client-Id'], 'opencode');
+  assert.equal(JSON.parse(genericMcpConfig(endpoint)).mcpServers.voicebox.url, endpoint);
+});
+
+const podcastDraft = (overrides = {}) => ({
+  step: 1,
+  title: 'Cold start',
+  topic: 'Capabilities',
+  targetLength: '10 minutes',
+  tone: 'Precise',
+  promptSpeakers: [],
+  scriptText: '',
+  scriptRows: [],
+  mappings: [],
+  batchSize: 4,
+  mode: 'graph',
+  preparedRows: [],
+  ...overrides,
+});
 
 const jsonResponse = (value, status = 200) => new Response(JSON.stringify(value), {
   status,
@@ -47,6 +82,31 @@ const enhancedDocument = {
     true_audio_streaming: false,
   },
 };
+
+test('Podcast capability reconciliation is inert while the backend is still connecting', () => {
+  const draft = podcastDraft();
+  assert.equal(reconcilePodcastDraftCapabilities(draft, null), draft);
+});
+
+test('Podcast capability reconciliation is idempotent and only downgrades proven unsupported options', () => {
+  const enhancedDraft = podcastDraft();
+  assert.equal(reconcilePodcastDraftCapabilities(enhancedDraft, enhancedDocument), enhancedDraft);
+
+  const baseline = {
+    ...enhancedDocument,
+    features: {
+      ...enhancedDocument.features,
+      tensor_batch: false,
+      podcast_jobs: false,
+      research_modes: ['upstream'],
+    },
+  };
+  const reconciled = reconcilePodcastDraftCapabilities(enhancedDraft, baseline);
+  assert.notEqual(reconciled, enhancedDraft);
+  assert.equal(reconciled.batchSize, 1);
+  assert.equal(reconciled.mode, 'upstream');
+  assert.equal(reconcilePodcastDraftCapabilities(reconciled, baseline), reconciled);
+});
 
 test('404 capabilities fallback proves a conservative baseline with read-only probes', async () => {
   const generationBodies = [];

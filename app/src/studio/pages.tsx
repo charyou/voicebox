@@ -31,7 +31,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { audioUrl, sampleAudioUrl, studioApi, studioFeatureAvailability } from './api';
+import {
+  audioUrl,
+  reconcilePodcastDraftCapabilities,
+  sampleAudioUrl,
+  studioApi,
+  studioFeatureAvailability,
+} from './api';
 import type { VoiceboxServerCapabilities } from './api';
 import { Button, Disclosure, Field, Notice, Pill, SectionTitle } from './components';
 import { buildPodcastPrompt, parsePodcastScript, PODCAST_FORMAT_PRESETS, splitTurn } from './podcast';
@@ -845,13 +851,14 @@ export function PodcastPage({ profiles, recentBatches, capabilities, notify, ref
   }));
 
   useEffect(() => {
-    if (!available.tensorBatch && draft.batchSize !== 1) setDraft((current) => ({ ...current, batchSize: 1 }));
-    if (!available.researchModes.includes(draft.mode)) setDraft((current) => ({ ...current, mode: 'upstream' }));
+    if (!capabilities) return;
+    const reconciled = reconcilePodcastDraftCapabilities(draft, capabilities);
+    if (reconciled !== draft) setDraft(reconciled);
     if (!available.podcastDurable && selectedJobId) {
       setSelectedJobId(null);
       setShowDraft(true);
     }
-  }, [available.podcastDurable, available.researchModes, available.tensorBatch, draft.batchSize, draft.mode, selectedJobId, setDraft, setSelectedJobId]);
+  }, [available.podcastDurable, capabilities, draft, selectedJobId, setDraft, setSelectedJobId]);
 
   useEffect(() => {
     if (!available.podcastDurable) return;

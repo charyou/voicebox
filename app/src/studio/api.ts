@@ -140,6 +140,18 @@ export function studioFeatureAvailability(capabilities: VoiceboxServerCapabiliti
   };
 }
 
+export function reconcilePodcastDraftCapabilities(
+  draft: PodcastDraft,
+  capabilities: VoiceboxServerCapabilities | null,
+): PodcastDraft {
+  if (!capabilities) return draft;
+  const available = studioFeatureAvailability(capabilities);
+  const batchSize = available.tensorBatch ? draft.batchSize : 1;
+  const mode = available.researchModes.includes(draft.mode) ? draft.mode : 'upstream';
+  if (batchSize === draft.batchSize && mode === draft.mode) return draft;
+  return { ...draft, batchSize, mode };
+}
+
 export function voiceboxConnectionLabel(capabilities: VoiceboxServerCapabilities | null): string {
   if (!capabilities) return 'Disconnected';
   const features = capabilities.features;

@@ -1,6 +1,6 @@
 # AMD/ROCm Performance Handoff
 
-**Updated:** 2026-08-20
+**Updated:** 2026-08-21
 **Branch:** `codex/windows-amd-rocm` (starting commit `5e17e71`)
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
 Canonical Phase 1 is complete for the active Windows scope with an
@@ -24,6 +24,103 @@ This is the context-free continuation point for a new session. `AGENTS.md` and
 `CLAUDE.md` are byte-identical and contain the binding contracts and commands.
 Read them, then `ROADMAP.md`, `ROADMAP-STATUS.md`, and this file. Benchmark
 outputs and user reference data are intentionally ignored by Git.
+
+## Session N+12 Studio Podcast cold-start regression fix
+
+The Priority-A capability work introduced a real frontend regression when the
+browser opened directly on `#/podcast` before backend capability negotiation
+completed. `studioFeatureAvailability(null)` supplied an unsupported empty
+research-mode view, and the Podcast effect responded by creating a fresh
+persisted draft object on every render. React reported `Maximum update depth
+exceeded`; the console flood could surface as an internal runtime or blank-page
+failure. Browser-extension `runtime.lastError`/`css-generic.js` messages in the
+reported log were unrelated.
+
+Capability reconciliation now leaves the exact draft object untouched while
+capabilities are unknown, applies B1/upstream downgrades only after a server has
+proven the enhanced options unsupported, and returns the same object when no
+change is needed. The disconnected Podcast cold-start remained rendered and
+stable after five seconds with no update-depth warning. TypeScript, nine Node
+Studio contract tests, and an alternate-output production build passed. No
+backend, model, GPU, audio, benchmark, or performance behavior changed.
+
+The reported final `Vite server connection lost` was a separate lifecycle fact:
+port 7860 had closed because the Studio/Vite process ended. Keep the supported
+launcher terminal alive; this frontend fix does not turn Vite into a background
+service.
+
+A second test began with both `7860` and `17493` closed and ran the supported
+launcher with normal Windows AppData access. The shell appeared first, temporary
+Vite proxy refusals remained visible during cold import, and the supervisor then
+started the preferred ROCm 7.14 Python backend within its 60-second deadline.
+Runtime health reported Torch `2.12.0+rocm7.14.0`, HIP `7.14.60850`, and the RX
+9070 XT. The model subsequently loaded, `/generate/qwen-batch` returned 200, and
+Podcast snapshot PUTs returned 200. The fresh backend log contained neither
+`HIPError` nor SQLite/500 failures.
+
+The large earlier backend log did contain `sqlite3.OperationalError: attempt to
+write a readonly database`, which explains the user's visible 500/Internal
+Server Error. That process had been launched through Codex's restricted runtime
+against the real AppData database, so it could read profiles/history but could
+not persist generation rows. It is test-environment evidence, not a reproduced
+ROCm failure. A separate diagnostic run also inherited an explicit old-venv
+`PYTHONPATH` and therefore reported ROCm 7.2.1 despite the 7.14 launcher label;
+the clean direct launcher did not reproduce that contamination.
+
+## Session N+11 Studio packaging and documentation audit
+
+### Confirmed facts and corrected assumptions
+
+- The committed checkout was clean at `6cbe967` on
+  `codex/windows-amd-rocm`; the local tracking ref
+  `origin/codex/windows-amd-rocm` matched it. At audit time `main`,
+  `origin/main`, and `upstream/main` all resolved to `51f49de`, while the
+  aggregate branch was eleven commits ahead. These are local-ref facts, not a
+  claim that a network fetch was performed.
+- Baseline/enhanced negotiation is an API-behavior boundary, not a restrictive
+  ROCm harness and not a fork/vendor detector. It does not alter the server's
+  model or research paths. The current schema advertises server-route support;
+  it does not prove that every selected engine/profile supports every route.
+- The React Studio is runtime-separated from inference: it is an HTTP client
+  and owns no model. It is **not yet a physically standalone distribution**:
+  it shares the Voicebox `app` package and Vite multi-entry build, the launcher
+  knows repository/backend paths, and durable Podcast/mix/export behavior still
+  lives in fork backend routes. Do not use “one build” or “HTTP-only” as proof
+  that release extraction is complete.
+- Moving every reused feature into React would be the wrong correction. Models,
+  profiles, generation, history, queues, runtime telemetry, and engine-specific
+  batching remain server responsibilities. Studio-specific editorial state,
+  durable orchestration, composition/export, supervision, and MCP belong in a
+  future loopback companion that remains a Voicebox HTTP client.
+- Studio tests are logically separated but not fully package-separated:
+  frontend contracts live under `app/tests`, while Studio API and launcher
+  tests remain under `backend/tests`. Move companion-owned tests with the code
+  during extraction; keep ROCm/model tests and benchmarks in `backend`.
+
+### Documentation decision and exact continuation
+
+- `AGENTS.md` and `CLAUDE.md` now bind every material session to update the
+  relevant handoff and `Changelog_Fork.MD`, assess generated `CHANGELOG.md`
+  through the release-notes workflow for user-visible changes, and verify the
+  final documentation diff plus byte identity. They also record the behavioral
+  capability boundary and the precise meaning of standalone Studio.
+- The generated `[Unreleased]` release narrative now includes the committed
+  Studio surface and compatibility contracts. `Changelog_Fork.MD`, this file,
+  the Studio handoff, separation plan, and next-session prompt record this
+  documentation-only audit. The Studio README now distinguishes runtime
+  separation from packaging and Baseline scalar Podcast from Enhanced tensor/
+  durable production. The stale Priority-A prompt now starts at the companion/
+  package boundary. `ROADMAP-STATUS.md` remains unchanged because no performance
+  phase or ordering evidence changed.
+- No implementation, model, GPU, audio, benchmark, dependency, push, or PR ran.
+  Validation is documentation integrity only.
+
+Exact next architecture action: start Priority B with a no-GPU companion
+package boundary and ownership tests. First make the React/static serving and
+API proxy configurable outside the monorepo, then place durable Podcast
+persistence/composition behind companion interfaces while retaining the fork
+routes as the enhanced server adapter. Add read-only Podcast MCP only after
+that boundary and the existing short lint/stock-server gates are green.
 
 ## Session N+10 Studio Priority A compatibility boundary
 

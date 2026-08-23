@@ -7,10 +7,33 @@
 
 ## [Unreleased]
 
-This release makes accelerated inference easier to trust and diagnose. Native
-Windows AMD builds now have a repeatable update path, while Qwen TTS selects
-PyTorch's optimized attention implementation instead of silently falling back
-to eager attention on supported GPUs.
+This release makes accelerated inference easier to trust and diagnose while
+adding a workflow-first Studio for production and research. Native Windows AMD
+builds now have a repeatable update path, and the same Studio can use an
+official Voicebox baseline or activate explicitly advertised fork extensions
+without guessing from GPU vendor or server version.
+
+### Studio
+
+- **A dedicated React Studio covers Create, Podcast, Batch, Research, Voices,
+  and History.** It remains an HTTP client of one Voicebox model server and
+  keeps experimental controls progressively disclosed.
+- **Server capabilities degrade honestly.** Older servers are checked through
+  read-only health and exact OpenAPI route probes; enhanced runtime telemetry,
+  tensor batching, durable Podcast production, sample maintenance, and research
+  modes appear only when advertised.
+- **Podcast workflows use portable, versioned contracts.** Reusable series and
+  guest context stays separate from episode topics, guided and exploratory
+  episodes require topic selection before writing, and local voice-profile IDs
+  enter only during production casting.
+- **Podcast cold starts no longer enter a React update loop.** Studio preserves
+  the current draft while backend capabilities are still unknown and applies
+  proven capability downgrades once, without repeatedly rewriting browser
+  state or flooding the development console.
+- **MCP setup is available directly in Studio.** A dedicated workspace shows
+  the configured backend host, port, and Streamable HTTP endpoint; supplies
+  copy-ready Claude Code, Codex, OpenCode, and generic client presets; and can
+  verify the connection with a real MCP initialize handshake.
 
 ### Inference performance
 

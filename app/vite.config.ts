@@ -4,9 +4,11 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { changelogPlugin } from './plugins/changelog';
 
+const voiceboxApiUrl = process.env.VOICEBOX_API_URL || 'http://127.0.0.1:17493';
+
 const proxy: Record<string, object> = {
   '/api': {
-    target: process.env.VOICEBOX_API_URL || 'http://127.0.0.1:17493',
+    target: voiceboxApiUrl,
     changeOrigin: true,
     rewrite: (requestPath: string) => requestPath.replace(/^\/api/, ''),
   },
@@ -25,6 +27,9 @@ if (process.env.VOICEBOX_STUDIO_CONTROL_URL) {
 
 export default defineConfig({
   plugins: [tailwindcss(), react(), changelogPlugin(path.resolve(__dirname, '..'))],
+  define: {
+    __VOICEBOX_API_URL__: JSON.stringify(voiceboxApiUrl),
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

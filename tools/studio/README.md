@@ -32,6 +32,18 @@ generation rows, shared serial GPU queue, audio routes, retry and cancellation
 routes, and flagged-output file. `VOICEBOX_DATA_DIR` can select an existing
 data directory, and `VOICEBOX_BACKEND_COMMAND` can select a custom launcher.
 
+HTTP-only describes the runtime boundary, not a completed standalone package.
+The React entry point currently shares Voicebox's `app` package and Vite build,
+the launcher still discovers repository/backend paths, and Enhanced durable
+Podcast composition remains in fork backend routes. The planned companion will
+own Studio-specific persistence/composition and packaging support without
+loading a model; Voicebox remains the TTS server.
+
+The connection label reports `Voicebox baseline` for a stock/older compatible
+API and `Voicebox enhanced` when the server advertises fork extensions. This is
+capability negotiation, not ROCm/CUDA/CPU or fork-name detection. A route-level
+capability does not imply support by every selected engine/profile.
+
 ## What the execution modes mean
 
 - **Upstream** is the quality-safe original Qwen CodePredictor and comparison
@@ -43,7 +55,8 @@ data directory, and `VOICEBOX_BACKEND_COMMAND` can select a custom launcher.
   72–77 ms/frame (2.0–2.3x faster), but reproduced severe semantic omissions.
   It is research-only.
 
-The UI shows these caveats beside the selector. During a request it separates
+Enhanced mode shows these caveats beside the selector; Baseline exposes only
+the safe upstream mode. During a request the UI separates
 the pre-run expectation from final measured ms/frame and RTF, identifies the
 queue/model-load/inference stage, and polls a lightweight runtime endpoint for
 model state and VRAM. GPU busy utilization is shown when the runtime provider
@@ -71,10 +84,11 @@ the speaker default. Input can be either:
 - CSV with `order,speaker,text,pause_ms,language`, or
 - pasted lines such as `[Maya]: Willkommen zur Sendung.`
 
-Oversized turns are sentence-chunked, compatible rows are submitted through
-the Qwen tensor endpoint, and WAVs are restored to transcript order. The API
-accepts up to 500 render rows, so a 215-line script is split into bounded model
-batches instead of being rejected by the former 200-item request limit. Studio
+Oversized turns are sentence-chunked. Enhanced mode submits compatible rows
+through the Qwen tensor endpoint and restores WAVs to transcript order; its API
+accepts up to 500 render rows. Baseline queues ordered scalar `/generate`
+requests and keeps the draft plus generation IDs in the browser, but does not
+claim durable job, replacement, remix, or export support. Enhanced Studio
 exports a ZIP containing the stitched master WAV, individual turns,
 `transcript.csv`, and a machine-readable manifest.
 
@@ -93,16 +107,19 @@ semantics are not quality-qualified.
 
 The global activity dock is visible from every workflow. It combines live task
 state with persisted generating history rows, and the all-time statistics modal
-uses backend history totals. Create, Podcast, Batch, Research, Voices, and
-History use progressive disclosure rather than showing every developer control
-at once. The layout targets Windows widescreen use and collapses to a compact
-icon rail and bottom navigation at narrow breakpoints.
+uses backend history totals. Create, Podcast, Batch, Research, Voices, History,
+and MCP use progressive disclosure rather than showing every developer control
+at once. The MCP workspace derives its endpoint from the configured backend URL
+and provides copy-ready Claude Code, Codex, OpenCode, and generic presets plus
+a live initialize-handshake test. The layout targets Windows widescreen use and
+collapses to a compact icon rail and bottom navigation at narrow breakpoints.
 
 The detailed workflow and architectural rationale live in
 [`tools/studio/HANDOFF.md`](HANDOFF.md).
 
-The planned separation into a baseline-compatible standalone client, optional
-local companion, and Podcast MCP surface is documented in
+The implemented compatibility boundary and the still-planned physical
+separation into a standalone client, optional local companion, and Podcast MCP
+surface are documented in
 [`tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`](SEPARATION-RELEASE-MCP-PLAN.md).
 
 A context-free prompt for the next implementation session is available in

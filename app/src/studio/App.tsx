@@ -11,6 +11,7 @@ import {
   LoaderCircle,
   Menu,
   Mic2,
+  PlugZap,
   PanelLeftClose,
   Podcast,
   Radio,
@@ -32,6 +33,7 @@ import {
   ResearchPage,
   VoicesPage,
 } from './pages';
+import { McpPage } from './McpPage';
 import type {
   ActiveTasks,
   BackendControlState,
@@ -42,7 +44,7 @@ import type {
   Stats,
 } from './types';
 
-type PageId = 'create' | 'podcast' | 'batch' | 'research' | 'voices' | 'history';
+type PageId = 'create' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
 
 const NAVIGATION = [
   { id: 'create' as const, label: 'Create', icon: Sparkles },
@@ -51,6 +53,7 @@ const NAVIGATION = [
   { id: 'research' as const, label: 'Research', icon: Beaker },
   { id: 'voices' as const, label: 'Voices', icon: CircleUserRound },
   { id: 'history' as const, label: 'History', icon: History },
+  { id: 'mcp' as const, label: 'MCP', icon: PlugZap },
 ];
 
 function pageFromHash(): PageId {
@@ -341,6 +344,7 @@ export function StudioApp() {
               {page === 'research' && <ResearchPage {...shared} />}
               {page === 'voices' && <VoicesPage {...shared} />}
               {page === 'history' && <HistoryPage {...shared} total={historyTotal} />}
+              {page === 'mcp' && <McpPage connected={connected} notify={notify} />}
             </motion.div>
           </AnimatePresence>
         </main>

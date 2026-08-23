@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-08-12  
+**Updated:** 2026-08-21
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,33 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-08-21 MCP integrations workspace
+
+Studio now has a seventh persistent workspace, **MCP**, for discovering and
+configuring the existing Voicebox MCP server. This is a client-setup surface;
+it does not create a second MCP server or implement the still-deferred Studio
+Podcast MCP companion.
+
+- The displayed endpoint is derived at Vite startup from the same configured
+  `VOICEBOX_API_URL` used by the `/api` proxy, so custom backend ports remain
+  truthful. The default is `http://127.0.0.1:17493/mcp`.
+- Copy-ready presets cover Claude Code (CLI), Codex (TOML), OpenCode (remote
+  MCP JSON), and a generic `mcpServers` JSON shape. Each preset uses a stable,
+  distinct `X-Voicebox-Client-Id` for per-client voice bindings.
+- **Test connection** sends a real, read-only MCP `initialize` request through
+  Studio's backend proxy. It is disabled while the backend is offline.
+- The page names the four currently registered core tools and links to each
+  client's official MCP documentation. OpenCode's remote `type`, `url`,
+  `enabled`, and `headers` schema was checked against its current official
+  documentation on 2026-08-21.
+- The configured URL and preset generators have contract coverage, and the
+  TypeScript check plus a multi-entry production build pass.
+
+This page deliberately does not edit other applications' configuration files,
+does not claim localhost works from ChatGPT web, and does not expose the
+planned Podcast writer-handoff MCP before the companion ownership boundary is
+implemented.
 
 ## Product intent
 
@@ -32,6 +59,87 @@ of OpenAI or ElevenLabs tools:
 The React Studio is the default. The former Gradio UI remains temporarily
 available through `VOICEBOX_STUDIO_LEGACY_GRADIO=1`, but it is not the product
 surface and should not drive new UX decisions.
+
+## 2026-08-21 Podcast cold-start regression fix
+
+Opening Studio directly on `#/podcast` while backend capability negotiation was
+still pending previously caused an infinite React update loop. The Podcast
+capability effect treated the unknown state as proven baseline support and
+repeatedly replaced the persisted draft with another `upstream` object. React
+reported `Maximum update depth exceeded`, flooded the console, and could leave
+the page unresponsive or apparently blank.
+
+The reconciliation contract is now:
+
+- unknown/disconnected capabilities never mutate the draft;
+- a connected baseline server downgrades unsupported tensor batch size and
+  research mode once;
+- an enhanced or already-reconciled draft retains object identity;
+- selected durable jobs are cleared only after connected capabilities prove
+  durable Podcast support absent.
+
+Regression coverage checks disconnected identity preservation, enhanced
+identity preservation, baseline downgrade, and repeated idempotency. The exact
+offline browser cold-start stayed rendered for five seconds with no
+update-depth warning. The only console errors were expected failed API/control
+requests from intentionally running plain Vite without a backend/supervisor.
+
+The supervisor was also retested from a real cold state with ports 7860 and
+17493 closed. The React shell became available while backend import was still
+running, then the launcher selected `backend/venv-rocm714` and health reported
+Torch `2.12.0+rocm7.14.0`, HIP `7.14.60850`, and the RX 9070 XT. Capability
+negotiation switched the UI to Voicebox enhanced. A subsequent model load,
+tensor-batch POST, and durable Podcast snapshot PUT all succeeded, confirming
+normal AppData write access as well as process startup.
+
+Do not diagnose the prior `Internal Server Error` as ROCm from its UI context.
+The captured failing backend log says `sqlite3.OperationalError: attempt to
+write a readonly database`; it came from a deliberately sandboxed Codex launch
+that could read but not write the user's AppData directory. Likewise, injecting
+an old venv through `PYTHONPATH` can override the direct 7.14 environment and
+produce misleading 7.2 runtime telemetry. Production launcher qualification
+must use a clean environment and normal AppData permissions.
+
+## 2026-08-20 packaging and ownership audit
+
+The product goal is a separately shippable, more capable Studio that uses a
+Voicebox-compatible server rather than embedding TTS. The current code has the
+right runtime boundary but has not completed the release/package boundary.
+
+- Baseline/enhanced means observable HTTP capability, not official/fork name or
+  ROCm/CUDA/CPU identity. The capability endpoint does not restrict server
+  behavior. Its present fields are route/build-level; selected-engine support
+  is a separate concern and must fail safely until represented explicitly.
+- The React entry point uses Studio-local components and imports no backend or
+  engine code. It still shares `app/package.json`, dependencies, Vite config,
+  and a multi-entry build with the normal Voicebox UI.
+- `tools/studio/app.py` is model-free but still derives repository, venv,
+  binary, data, and `node_modules` paths from the current checkout. Plain Vite
+  is possible but relies on the `/api` proxy; this is not yet a standalone
+  installer/static distribution contract.
+- Fork-only durable Podcast jobs, replacement takes, mixing, export, and local
+  directory behavior currently execute inside `backend/routes/studio.py` and
+  `backend/services/podcast_jobs.py`. During Priority B, Studio-specific state
+  and composition should move behind companion interfaces while the current
+  fork routes remain an enhanced adapter during migration.
+- Voicebox remains responsible for models, profiles/samples, generation,
+  history, shared queue, runtime reporting, and engine-specific batching. Do
+  not copy those implementations into Studio or create a second model owner.
+- Tests are separated by concern but not yet by package: browser contracts are
+  under `app/tests`; Studio FastAPI and launcher tests are under
+  `backend/tests`; ROCm/model correctness and benchmarks also remain under
+  `backend`. Companion extraction must move only companion-owned tests.
+
+Corrected assumptions: a common frontend build does not prove independent
+shipping; HTTP-only does not prove the launcher is repository-independent; and
+the local refs show `origin/main` aligned with `upstream/main`, with the ROCm
+work on the aggregate branch. Do not infer fresh remote state without fetching.
+
+Exact next architecture action: define/scaffold the no-GPU companion package,
+configurable static/API proxy boundary, and ownership tests. Extract durable
+Podcast persistence/composition behind that interface before exposing the
+read-only Podcast MCP. Retain baseline/enhanced adapters and keep all TTS model
+ownership in Voicebox.
 
 ## 2026-08-20 Priority A compatibility and Podcast contracts
 
@@ -101,7 +209,7 @@ idempotency are specified and tested.
 
 ## Information architecture
 
-The persistent shell contains six workspaces:
+The persistent shell contains seven workspaces:
 
 1. **Create** — focused single-voice synthesis. The safe path is visible;
    chunking, seed, normalization, and research modes are disclosed only under
@@ -112,6 +220,8 @@ The persistent shell contains six workspaces:
    bag of toggles.
 5. **Voices** — persistent cloned profiles and exact-transcript samples.
 6. **History** — durable output inspection, retry, flagging, and download.
+7. **MCP** — the active backend endpoint, port, client presets, and connection
+   test for the existing Voicebox MCP tools.
 
 Two controls are global because their relevance does not depend on the current
 workspace:
