@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -44,6 +44,7 @@ async def studio_capabilities() -> models.VoiceboxServerCapabilities:
             runtime_metrics=True,
             tensor_batch=True,
             podcast_jobs=True,
+            generation_exports=True,
             research_modes=["upstream", "fast", "graph"],
             sample_maintenance=True,
             research_output_flagging=True,
@@ -72,6 +73,7 @@ def _history_payload(generation: DBGeneration, profile_name: str | None = None) 
         performance=generation.performance,
         batch_id=generation.batch_id,
         batch_index=generation.batch_index,
+        source=generation.source or "manual",
         status=generation.status or "completed",
         error=generation.error,
         is_favorited=bool(generation.is_favorited),
@@ -128,6 +130,24 @@ async def save_podcast_job(
 @router.get("/studio/podcast/jobs/{batch_id}")
 async def get_podcast_job(batch_id: str, db: Session = Depends(get_db)):
     """Open a current or historic Podcast as an editable production matrix."""
+    return _podcast_job_detail(batch_id, db)
+
+
+@router.patch("/studio/podcast/jobs/{batch_id}/title")
+async def rename_podcast_job(
+    batch_id: str,
+    data: models.PodcastJobRename,
+    db: Session = Depends(get_db),
+):
+    """Rename a durable Podcast without changing its script or production matrix."""
+    job = podcast_jobs.load_or_infer_job(batch_id, db)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Podcast job not found")
+    title = data.title.strip()
+    if not title:
+        raise HTTPException(status_code=422, detail="Podcast title cannot be empty")
+    job["title"] = title
+    podcast_jobs.save_job(batch_id, job)
     return _podcast_job_detail(batch_id, db)
 
 
@@ -204,13 +224,85 @@ async def open_podcast_directory(batch_id: str, db: Session = Depends(get_db)):
     export_root = config.get_data_dir() / "studio-exports" / _safe_name(job["job_id"], "podcast")
     if not export_root.is_dir():
         raise HTTPException(status_code=409, detail="Export this Podcast once before opening its folder")
-    if sys.platform == "win32":
-        os.startfile(str(export_root))  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(export_root)])
-    else:
-        subprocess.Popen(["xdg-open", str(export_root)])
+    _open_local_directory(export_root)
     return {"path": str(export_root)}
+
+
+def _open_local_directory(directory: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(str(directory))  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(directory)])
+    else:
+        subprocess.Popen(["xdg-open", str(directory)])
+
+
+@router.post("/studio/generations/{generation_id}/open-directory")
+async def open_generation_directory(generation_id: str, db: Session = Depends(get_db)):
+    """Open the persisted output directory for one known generation."""
+    generation = db.query(DBGeneration).filter_by(id=generation_id).first()
+    if generation is None:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    audio_path = config.resolve_storage_path(generation.audio_path)
+    if audio_path is None or not audio_path.is_file():
+        raise HTTPException(status_code=404, detail="Generation audio is missing")
+    _open_local_directory(audio_path.parent)
+    return {"path": str(audio_path.parent)}
+
+
+@router.get("/studio/generations/{generation_id}/export-mp3")
+async def export_generation_mp3(
+    generation_id: str,
+    bitrate_kbps: int = Query(default=192),
+    db: Session = Depends(get_db),
+):
+    """Create a convenient MP3 derivative while preserving the archival WAV."""
+    if bitrate_kbps not in {128, 192, 256, 320}:
+        raise HTTPException(status_code=422, detail="MP3 bitrate must be 128, 192, 256, or 320 kbps")
+    generation = db.query(DBGeneration).filter_by(id=generation_id).first()
+    if generation is None:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    source_path = config.resolve_storage_path(generation.audio_path)
+    if source_path is None or not source_path.is_file():
+        raise HTTPException(status_code=404, detail="Generation audio is missing")
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise HTTPException(
+            status_code=409,
+            detail="MP3 download requires ffmpeg on the backend PATH; WAV remains available",
+        )
+    export_root = config.get_data_dir() / "studio-downloads"
+    export_root.mkdir(parents=True, exist_ok=True)
+    safe_generation_id = _safe_name(generation_id, "generation")
+    mp3_path = export_root / f"{safe_generation_id}-{bitrate_kbps}k.mp3"
+    if not mp3_path.is_file() or mp3_path.stat().st_size == 0:
+        completed = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(source_path),
+                "-codec:a",
+                "libmp3lame",
+                "-b:a",
+                f"{bitrate_kbps}k",
+                str(mp3_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        if completed.returncode != 0 or not mp3_path.is_file() or mp3_path.stat().st_size == 0:
+            mp3_path.unlink(missing_ok=True)
+            raise HTTPException(
+                status_code=500,
+                detail=f"ffmpeg MP3 export failed: {completed.stderr.strip()[-500:]}",
+            )
+    return FileResponse(mp3_path, media_type="audio/mpeg", filename=f"voicebox-{safe_generation_id}.mp3")
 
 
 def _safe_name(value: str, fallback: str) -> str:

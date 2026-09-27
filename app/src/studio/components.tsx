@@ -37,7 +37,7 @@ export function Field({
 
 export function SectionTitle({ eyebrow, title, description, action }: {
   eyebrow?: string;
-  title: string;
+  title: ReactNode;
   description?: string;
   action?: ReactNode;
 }) {

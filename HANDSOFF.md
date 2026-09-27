@@ -1,6 +1,6 @@
 # AMD/ROCm Performance Handoff
 
-**Updated:** 2026-08-21
+**Updated:** 2026-08-23
 **Branch:** `codex/windows-amd-rocm` (starting commit `5e17e71`)
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
 Canonical Phase 1 is complete for the active Windows scope with an
@@ -19,6 +19,47 @@ implemented; the optional loopback companion and Podcast MCP remain planned in
 `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`. This adds no performance evidence
 and does not change the exact Qwen StaticCache investigation. It is a parallel
 no-GPU release track that keeps model/runtime work out of Studio.
+
+## Session N+13 Studio mixed History and Podcast naming
+
+The Studio History UX is now job-oriented across every persisted generation.
+The React Studio—not the ROCm/model server—reconstructs jobs from the core
+history ledger's persisted `batch_id`, recent Studio batch metadata, and durable
+Podcast snapshots. It orders by latest activity, filters/searches locally, and
+loads older core history pages incrementally. The timeline adds full visible
+job IDs with copy actions, type/state chips, month headings, Podcast reopen,
+Batch output disclosure, and Clip playback/download.
+
+The `generation_exports` capability controls cached 192 kbps MP3 derivatives
+plus opening the known persisted audio directory. WAV remains archival.
+History grouping and its filters require only the core generation contract;
+old/stock servers do not lose Studio job identity because a new route is absent.
+
+Podcast Production step 1 now owns an optional episode title with imported-file
+and first-script-words fallback. A durable job can be renamed without changing
+its matrix. “Prepare another Podcast” clears episode/script/cast/output identity
+while retaining series/format/speaker-brief/production preferences. Long
+historic matrices search/filter and initially render 40 rows. Route navigation
+resets scroll; Create/Batch follow profile language; Create restores its latest
+submitted result; recent Batch cards lead to filtered History; the supported
+Studio launcher redirects `/` to `studio.html` without changing the normal app
+root.
+
+Evidence: 17 focused Studio API tests and 26 adjacent backend tests pass; 12
+frontend Studio contract tests, TypeScript, scoped Ruff, Python compilation,
+and an alternate-output multi-entry build pass. In-app browser checks covered
+History job IDs and live Podcast/Batch filtering over progressively loaded core
+history, plus the earlier responsive, Podcast rename/matrix, and Create checks.
+This History correction required no backend restart. No model, GPU,
+audio-quality, benchmark, push, or PR work ran; no performance conclusion or
+`ROADMAP-STATUS.md` phase changed.
+
+Exact next Studio action: restart the supported backend when convenient only to
+activate and verify the separately advertised MP3 derivative and safe-folder
+routes. History is already verified against the live 4,000+ record database
+through the unchanged core API. The performance roadmap still continues with
+the independent Qwen `DynamicCache`/`StaticCache` investigation and
+varied-voice listening gate.
 
 This is the context-free continuation point for a new session. `AGENTS.md` and
 `CLAUDE.md` are byte-identical and contain the binding contracts and commands.

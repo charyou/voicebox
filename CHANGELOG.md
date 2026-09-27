@@ -34,6 +34,25 @@ without guessing from GPU vendor or server version.
   the configured backend host, port, and Streamable HTTP endpoint; supplies
   copy-ready Claude Code, Codex, OpenCode, and generic client presets; and can
   verify the connection with a real MCP initialize handshake.
+- **History is now a chronological job stream instead of a Podcast shelf.**
+  Podcasts, explicit batches, and standalone clips share one incrementally loaded
+  timeline with visible type/state filters, search, month headings, and
+  visible job IDs. Studio reconstructs jobs from the core history ledger and
+  persisted batch identity, so filtering never depends on a grouped-history
+  server extension and child generations do not flood the list as individual rows.
+- **Podcast titles are part of production.** An episode can be named while its
+  script is imported, imported filenames provide a non-blocking fallback, and
+  durable jobs can be renamed later without changing their cast or render
+  matrix. Starting another Podcast clears episode-specific state while keeping
+  reusable series and production preferences.
+- **Completed clips expose practical delivery actions.** Enhanced servers
+  advertise 192 kbps MP3 derivatives and safe local output-folder opening as
+  distinct capabilities while keeping WAV as the archival source. Older
+  servers do not receive controls for routes they have not advertised.
+- **Long Studio workspaces stay manageable.** Podcast matrices can be searched,
+  filtered by state, and progressively expanded; workflow navigation resets
+  scroll position, Create follows a profile's default language, and its latest
+  submitted output can be restored after reload.
 
 ### Inference performance
 

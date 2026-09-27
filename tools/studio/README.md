@@ -103,6 +103,15 @@ implementation maximum. Studio exposes B6/B8 as clearly labelled, unmeasured
 experiments. Graph modes remain research-only because their `StaticCache`
 semantics are not quality-qualified.
 
+History is a chronological job feed across Podcasts, explicit batches, and
+standalone clips. Studio groups the core history response by persisted batch
+identity, shows each full job ID, and filters/searches the resulting jobs while
+incrementally loading older `/history` pages. This works independently of a
+ROCm/model-server grouping extension. Completed clips keep WAV and may add an
+advertised 192 kbps MP3 derivative plus safe local-folder opening. Podcast
+titles are captured during import and remain renameable from the durable job
+workspace.
+
 ## Persistent shell
 
 The global activity dock is visible from every workflow. It combines live task

@@ -107,6 +107,7 @@ def test_status_and_history_payload_expose_performance(studio_client: TestClient
     payload = json.loads(response.text.removeprefix("data: ").strip())
     assert payload["performance"]["acoustic_frames"] == 100
     assert payload["optimization_selected"] == "upstream"
+    assert payload["source"] == "manual"
 
 
 def test_flag_appends_shared_reproducibility_record(studio_client: TestClient, tmp_path: Path) -> None:
@@ -196,6 +197,7 @@ def test_studio_capabilities_are_stable_versioned_and_truthful(studio_client: Te
             "runtime_metrics": True,
             "tensor_batch": True,
             "podcast_jobs": True,
+            "generation_exports": True,
             "research_modes": ["upstream", "fast", "graph"],
             "sample_maintenance": True,
             "research_output_flagging": True,
@@ -258,6 +260,81 @@ def test_qwen_batch_route_rejects_distinct_per_row_seeds(studio_client: TestClie
     )
     assert response.status_code == 400
     assert "shared RNG seed" in response.json()["detail"]
+
+
+def test_podcast_job_title_can_be_renamed(
+    studio_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def capture(_task_id, coroutine):
+        coroutine.close()
+
+    monkeypatch.setattr(generation_routes, "enqueue_generation", capture)
+    podcast = studio_client.post(
+        "/generate/qwen-batch",
+        json={
+            "items": [
+                {"profile_id": "profile", "text": "Podcast opening", "language": "de", "seed": 42},
+                {"profile_id": "profile", "text": "Podcast answer", "language": "de", "seed": 42},
+            ],
+            "batch_size": 2,
+            "source": "studio_podcast",
+        },
+    ).json()
+    podcast_id = podcast["batch_id"]
+    saved = studio_client.put(
+        f"/studio/podcast/jobs/{podcast_id}",
+        json={
+            "job_id": podcast_id,
+            "title": "A named history episode",
+            "batch_size": 2,
+            "rows": [
+                {
+                    "generation_id": generation["id"],
+                    "source_order": index,
+                    "speaker": "Host",
+                    "text": generation["text"],
+                    "language": "de",
+                    "profile_id": "profile",
+                }
+                for index, generation in enumerate(podcast["generations"], start=1)
+            ],
+        },
+    )
+    assert saved.status_code == 200
+    renamed = studio_client.patch(
+        f"/studio/podcast/jobs/{podcast_id}/title",
+        json={"title": "Renamed episode"},
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["job"]["title"] == "Renamed episode"
+    reopened = studio_client.get(f"/studio/podcast/jobs/{podcast_id}")
+    assert reopened.status_code == 200
+    assert reopened.json()["job"]["title"] == "Renamed episode"
+
+
+def test_generation_mp3_download_and_folder_use_only_persisted_audio(
+    studio_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[Path] = []
+    monkeypatch.setattr(studio_routes, "_open_local_directory", lambda path: opened.append(path))
+    monkeypatch.setattr(studio_routes.shutil, "which", lambda _name: "ffmpeg")
+
+    def encode(command, **_kwargs):
+        Path(command[-1]).write_bytes(b"encoded-mp3")
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(studio_routes.subprocess, "run", encode)
+    mp3 = studio_client.get("/studio/generations/generation/export-mp3?bitrate_kbps=192")
+    assert mp3.status_code == 200
+    assert mp3.content == b"encoded-mp3"
+    assert mp3.headers["content-type"] == "audio/mpeg"
+
+    folder = studio_client.post("/studio/generations/generation/open-directory")
+    assert folder.status_code == 200
+    assert opened == [Path(folder.json()["path"])]
+    assert studio_client.get("/studio/generations/generation/export-mp3?bitrate_kbps=96").status_code == 422
 
 
 def test_podcast_job_snapshot_reopens_matrix_and_replaces_one_take(

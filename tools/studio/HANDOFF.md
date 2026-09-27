@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-08-21
+**Updated:** 2026-08-23
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,49 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-08-23 mixed History and Podcast identity UX
+
+History is now one chronological job stream rather than a Podcast cluster
+followed by an incomplete newest-100 generation grid. The React Studio owns the
+view model: it groups the core history ledger by persisted `batch_id`, uses
+recent Studio metadata and durable Podcast snapshots for classification/title
+and replacement-take membership, and treats unbatched generations as Clips.
+Filtering, search, status aggregation, ordering, and incremental `/history`
+pagination happen in Studio. Tensor inference time is aggregated once per
+batch group before RTF is computed.
+
+The UI presents full visible job IDs with copy actions, type and state chips, search, month headings,
+incremental scroll loading plus a manual fallback, and job-specific actions.
+Podcast opens the durable matrix, Batch discloses child outputs, and Clip keeps
+playback/WAV prominent. Only MP3/folder actions depend on the separately
+advertised `generation_exports` feature. A rolling or older server can therefore
+still expose correctly grouped Studio jobs and working filters from its core
+history response.
+
+Podcast identity is now captured in Production step 1. An imported filename or
+the first script words provide a non-blocking fallback, reopened durable jobs
+rename through a title-only snapshot update, and “Prepare another Podcast”
+clears episode/script/cast/render identity while keeping reusable series,
+format, speaker-brief, and production preferences. The historic turn matrix
+adds search, state filtering, and 40-row progressive rendering.
+
+Related fixes: Studio-launched Vite redirects `/` to `/studio.html` without
+changing the normal Voicebox app root; route changes reset the workspace scroll;
+Create and Batch follow the selected profile language; Create persists its last
+submitted generation ID and restores that output from authoritative history;
+recent Batch entries link into the Batch-filtered History view; completed clips
+can request a cached 192 kbps MP3 derivative and open only the known persisted
+audio directory. WAV remains the archival source.
+
+Validation: 17 Studio API tests and 26 adjacent Studio/generation tests passed
+with the repository packages under compatible bundled Python 3.12. TypeScript,
+12 Studio contract tests, scoped Ruff, Python compilation, and a multi-entry
+Vite production build to a temporary output directory passed. The in-app
+browser verified visible full IDs and that the Podcast and Batch filters find
+Studio-owned jobs while progressively reading the unchanged core history API.
+The backend did not need a restart for this repair. No GPU, audio-quality, or
+performance claim changed.
 
 ## 2026-08-21 MCP integrations workspace
 
@@ -475,7 +518,7 @@ feedback. It indicates state change rather than decorating static controls.
 
 - `app/studio.html` — Vite entry point.
 - `app/src/studio/App.tsx` — shell, polling, global activity/stats, supervisor UI.
-- `app/src/studio/pages.tsx` — six workflows and Podcast state machine.
+- `app/src/studio/pages.tsx` — seven workflows and Podcast state machine.
 - `app/src/studio/podcast.ts` — portable prompt, CSV/label parser, turn splitting.
 - `app/src/studio/api.ts` — backend and supervisor client contracts.
 - `app/src/studio/studio.css` — design tokens, layouts, responsive behavior.
@@ -503,6 +546,10 @@ feedback. It indicates state change rather than decorating static controls.
   in-app browser reopened the completed 282-turn job from History, showed B4/
   Graph plus aggregate RTF 1.898, survived Research -> Podcast navigation, and
   reported no console warnings/errors.
+- The mixed-History addition passed 43 focused/adjacent backend tests, 10
+  frontend contracts, TypeScript, scoped Ruff, Python compilation, and an
+  alternate-output production build. Browser QA covered interaction and the
+  700 px breakpoint without restarting an actively rendering backend.
 
 No new performance claim follows from this UI work. A full retained-audio
 generation was deliberately not started during backend lifecycle QA; existing
@@ -571,13 +618,14 @@ than assumed.
 - Keep the supervisor loopback-only. Do not turn it into a remote process
   manager or expose restart without authentication.
 
-Exact next action: run the Studio with an existing cloned profile, execute a
-small safe upstream Podcast job, kill/restart the backend during an idle period,
-verify resume/export from backend history, then proceed to the retained-audio
-varied-voice quality gate.
+Exact next Studio action: after the current large render is complete, restart
+the supported Studio/backend during an idle window so the new advertised
+routes are active. In the in-app browser, verify that the real 4,000+ record
+database produces mixed Podcast/Batch/Clip groups across at least two pages and
+month boundaries, then exercise one MP3 derivative and safe folder open. Do not
+start a new model workload merely for that UI check.
 
-Before that GPU-backed qualification, use the current no-inference development
-window to add capability negotiation, baseline/enhanced client adapters, and
-versioned Podcast writer-handoff schemas. Then scaffold the read-only
-`get_podcast_writer_handoff` MCP operation. This is a parallel release track;
-it does not supersede the performance roadmap's StaticCache investigation.
+The parallel architecture action remains the no-GPU companion/package boundary
+and read-only `get_podcast_writer_handoff` MCP operation. It does not supersede
+the performance roadmap's StaticCache investigation or the retained-audio
+varied-voice quality gate.

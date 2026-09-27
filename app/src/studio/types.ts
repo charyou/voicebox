@@ -51,6 +51,7 @@ export type Generation = {
   performance?: Performance | null;
   batch_id?: string | null;
   batch_index?: number | null;
+  source?: string;
   status: string;
   error?: string | null;
   created_at: string;
@@ -100,6 +101,30 @@ export type BatchSummary = {
   inference_rtf?: number | null;
   optimization_modes?: string[];
   profile_ids?: string[];
+};
+
+export type HistoryJobKind = 'podcast' | 'batch' | 'clip';
+export type HistoryJobStatus = 'active' | 'attention' | 'complete';
+
+export type HistoryJobSummary = {
+  id: string;
+  kind: HistoryJobKind;
+  batch_id?: string | null;
+  primary_generation_id: string;
+  title: string;
+  preview: string;
+  source: string;
+  profile_names: string[];
+  created_at: string;
+  updated_at: string;
+  total: number;
+  completed: number;
+  failed: number;
+  active: number;
+  status: HistoryJobStatus;
+  duration_seconds: number;
+  inference_seconds: number;
+  inference_rtf?: number | null;
 };
 
 export type BackendControlState = {

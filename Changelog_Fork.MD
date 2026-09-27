@@ -6,6 +6,44 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 18 — 2026-08-23 — Mixed Studio History and Podcast naming
+
+### Changes
+
+- Replaced the Podcast-first, newest-100 History surface with a single
+  chronological job stream. Studio reconstructs Podcast/batch/clip jobs from
+  core history `batch_id` values plus its recent-batch and durable Podcast
+  metadata; grouping, filtering, search, and incremental core-history loading
+  do not require a ROCm/model-server job endpoint. The UI adds visible full job
+  IDs with copy actions, type/state chips, month headings, and playback.
+- Added production-time Podcast titles with imported-filename/first-line
+  fallback, durable inline rename, and a clean “prepare another” path that
+  keeps reusable series/format/production preferences but clears episode
+  identity, script, cast, and output state. Large historic matrices now have
+  turn search, state filters, and 40-row progressive rendering.
+- Added capability-gated 192 kbps MP3 derivatives and safe output-folder
+  opening for completed standalone generations while retaining WAV downloads.
+  Added an explicit `generation_exports` capability flag so an older enhanced
+  server never receives MP3/folder controls for routes it lacks.
+- Fixed route scroll restoration, profile-aligned Create/Batch language
+  defaults, Create output restoration by persisted generation ID, recent Batch
+  links into History, and Studio-launcher-only `/` redirection.
+- Validation passed: 43 focused backend tests, 12 Studio contract tests,
+  TypeScript, scoped Ruff, Python compilation, an alternate-output production
+  build, and in-app browser interaction/responsive checks. A live backend
+  restart was deliberately skipped because roughly 100 generation rows were
+  active; no model, GPU benchmark, push, or PR work ran.
+
+### Files changed
+
+- `app/src/studio/App.tsx`, `api.ts`, `components.tsx`, `history.ts`, `pages.tsx`,
+  `types.ts`, `studio.css`, `app/vite.config.ts`,
+  `app/tests/studio-contracts.test.mjs`
+- `backend/models.py`, `backend/routes/{generations,history,studio}.py`,
+  `backend/services/history.py`, `backend/tests/test_studio_api.py`
+- `tools/studio/app.py`, `CHANGELOG.md`, `Changelog_Fork.MD`, `HANDSOFF.md`,
+  `tools/studio/HANDOFF.md`, `README.md`, and `UX.md`
+
 ## Session 17 — 2026-08-21 — Studio MCP setup workspace
 
 ### Changes
@@ -61,33 +99,11 @@ transcripts, or secrets.
 
 ## Session 15 — 2026-08-20 — Studio packaging and documentation audit
 
-### Changes
-
-- Confirmed that baseline/enhanced is a non-restrictive API-behavior boundary,
-  independent of ROCm/CUDA/CPU or fork naming. Recorded that v1 advertises
-  server routes, not universal support by every selected engine/profile.
-- Corrected the standalone claim: Studio is model-free and HTTP-only at
-  runtime, but still shares the Voicebox app package/build, uses a
-  repository-aware launcher, and keeps durable Podcast composition in fork
-  backend routes. Defined the companion-first ownership boundary before MCP.
-- Confirmed from local refs that `main`, `origin/main`, and `upstream/main`
-  resolve to the same commit while the ROCm/Studio aggregate branch is eleven
-  commits ahead; no network fetch or remote-state claim was made.
-- Made documentation a binding completion gate in byte-identical
-  `AGENTS.md`/`CLAUDE.md`: every material session must update relevant handoffs
-  and the fork changelog, assess generated release notes, preserve only three
-  detailed fork sessions, and inspect the documentation diff before handoff.
-- Updated the generated `[Unreleased]` release narrative through the repository
-  release-notes workflow. No implementation, model, GPU, benchmark, push, or PR
-  work ran.
-
-### Files changed
-
-- `AGENTS.md`, `CLAUDE.md`, `HANDSOFF.md`, `CHANGELOG.md`,
-  `Changelog_Fork.MD`
-- `tools/studio/HANDOFF.md`,
-  `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`,
-  `tools/studio/NEXT-SESSION-PROMPT.md`, `tools/studio/README.md`
+Confirmed Studio's HTTP-only runtime boundary without claiming independent
+packaging, defined the companion-first ownership split, bound material work to
+durable documentation/release-note gates, and recorded local-ref facts without
+inventing fresh remote state. Files: `AGENTS.md`, `CLAUDE.md`, `HANDSOFF.md`,
+`CHANGELOG.md`, `Changelog_Fork.MD`, and Studio planning/handoff documents.
 
 ## Session 14 — 2026-08-20 — Studio Priority A compatibility contracts
 

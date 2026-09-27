@@ -152,6 +152,7 @@ export function StudioApp() {
   const [toast, setToast] = useState<string | null>(null);
   const lastRecoveryAttempt = useRef(0);
   const backendActionActive = useRef(false);
+  const mainRef = useRef<HTMLElement | null>(null);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -221,6 +222,10 @@ export function StudioApp() {
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [page]);
 
   const navigate = (nextPage: PageId) => {
     window.location.hash = `/${nextPage}`;
@@ -328,7 +333,7 @@ export function StudioApp() {
           </div>
         </header>
 
-        <main className="studio-main">
+        <main className="studio-main" ref={mainRef}>
           <AnimatePresence mode="wait">
             <motion.div
               key={page}

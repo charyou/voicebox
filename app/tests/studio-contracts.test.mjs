@@ -19,6 +19,7 @@ import {
   voiceboxMcpEndpoint,
   voiceboxMcpPresets,
 } from '../src/studio/mcpConfig.ts';
+import { buildStudioHistoryJobs, mergeGenerationHistory } from '../src/studio/history.ts';
 
 test('MCP presets follow the configured backend URL and isolate client bindings', () => {
   const endpoint = voiceboxMcpEndpoint('http://127.0.0.1:18888/');
@@ -76,12 +77,82 @@ const enhancedDocument = {
     runtime_metrics: true,
     tensor_batch: true,
     podcast_jobs: true,
+    generation_exports: true,
     research_modes: ['upstream', 'fast', 'graph'],
     sample_maintenance: true,
     research_output_flagging: true,
     true_audio_streaming: false,
   },
 };
+
+test('History reconstructs Studio jobs and preserves their durable IDs without a grouped server route', () => {
+  const generation = (id, batchId, text, createdAt, source) => ({
+    id,
+    profile_id: 'voice-1',
+    profile_name: 'Host',
+    text,
+    language: 'en',
+    duration: 2,
+    batch_id: batchId,
+    source,
+    status: 'completed',
+    created_at: createdAt,
+  });
+  const rows = [
+    generation('podcast-1', 'job-podcast', 'Opening', '2026-08-23T12:00:00Z'),
+    generation('podcast-2', 'job-podcast', 'Answer', '2026-08-23T12:01:00Z'),
+    generation('batch-1', 'job-batch', 'Batch row', '2026-08-22T12:00:00Z'),
+    generation('clip-1', null, 'One clip', '2026-08-21T12:00:00Z'),
+  ];
+  const metadata = [
+    { batch_id: 'job-podcast', source: 'studio_podcast', created_at: rows[0].created_at, total: 2, completed: 2, failed: 0, active: 0 },
+    { batch_id: 'job-batch', source: 'studio_batch', created_at: rows[2].created_at, total: 1, completed: 1, failed: 0, active: 0 },
+  ];
+
+  const jobs = buildStudioHistoryJobs(rows, metadata);
+  assert.deepEqual(jobs.map((job) => [job.kind, job.batch_id || job.primary_generation_id]), [
+    ['podcast', 'job-podcast'],
+    ['batch', 'job-batch'],
+    ['clip', 'clip-1'],
+  ]);
+  assert.equal(jobs[0].total, 2);
+});
+
+test('History keeps replacement takes in their Podcast job and de-duplicates refreshed pages', () => {
+  const original = { id: 'old-take', profile_id: 'voice-1', text: 'Old', language: 'en', batch_id: 'job-1', source: 'studio_podcast', status: 'completed', created_at: '2026-08-23T10:00:00Z' };
+  const replacement = { id: 'new-take', profile_id: 'voice-1', text: 'New', language: 'en', status: 'completed', created_at: '2026-08-23T11:00:00Z' };
+  const detail = {
+    job: {
+      schemaVersion: 1,
+      kind: 'durable-job-snapshot',
+      id: 'job-1',
+      batchId: 'job-1',
+      jobId: 'job-1',
+      title: 'Renamed episode',
+      batchSize: 1,
+      mode: 'upstream',
+      mixSettings: {},
+      rows: [{ generationId: 'new-take', previousGenerationIds: ['old-take'] }],
+      createdAt: original.created_at,
+      updatedAt: replacement.created_at,
+      inferred: false,
+      exports: [],
+    },
+    generations: [replacement],
+    hasExports: false,
+    exportDirectory: '',
+  };
+  const merged = mergeGenerationHistory([original], [original, replacement]);
+  const jobs = buildStudioHistoryJobs(merged, [], { 'job-1': detail });
+
+  assert.equal(merged.length, 2);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].kind, 'podcast');
+  assert.equal(jobs[0].batch_id, 'job-1');
+  assert.equal(jobs[0].primary_generation_id, 'new-take');
+  assert.equal(jobs[0].title, 'Renamed episode');
+  assert.equal(jobs[0].total, 1);
+});
 
 test('Podcast capability reconciliation is inert while the backend is still connecting', () => {
   const draft = podcastDraft();
@@ -131,6 +202,7 @@ test('404 capabilities fallback proves a conservative baseline with read-only pr
   assert.equal(available.runtime, false);
   assert.equal(available.tensorBatch, false);
   assert.equal(available.podcastDurable, false);
+  assert.equal(available.generationExports, false);
   assert.deepEqual(available.researchModes, ['upstream']);
   assert.equal(capabilities.features.true_audio_streaming, false);
 
@@ -186,6 +258,7 @@ test('enhanced negotiation preserves the tensor-batch flow without a second clie
 
   assert.equal(voiceboxConnectionLabel(capabilities), 'Voicebox enhanced');
   assert.equal(studioFeatureAvailability(capabilities).podcastDurable, true);
+  assert.equal(studioFeatureAvailability(capabilities).generationExports, true);
   assert.equal(result.batch_id, 'batch-1');
   assert.equal(calls.at(-1).url, '/api/generate/qwen-batch');
   assert.equal(JSON.parse(calls.at(-1).init.body).batch_size, 2);

@@ -106,6 +106,7 @@ async def get_generation(
         performance=gen.performance,
         batch_id=gen.batch_id,
         batch_index=gen.batch_index,
+        source=gen.source or "manual",
         is_favorited=bool(gen.is_favorited),
         created_at=gen.created_at,
     )

@@ -2274,6 +2274,7 @@ def launch_react_studio() -> int:
         )
     environment = os.environ.copy()
     environment["VOICEBOX_API_URL"] = DEFAULT_API_URL
+    environment["VOICEBOX_STUDIO_MODE"] = "1"
     environment["VOICEBOX_STUDIO_CONTROL_URL"] = f"http://127.0.0.1:{control_server.server_port}"
     environment["VOICEBOX_STUDIO_CONTROL_TOKEN"] = control_token
     url = f"http://{host}:{port}/studio.html"

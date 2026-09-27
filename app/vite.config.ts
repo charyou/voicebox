@@ -5,6 +5,7 @@ import { defineConfig } from 'vite';
 import { changelogPlugin } from './plugins/changelog';
 
 const voiceboxApiUrl = process.env.VOICEBOX_API_URL || 'http://127.0.0.1:17493';
+const studioMode = process.env.VOICEBOX_STUDIO_MODE === '1';
 
 const proxy: Record<string, object> = {
   '/api': {
@@ -26,7 +27,25 @@ if (process.env.VOICEBOX_STUDIO_CONTROL_URL) {
 }
 
 export default defineConfig({
-  plugins: [tailwindcss(), react(), changelogPlugin(path.resolve(__dirname, '..'))],
+  plugins: [
+    tailwindcss(),
+    react(),
+    studioMode && {
+      name: 'voicebox-studio-root-redirect',
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.url === '/' || request.url?.startsWith('/?')) {
+            response.statusCode = 302;
+            response.setHeader('Location', '/studio.html');
+            response.end();
+            return;
+          }
+          next();
+        });
+      },
+    },
+    changelogPlugin(path.resolve(__dirname, '..')),
+  ],
   define: {
     __VOICEBOX_API_URL__: JSON.stringify(voiceboxApiUrl),
   },

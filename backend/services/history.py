@@ -243,6 +243,7 @@ async def list_generations(
             performance=generation.performance,
             batch_id=generation.batch_id,
             batch_index=generation.batch_index,
+            source=generation.source or "manual",
             status=generation.status or "completed",
             error=generation.error,
             is_favorited=bool(generation.is_favorited),

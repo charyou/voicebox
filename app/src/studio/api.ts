@@ -26,6 +26,7 @@ export type VoiceboxServerCapabilities = {
     runtime_metrics: boolean;
     tensor_batch: boolean;
     podcast_jobs: boolean;
+    generation_exports: boolean;
     research_modes: VoiceboxResearchMode[];
     sample_maintenance: boolean;
     research_output_flagging: boolean;
@@ -38,6 +39,7 @@ export type StudioFeatureAvailability = {
   tensorBatch: boolean;
   podcastSerial: boolean;
   podcastDurable: boolean;
+  generationExports: boolean;
   researchModes: VoiceboxResearchMode[];
   sampleMaintenance: boolean;
   outputFlagging: boolean;
@@ -90,6 +92,7 @@ function parseAdvertisedCapabilities(value: unknown): VoiceboxServerCapabilities
       runtime_metrics: features.runtime_metrics as boolean,
       tensor_batch: features.tensor_batch as boolean,
       podcast_jobs: features.podcast_jobs as boolean,
+      generation_exports: features.generation_exports === true,
       research_modes: researchModes,
       sample_maintenance: features.sample_maintenance as boolean,
       research_output_flagging: features.research_output_flagging as boolean,
@@ -118,6 +121,7 @@ function baselineCapabilities(document: OpenApiDocument): VoiceboxServerCapabili
       runtime_metrics: false,
       tensor_batch: false,
       podcast_jobs: false,
+      generation_exports: false,
       research_modes: singleGeneration ? ['upstream'] : [],
       sample_maintenance: false,
       research_output_flagging: false,
@@ -133,6 +137,7 @@ export function studioFeatureAvailability(capabilities: VoiceboxServerCapabiliti
     tensorBatch: Boolean(features?.tensor_batch),
     podcastSerial: Boolean(features?.single_generation && features.profile_samples),
     podcastDurable: Boolean(features?.podcast_jobs),
+    generationExports: Boolean(features?.generation_exports),
     researchModes: features?.research_modes || [],
     sampleMaintenance: Boolean(features?.sample_maintenance),
     outputFlagging: Boolean(features?.research_output_flagging),
@@ -156,6 +161,7 @@ export function voiceboxConnectionLabel(capabilities: VoiceboxServerCapabilities
   if (!capabilities) return 'Disconnected';
   const features = capabilities.features;
   const enhanced = features.runtime_metrics || features.tensor_batch || features.podcast_jobs
+    || features.generation_exports
     || features.sample_maintenance || features.research_output_flagging
     || features.research_modes.some((mode) => mode !== 'upstream');
   return enhanced ? 'Voicebox enhanced' : 'Voicebox baseline';
@@ -294,8 +300,8 @@ export const studioApi = {
   history: (limit = 40, offset = 0) =>
     request<{ items: Generation[]; total: number }>(`/history?limit=${limit}&offset=${offset}`),
   generation: (id: string) => request<Generation>(`/history/${id}`),
-  recentBatches: () => activeCapabilities().features.tensor_batch
-    ? request<{ items: BatchSummary[] }>('/generate/qwen-batches/recent')
+  recentBatches: (limit = 50) => activeCapabilities().features.tensor_batch
+    ? request<{ items: BatchSummary[] }>(`/generate/qwen-batches/recent?limit=${limit}`)
     : Promise.resolve({ items: [] }),
   batch: (id: string) => request<{ batch_id: string; items: Generation[] }>(`/generate/qwen-batch/${id}`),
   generate: async (payload: {
@@ -428,6 +434,12 @@ export const studioApi = {
     requireFeature('podcastDurable', 'Durable Podcast jobs require Voicebox enhanced.');
     return podcastJobFromApi(await request<any>(`/studio/podcast/jobs/${batchId}`));
   },
+  renamePodcastJob: async (batchId: string, title: string) => {
+    requireFeature('podcastDurable', 'Podcast renaming requires Voicebox enhanced.');
+    return podcastJobFromApi(await request<any>(`/studio/podcast/jobs/${batchId}/title`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
+    }));
+  },
   savePodcastJob: async (draft: PodcastDraft) => {
     requireFeature('podcastDurable', 'Durable Podcast jobs require Voicebox enhanced.');
     if (!draft.batchId) throw new Error('Podcast batch id is missing.');
@@ -459,6 +471,10 @@ export const studioApi = {
   openPodcastDirectory: (batchId: string) => {
     requireFeature('podcastDurable', 'Podcast export directories require Voicebox enhanced.');
     return request<{ path: string }>(`/studio/podcast/jobs/${batchId}/open-directory`, { method: 'POST' });
+  },
+  openGenerationDirectory: (generationId: string) => {
+    requireFeature('generationExports', 'Local output folders require Voicebox enhanced.');
+    return request<{ path: string }>(`/studio/generations/${generationId}/open-directory`, { method: 'POST' });
   },
   podcastExport: async (draft: Pick<PodcastDraft, 'jobId' | 'batchId' | 'title' | 'preparedRows' | 'mixSettings'>) => {
     requireFeature('podcastDurable', 'Podcast remix and export require Voicebox enhanced.');
@@ -494,4 +510,6 @@ export const studioApi = {
 };
 
 export const audioUrl = (generationId: string) => `${API}/audio/${generationId}`;
+export const generationMp3Url = (generationId: string, bitrateKbps = 192) =>
+  `${API}/studio/generations/${generationId}/export-mp3?bitrate_kbps=${bitrateKbps}`;
 export const sampleAudioUrl = (sampleId: string) => `${API}/profiles/samples/${sampleId}/audio`;

@@ -189,6 +189,7 @@ class VoiceboxServerFeatureSet(BaseModel):
     runtime_metrics: bool
     tensor_batch: bool
     podcast_jobs: bool
+    generation_exports: bool = False
     research_modes: list[Literal["upstream", "fast", "graph"]]
     sample_maintenance: bool
     research_output_flagging: bool
@@ -270,6 +271,12 @@ class PodcastJobUpsert(BaseModel):
     rows: list[PodcastJobRow] = Field(..., min_length=1, max_length=1000)
 
 
+class PodcastJobRename(BaseModel):
+    """A user-facing title update for one durable Podcast job."""
+
+    title: str = Field(..., min_length=1, max_length=160)
+
+
 class PodcastJobRerenderRequest(BaseModel):
     """Editable production fields for a replacement take of one Podcast row."""
 
@@ -309,6 +316,7 @@ class HistoryResponse(BaseModel):
     performance: Optional[dict] = None
     batch_id: Optional[str] = None
     batch_index: Optional[int] = None
+    source: str = "manual"
     status: str = "completed"
     error: Optional[str] = None
     is_favorited: bool = False

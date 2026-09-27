@@ -276,6 +276,7 @@ async def get_qwen_batch(batch_id: str, db: Session = Depends(get_db)):
                 performance=row.performance,
                 batch_id=row.batch_id,
                 batch_index=row.batch_index,
+                source=row.source or "manual",
                 status=row.status or "completed",
                 error=row.error,
                 is_favorited=bool(row.is_favorited),
