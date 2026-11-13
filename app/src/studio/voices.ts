@@ -16,15 +16,16 @@ export function voiceEngine(profile: Profile): StudioVoiceEngine | null {
 }
 
 export function voiceKindLabel(profile: Profile): string {
-  if (isClonedVoice(profile)) return 'Reference clone';
+  if (isClonedVoice(profile)) return profile.origin?.kind === 'voice_design' ? 'Designed voice' : 'Reference clone';
   if (profile.preset_engine === 'qwen_custom_voice') return 'Qwen preset';
   if (profile.preset_engine === 'kokoro') return 'Kokoro preset';
-  return profile.voice_type === 'designed' ? 'Voice design unavailable' : 'Preset voice';
+  return profile.voice_type === 'designed' ? 'Design draft' : 'Preset voice';
 }
 
 export function engineLabel(engine: string | null | undefined): string {
   if (engine === 'qwen') return 'Qwen3-TTS Base';
   if (engine === 'qwen_custom_voice') return 'Qwen3-TTS CustomVoice';
+  if (engine === 'qwen_voice_design') return 'Qwen3-TTS VoiceDesign';
   if (engine === 'kokoro') return 'Kokoro';
   return engine || 'Unknown engine';
 }

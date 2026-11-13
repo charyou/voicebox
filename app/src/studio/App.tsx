@@ -18,6 +18,7 @@ import {
   RotateCcw,
   ServerCog,
   Sparkles,
+  WandSparkles,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -33,6 +34,7 @@ import {
   ResearchPage,
   VoicesPage,
 } from './pages';
+import { DesignPage } from './DesignPage';
 import { McpPage } from './McpPage';
 import type {
   ActiveTasks,
@@ -46,10 +48,11 @@ import type {
 } from './types';
 import { isClonedVoice } from './voices';
 
-type PageId = 'create' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
+type PageId = 'create' | 'design' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
 
 const NAVIGATION = [
   { id: 'create' as const, label: 'Create', icon: Sparkles },
+  { id: 'design' as const, label: 'Design', icon: WandSparkles },
   { id: 'podcast' as const, label: 'Podcast', icon: Podcast },
   { id: 'batch' as const, label: 'Batch', icon: Boxes },
   { id: 'research' as const, label: 'Research', icon: Beaker },
@@ -359,6 +362,7 @@ export function StudioApp() {
               transition={{ duration: 0.18, ease: 'easeOut' }}
             >
               {page === 'create' && <CreatePage {...shared} />}
+              {page === 'design' && <DesignPage profiles={profiles} models={models} capabilities={capabilities} notify={notify} refresh={refreshSlow} refreshModels={refreshModels} />}
               {page === 'podcast' && <PodcastPage {...shared} profiles={clonedProfiles} />}
               {page === 'batch' && <BatchPage {...shared} profiles={clonedProfiles} />}
               {page === 'research' && <ResearchPage {...shared} profiles={clonedProfiles} />}

@@ -11,6 +11,8 @@ import type {
   RuntimeMetrics,
   Stats,
 } from './types';
+// Explicit extension: the Node contract tests load this module via strip-types.
+import { buildBriefRefinementRequest, DESIGN_ENGINE, sanitizeRefinedBrief } from './voiceDesign.ts';
 import type { QwenModelSize, StudioVoiceEngine } from './voices';
 
 const API = '/api';
@@ -33,6 +35,10 @@ export type VoiceboxServerCapabilities = {
     sample_maintenance: boolean;
     research_output_flagging: boolean;
     true_audio_streaming: boolean;
+    /** Server renders designed profiles with a VoiceDesign engine. */
+    voice_design: boolean;
+    /** POST /profiles/from-generation exists (keep a take as a voice). */
+    profile_from_generation: boolean;
   };
 };
 
@@ -46,6 +52,8 @@ export type StudioFeatureAvailability = {
   sampleMaintenance: boolean;
   outputFlagging: boolean;
   singleGeneration: boolean;
+  voiceDesign: boolean;
+  profileFromGeneration: boolean;
 };
 
 type OpenApiDocument = { paths?: Record<string, Record<string, unknown>> };
@@ -99,6 +107,9 @@ function parseAdvertisedCapabilities(value: unknown): VoiceboxServerCapabilities
       sample_maintenance: features.sample_maintenance as boolean,
       research_output_flagging: features.research_output_flagging as boolean,
       true_audio_streaming: features.true_audio_streaming as boolean,
+      // Additive v1 fields: older enhanced servers omit them (= unsupported).
+      voice_design: features.voice_design === true,
+      profile_from_generation: features.profile_from_generation === true,
     },
   };
 }
@@ -128,6 +139,10 @@ function baselineCapabilities(document: OpenApiDocument): VoiceboxServerCapabili
       sample_maintenance: false,
       research_output_flagging: false,
       true_audio_streaming: false,
+      // A stock server advertises no capability document; the engine is
+      // detected later from its model registry (/models/status).
+      voice_design: false,
+      profile_from_generation: hasOperation(document, '/profiles/from-generation', 'post'),
     },
   };
 }
@@ -144,7 +159,23 @@ export function studioFeatureAvailability(capabilities: VoiceboxServerCapabiliti
     sampleMaintenance: Boolean(features?.sample_maintenance),
     outputFlagging: Boolean(features?.research_output_flagging),
     singleGeneration: Boolean(features?.single_generation),
+    voiceDesign: Boolean(features?.voice_design),
+    profileFromGeneration: Boolean(features?.profile_from_generation),
   };
+}
+
+/**
+ * VoiceDesign is usable when the server advertises it or its model registry
+ * lists the VoiceDesign checkpoint (a stock server that ships the engine but
+ * no Studio capability document). Installation state is separate.
+ */
+export function voiceDesignSupported(
+  capabilities: VoiceboxServerCapabilities | null,
+  models: ModelStatus[] | null,
+): boolean {
+  if (!capabilities?.features.single_generation) return false;
+  return capabilities.features.voice_design
+    || Boolean(models?.some((model) => model.model_name.startsWith('qwen-voice-design-')));
 }
 
 export function reconcilePodcastDraftCapabilities(
@@ -442,6 +473,105 @@ export const studioApi = {
   },
   deleteSample: (sampleId: string) =>
     request<{ message: string }>(`/profiles/samples/${sampleId}`, { method: 'DELETE' }),
+  deleteProfile: (profileId: string) =>
+    request<{ message: string }>(`/profiles/${profileId}`, { method: 'DELETE' }),
+  profileHistory: (profileId: string, limit = 80) =>
+    request<{ items: Generation[]; total: number }>(`/history?profile_id=${encodeURIComponent(profileId)}&limit=${limit}`),
+  downloadModel: (modelName: string) =>
+    request<{ message: string }>('/models/download', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model_name: modelName }),
+    }),
+  /** A designed profile holds one brief and its takes (a draft, not a voice). */
+  createDesignDraft: (name: string, language: string, brief: string) =>
+    request<Profile>('/profiles', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name, language, voice_type: 'designed', design_prompt: brief,
+        default_engine: DESIGN_ENGINE, description: 'Voice design draft (Studio).',
+      }),
+    }),
+  updateDesignBrief: (profile: Profile, brief: string, language: string) =>
+    request<Profile>(`/profiles/${profile.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: profile.name, language, description: profile.description || null,
+        voice_type: 'designed', design_prompt: brief, default_engine: DESIGN_ENGINE,
+        personality: profile.personality || null,
+      }),
+    }),
+  /**
+   * Queue N VoiceDesign takes. Enhanced servers render them as ONE tensor
+   * batch (shared seed, one model pass); baseline servers queue serial
+   * /generate calls with distinct seeds. Every take records the exact brief.
+   */
+  designTakes: async (payload: {
+    profileId: string; text: string; language: string; brief: string;
+    count: number; seed: number; mode: VoiceboxResearchMode;
+  }) => {
+    requireFeature('singleGeneration', 'This Voicebox server does not expose the core generation contract.');
+    const features = activeCapabilities().features;
+    const count = Math.max(1, Math.min(4, Math.round(payload.count)));
+    if (features.tensor_batch) {
+      const mode = features.research_modes.includes(payload.mode) ? payload.mode : 'upstream';
+      return request<{ batch_id: string; batch_size: number; generations: Generation[] }>('/generate/qwen-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          engine: DESIGN_ENGINE,
+          batch_size: count <= 1 ? 1 : count <= 2 ? 2 : 4,
+          optimization_mode: mode,
+          normalize: true,
+          sort_by_length: false,
+          source: 'studio_voice_design',
+          items: Array.from({ length: count }, () => ({
+            profile_id: payload.profileId, text: payload.text, language: payload.language,
+            seed: payload.seed, instruct: payload.brief,
+          })),
+        }),
+      });
+    }
+    const generations: Generation[] = [];
+    for (let index = 0; index < count; index += 1) {
+      generations.push(await request<Generation>('/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile_id: payload.profileId, text: payload.text, language: payload.language,
+          seed: payload.seed + index, engine: DESIGN_ENGINE, instruct: payload.brief,
+          max_chunk_chars: 5000, crossfade_ms: 0, normalize: true,
+        }),
+      }));
+    }
+    return { batch_id: null, batch_size: 1, generations };
+  },
+  /** Keep a take: its exact audio + text become a reusable cloned voice. */
+  saveTakeAsVoice: (payload: { generationId: string; name: string; description?: string; language?: string }) => {
+    requireFeature('profileFromGeneration', 'Saving a take as a voice requires a server with /profiles/from-generation.');
+    return request<Profile>('/profiles/from-generation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        generation_id: payload.generationId, name: payload.name,
+        description: payload.description || null, language: payload.language || null,
+      }),
+    });
+  },
+  /** Rewrite a rough idea into a precise brief with the server's LOCAL LLM. */
+  refineBrief: async (brief: string, language: string) => {
+    const response = await request<{ text?: string; downloading?: boolean; message?: string }>('/llm/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildBriefRefinementRequest(brief, language)),
+    });
+    if (response.downloading || !response.text) {
+      throw new Error(response.message || 'The local language model is not ready yet.');
+    }
+    const refined = sanitizeRefinedBrief(response.text);
+    if (!refined) throw new Error('The local language model returned an empty description.');
+    return refined;
+  },
   podcastJob: async (batchId: string) => {
     requireFeature('podcastDurable', 'Durable Podcast jobs require Voicebox enhanced.');
     return podcastJobFromApi(await request<any>(`/studio/podcast/jobs/${batchId}`));

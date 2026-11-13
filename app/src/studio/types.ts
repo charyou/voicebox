@@ -10,6 +10,27 @@ export type Profile = {
   description?: string | null;
   default_engine?: string | null;
   generation_count?: number;
+  design_prompt?: string | null;
+  origin?: ProfileOrigin | null;
+};
+
+/** Provenance of a voice promoted from a generation (e.g. a VoiceDesign take). */
+export type ProfileOrigin = {
+  schema_version?: number;
+  kind: 'voice_design' | 'generation' | string;
+  source_generation_id?: string;
+  source_profile_id?: string;
+  source_profile_name?: string | null;
+  engine?: string;
+  model_size?: string | null;
+  instruct?: string | null;
+  seed?: number | null;
+  language?: string;
+  text?: string;
+  duration_seconds?: number | null;
+  original_audio?: string;
+  sample_id?: string;
+  created_at?: string;
 };
 
 export type ProfileSample = {
@@ -47,6 +68,7 @@ export type Generation = {
   audio_path?: string | null;
   duration?: number | null;
   seed?: number | null;
+  instruct?: string | null;
   engine?: string | null;
   model_size?: string | null;
   optimization_mode?: string | null;

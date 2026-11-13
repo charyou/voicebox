@@ -233,7 +233,7 @@ class PyTorchTTSBackend:
             from qwen_tts import Qwen3TTSModel
 
             model_path = self._get_model_path(model_size)
-            logger.info("Loading TTS model %s on %s...", model_size, self.device)
+            logger.info("Loading TTS model %s on %s...", model_name, self.device)
 
             # Route both HF Hub and Transformers through a single cache root.
             # On Windows local setups, model assets can otherwise split between
@@ -274,7 +274,7 @@ class PyTorchTTSBackend:
         self.code_predictor_status = code_predictor_status.as_dict()
         logger.info(
             "TTS model %s loaded successfully (device=%s, dtype=%s, attention=%s, code_predictor=%s, reason=%s)",
-            model_size,
+            f"{self.MODEL_NAME_PREFIX}-{model_size}",
             self.device,
             load_kwargs["torch_dtype"],
             self.attention_implementation,

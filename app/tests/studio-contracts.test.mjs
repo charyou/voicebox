@@ -411,3 +411,137 @@ test('legacy format presets migrate to the versioned portable contract', () => {
   assert.equal(preset.outputFormat.mediaType, 'text/csv');
   assert.throws(() => migratePodcastContract('format-preset', { ...preset, schemaVersion: 99 }), /Unsupported/);
 });
+
+// ── Voice design (2026-11) ────────────────────────────────────────────────
+import {
+  briefHasPhrase,
+  draftName,
+  groupDesignRounds,
+  referenceFit,
+  sanitizeRefinedBrief,
+  suggestVoiceName,
+  toggleTrait,
+  buildBriefRefinementRequest,
+  isDesignDraft,
+  isDesignedVoice,
+} from '../src/studio/voiceDesign.ts';
+import { voiceDesignSupported } from '../src/studio/api.ts';
+
+const designDocument = {
+  ...enhancedDocument,
+  features: { ...enhancedDocument.features, voice_design: true, profile_from_generation: true, research_modes: ['upstream', 'fast'] },
+};
+
+test('Voice design capability is truthful: older servers lack it, model registry can reveal it', async () => {
+  globalThis.fetch = async (input) => {
+    if (String(input).endsWith('/studio/capabilities')) return jsonResponse(enhancedDocument);
+    throw new Error(`Unexpected request ${input}`);
+  };
+  const older = await studioApi.connect();
+  assert.equal(studioFeatureAvailability(older).voiceDesign, false);
+  assert.equal(studioFeatureAvailability(older).profileFromGeneration, false);
+  assert.equal(voiceDesignSupported(older, null), false);
+  assert.equal(voiceDesignSupported(older, [{ model_name: 'qwen-voice-design-1.7B', downloaded: false }]), true);
+  assert.equal(voiceDesignSupported(null, [{ model_name: 'qwen-voice-design-1.7B' }]), false);
+});
+
+test('Enhanced servers render design takes as one tensor batch with one seed and the exact brief', async () => {
+  const calls = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/studio/capabilities')) return jsonResponse(designDocument);
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    if (url.endsWith('/generate/qwen-batch')) return jsonResponse({ batch_id: 'b', batch_size: 4, generations: [{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }] });
+    if (url.endsWith('/profiles/from-generation')) return jsonResponse({ id: 'voice', name: init && JSON.parse(init.body).name });
+    if (url.endsWith('/profiles')) return jsonResponse({ id: 'draft', ...JSON.parse(init.body) });
+    throw new Error(`Unexpected request ${url}`);
+  };
+  const capabilities = await studioApi.connect();
+  assert.equal(voiceDesignSupported(capabilities, null), true);
+  await studioApi.createDesignDraft('Design · warm', 'de', 'Warm narrator');
+  assert.equal(calls[0].body.voice_type, 'designed');
+  assert.equal(calls[0].body.default_engine, 'qwen_voice_design');
+  assert.equal(calls[0].body.design_prompt, 'Warm narrator');
+
+  const result = await studioApi.designTakes({ profileId: 'draft', text: 'Hallo', language: 'de', brief: 'Warm narrator', count: 3, seed: 7, mode: 'graph' });
+  const batch = calls[1].body;
+  assert.equal(result.generations.length, 3);
+  assert.equal(calls[1].url, '/api/generate/qwen-batch');
+  assert.equal(batch.engine, 'qwen_voice_design');
+  assert.equal(batch.batch_size, 4);
+  assert.equal(batch.items.length, 3);
+  assert.equal(batch.optimization_mode, 'upstream', 'unadvertised research mode falls back to upstream');
+  assert.deepEqual([...new Set(batch.items.map((item) => item.seed))], [7]);
+  assert.deepEqual([...new Set(batch.items.map((item) => item.instruct))], ['Warm narrator']);
+
+  await studioApi.saveTakeAsVoice({ generationId: 'g2', name: 'Warm Narrator', language: 'de' });
+  assert.deepEqual(calls[2].body, { generation_id: 'g2', name: 'Warm Narrator', description: null, language: 'de' });
+});
+
+test('Baseline servers queue serial design takes with distinct seeds', async () => {
+  const bodies = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/studio/capabilities')) return jsonResponse({ detail: 'Not Found' }, 404);
+    if (url.endsWith('/health')) return jsonResponse({ status: 'healthy' });
+    if (url.endsWith('/openapi.json')) {
+      const document = baselineOpenApi();
+      document.paths['/profiles/from-generation'] = { post: {} };
+      return jsonResponse(document);
+    }
+    if (url.endsWith('/generate')) {
+      bodies.push(JSON.parse(init.body));
+      return jsonResponse({ id: `g${bodies.length}`, status: 'generating' });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  const capabilities = await studioApi.connect();
+  assert.equal(studioFeatureAvailability(capabilities).profileFromGeneration, true);
+  await studioApi.designTakes({ profileId: 'draft', text: 'Hallo', language: 'de', brief: 'Brief', count: 2, seed: 100, mode: 'upstream' });
+  assert.deepEqual(bodies.map((body) => body.seed), [100, 101]);
+  assert.ok(bodies.every((body) => body.engine === 'qwen_voice_design' && body.instruct === 'Brief'));
+  assert.ok(bodies.every((body) => !('optimization_mode' in body)));
+});
+
+test('Voice design domain helpers keep briefs, takes and names well-formed', () => {
+  assert.equal(toggleTrait('', 'male voice'), 'male voice');
+  assert.equal(toggleTrait('male voice', 'calm, unhurried pace'), 'male voice, calm, unhurried pace');
+  assert.equal(toggleTrait('Male voice, warm timbre', 'male voice'), 'warm timbre');
+  assert.equal(briefHasPhrase('female voice, calm', 'male voice'), false, 'no substring false positive');
+  assert.equal(briefHasPhrase('A male voice.', 'male voice'), true);
+  assert.equal(toggleTrait('female voice, warm timbre', 'male voice', ['female voice', 'male voice']), 'warm timbre, male voice');
+  assert.equal(referenceFit(1.5), 'too-short');
+  assert.equal(referenceFit(9), 'good');
+  assert.equal(referenceFit(24), 'long');
+  assert.equal(referenceFit(31), 'too-long');
+
+  const take = (id, batchId, index, created) => ({
+    id, batch_id: batchId, batch_index: index, created_at: created, engine: 'qwen_voice_design',
+    instruct: `brief ${batchId}`, text: 'Hallo', language: 'de', status: 'completed', profile_id: 'd',
+  });
+  const rounds = groupDesignRounds([
+    take('a2', 'r1', 1, '2026-11-13T10:00:00Z'), take('a1', 'r1', 0, '2026-11-13T10:00:00Z'),
+    take('b1', 'r2', 0, '2026-11-13T11:00:00Z'),
+    { ...take('x', 'r3', 0, '2026-11-13T12:00:00Z'), engine: 'qwen' },
+  ]);
+  assert.deepEqual(rounds.map((round) => round.key), ['r2', 'r1']);
+  assert.deepEqual(rounds[1].takes.map((item) => item.id), ['a1', 'a2']);
+  assert.equal(rounds[1].brief, 'brief r1');
+
+  assert.equal(suggestVoiceName('warm curious narrator, native German speaker', ['Warm Curious Narrator']), 'Warm Curious Narrator 2');
+  assert.ok(draftName('A very long brief '.repeat(10), [], new Date(2026, 10, 13, 9, 5)).endsWith('2026-11-13 09:05'));
+  assert.equal(sanitizeRefinedBrief('<think>hmm</think>\n"Description: Warm male voice."'), 'Warm male voice.');
+  const request = buildBriefRefinementRequest('Opa-Stimme, gemütlich', 'de');
+  assert.match(request.system, /native German speaker/);
+  assert.equal(request.prompt, 'Opa-Stimme, gemütlich');
+  assert.equal(request.model_size, '1.7B');
+
+  const draft = { id: 'd', voice_type: 'designed', design_prompt: 'Warm' };
+  const designed = { id: 'v', voice_type: 'cloned', origin: { kind: 'voice_design' } };
+  assert.equal(isDesignDraft(draft), true);
+  assert.equal(isDesignedVoice(designed), true);
+  assert.equal(voiceKindLabel(draft), 'Design draft');
+  assert.equal(voiceKindLabel(designed), 'Designed voice');
+  assert.equal(voiceEngine(designed), 'qwen');
+  assert.equal(engineLabel('qwen_voice_design'), 'Qwen3-TTS VoiceDesign');
+});

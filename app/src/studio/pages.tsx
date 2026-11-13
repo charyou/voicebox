@@ -582,7 +582,12 @@ export function VoicesPage({ profiles, models, capabilities, notify, refresh }: 
   const available = studioFeatureAvailability(capabilities);
   const cloned = profiles.filter(isClonedVoice);
   const presets = profiles.filter((profile) => profile.voice_type === 'preset');
-  const unavailable = profiles.filter((profile) => !isClonedVoice(profile) && profile.voice_type !== 'preset');
+  const drafts = profiles.filter((profile) => profile.voice_type === 'designed');
+  const unavailable = profiles.filter((profile) => !isClonedVoice(profile) && profile.voice_type !== 'preset' && profile.voice_type !== 'designed');
+  const openDesign = (draftId?: string) => {
+    if (draftId) localStorage.setItem('voicebox-studio-design-draft', JSON.stringify(draftId));
+    window.location.hash = '/design';
+  };
   const qwenModels = models?.filter((model) => model.model_name.startsWith('qwen-tts-') || model.model_name.startsWith('qwen-custom-voice-')) || [];
   const [selectedId, setSelectedId] = useState(profiles[0]?.id || '');
   const selected = profiles.find((profile) => profile.id === selectedId);
@@ -665,15 +670,15 @@ export function VoicesPage({ profiles, models, capabilities, notify, refresh }: 
   };
   return (
     <section>
-      <SectionTitle eyebrow="Voice library" title="Your voices" description="Reference clones and model preset voices share one library. Each voice keeps its own compatible engine." />
+      <SectionTitle eyebrow="Voice library" title="Your voices" description="Reference clones, designed voices and model preset voices share one library. Each voice keeps its own compatible engine." action={<Button variant="primary" onClick={() => openDesign()}><WandSparkles size={15} /> Design a voice</Button>} />
       <div className="voice-layout">
         <div className="voice-groups">
-          {([['Preset voices', presets], ['Reference voices', cloned], ['Other profiles', unavailable]] as const).map(([title, group]) => group.length > 0 && <section key={title}>
+          {([['Preset voices', presets], ['Reference voices', cloned], ['Design drafts', drafts], ['Other profiles', unavailable]] as const).map(([title, group]) => group.length > 0 && <section key={title}>
             <div className="voice-group-heading"><h2>{title}</h2><span>{group.length}</span></div>
             <div className="voice-grid">{group.map((profile) => (
               <button className={`voice-card ${selectedId === profile.id ? 'selected' : ''}`} key={profile.id} onClick={() => setSelectedId(profile.id)}>
                 <div className="voice-orb">{profile.name.slice(0, 1).toUpperCase()}</div>
-                <div><strong>{profile.name}</strong><span>{profile.language} · {isClonedVoice(profile) ? `${profile.sample_count || 0} samples` : profile.preset_voice_id || engineLabel(profile.preset_engine)}</span></div>
+                <div><strong>{profile.name}</strong><span>{profile.language} · {isClonedVoice(profile) ? `${profile.sample_count || 0} samples` : profile.voice_type === 'designed' ? `${profile.generation_count || 0} takes` : profile.preset_voice_id || engineLabel(profile.preset_engine)}</span></div>
                 <Pill tone={voiceEngine(profile) ? 'success' : 'neutral'}>{voiceKindLabel(profile)}</Pill>
               </button>
             ))}</div>
@@ -684,6 +689,7 @@ export function VoicesPage({ profiles, models, capabilities, notify, refresh }: 
             <span className="eyebrow">Selected voice</span><h2>{selected.name}</h2>
             <p>{voiceKindLabel(selected)} · {engineLabel(voiceEngine(selected))}{selected.preset_voice_id ? ` · ${selected.preset_voice_id}` : ''}</p>
             {voiceEngine(selected) && <Button variant="primary" onClick={() => { localStorage.setItem('voicebox-studio-create-voice-id', JSON.stringify(selected.id)); window.location.hash = '/create'; }}><Play size={15} /> Use in Create</Button>}
+            {selected.voice_type === 'designed' && <Button variant="primary" onClick={() => openDesign(selected.id)}><WandSparkles size={15} /> Open in Design</Button>}
           </div>}
           <div className="studio-card qwen-model-overview">
             <span className="eyebrow">Qwen models</span><h2>Available for this server</h2>
@@ -708,7 +714,19 @@ export function VoicesPage({ profiles, models, capabilities, notify, refresh }: 
         <div className="control-grid three"><Field label="Voice name"><input value={editName} onChange={(event) => setEditName(event.target.value)} /></Field><LanguageSelect value={editLanguage} onChange={setEditLanguage} /><Field label="Description"><input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} /></Field></div>
         <div className="form-actions"><Button onClick={saveProfile} disabled={pending}><Save size={15} /> Save profile</Button>{voiceEngine(selected) && <Button variant="primary" onClick={() => { localStorage.setItem('voicebox-studio-create-voice-id', JSON.stringify(selected.id)); window.location.hash = '/create'; }}><Play size={15} /> Use in Create</Button>}</div>
         {selected.voice_type === 'preset' && <Notice tone="info">This voice uses a built-in speaker. It needs no reference audio. Its model and installed sizes appear above and in Create.</Notice>}
-        {!isClonedVoice(selected) && selected.voice_type !== 'preset' && <Notice tone="warning">This profile type has no supported Studio generation path yet.</Notice>}
+        {selected.voice_type === 'designed' && <Notice tone="info">This is a design draft: a description that produces a new random speaker on every take. Open it in Design and keep a take to turn it into a reusable voice.</Notice>}
+        {!isClonedVoice(selected) && selected.voice_type !== 'preset' && selected.voice_type !== 'designed' && <Notice tone="warning">This profile type has no supported Studio generation path yet.</Notice>}
+        {selected.origin?.kind === 'voice_design' && <div className="voice-origin">
+          <span className="eyebrow">Designed voice · provenance</span>
+          <p>“{selected.origin.instruct || 'No description recorded'}”</p>
+          <div className="keep-meta">
+            <span>{engineLabel(selected.origin.engine)}{selected.origin.model_size ? ` ${selected.origin.model_size}` : ''}</span>
+            <span>seed {selected.origin.seed ?? '—'}</span>
+            <span>{formatNumber(selected.origin.duration_seconds)} s take</span>
+            {selected.origin.created_at && <span>saved {new Date(selected.origin.created_at).toLocaleString()}</span>}
+            {selected.origin.source_generation_id && <span>take {selected.origin.source_generation_id.slice(0, 8)}</span>}
+          </div>
+        </div>}
         {isClonedVoice(selected) && <>
         {!available.sampleMaintenance && <Notice tone="info">Voicebox baseline supports profiles, samples and transcript edits. Sample playback/download, audio replacement and mono conversion require Voicebox enhanced.</Notice>}
         <div className="sample-list">
