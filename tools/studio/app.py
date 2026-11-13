@@ -413,7 +413,28 @@ def restart_backend(base_url: str) -> str:
         return message
 
 
-def _backend_control_handler(base_url: str, token: str) -> type[BaseHTTPRequestHandler]:
+_ASSIST_MODULE: Any = None
+
+
+def _assist_module() -> Any:
+    """Load the dependency-free assistant module beside this launcher."""
+    global _ASSIST_MODULE
+    if _ASSIST_MODULE is None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("voicebox_studio_assist", Path(__file__).with_name("assist.py"))
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _ASSIST_MODULE = module
+    return _ASSIST_MODULE
+
+
+def _backend_control_handler(base_url: str, token: str, assistant: Any = None) -> type[BaseHTTPRequestHandler]:
+    assist = _assist_module()
+    assistant = assistant or assist.StudioAssistant(base_url)
+
     class BackendControlHandler(BaseHTTPRequestHandler):
         def _send(self, status: int, payload: dict[str, Any]) -> None:
             body = json.dumps(payload).encode("utf-8")
@@ -430,10 +451,30 @@ def _backend_control_handler(base_url: str, token: str) -> type[BaseHTTPRequestH
             self._send(403, {"detail": "Invalid Studio supervisor token"})
             return False
 
+        def _assist(self, operation) -> None:
+            try:
+                self._send(200, operation())
+            except assist.AssistError as error:
+                self._send(error.status, {"detail": str(error), "code": error.code})
+
+        def _json_body(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 256_000:
+                raise assist.AssistError("invalid_request", "Request body too large.", 413)
+            try:
+                value = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError as error:
+                raise assist.AssistError("invalid_request", "Request body must be JSON.") from error
+            return value if isinstance(value, dict) else {}
+
         def do_GET(self) -> None:
             if not self._authorized():
                 return
-            if self.path.rstrip("/") != "/status":
+            path = self.path.rstrip("/")
+            if path == "/assist/status":
+                self._assist(assistant.status)
+                return
+            if path != "/status":
                 self._send(404, {"detail": "Not found"})
                 return
             self._send(200, backend_control_status(base_url))
@@ -442,6 +483,19 @@ def _backend_control_handler(base_url: str, token: str) -> type[BaseHTTPRequestH
             if not self._authorized():
                 return
             action = self.path.rstrip("/")
+            if action.startswith("/assist/"):
+                routes = {
+                    "/assist/chatgpt/sign-in": lambda: assistant.chatgpt.begin_sign_in(),
+                    "/assist/chatgpt/sign-out": lambda: (assistant.chatgpt.sign_out(), assistant.status())[1],
+                    "/assist/chatgpt/model": lambda: (assistant.chatgpt.set_model(self._json_body().get("model")), assistant.status())[1],
+                    "/assist/complete": lambda: assistant.complete(self._json_body()),
+                }
+                operation = routes.get(action)
+                if operation is None:
+                    self._send(404, {"detail": "Not found"})
+                    return
+                self._assist(operation)
+                return
             if action == "/start":
                 message = ensure_backend(base_url)
             elif action == "/restart":

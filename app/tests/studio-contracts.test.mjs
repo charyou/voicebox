@@ -545,3 +545,13 @@ test('Voice design domain helpers keep briefs, takes and names well-formed', () 
   assert.equal(voiceEngine(designed), 'qwen');
   assert.equal(engineLabel('qwen_voice_design'), 'Qwen3-TTS VoiceDesign');
 });
+
+test('Kept takes are verified against their exact line (real omission from the graph:4 screen)', async () => {
+  const { wordErrorRate, transcriptVerdict } = await import('../src/studio/voiceDesign.ts');
+  const line = 'Draußen begann es leise zu schneien. Die Kinder drückten ihre Nasen an die Fensterscheibe und zählten die Flocken, bis ihnen die Zahlen ausgingen.';
+  assert.equal(wordErrorRate('Hallo Welt.', 'hallo, welt!'), 0);
+  assert.equal(transcriptVerdict(wordErrorRate(line, line)), 'match');
+  const truncated = 'Außen begann es leise zu schneiden. Die Kinder drücken mir ihre Nasen an die Hälfte.';
+  assert.equal(transcriptVerdict(wordErrorRate(line, truncated)), 'mismatch');
+  assert.equal(transcriptVerdict(0.2), 'minor');
+});

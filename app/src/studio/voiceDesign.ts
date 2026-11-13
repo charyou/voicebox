@@ -247,3 +247,36 @@ export function sanitizeRefinedBrief(text: string): string {
   clean = clean.replace(/^(voice description|description)\s*:\s*/i, '');
   return stripQuotes(clean).slice(0, MAX_BRIEF_CHARS);
 }
+
+/** Word-level edit distance / reference length (same normalization as the Python harness). */
+export function normalizeWords(text: string): string[] {
+  return text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean);
+}
+
+export function wordErrorRate(reference: string, hypothesis: string): number {
+  const ref = normalizeWords(reference);
+  const hyp = normalizeWords(hypothesis);
+  if (!ref.length) return hyp.length ? 1 : 0;
+  let previous = Array.from({ length: hyp.length + 1 }, (_, index) => index);
+  ref.forEach((word, i) => {
+    const current = [i + 1];
+    hyp.forEach((candidate, j) => {
+      current[j + 1] = Math.min(previous[j + 1] + 1, current[j] + 1, previous[j] + (word === candidate ? 0 : 1));
+    });
+    previous = current;
+  });
+  return previous[hyp.length] / ref.length;
+}
+
+export type TranscriptVerdict = 'match' | 'minor' | 'mismatch';
+
+/**
+ * A kept take's text becomes the clone's exact reference transcript, so a take
+ * that skips words must not silently become a voice. ASR noise (names,
+ * numbers, compounds) stays well below the mismatch threshold.
+ */
+export function transcriptVerdict(wer: number): TranscriptVerdict {
+  if (wer <= 0.15) return 'match';
+  if (wer <= 0.3) return 'minor';
+  return 'mismatch';
+}

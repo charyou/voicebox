@@ -317,6 +317,43 @@ async function controlRequest<T>(path: string, options?: RequestInit): Promise<T
   return response.json() as Promise<T>;
 }
 
+export type AssistProvider = 'auto' | 'chatgpt' | 'local';
+export type AssistStatus = {
+  chatgpt: { signed_in: boolean; email?: string | null; plan?: string | null; model?: string | null; sign_in_pending: boolean; last_error?: string | null };
+  local: { available: boolean; model: string };
+};
+export type AssistResult = { text: string; provider: 'chatgpt' | 'local'; model?: string };
+
+/** The Studio companion (supervisor) is absent, e.g. under plain Vite. */
+export class AssistUnavailableError extends Error {}
+
+/** Assistant errors carry a stable code from the companion. */
+export class AssistError extends Error {
+  readonly code: string;
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+async function assistRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/studio-control${path}`, options);
+  } catch {
+    throw new AssistUnavailableError('The Studio companion is not running.');
+  }
+  const raw = await response.text();
+  let body: any = null;
+  try { body = JSON.parse(raw); } catch { /* not a companion response */ }
+  if (!body || typeof body !== 'object') throw new AssistUnavailableError('The Studio companion is not running.');
+  if (!response.ok) {
+    if (typeof body.code === 'string') throw new AssistError(String(body.detail || body.code), body.code);
+    throw new AssistUnavailableError(String(body.detail || 'The Studio companion is not available.'));
+  }
+  return body as T;
+}
+
 export const studioApi = {
   connect: negotiateVoiceboxCapabilities,
   capabilities: () => serverAdapter?.capabilities || null,
@@ -546,6 +583,16 @@ export const studioApi = {
     }
     return { batch_id: null, batch_size: 1, generations };
   },
+  /** Whisper transcript of a finished generation (used to verify a take before keeping it). */
+  transcribeGeneration: async (generationId: string, language: string, model = 'small') => {
+    const audio = await fetch(`${API}/audio/${generationId}`);
+    if (!audio.ok) throw new Error('The take audio could not be loaded for verification.');
+    const body = new FormData();
+    body.append('file', new File([await audio.blob()], 'take.wav', { type: 'audio/wav' }));
+    body.append('language', language);
+    body.append('model', model);
+    return request<{ text: string; duration: number }>('/transcribe', { method: 'POST', body });
+  },
   /** Keep a take: its exact audio + text become a reusable cloned voice. */
   saveTakeAsVoice: (payload: { generationId: string; name: string; description?: string; language?: string }) => {
     requireFeature('profileFromGeneration', 'Saving a take as a voice requires a server with /profiles/from-generation.');
@@ -559,18 +606,45 @@ export const studioApi = {
     });
   },
   /** Rewrite a rough idea into a precise brief with the server's LOCAL LLM. */
-  refineBrief: async (brief: string, language: string) => {
-    const response = await request<{ text?: string; downloading?: boolean; message?: string }>('/llm/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildBriefRefinementRequest(brief, language)),
-    });
-    if (response.downloading || !response.text) {
-      throw new Error(response.message || 'The local language model is not ready yet.');
+  /** Studio assistant status (companion only; null under plain Vite). */
+  assistStatus: async (): Promise<AssistStatus | null> => {
+    try {
+      return await assistRequest<AssistStatus>('/assist/status');
+    } catch (error) {
+      if (error instanceof AssistUnavailableError) return null;
+      throw error;
     }
-    const refined = sanitizeRefinedBrief(response.text);
-    if (!refined) throw new Error('The local language model returned an empty description.');
-    return refined;
+  },
+  assistSignIn: () => assistRequest<{ authorize_url: string; opened: boolean }>('/assist/chatgpt/sign-in', { method: 'POST' }),
+  assistSignOut: () => assistRequest<AssistStatus>('/assist/chatgpt/sign-out', { method: 'POST' }),
+  /**
+   * One function, two execution paths: the companion runs ChatGPT (preferred
+   * when connected) or the server's local LLM. Without a companion (plain
+   * Vite) only the local path exists and is called directly.
+   */
+  refineBrief: async (brief: string, language: string, provider: AssistProvider = 'auto'): Promise<AssistResult> => {
+    const request_ = buildBriefRefinementRequest(brief, language);
+    let result: { text: string; provider: 'chatgpt' | 'local'; model?: string };
+    try {
+      result = await assistRequest('/assist/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instructions: request_.system, input: request_.prompt, provider,
+          max_tokens: request_.max_tokens, local_model_size: request_.model_size, purpose: 'voice-design-brief',
+        }),
+      });
+    } catch (error) {
+      if (!(error instanceof AssistUnavailableError) || provider === 'chatgpt') throw error;
+      const local = await request<{ text?: string; downloading?: boolean; message?: string }>('/llm/generate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request_),
+      });
+      if (local.downloading || !local.text) throw new Error(local.message || 'The local language model is not ready yet.');
+      result = { text: local.text, provider: 'local', model: 'qwen3-1.7B' };
+    }
+    const text = sanitizeRefinedBrief(result.text);
+    if (!text) throw new Error('The assistant returned an empty description.');
+    return { text, provider: result.provider, model: result.model };
   },
   podcastJob: async (batchId: string) => {
     requireFeature('podcastDurable', 'Durable Podcast jobs require Voicebox enhanced.');

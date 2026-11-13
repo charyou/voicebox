@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioUrl, studioApi, studioFeatureAvailability, voiceDesignSupported } from './api';
-import type { VoiceboxResearchMode, VoiceboxServerCapabilities } from './api';
+import type { AssistProvider, AssistStatus, VoiceboxResearchMode, VoiceboxServerCapabilities } from './api';
 import { Button, Disclosure, Field, Modal, Notice, SectionTitle } from './components';
 import type { Generation, ModelStatus, Profile } from './types';
 import {
@@ -33,9 +33,12 @@ import {
   takeLabel,
   toggleTrait,
   traitGroups,
+  transcriptVerdict,
+  wordErrorRate,
   VOICE_DESIGN_MODEL,
   voiceDesignModel,
 } from './voiceDesign';
+import type { TranscriptVerdict } from './voiceDesign';
 
 const LANGUAGES = ['de', 'en', 'fr', 'es', 'it', 'pt', 'zh', 'ja', 'ko', 'ru'];
 const PENDING = new Set(['loading_model', 'generating']);
@@ -123,6 +126,36 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const [tryText, setTryText] = useState('');
   const [tryGeneration, setTryGeneration] = useState<Generation | null>(null);
   const lineTouched = useRef(false);
+  const [verification, setVerification] = useState<{
+    takeId: string | null; status: 'idle' | 'checking' | 'done' | 'error';
+    wer?: number; heard?: string; verdict?: TranscriptVerdict; message?: string;
+  }>({ takeId: null, status: 'idle' });
+  const [assist, setAssist] = useState<AssistStatus | null>(null);
+  const [assistProvider, setAssistProvider] = usePersistent<AssistProvider>('voicebox-studio-assist-provider', 'auto');
+  const [lastAssist, setLastAssist] = useState<string | null>(null);
+
+  const loadAssist = useCallback(async () => {
+    try { setAssist(await studioApi.assistStatus()); } catch { setAssist(null); }
+  }, []);
+  useEffect(() => { void loadAssist(); }, [loadAssist]);
+  useEffect(() => {
+    if (!assist?.chatgpt.sign_in_pending) return;
+    const timer = window.setInterval(() => void loadAssist(), 2000);
+    return () => window.clearInterval(timer);
+  }, [assist?.chatgpt.sign_in_pending, loadAssist]);
+  const chatgptConnected = Boolean(assist?.chatgpt.signed_in);
+  const effectiveProvider: 'chatgpt' | 'local' = assistProvider === 'local' || !chatgptConnected ? 'local' : 'chatgpt';
+
+  const connectChatGPT = async () => {
+    try {
+      const result = await studioApi.assistSignIn();
+      if (!result.opened) window.open(result.authorize_url, '_blank', 'noopener');
+      notify('Finish signing in to ChatGPT in your browser. Studio connects automatically.');
+      await loadAssist();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'ChatGPT sign-in could not start.');
+    }
+  };
 
   const draft = profiles.find((profile) => profile.id === draftId && isDesignDraft(profile)) || null;
   const drafts = useMemo(() => profiles.filter(isDesignDraft).slice(0, 8), [profiles]);
@@ -163,12 +196,14 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
     if (!brief.trim()) return notify('Write a few words about the voice first.');
     setRefining(true);
     try {
-      const refined = await studioApi.refineBrief(brief, language);
+      const refined = await studioApi.refineBrief(brief, language, effectiveProvider === 'local' ? 'local' : 'auto');
       setPreviousBrief(brief);
-      setBrief(refined);
-      notify('Description refined locally. Nothing left this computer.');
+      setBrief(refined.text);
+      setLastAssist(refined.provider === 'chatgpt' ? `Polished by ChatGPT${refined.model ? ` (${refined.model})` : ''}` : 'Polished by the local Qwen3 model');
+      notify(refined.provider === 'chatgpt' ? 'Description polished with ChatGPT.' : 'Description polished locally. Nothing left this computer.');
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'The local language model could not refine the description.');
+      notify(error instanceof Error ? error.message : 'The description could not be polished.');
+      void loadAssist();
     } finally {
       setRefining(false);
     }
@@ -206,6 +241,18 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
     setKeeping(take);
     setSaved(null);
     setTryGeneration(null);
+    setVerification({ takeId: take.id, status: 'checking' });
+    studioApi.transcribeGeneration(take.id, take.language).then((result) => {
+      if (!result?.text) throw new Error('The speech recognizer is still loading. Try again in a moment.');
+      const wer = wordErrorRate(take.text, result.text);
+      setVerification((current) => current.takeId === take.id
+        ? { takeId: take.id, status: 'done', wer, heard: result.text, verdict: transcriptVerdict(wer) }
+        : current);
+    }).catch((error: unknown) => {
+      setVerification((current) => current.takeId === take.id
+        ? { takeId: take.id, status: 'error', message: error instanceof Error ? error.message : 'Verification failed.' }
+        : current);
+    });
     setSaveName(suggestVoiceName(take.instruct || brief, profiles.map((profile) => profile.name)));
     setSaveDescription((take.instruct || brief).slice(0, 500));
     setTryText(language === 'de'
@@ -335,10 +382,29 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
           </div>
           <div className="design-refine">
             <Button variant="ghost" onClick={refine} disabled={refining || !brief.trim()}>
-              {refining ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />} Polish with local AI
+              {refining ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />}
+              {effectiveProvider === 'chatgpt' ? 'Polish with ChatGPT' : 'Polish with local AI'}
             </Button>
             {previousBrief !== null && <Button variant="ghost" onClick={() => { setBrief(previousBrief); setPreviousBrief(null); }}><Undo2 size={15} /> Undo</Button>}
-            <small>Runs on this computer's Qwen3 model. Only the description is used.</small>
+            {assist && !chatgptConnected && (
+              <Button variant="ghost" onClick={connectChatGPT} disabled={assist.chatgpt.sign_in_pending}>
+                {assist.chatgpt.sign_in_pending ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}
+                {assist.chatgpt.sign_in_pending ? 'Waiting for ChatGPT sign-in…' : 'Connect ChatGPT'}
+              </Button>
+            )}
+            {chatgptConnected && (
+              <select className="assist-provider" value={assistProvider === 'local' ? 'local' : 'auto'} onChange={(event) => setAssistProvider(event.target.value as AssistProvider)} aria-label="Assistant">
+                <option value="auto">ChatGPT{assist?.chatgpt.email ? ` · ${assist.chatgpt.email}` : ''}</option>
+                <option value="local">Local Qwen3 (GPU)</option>
+              </select>
+            )}
+            <small>
+              {lastAssist ? `${lastAssist}. ` : ''}
+              {effectiveProvider === 'chatgpt'
+                ? 'Only the description text is sent to ChatGPT, billed to your ChatGPT plan. Audio never leaves this computer.'
+                : 'Runs on this computer\'s small Qwen3 model and briefly shares the GPU. Connect ChatGPT for better descriptions.'}
+            </small>
+            {assist?.chatgpt.last_error && !chatgptConnected && <small className="assist-error">{assist.chatgpt.last_error}</small>}
           </div>
 
           <div className="design-step"><i>2</i><div><h2>Listen</h2><p>Each take is a different person matching your description.</p></div></div>
@@ -435,9 +501,16 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
           <Field label="Voice name"><input value={saveName} maxLength={100} onChange={(event) => setSaveName(event.target.value)} autoFocus /></Field>
           <Field label="Description" hint="Stored with the voice; the original brief and seed are kept as provenance too."><textarea rows={3} value={saveDescription} maxLength={500} onChange={(event) => setSaveDescription(event.target.value)} /></Field>
           <div className="keep-meta"><span>{formatSeconds(keeping.duration)} reference</span><span>{keeping.language}</span><span>seed {keeping.seed ?? '—'}</span><span>{referenceFitMessage(referenceFit(keeping.duration))}</span></div>
+          <div className={`take-verify ${verification.status === 'done' ? verification.verdict : verification.status}`}>
+            {verification.status === 'checking' && <><LoaderCircle className="spin" size={14} /> Checking that the take speaks every word of its line…</>}
+            {verification.status === 'done' && verification.verdict === 'match' && <><Check size={14} /> Speaks the line as written — a clean reference.</>}
+            {verification.status === 'done' && verification.verdict === 'minor' && <><Check size={14} /> Small recognition differences (word error {Math.round((verification.wer || 0) * 100)} %). Usually fine.</>}
+            {verification.status === 'done' && verification.verdict === 'mismatch' && <span>This take seems to skip or change words (word error {Math.round((verification.wer || 0) * 100)} %). Heard: “{verification.heard}”. A mismatching transcript weakens the saved voice — keep another take, or save anyway.</span>}
+            {verification.status === 'error' && <span>Could not verify the take ({verification.message}). You can still save it.</span>}
+          </div>
           <div className="form-actions">
-            <Button variant="primary" onClick={keep} disabled={saving || !saveName.trim() || !available.profileFromGeneration}>
-              {saving ? <LoaderCircle className="spin" size={15} /> : <Heart size={15} />} Save voice
+            <Button variant={verification.verdict === 'mismatch' ? 'secondary' : 'primary'} onClick={keep} disabled={saving || !saveName.trim() || !available.profileFromGeneration}>
+              {saving ? <LoaderCircle className="spin" size={15} /> : <Heart size={15} />} {verification.verdict === 'mismatch' ? 'Save anyway' : 'Save voice'}
             </Button>
           </div>
           {!available.profileFromGeneration && <Notice tone="warning">This server cannot save takes as voices (missing /profiles/from-generation).</Notice>}

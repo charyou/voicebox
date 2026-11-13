@@ -166,3 +166,9 @@ button { color: inherit; }
 .voice-origin p { margin: 0; color: #e3e0ff; font-size: 13px; line-height: 1.5; }
 @media (max-width: 1180px) { .design-grid { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .trait-group { grid-template-columns: 1fr; gap: 5px; } .design-actions { flex-direction: column; align-items: stretch; } .design-actions .studio-button { justify-content: center; } .take-grid { grid-template-columns: 1fr; } }
+.assist-provider { height: 32px; padding: 0 10px; color: var(--studio-text); border: 1px solid var(--studio-border); border-radius: 9px; background: #0f1217; font-size: 12px; }
+.assist-error { width: 100%; color: var(--studio-amber) !important; }
+.take-verify { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 10px; font-size: 12px; line-height: 1.45; color: var(--studio-muted); background: rgba(255,255,255,.03); }
+.take-verify.match, .take-verify.minor { color: var(--studio-mint); background: rgba(84,214,173,.07); }
+.take-verify.mismatch, .take-verify.error { color: var(--studio-amber); background: rgba(243,186,99,.08); }
+.take-verify.idle { display: none; }
