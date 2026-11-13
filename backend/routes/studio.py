@@ -25,6 +25,7 @@ from ..database import Generation as DBGeneration, VoiceProfile as DBVoiceProfil
 from ..services import history, podcast_jobs, profiles
 from ..services.generation import run_generation
 from ..services.task_queue import enqueue_generation
+from ..utils.platform_detect import get_backend_type
 from ..utils.tasks import get_task_manager
 
 router = APIRouter()
@@ -50,6 +51,10 @@ async def studio_capabilities() -> models.VoiceboxServerCapabilities:
             research_output_flagging=True,
             # /generate/stream chunks an already completed WAV response.
             true_audio_streaming=False,
+            # The VoiceDesign engine uses the PyTorch qwen-tts package; MLX
+            # builds do not ship it. Installation state lives in /models/status.
+            voice_design=get_backend_type() != "mlx",
+            profile_from_generation=True,
         ),
     )
 

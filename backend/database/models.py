@@ -20,7 +20,9 @@ class VoiceProfile(Base):
     voice_type discriminates three flavours:
       - "cloned"   — traditional reference-audio profiles (all cloning engines)
       - "preset"   — engine-specific pre-built voice (e.g. Kokoro voices)
-      - "designed"  — text-described voice (e.g. Qwen CustomVoice, future)
+      - "designed" — text-described voice synthesized by a design engine
+                     (Qwen VoiceDesign). Each request samples a new speaker,
+                     so a designed profile is a brief, not a stable identity.
     """
 
     __tablename__ = "profiles"
@@ -43,6 +45,10 @@ class VoiceProfile(Base):
     # says and how, orthogonal to how it sounds (handled by the preset /
     # cloning metadata above).
     personality = Column(Text, nullable=True)
+    # JSON provenance for profiles promoted from an existing generation, e.g.
+    # a VoiceDesign take saved as a cloned voice (brief, seed, engine, source
+    # generation/sample). NULL for profiles created any other way.
+    origin = Column(Text, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

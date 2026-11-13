@@ -36,6 +36,24 @@ async def create_profile(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/profiles/from-generation", response_model=models.VoiceProfileResponse)
+async def create_profile_from_generation(
+    data: models.ProfileFromGenerationRequest,
+    db: Session = Depends(get_db),
+):
+    """Save one completed generation as a reusable cloned voice.
+
+    Typical use: keep a VoiceDesign take. Its exact audio and text become the
+    reference sample; provenance is returned in ``origin``.
+    """
+    try:
+        return await profiles.create_profile_from_generation(data, db)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
 @router.get("/profiles", response_model=list[models.VoiceProfileResponse])
 async def list_profiles(db: Session = Depends(get_db)):
     """List all voice profiles."""

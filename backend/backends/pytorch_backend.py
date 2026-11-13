@@ -6,7 +6,7 @@ import asyncio
 import logging
 import os
 import re
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import torch
@@ -145,7 +145,23 @@ def _get_qwen_torch_dtype(device: str) -> torch.dtype:
 
 
 class PyTorchTTSBackend:
-    """PyTorch-based TTS backend using Qwen3-TTS."""
+    """PyTorch-based TTS backend using Qwen3-TTS.
+
+    Subclasses for other Qwen3-TTS checkpoints that share the Talker +
+    CodePredictor architecture (for example VoiceDesign) override the class
+    attributes and the ``_synthesize``/``_synthesize_batch`` hooks. They then
+    inherit loading, dtype/attention selection, CodePredictor modes with their
+    eager fallback, semantic health checks, telemetry and tensor batching.
+    """
+
+    MODEL_REPOS: ClassVar[dict[str, str]] = {
+        "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+        "0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    }
+    MODEL_NAME_PREFIX = "qwen-tts"
+    # Only the reference-cloning checkpoint owns entries in the global
+    # prepared-voice cache; other checkpoints must not clear it on unload.
+    OWNS_VOICE_PROMPT_CACHE = True
 
     def __init__(self, model_size: str = "1.7B"):
         self.model = None
@@ -176,15 +192,10 @@ class PyTorchTTSBackend:
         Returns:
             HuggingFace Hub model ID
         """
-        hf_model_map = {
-            "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-            "0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
-        }
-
-        if model_size not in hf_model_map:
+        if model_size not in self.MODEL_REPOS:
             raise ValueError(f"Unknown model size: {model_size}")
 
-        return hf_model_map[model_size]
+        return self.MODEL_REPOS[model_size]
 
     def _is_model_cached(self, model_size: str) -> bool:
         return is_model_cached(self._get_model_path(model_size))
@@ -215,7 +226,7 @@ class PyTorchTTSBackend:
 
     def _load_model_sync(self, model_size: str):
         """Synchronous model loading."""
-        model_name = f"qwen-tts-{model_size}"
+        model_name = f"{self.MODEL_NAME_PREFIX}-{model_size}"
         is_cached = self._is_model_cached(model_size)
 
         with model_load_progress(model_name, is_cached):
@@ -282,7 +293,8 @@ class PyTorchTTSBackend:
             self.code_predictor_status = None
             self._voice_prompt_reference_hashes.clear()
             self._serving_runtime_logged = False
-            clear_memory_voice_prompt_cache()
+            if self.OWNS_VOICE_PROMPT_CACHE:
+                clear_memory_voice_prompt_cache()
 
             empty_device_cache(self.device)
 
@@ -405,11 +417,11 @@ class PyTorchTTSBackend:
 
                     internal.generate = measured_generate
                 try:
-                    return self.model.generate_voice_clone(
-                        text=text,
-                        voice_clone_prompt=voice_prompt,
-                        language=LANGUAGE_CODE_TO_NAME.get(language, "auto"),
-                        instruct=instruct,
+                    return self._synthesize(
+                        text,
+                        voice_prompt,
+                        LANGUAGE_CODE_TO_NAME.get(language, "auto"),
+                        instruct,
                     )
                 finally:
                     if original_generate is not None:
@@ -464,8 +476,13 @@ class PyTorchTTSBackend:
         voice_prompts: list[Any],
         languages: list[str] | None = None,
         seed: int | None = None,
+        instructs: list[str | None] | None = None,
     ) -> tuple[list[np.ndarray], int]:
-        """Generate a bounded Qwen batch, including mixed prepared voices."""
+        """Generate a bounded Qwen batch, including mixed prepared voices.
+
+        ``instructs`` is per row; checkpoints that ignore instructions (Base)
+        do not forward it.
+        """
         if not texts:
             raise ValueError("Batched Qwen synthesis requires at least one text.")
         if len(texts) != len(voice_prompts):
@@ -479,6 +496,9 @@ class PyTorchTTSBackend:
         self._log_serving_runtime()
         prompt_items = _qwen_batch_prompt_items(voice_prompts)
         language_names = [LANGUAGE_CODE_TO_NAME.get(value, "auto") for value in languages]
+        row_instructs = list(instructs) if instructs is not None else [None] * len(texts)
+        if len(row_instructs) != len(texts):
+            raise ValueError("Batched Qwen text and instruct counts must match.")
 
         def _generate_sync() -> tuple[list[np.ndarray], int]:
             if seed is not None:
@@ -503,11 +523,7 @@ class PyTorchTTSBackend:
 
                     internal.generate = measured_generate
                 try:
-                    return self.model.generate_voice_clone(
-                        text=texts,
-                        voice_clone_prompt=prompt_items,
-                        language=language_names,
-                    )
+                    return self._synthesize_batch(texts, prompt_items, language_names, row_instructs)
                 finally:
                     if original_generate is not None:
                         internal.generate = original_generate
@@ -551,6 +567,29 @@ class PyTorchTTSBackend:
             return wavs, sample_rate
 
         return await _to_thread_without_orphaning_gpu_work(_generate_sync)
+
+    def _synthesize(self, text: str, voice_prompt: Any, language_name: str, instruct: str | None):
+        """One checkpoint-specific qwen-tts call (Base: reference cloning)."""
+        return self.model.generate_voice_clone(
+            text=text,
+            voice_clone_prompt=voice_prompt,
+            language=language_name,
+            instruct=instruct,
+        )
+
+    def _synthesize_batch(
+        self,
+        texts: list[str],
+        prompt_items: list[Any],
+        language_names: list[str],
+        instructs: list[str | None],
+    ):
+        """One checkpoint-specific batched qwen-tts call (Base ignores instruct)."""
+        return self.model.generate_voice_clone(
+            text=texts,
+            voice_clone_prompt=prompt_items,
+            language=language_names,
+        )
 
     def _log_serving_runtime(self) -> None:
         """Record actual serving placement once per resident model."""

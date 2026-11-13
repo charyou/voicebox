@@ -183,6 +183,7 @@ def test_runtime_metrics_are_nullable_with_an_explicit_reason(studio_client: Tes
 
 
 def test_studio_capabilities_are_stable_versioned_and_truthful(studio_client: TestClient) -> None:
+    # voice_design/profile_from_generation are additive v1 fields (2026-11).
     response = studio_client.get("/studio/capabilities")
 
     assert response.status_code == 200
@@ -202,6 +203,8 @@ def test_studio_capabilities_are_stable_versioned_and_truthful(studio_client: Te
             "sample_maintenance": True,
             "research_output_flagging": True,
             "true_audio_streaming": False,
+            "voice_design": True,
+            "profile_from_generation": True,
         },
     }
 

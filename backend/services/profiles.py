@@ -25,6 +25,21 @@ from ..utils.images import process_avatar, validate_image
 logger = logging.getLogger(__name__)
 
 CLONING_ENGINES = {"qwen", "luxtts", "chatterbox", "chatterbox_turbo", "tada"}
+# Engines that render a designed profile's text description. Kept in sync with
+# backends.DESIGN_ENGINES without importing the (heavy) backends package here.
+DESIGN_ENGINES = {"qwen_voice_design"}
+DEFAULT_DESIGN_ENGINE = "qwen_voice_design"
+
+
+def _parse_origin(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        value = _json.loads(raw)
+    except (TypeError, ValueError):
+        logger.warning("Ignoring unparsable profile origin metadata")
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _sample_to_response(sample: DBProfileSample) -> ProfileSampleResponse:
@@ -80,6 +95,7 @@ def _profile_to_response(
         design_prompt=getattr(profile, "design_prompt", None),
         default_engine=getattr(profile, "default_engine", None),
         personality=getattr(profile, "personality", None),
+        origin=_parse_origin(getattr(profile, "origin", None)),
         generation_count=generation_count,
         sample_count=sample_count,
         created_at=profile.created_at,
@@ -125,6 +141,8 @@ def _validate_profile_fields(
             return "Designed profiles require a design_prompt"
         if preset_engine or preset_voice_id:
             return "Designed profiles cannot set preset_engine or preset_voice_id"
+        if default_engine and default_engine not in DESIGN_ENGINES:
+            return f"Designed profiles cannot use default engine '{default_engine}'"
         return None
 
     if preset_engine or preset_voice_id:
@@ -154,8 +172,18 @@ def validate_profile_engine(profile, engine: str) -> None:
         design_prompt = getattr(profile, "design_prompt", None)
         if not design_prompt or not design_prompt.strip():
             raise ValueError(f"Designed profile {profile.id} is missing design_prompt")
+        if engine not in DESIGN_ENGINES:
+            raise ValueError(
+                f"Designed profile {profile.id} needs a voice-design engine "
+                f"({', '.join(sorted(DESIGN_ENGINES))}), not '{engine}'. Save a designed take "
+                "as a cloned voice to use it with other engines."
+            )
         return
 
+    if engine in DESIGN_ENGINES:
+        raise ValueError(
+            f"Engine '{engine}' designs new voices from a description; use a designed profile"
+        )
     if engine not in CLONING_ENGINES:
         raise ValueError(f"Engine '{engine}' does not support cloned voice profiles")
 
@@ -186,6 +214,8 @@ async def create_profile(
     voice_type = data.voice_type or "cloned"
     if voice_type == "preset" and data.preset_engine and not default_engine:
         default_engine = data.preset_engine
+    if voice_type == "designed" and not default_engine:
+        default_engine = DEFAULT_DESIGN_ENGINE
 
     validation_error = _validate_profile_fields(
         voice_type=voice_type,
@@ -280,6 +310,96 @@ async def add_profile_sample(
     clear_memory_voice_prompt_cache(clear_key_memo=True)
 
     return _sample_to_response(db_sample)
+
+
+async def create_profile_from_generation(
+    data,
+    db: Session,
+) -> VoiceProfileResponse:
+    """Promote one completed generation to a reusable cloned voice.
+
+    This is Qwen's "Voice Design then Clone" workflow made durable: the exact
+    generated waveform becomes the reference sample and the exact synthesized
+    text becomes its transcript, so the clone prompt needs no ASR. The original
+    take is also kept beside the profile and recorded in ``origin`` together
+    with the brief, seed, engine and source generation, so the voice stays
+    traceable even if the history entry is deleted later.
+
+    The operation is all-or-nothing: an invalid reference (for example shorter
+    than 2 s or longer than 30 s) removes the half-created profile again.
+    """
+    import asyncio
+
+    generation = db.query(DBGeneration).filter_by(id=data.generation_id).first()
+    if not generation:
+        raise LookupError(f"Generation {data.generation_id} not found")
+    if (getattr(generation, "status", None) or "completed") != "completed" or not generation.audio_path:
+        raise ValueError("Only a completed generation with audio can become a voice")
+    source_audio = config.resolve_storage_path(generation.audio_path)
+    if source_audio is None or not source_audio.is_file():
+        raise ValueError(f"Audio for generation {generation.id} is missing on disk")
+
+    name = data.name.strip()
+    if db.query(DBVoiceProfile).filter_by(name=name).first():
+        raise ValueError(f"A profile with the name '{name}' already exists. Please choose a different name.")
+
+    reference_text = (data.reference_text or generation.text or "").strip()
+    if not reference_text:
+        raise ValueError("The generation has no text to use as the reference transcript")
+    language = data.language or generation.language or "en"
+    source_profile = db.query(DBVoiceProfile).filter_by(id=generation.profile_id).first()
+    engine = getattr(generation, "engine", None) or "qwen"
+
+    profile_id = str(uuid.uuid4())
+    profile_dir = config.get_profiles_dir() / profile_id
+    db_profile = DBVoiceProfile(
+        id=profile_id,
+        name=name,
+        description=data.description,
+        language=language,
+        voice_type="cloned",
+        default_engine="qwen",
+        created_at=datetime.utcnow(),
+        updated_at=datetime.utcnow(),
+    )
+    db.add(db_profile)
+    db.commit()
+
+    try:
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        original_copy = profile_dir / f"origin-{generation.id}{source_audio.suffix or '.wav'}"
+        await asyncio.to_thread(shutil.copy2, source_audio, original_copy)
+        sample = await add_profile_sample(profile_id, str(original_copy), reference_text, db)
+        origin = {
+            "schema_version": 1,
+            "kind": "voice_design" if engine in DESIGN_ENGINES else "generation",
+            "source_generation_id": generation.id,
+            "source_profile_id": generation.profile_id,
+            "source_profile_name": getattr(source_profile, "name", None),
+            "engine": engine,
+            "model_size": getattr(generation, "model_size", None),
+            "instruct": getattr(generation, "instruct", None),
+            "seed": generation.seed,
+            "language": generation.language,
+            "text": generation.text,
+            "duration_seconds": generation.duration,
+            "original_audio": config.to_storage_path(original_copy),
+            "sample_id": sample.id,
+            "created_at": datetime.utcnow().isoformat() + "Z",
+        }
+        db_profile = db.query(DBVoiceProfile).filter_by(id=profile_id).first()
+        db_profile.origin = _json.dumps(origin, ensure_ascii=False)
+        db.commit()
+        db.refresh(db_profile)
+    except Exception:
+        db.rollback()
+        db.query(DBProfileSample).filter_by(profile_id=profile_id).delete()
+        db.query(DBVoiceProfile).filter_by(id=profile_id).delete()
+        db.commit()
+        shutil.rmtree(profile_dir, ignore_errors=True)
+        raise
+
+    return _profile_to_response(db_profile, sample_count=1)
 
 
 async def get_profile(
@@ -411,6 +531,10 @@ async def update_profile(
     preset_engine = getattr(profile, "preset_engine", None)
     preset_voice_id = getattr(profile, "preset_voice_id", None)
     design_prompt = getattr(profile, "design_prompt", None)
+    if voice_type == "designed" and data.design_prompt is not None:
+        # A designed profile's brief is editable; every generation records the
+        # exact description it used in its own ``instruct`` column.
+        design_prompt = data.design_prompt.strip()
     default_engine = data.default_engine if data.default_engine is not None else getattr(profile, "default_engine", None)
 
     validation_error = _validate_profile_fields(
@@ -427,6 +551,8 @@ async def update_profile(
     profile.description = data.description
     profile.language = data.language
     profile.personality = data.personality
+    if voice_type == "designed":
+        profile.design_prompt = design_prompt
     if data.default_engine is not None:
         profile.default_engine = data.default_engine or None  # empty string → NULL
     profile.updated_at = datetime.utcnow()

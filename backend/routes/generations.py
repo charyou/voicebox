@@ -78,13 +78,13 @@ async def generate_speech(
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
 
-    from ..backends import engine_has_model_sizes
+    from ..backends import QWEN_OPTIMIZED_ENGINES, engine_has_model_sizes
 
     engine = _resolve_generation_engine(data, profile)
-    if data.optimization_mode is not None and engine != "qwen":
+    if data.optimization_mode is not None and engine not in QWEN_OPTIMIZED_ENGINES:
         raise HTTPException(
             status_code=400,
-            detail="optimization_mode is supported only by the Qwen Base voice-cloning engine",
+            detail="optimization_mode is supported only by the optimized Qwen engines (Base, VoiceDesign)",
         )
     try:
         profiles.validate_profile_engine(profile, engine)
@@ -105,6 +105,22 @@ async def generate_speech(
             raise HTTPException(status_code=500, detail="LLM produced empty output; nothing to speak.")
         source = "personality_speak"
 
+    from ..backends import DESIGN_ENGINES, VOICE_DESIGN_MAX_TEXT_CHARS
+
+    instruct = data.instruct
+    if engine in DESIGN_ENGINES:
+        if len(text) > VOICE_DESIGN_MAX_TEXT_CHARS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"VoiceDesign text is limited to {VOICE_DESIGN_MAX_TEXT_CHARS} characters "
+                    "because it cannot be chunked without changing the speaker."
+                ),
+            )
+        # Record the exact description used, so every take stays traceable
+        # even after the designed profile's brief is edited.
+        instruct = (data.instruct or "").strip() or (getattr(profile, "design_prompt", None) or "").strip()
+
     generation = await history.create_generation(
         profile_id=data.profile_id,
         text=text,
@@ -113,7 +129,7 @@ async def generate_speech(
         duration=0,
         seed=data.seed,
         db=db,
-        instruct=data.instruct,
+        instruct=instruct,
         generation_id=generation_id,
         status="generating",
         engine=engine,
@@ -151,7 +167,7 @@ async def generate_speech(
             seed=data.seed,
             normalize=data.normalize,
             effects_chain=effects_chain_config,
-            instruct=data.instruct,
+            instruct=instruct,
             mode="generate",
             max_chunk_chars=data.max_chunk_chars,
             crossfade_ms=data.crossfade_ms,
@@ -181,6 +197,12 @@ async def generate_qwen_batch(
             detail="A tensor batch uses one shared RNG seed; all explicit row seeds must match",
         )
 
+    from ..backends import DESIGN_ENGINES, VOICE_DESIGN_MAX_TEXT_CHARS
+
+    engine = data.engine
+    is_design = engine in DESIGN_ENGINES
+    model_size = "1.7B" if is_design else data.model_size
+    row_instructs: list[str | None] = []
     for index, item in enumerate(data.items):
         profile = await profiles.get_profile(item.profile_id, db)
         if not profile:
@@ -189,9 +211,20 @@ async def generate_qwen_batch(
                 detail=f"Profile not found for batch row {index + 1}: {item.profile_id}",
             )
         try:
-            profiles.validate_profile_engine(profile, "qwen")
+            profiles.validate_profile_engine(profile, engine)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+        if is_design:
+            if len(item.text) > VOICE_DESIGN_MAX_TEXT_CHARS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"VoiceDesign row {index + 1} exceeds {VOICE_DESIGN_MAX_TEXT_CHARS} characters",
+                )
+            row_instructs.append(
+                (item.instruct or "").strip() or (getattr(profile, "design_prompt", None) or "").strip()
+            )
+        else:
+            row_instructs.append(None)
 
     for index, item in enumerate(data.items):
         generation_id = str(uuid.uuid4())
@@ -203,10 +236,11 @@ async def generate_qwen_batch(
             duration=0,
             seed=item.seed,
             db=db,
+            instruct=row_instructs[index],
             generation_id=generation_id,
             status="generating",
-            engine="qwen",
-            model_size=data.model_size,
+            engine=engine,
+            model_size=model_size,
             source=data.source,
             optimization_mode=data.optimization_mode,
             batch_id=batch_id,
@@ -221,6 +255,7 @@ async def generate_qwen_batch(
                 "text": item.text,
                 "language": item.language,
                 "seed": item.seed,
+                "instruct": row_instructs[index],
             }
         )
 
@@ -230,7 +265,8 @@ async def generate_qwen_batch(
             batch_id=batch_id,
             rows=rows,
             batch_size=data.batch_size,
-            model_size=data.model_size,
+            engine=engine,
+            model_size=model_size,
             optimization_mode=data.optimization_mode,
             normalize=data.normalize,
             sort_by_length=data.sort_by_length,
@@ -659,7 +695,10 @@ async def stream_speech(
             language=data.language,
             seed=data.seed,
             instruct=data.instruct,
-            max_chunk_chars=data.max_chunk_chars,
+            # VoiceDesign samples a new speaker per call: never split a take.
+            max_chunk_chars=(
+                max(len(data.text) + 1, 5000) if engine == "qwen_voice_design" else data.max_chunk_chars
+            ),
             crossfade_ms=data.crossfade_ms,
             trim_fn=trim_fn,
             runaway_detector=runaway_detector,

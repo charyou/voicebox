@@ -159,6 +159,8 @@ def _migrate_profiles(engine, inspector, tables: set[str]) -> None:
         _add_column(engine, "profiles", "default_engine VARCHAR", "default_engine")
     if "personality" not in columns:
         _add_column(engine, "profiles", "personality TEXT", "personality")
+    if "origin" not in columns:
+        _add_column(engine, "profiles", "origin TEXT", "origin")
 
 
 def _migrate_generations(engine, inspector, tables: set[str]) -> None:

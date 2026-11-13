@@ -39,20 +39,25 @@ async def run_qwen_batch_generation(
     optimization_mode: str,
     normalize: bool,
     sort_by_length: bool,
+    engine: str = "qwen",
 ) -> None:
-    """Generate and persist scalar rows through bounded Qwen tensor batches."""
+    """Generate and persist scalar rows through bounded Qwen tensor batches.
+
+    ``engine`` is any optimized Qwen engine: Base (cloned profiles) or
+    VoiceDesign (designed profiles; each row carries its own ``instruct``).
+    """
     from ..backends import get_tts_backend_for_engine, load_engine_model
     from ..utils.audio import normalize_audio, save_audio
 
     bg_db = next(get_db())
-    tts_model = get_tts_backend_for_engine("qwen")
+    tts_model = get_tts_backend_for_engine(engine)
     generation_ids = [str(row["generation_id"]) for row in rows]
     selected_optimization: str | None = None
     try:
         _prepare_qwen_optimization_mode(tts_model, optimization_mode)
         for generation_id in generation_ids:
             await history.update_generation_status(generation_id, "loading_model", bg_db)
-        await load_engine_model("qwen", model_size)
+        await load_engine_model(engine, model_size)
         selected_optimization = getattr(
             tts_model,
             "code_predictor_implementation",
@@ -65,7 +70,7 @@ async def run_qwen_batch_generation(
                 profile_id,
                 bg_db,
                 use_cache=True,
-                engine="qwen",
+                engine=engine,
             )
 
         scheduled = list(rows)
@@ -91,6 +96,7 @@ async def run_qwen_batch_generation(
                 [prompt_by_profile[str(row["profile_id"])] for row in group],
                 [str(row["language"]) for row in group],
                 seed=next((row["seed"] for row in group if row.get("seed") is not None), None),
+                instructs=[row.get("instruct") for row in group],
             )
             inference_seconds = time.perf_counter() - started
             frames_after = int(getattr(tts_model, "request_acoustic_frames", 0))
@@ -197,6 +203,7 @@ async def run_generation(
     It is designed to be enqueued via ``services.task_queue.enqueue_generation``.
     """
     from ..backends import (
+        QWEN_OPTIMIZED_ENGINES,
         engine_needs_trim,
         engine_retries_runaway,
         get_tts_backend_for_engine,
@@ -214,7 +221,7 @@ async def run_generation(
 
     try:
         tts_model = get_tts_backend_for_engine(engine)
-        if engine == "qwen":
+        if engine in QWEN_OPTIMIZED_ENGINES:
             requested_optimization = optimization_mode or "upstream"
             _prepare_qwen_optimization_mode(tts_model, requested_optimization)
 
@@ -224,7 +231,7 @@ async def run_generation(
         stage_started = time.perf_counter()
         await load_engine_model(engine, model_size)
         load_seconds = time.perf_counter() - stage_started
-        if engine == "qwen":
+        if engine in QWEN_OPTIMIZED_ENGINES:
             selected_optimization = getattr(
                 tts_model,
                 "code_predictor_implementation",
@@ -270,12 +277,17 @@ async def run_generation(
             gen_kwargs["max_chunk_chars"] = max_chunk_chars
         if crossfade_ms is not None:
             gen_kwargs["crossfade_ms"] = crossfade_ms
+        from ..backends import DESIGN_ENGINES
+
+        if engine in DESIGN_ENGINES:
+            # Each VoiceDesign call samples a new speaker: never split a take.
+            gen_kwargs["max_chunk_chars"] = max(len(text) + 1, 5000)
 
         tts_model.request_acoustic_frames = 0
         stage_started = time.perf_counter()
         audio, sample_rate = await generate_chunked(tts_model, text, voice_prompt, **gen_kwargs)
         inference_seconds = time.perf_counter() - stage_started
-        if engine == "qwen":
+        if engine in QWEN_OPTIMIZED_ENGINES:
             runtime_events.extend(_qwen_runtime_events(telemetry_before, _qwen_runtime_snapshot(tts_model)))
         postprocess_started = time.perf_counter()
 
@@ -359,7 +371,7 @@ async def run_generation(
         _notify_speak_end(generation_id, status="cancelled")
     except Exception as e:
         logger.exception("TTS generation failed: generation_id=%s", generation_id)
-        if engine == "qwen" and "tts_model" in locals():
+        if engine in QWEN_OPTIMIZED_ENGINES and "tts_model" in locals():
             runtime_events.extend(_qwen_runtime_events(telemetry_before, _qwen_runtime_snapshot(tts_model)))
         if _looks_like_device_event(e):
             runtime_events.append(f"Device event: {type(e).__name__}: {e}")
@@ -652,6 +664,10 @@ async def generate_audio_sync(
                 gen_kwargs["max_chunk_chars"] = max_chunk_chars
             if crossfade_ms is not None:
                 gen_kwargs["crossfade_ms"] = crossfade_ms
+            from ..backends import DESIGN_ENGINES
+
+            if engine in DESIGN_ENGINES:
+                gen_kwargs["max_chunk_chars"] = max(len(text) + 1, 5000)
 
             stage_started = time.perf_counter()
             audio, sample_rate = await generate_chunked(tts_model, text, voice_prompt, **gen_kwargs)

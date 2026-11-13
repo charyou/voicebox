@@ -44,6 +44,11 @@ class VoiceProfileResponse(BaseModel):
     design_prompt: Optional[str] = None
     default_engine: Optional[str] = None
     personality: Optional[str] = None
+    origin: dict | None = Field(
+        None,
+        description="Provenance of a profile created from an existing generation "
+        "(for example a VoiceDesign take promoted to a cloned voice).",
+    )
     generation_count: int = 0
     sample_count: int = 0
     created_at: datetime
@@ -51,6 +56,27 @@ class VoiceProfileResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class ProfileFromGenerationRequest(BaseModel):
+    """Promote one completed generation to a reusable cloned voice profile.
+
+    The generation audio becomes the profile's reference sample and its exact
+    synthesized text becomes the sample transcript, so no ASR is involved.
+    """
+
+    generation_id: str
+    name: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(None, max_length=500)
+    language: Optional[str] = Field(
+        None, pattern="^(zh|en|ja|ko|de|fr|ru|pt|es|it|he|ar|da|el|fi|hi|ms|nl|no|pl|sv|sw|tr)$"
+    )
+    reference_text: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=1000,
+        description="Override only if the audio does not match the generation text exactly.",
+    )
 
 
 class ProfileSampleCreate(BaseModel):
@@ -89,7 +115,7 @@ class GenerationRequest(BaseModel):
     seed: Optional[int] = Field(None, ge=0)
     model_size: Optional[str] = Field(default="1.7B", pattern="^(1\\.7B|0\\.6B|1B|3B)$")
     instruct: Optional[str] = Field(None, max_length=500)
-    engine: Optional[str] = Field(default="qwen", pattern="^(qwen|qwen_custom_voice|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$")
+    engine: Optional[str] = Field(default="qwen", pattern="^(qwen|qwen_custom_voice|qwen_voice_design|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$")
     optimization_mode: Optional[str] = Field(
         default=None,
         pattern="^(upstream|fast|graph)$",
@@ -152,18 +178,27 @@ class QwenBatchItem(BaseModel):
         pattern="^(zh|en|ja|ko|de|fr|ru|pt|es|it|he|ar|da|el|fi|hi|ms|nl|no|pl|sv|sw|tr)$",
     )
     seed: int | None = Field(None, ge=0)
+    instruct: Optional[str] = Field(
+        None,
+        max_length=500,
+        description="VoiceDesign only: the description for this row (defaults to the designed profile's brief).",
+    )
 
 
 class QwenBatchRequest(BaseModel):
-    """Bounded model-level Qwen batch for batch jobs and podcast turns."""
+    """Bounded model-level Qwen batch for batch jobs, podcast turns and VoiceDesign candidates."""
 
     items: list[QwenBatchItem] = Field(..., min_length=1, max_length=500)
+    engine: Literal["qwen", "qwen_voice_design"] = "qwen"
     batch_size: Literal[1, 2, 4, 6, 8] = 2
     model_size: Literal["1.7B", "0.6B"] = "1.7B"
-    optimization_mode: Literal["upstream", "graph"] = "upstream"
+    # full-graph is scalar-only research: never stacked onto tensor batches.
+    optimization_mode: Literal["upstream", "fast", "graph"] = "upstream"
     normalize: bool = True
     sort_by_length: bool = True
-    source: Literal["qwen_batch", "studio_batch", "studio_podcast", "studio_research"] = "qwen_batch"
+    source: Literal[
+        "qwen_batch", "studio_batch", "studio_podcast", "studio_research", "studio_voice_design"
+    ] = "qwen_batch"
 
 
 class QwenBatchResponse(BaseModel):
@@ -194,6 +229,11 @@ class VoiceboxServerFeatureSet(BaseModel):
     sample_maintenance: bool
     research_output_flagging: bool
     true_audio_streaming: bool = False
+    # The server can render designed profiles with a voice-design engine. Model
+    # installation/residency is reported separately by /models/status.
+    voice_design: bool = False
+    # POST /profiles/from-generation promotes a take to a cloned voice.
+    profile_from_generation: bool = False
 
 
 class VoiceboxServerCapabilities(BaseModel):
@@ -484,7 +524,7 @@ class MCPClientBindingResponse(BaseModel):
     profile_id: Optional[str] = None
     default_engine: Optional[str] = Field(
         None,
-        pattern="^(qwen|qwen_custom_voice|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$",
+        pattern="^(qwen|qwen_custom_voice|qwen_voice_design|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$",
     )
     default_personality: bool = False
     last_seen_at: Optional[datetime] = None
@@ -503,7 +543,7 @@ class MCPClientBindingUpsert(BaseModel):
     profile_id: Optional[str] = None
     default_engine: Optional[str] = Field(
         None,
-        pattern="^(qwen|qwen_custom_voice|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$",
+        pattern="^(qwen|qwen_custom_voice|qwen_voice_design|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$",
     )
     default_personality: bool = False
 
@@ -522,7 +562,7 @@ class SpeakRequest(BaseModel):
     )
     engine: Optional[str] = Field(
         None,
-        pattern="^(qwen|qwen_custom_voice|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$",
+        pattern="^(qwen|qwen_custom_voice|qwen_voice_design|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$",
     )
     personality: Optional[bool] = Field(
         None,
