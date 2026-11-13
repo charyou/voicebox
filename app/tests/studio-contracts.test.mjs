@@ -529,6 +529,8 @@ test('Voice design domain helpers keep briefs, takes and names well-formed', () 
   assert.equal(rounds[1].brief, 'brief r1');
 
   assert.equal(suggestVoiceName('warm curious narrator, native German speaker', ['Warm Curious Narrator']), 'Warm Curious Narrator 2');
+  assert.equal(suggestVoiceName('native German speaker with standard pronunciation, curious and engaged, male voice, in their forties', []), 'Curious German Male Voice');
+  assert.equal(suggestVoiceName('female voice, bright, clear timbre', []), 'Bright Female Voice');
   assert.ok(draftName('A very long brief '.repeat(10), [], new Date(2026, 10, 13, 9, 5)).endsWith('2026-11-13 09:05'));
   assert.equal(sanitizeRefinedBrief('<think>hmm</think>\n"Description: Warm male voice."'), 'Warm male voice.');
   const request = buildBriefRefinementRequest('Opa-Stimme, gemütlich', 'de');

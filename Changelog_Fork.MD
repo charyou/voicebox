@@ -6,6 +6,46 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 20 — 2026-11-13 — VoiceDesign, design-then-clone, Studio assistant
+
+### Changes
+
+- Added `scripts/backup-workspace.ps1`: verified ZIP backup (source incl.
+  uncommitted files, git bundle, unique ignored data, AppData user data,
+  SQLite online-backup snapshots with secret-column redaction, manifest,
+  SHA-256 re-verification). First archive: 1.2 GB, VERIFIED.
+- Added the Qwen VoiceDesign engine on the shared Qwen PyTorch core
+  (`PyTorchTTSBackend` hooks), designed-profile engine validation, no-chunk
+  rule, VoiceDesign tensor batches via `/generate/qwen-batch`, and
+  `POST /profiles/from-generation` with `profiles.origin` provenance.
+- Measured VoiceDesign on ROCm: upstream B1 161.6 ms/frame → graph B4
+  20.2 ms/frame over 100 takes (8×); `fast` anti-scales with batches; graph
+  omission class reproduces at ~1/100 (see `LEARNINGS.md`).
+- Kept Qwen Base and VoiceDesign co-resident when ≥6 GiB VRAM is available.
+- Studio: new Design workspace (brief + trait chips, 2–4 takes per round,
+  keep with Whisper verification, instant "Speak" with the saved voice),
+  design drafts and designed-voice provenance in Voices.
+- Studio assistant in the companion: Sign in with ChatGPT (OAuth PKCE
+  loopback, DPAPI token store, Responses API) preferred, local Qwen3 fallback;
+  real sign-in still requires the owner.
+- Docs: `ARCHITECTURE.md`, `LEARNINGS.md`, `docs/adr/0001–0004`, CLAUDE/AGENTS
+  voice-design contract and documentation map.
+
+### Files changed
+
+- `scripts/backup-workspace.ps1`
+- `backend/backends/{__init__.py,pytorch_backend.py,qwen_voice_design_backend.py}`,
+  `backend/{models.py,build_binary.py}`, `backend/database/{models.py,migrations.py}`,
+  `backend/routes/{generations.py,profiles.py,studio.py}`,
+  `backend/services/{generation.py,profiles.py}`,
+  `backend/benchmarks/voice_design_http.py`,
+  `backend/tests/{test_voice_design.py,test_studio_assist.py,test_studio_api.py}`
+- `app/src/studio/{App.tsx,DesignPage.tsx,voiceDesign.ts,api.ts,pages.tsx,types.ts,voices.ts,studio.css}`,
+  `app/tests/studio-contracts.test.mjs`
+- `tools/studio/{assist.py,app.py,HANDOFF.md}`
+- `ARCHITECTURE.md`, `LEARNINGS.md`, `docs/adr/*`, `CLAUDE.md`, `AGENTS.md`,
+  `COMPATIBILITY-LEDGER.md`, `HANDSOFF.md`, `Changelog_Fork.MD`
+
 ## Session 19 — 2026-09-27 — Studio preset voices and Qwen model status
 
 ### Changes
@@ -66,27 +106,10 @@ transcripts, or secrets.
 
 ## Session 17 — 2026-08-21 — Studio MCP setup workspace
 
-### Changes
-
-- Added a seventh Studio workspace for the existing Voicebox Streamable HTTP
-  MCP endpoint, including the configured host, port, path, and backend state.
-- Added copy-ready Claude Code CLI, Codex TOML, OpenCode JSON, and generic JSON
-  presets with distinct per-client binding headers.
-- Added a real MCP initialize-handshake connection test, the registered core
-  tool summary, official client documentation links, responsive layout, and
-  contract coverage for custom backend ports and preset generation.
-- Studio contracts, TypeScript checking, scoped lint, and the Vite multi-entry
-  production build passed. No model, GPU, generation, benchmark, push, or PR
-  work ran.
-
-### Files changed
-
-- `app/src/studio/App.tsx`, `app/src/studio/McpPage.tsx`,
-  `app/src/studio/mcpConfig.ts`, `app/src/studio/studio.css`
-- `app/src/global.d.ts`, `app/vite.config.ts`,
-  `app/tests/studio-contracts.test.mjs`
-- `CHANGELOG.md`, `Changelog_Fork.MD`, `tools/studio/HANDOFF.md`,
-  `tools/studio/README.md`, `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`
+- Added the MCP workspace (endpoint display, Claude Code/Codex/OpenCode/generic
+  presets with per-client headers, real initialize-handshake test).
+- Files: `app/src/studio/{App.tsx,McpPage.tsx,mcpConfig.ts,studio.css}`,
+  `app/{src/global.d.ts,vite.config.ts,tests/studio-contracts.test.mjs}`, docs.
 
 ## Session 16 — 2026-08-21 — Studio cold-start regression and ROCm launch audit
 

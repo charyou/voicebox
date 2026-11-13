@@ -30,7 +30,7 @@ Primary metric: server-measured inference ms per generated acoustic frame
   | fast B4 | 64.8 | 2.5 | 0.83 | 0 / 0.130 |
   | graph B4 | 21.5 | 7.5 | 0.29 | 0 / 0.130 |
   | **graph B4, 100 takes** | **20.2** | **8.0** | **0.32** | 0 / 0.609 (1 take > 0.2) |
-  | upstream B4, 100 takes (control) | _pending_ | | | |
+  | upstream B4, 100 takes (control) | 46.1 | 3.5 | 0.63 | 0.038 / 0.227 (1 take > 0.2, no omission) |
 
 - **Scope:** VoiceDesign 1.7B, German lines of 146–153 chars (≈8–17 s audio).
 - **Implication:** Studio renders candidate rounds as one B4 batch. 4 takes of
@@ -63,7 +63,11 @@ Primary metric: server-measured inference ms per generated acoustic frame
   verifies every kept take with Whisper before saving (mismatch → "Save
   anyway"). With that guard, graph is acceptable as the *candidate* default
   if the upstream control shows the omission rate is not materially lower.
-- **Status:** _decision pending the upstream control row above._
+- **Control:** upstream B4 over the same 100-take protocol had no severe
+  omission (max WER 0.227, a recognition-level deviation) and no fallbacks.
+  1/100 vs 0/100 is not statistically separable but matches the known class.
+- **Status:** decided in ADR-0003 — graph B4 is the default for design takes
+  only; Base production paths stay upstream.
 
 ## L-2026-11-04 · VoiceDesign takes must never be chunked
 
@@ -107,6 +111,19 @@ Primary metric: server-measured inference ms per generated acoustic frame
 - **Implication:** the backup script redacts secret-like columns with
   `secure_delete` + `VACUUM` and lists localStorage as not covered.
 - **Status:** implemented; first verified archive 1.2 GB.
+
+## L-2026-11-08 · Upstream history/profile deletion pitfalls
+
+- **Finding:** `GET /history` rejects `limit > 100` with HTTP 500 (pydantic
+  validation inside the handler, not a 422), and `DELETE /profiles/{id}` keeps
+  the profile's generations; they become orphans that `/history?profile_id=`
+  no longer returns.
+- **Evidence:** 2026-11-13 cleanup of benchmark drafts: `limit=200/1000` → 500;
+  265 orphaned takes found only via read-only SQLite, removed through
+  `DELETE /history/{id}`.
+- **Implication:** clients page in steps of 100 and delete takes before their
+  profile (Studio "Delete draft" and the VoiceDesign harness do this).
+- **Status:** worked around client-side; upstream fix candidates.
 
 ## How to maintain this document
 

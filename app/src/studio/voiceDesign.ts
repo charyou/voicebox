@@ -210,8 +210,20 @@ export function draftName(brief: string, existing: Iterable<string>, now = new D
   return uniqueName(`Design · ${compact(brief, 40)} · ${stamp}`, existing).slice(0, 100);
 }
 
+const NAME_TRAITS = ['curious', 'friendly', 'authoritative', 'playful', 'warm', 'bright', 'deep', 'husky', 'calm', 'lively', 'precise', 'intimate', 'confident', 'gentle', 'raspy'];
+
 /** A friendly default name for a saved voice, derived from the brief. */
 export function suggestVoiceName(brief: string, existing: Iterable<string>): string {
+  // Prefer recognizable traits ("Curious German Male Voice") over the first
+  // clause, which is often an accent or age phrase.
+  const trait = NAME_TRAITS.find((word) => briefHasPhrase(brief, word));
+  const gender = briefHasPhrase(brief, 'female') || briefHasPhrase(brief, 'woman') ? 'Female'
+    : briefHasPhrase(brief, 'male') || briefHasPhrase(brief, 'man') ? 'Male' : null;
+  const native = brief.match(/native\s+(\p{L}+)/iu)?.[1];
+  if (trait && gender) {
+    const words = [trait, native, gender, 'Voice'].filter(Boolean) as string[];
+    return uniqueName(words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' '), existing);
+  }
   const firstClause = brief.split(/[,.;\n]/)[0] || brief;
   const words = firstClause.trim().split(/\s+/).filter(Boolean).slice(0, 4);
   const base = words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');

@@ -112,7 +112,9 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const [language, setLanguage] = usePersistent('voicebox-studio-design-language', 'de');
   const [line, setLine] = usePersistent('voicebox-studio-design-line', defaultDesignLine('de'));
   const [count, setCount] = usePersistent('voicebox-studio-design-count', 3);
-  const [mode, setMode] = usePersistent<VoiceboxResearchMode>('voicebox-studio-design-mode', 'upstream');
+  // Graph B4 is the measured default for design takes (LEARNINGS L-2026-11-01/03,
+  // ADR-0003); designTakes() falls back to upstream if the server lacks it.
+  const [mode, setMode] = usePersistent<VoiceboxResearchMode>('voicebox-studio-design-mode-v2', 'graph');
   const [draftId, setDraftId] = usePersistent<string | null>('voicebox-studio-design-draft', null);
   const [takes, setTakes] = useState<Generation[]>([]);
   const [pending, setPending] = useState(false);
@@ -162,8 +164,16 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const rounds = useMemo(() => groupDesignRounds(takes), [takes]);
   const anyPending = takes.some((take) => PENDING.has(take.status));
 
+  // Forget a stored draft only when the server no longer has it. A draft created
+  // moments ago is not in the parent's profile list until its next refresh.
+  const createdDrafts = useRef(new Set<string>());
   useEffect(() => {
-    if (draftId && profiles.length && !profiles.some((profile) => profile.id === draftId)) setDraftId(null);
+    if (!draftId || !profiles.length) return;
+    if (profiles.some((profile) => profile.id === draftId)) {
+      createdDrafts.current.delete(draftId);
+    } else if (!createdDrafts.current.has(draftId)) {
+      setDraftId(null);
+    }
   }, [draftId, profiles, setDraftId]);
 
   const loadTakes = useCallback(async () => {
@@ -220,6 +230,7 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
       let target = draft;
       if (!target) {
         target = await studioApi.createDesignDraft(draftName(cleanBrief, profiles.map((profile) => profile.name)), language, cleanBrief);
+        createdDrafts.current.add(target.id);
         setDraftId(target.id);
       } else if ((target.design_prompt || '') !== cleanBrief || target.language !== language) {
         target = await studioApi.updateDesignBrief(target, cleanBrief, language);
@@ -313,8 +324,12 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const discardDraft = async (profile: Profile) => {
     if (!window.confirm(`Delete the draft “${profile.name}” and its ${profile.generation_count || 0} takes from History? Saved voices keep their own copy and are not affected.`)) return;
     try {
-      const takesToDelete = (await studioApi.profileHistory(profile.id, 1000)).items;
-      for (const take of takesToDelete) await studioApi.deleteGeneration(take.id);
+      // /history caps limit at 100; delete page by page until none remain.
+      for (let page = 0; page < 100; page += 1) {
+        const batch = (await studioApi.profileHistory(profile.id, 100)).items;
+        if (!batch.length) break;
+        for (const take of batch) await studioApi.deleteGeneration(take.id);
+      }
       await studioApi.deleteProfile(profile.id);
       if (profile.id === draftId) startNew();
       await refresh();
@@ -440,11 +455,10 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
             </Button>
           </div>
           <Disclosure title="Advanced" summary="Engine mode and how saving works">
-            <Field label="Engine mode" hint="Upstream is the qualified default. Research modes may be faster and fall back automatically.">
+            <Field label="Engine mode" hint="Accelerated is ~2.3× faster for takes; about 1 in 100 takes may drop words, and kept takes are always verified. Safe uses the upstream path.">
               <select value={mode} onChange={(event) => setMode(event.target.value as VoiceboxResearchMode)}>
-                <option value="upstream">Upstream · safe</option>
-                {available.researchModes.includes('fast') && <option value="fast">Fast CodePredictor · research</option>}
-                {available.researchModes.includes('graph') && <option value="graph">Graph · research</option>}
+                {available.researchModes.includes('graph') && <option value="graph">Accelerated (graph) · default</option>}
+                <option value="upstream">Safe (upstream)</option>
               </select>
             </Field>
             <Notice tone="info">

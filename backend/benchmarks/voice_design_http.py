@@ -27,6 +27,7 @@ Raw records go to ``backend/tests/results/voice-design/<timestamp>/``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import re
@@ -279,6 +280,11 @@ def run(args: argparse.Namespace) -> Path:
             for record in config_records:
                 record.pop("_wav", None)
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        if not args.keep_history:
+            # Audio is already copied under out_dir; keep the user's History clean.
+            for record in config_records:
+                with contextlib.suppress(urllib.error.URLError):
+                    _request(base, "DELETE", f"/history/{record['generation_id']}")
 
         measured_records = [r for r in config_records if not r["warmup"]]
         completed = [r for r in measured_records if r["status"] == "completed"]
@@ -316,6 +322,10 @@ def run(args: argparse.Namespace) -> Path:
         summary.append(summary_row)
         print(json.dumps(summary_row, ensure_ascii=False), flush=True)
 
+    if not args.keep_history:
+        for profile_id in profile_ids:
+            with contextlib.suppress(urllib.error.URLError):
+                _request(base, "DELETE", f"/profiles/{profile_id}")
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
     lines = [
         "# VoiceDesign HTTP qualification",
@@ -348,6 +358,11 @@ def main() -> None:
     parser.add_argument("--timeout", type=float, default=1800)
     parser.add_argument("--asr-model", default="small")
     parser.add_argument("--output", default="backend/tests/results/voice-design")
+    parser.add_argument(
+        "--keep-history",
+        action="store_true",
+        help="keep benchmark takes and draft profiles in Voicebox history (default: delete after recording)",
+    )
     run(parser.parse_args())
 
 

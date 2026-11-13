@@ -607,7 +607,9 @@ def configure_qwen_code_predictor(model: Any, requested: str) -> QwenOptimizatio
 
         graph_holder: dict[Any, Any] = {}
         try:
-            max_graph_keys = max(1, int(os.environ.get("VOICEBOX_QWEN_GRAPH_MAX_KEYS", "2")))
+            # One key per batch shape. Design rounds use 2-4 rows and Base uses
+            # B1/B2/B4, so 2 keys silently pushed the third shape to upstream.
+            max_graph_keys = max(1, int(os.environ.get("VOICEBOX_QWEN_GRAPH_MAX_KEYS", "4")))
         except ValueError:
             max_graph_keys = 2
 
