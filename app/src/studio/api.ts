@@ -512,6 +512,8 @@ export const studioApi = {
     request<{ message: string }>(`/profiles/samples/${sampleId}`, { method: 'DELETE' }),
   deleteProfile: (profileId: string) =>
     request<{ message: string }>(`/profiles/${profileId}`, { method: 'DELETE' }),
+  deleteGeneration: (generationId: string) =>
+    request<{ message: string }>(`/history/${generationId}`, { method: 'DELETE' }),
   profileHistory: (profileId: string, limit = 80) =>
     request<{ items: Generation[]; total: number }>(`/history?profile_id=${encodeURIComponent(profileId)}&limit=${limit}`),
   downloadModel: (modelName: string) =>

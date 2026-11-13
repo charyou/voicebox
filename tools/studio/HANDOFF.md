@@ -10,6 +10,45 @@ before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
 
+## 2026-11-13 Design workspace (Qwen VoiceDesign) and Studio assistant
+
+New eighth workspace **Design** (`DesignPage.tsx`, pure logic in
+`voiceDesign.ts`). Journey: Describe → Listen/compare → Keep → Reuse.
+
+- **Describe:** free text plus toggleable trait chips (exclusive groups for
+  voice/age; whole-phrase matching so "male voice" never matches inside
+  "female voice"). Chips write English phrases because Qwen documents
+  English/Chinese briefs; the voice still speaks the selected language.
+  "Polish" rewrites the brief through the Studio assistant (ChatGPT when
+  connected, else local Qwen3) and is undoable.
+- **Listen:** one primary action designs 2–4 takes as one tensor batch (one
+  shared seed; each row is still a different speaker). The test line doubles as
+  the future reference, so it is capped at 350 chars and the default lines aim
+  for ~8–15 s. Rounds are rebuilt from server history (`/history?profile_id=`),
+  so takes survive reload and restart; the draft id is the only browser state.
+- **Keep:** opens a dialog with a suggested name; Whisper verifies the take
+  speaks its exact line (mismatch requires "Save anyway"), then
+  `/profiles/from-generation` creates a normal cloned voice with provenance.
+  The dialog immediately offers "Speak" with the saved voice (Base engine,
+  exactly what Create/Batch/Podcast use) and "Use in Create".
+- **Drafts** are `designed` profiles. Create/Batch/Podcast never list them;
+  Voices shows them as "Design drafts" with "Open in Design"; designed voices
+  show their brief/seed/source take.
+- Model state is visible next to the primary action (installed / loads with
+  the first take / not installed + Download).
+
+Product decisions and their reasons: [ADR-0002](../../docs/adr/0002-voice-design-then-clone.md),
+assistant boundary [ADR-0004](../../docs/adr/0004-studio-assistant-llm.md).
+Do not expose per-line emotion for saved voices: Base has no instruct, and
+re-designing per line changes the speaker.
+
+Lessons: an `includes()` trait check produced a visible false positive
+(Female implied Male); the local LLM was briefly removed and restored —
+keep local paths as alternate execution routes of the same function, not
+separate features; a non-daemon `threading.Timer` kept test processes and the
+launcher alive for 10 minutes — every helper thread in the companion must be a
+daemon.
+
 ## 2026-09-27 Qwen preset voices and model visibility
 
 Studio now reads the complete `/profiles` list. Voices groups reference clones

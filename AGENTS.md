@@ -201,6 +201,35 @@ class TTSEngine(Protocol):
   reload/resume, not only screenshots. Manual restart evidence should include
   the progress state and a newly healthy backend process after reconnect.
 
+## Voice design contract
+
+- A `designed` profile is a brief (draft), never an identity: every
+  VoiceDesign take is a new speaker. Designed profiles render only with
+  `DESIGN_ENGINES`; every take stores its exact brief in `instruct`.
+- VoiceDesign text is never chunked (scalar, stream and batch paths) and is
+  capped at 1,000 characters.
+- A reusable designed voice is created only through
+  `POST /profiles/from-generation`, which makes an ordinary cloned profile from
+  the exact take audio + exact text and records `profiles.origin`. Do not add a
+  second profile store, a VoiceDesign-specific profile type downstream, or a
+  separate model server. Studio verifies a kept take with ASR first.
+- Qwen checkpoints share `PyTorchTTSBackend`; new checkpoints subclass it and
+  override only `MODEL_REPOS` and `_synthesize[_batch]`. Never pair `fast`
+  CodePredictor with tensor batches (it anti-scales).
+- Studio assistant credentials (Sign in with ChatGPT) live only in the Studio
+  companion and its DPAPI-encrypted file; the TTS server never calls cloud
+  LLMs. Studio owns prompts; the companion owns execution paths.
+
+## Documentation map
+
+`ARCHITECTURE.md` (current architecture/ownership), `docs/adr/` (durable
+decisions), `LEARNINGS.md` (findings incl. negative results, new entries go
+here), `HANDSOFF.md` (current state + next action), `Changelog_Fork.MD`
+(session log), `COMPATIBILITY-LEDGER.md` (divergences), `ROADMAP*.md`
+(direction/phase evidence). Each fact has one home; link instead of copying.
+Run `pwsh -File scripts/backup-workspace.ps1` before destructive migrations;
+it must report `VERIFIED`.
+
 ## Benchmark contract
 
 All performance changes start with the standalone Phase-0 harness, outside the

@@ -311,8 +311,10 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   };
 
   const discardDraft = async (profile: Profile) => {
-    if (!window.confirm(`Delete the draft “${profile.name}” and its takes? Saved voices are not affected.`)) return;
+    if (!window.confirm(`Delete the draft “${profile.name}” and its ${profile.generation_count || 0} takes from History? Saved voices keep their own copy and are not affected.`)) return;
     try {
+      const takesToDelete = (await studioApi.profileHistory(profile.id, 1000)).items;
+      for (const take of takesToDelete) await studioApi.deleteGeneration(take.id);
       await studioApi.deleteProfile(profile.id);
       if (profile.id === draftId) startNew();
       await refresh();
