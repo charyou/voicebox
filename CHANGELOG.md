@@ -15,6 +15,11 @@ without guessing from GPU vendor or server version.
 
 ### Studio
 
+- **Design voices from a description and keep the best one.** The new Design
+  workspace generates several Qwen VoiceDesign takes per round, verifies a
+  chosen take against its text, and saves it as a reusable voice that works in
+  Create, Batch, Podcast and MCP. An optional assistant polishes descriptions
+  through a "Sign in with ChatGPT" connection or the local model.
 - **Existing preset voices are visible and selectable.** Studio groups Qwen
   CustomVoice and Kokoro presets with reference clones, routes Create requests
   through the profile's compatible engine, and shows installed versus loaded
@@ -61,6 +66,11 @@ without guessing from GPU vendor or server version.
 
 ### Inference performance
 
+- **Qwen VoiceDesign is a new engine on the shared Qwen path.** Designed
+  profiles render with it, takes run as tensor batches, and
+  `POST /profiles/from-generation` turns any completed take into a cloned voice
+  with recorded provenance. Qwen Base and VoiceDesign stay loaded together when
+  GPU memory allows.
 - **Qwen uses native PyTorch SDPA on CUDA and ROCm by default.** The selection
   remains configurable for CPU, CUDA, ROCm, XPU, and environments with the
   optional FlashAttention 2 package.

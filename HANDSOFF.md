@@ -1,6 +1,48 @@
 # AMD/ROCm Performance Handoff
 
-**Updated:** 2026-11-13
+## Current state — Session 20 (2026-11-13): VoiceDesign end to end
+
+**Branch:** `feature/voicedesign-studio` from `a3977e9` (tag
+`baseline/pre-voicedesign-2026-11-13`); not pushed. Verified backup:
+`E:\_Backup\Git Backups\VoiceBox\voicebox-backup_2026-11-13_132628_*.zip`.
+
+| Item | State |
+|---|---|
+| Backup script `scripts/backup-workspace.ps1` | implemented, run, VERIFIED |
+| VoiceDesign engine on shared Qwen core, `/profiles/from-generation`, `origin` | implemented, unit/contract-tested, **verified on ROCm** |
+| Design workspace (brief, chips, rounds, keep + Whisper check, Speak) | implemented, browser-tested via DOM on the real server; visual screenshot QA incomplete (pane hidden) |
+| Reuse in Create / Batch (B2 tensor batch) / MCP speak | **verified on ROCm**, ASR exact; Podcast shares the Batch profile list, not separately rendered |
+| graph B4 default for design takes (ADR-0003) | measured 100 takes; Base defaults unchanged |
+| Base+VoiceDesign co-residency | verified (9.2 GB allocated with Whisper) |
+| Graph key budget 2→4 | implemented; server not restarted since, not re-measured |
+| Sign in with ChatGPT (companion) | implemented + unit-tested; **real sign-in not performed** (owner login; Cloudflare blocks scripted probes) |
+
+Evidence and numbers: `LEARNINGS.md` L-2026-11-01…08. Decisions:
+`docs/adr/0001…0004`. Architecture: `ARCHITECTURE.md`.
+
+Commands:
+
+```powershell
+pwsh -File scripts\backup-workspace.ps1                       # verified backup
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_voice_design.py backend\tests\test_studio_assist.py backend\tests\test_studio_api.py -q
+cd app; npm run typecheck; npm run test:studio-contracts
+backend\venv\Scripts\python.exe -m backend.benchmarks.voice_design_http --configs graph:4 upstream:4 --rows 100
+```
+
+Risks: graph omission class (~1/100 design takes; kept takes are verified,
+candidates are not); listening quality of German designs not judged by a
+human; English-vs-German briefs untested; `fast` anti-scales with batches;
+pre-existing `/history` limit>100 → 500.
+
+**Exact next action:** sign in once via Design → "Connect ChatGPT" and polish a
+brief (confirms SIWC eligibility for this account); then listen to the three
+saved rounds of "Design · native German speaker…" and judge German
+naturalness. Engineering next: move Qwen CustomVoice onto `PyTorchTTSBackend`
+(ADR-0003), then the StaticCache divergence fix that would let Base use graph.
+
+---
+
+**Previous header (2026-11-13, before Session 20)**
 **Branch:** `codex/windows-amd-rocm` (starting commit `5e17e71`)
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
 Canonical Phase 1 is complete for the active Windows scope with an

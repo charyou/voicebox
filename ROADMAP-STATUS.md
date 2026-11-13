@@ -12,6 +12,13 @@ now a recoverable backlog and do not block active Windows phases. Do not spend
 time on Linux until compatible test hardware exists.
 
 The roadmap remains a hypothesis and ordering document, not evidence.
+
+**2026-11-13 evidence addendum (Phases 2/4, no phase renumbering):** the
+CodePredictor graph and tensor batching transfer to Qwen VoiceDesign; graph B4
+measured 20.2 ms/frame over 100 takes with one duration-normal omission, so it
+is the default only for VoiceDesign candidate rounds (ADR-0003). Base product
+defaults are unchanged; the StaticCache divergence remains the Phase-4 blocker.
+Details: `LEARNINGS.md` L-2026-11-01…03.
 Historical filenames such as `Handsoff-Phase1.MD` do not redefine canonical
 phase numbers.
 
