@@ -14,7 +14,9 @@
 | Reuse in Create / Batch (B2 tensor batch) / MCP speak | **verified on ROCm**, ASR exact; Podcast shares the Batch profile list, not separately rendered |
 | graph B4 default for design takes (ADR-0003) | measured 100 takes; Base defaults unchanged |
 | Base+VoiceDesign co-residency | verified (9.2 GB allocated with Whisper) |
-| Graph key budget 2→4 | implemented; server not restarted since, not re-measured |
+| Graph key budget 2→4 | **verified on ROCm**: rounds of 4/2/3 takes after a supervisor restart all stayed on graph (no budget fallback; 3-take round 22.9 ms/frame) |
+| Studio supervisor | autostart after `/shutdown` and graceful `/restart` both observed healthy on the ROCm 7.14 venv |
+| Test status | 20/20 Studio contracts, typecheck, Vite build (temp outDir); backend 269 passed / 7 skipped / 2 failed — both failures pre-existing and environment-bound (`test_amd_gpu_detect::test_no_amd_via_wmi` on a real AMD host, `test_progress::test_hf_progress_tracker`; no file under `backend/utils` changed). Excluded: model-downloading `test_all_models_e2e.py`, broken legacy `test_profile_duplicate_names.py`, vendored code under `results/` |
 | Sign in with ChatGPT (companion) | implemented + unit-tested; **real sign-in not performed** (owner login; Cloudflare blocks scripted probes) |
 
 Evidence and numbers: `LEARNINGS.md` L-2026-11-01…08. Decisions:
