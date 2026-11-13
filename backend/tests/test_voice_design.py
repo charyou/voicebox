@@ -377,3 +377,20 @@ def test_capabilities_advertise_design_routes(client: TestClient) -> None:
     features = client.get("/studio/capabilities").json()["features"]
     assert features["voice_design"] is True
     assert features["profile_from_generation"] is True
+
+
+def test_voice_design_and_base_may_share_the_gpu_only_with_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend import backends
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda: 0)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda: 0)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (8 * 1024**3, 16 * 1024**3))
+    assert backends._may_stay_coresident("qwen_voice_design", "qwen")
+    assert backends._may_stay_coresident("qwen", "qwen_voice_design")
+    assert not backends._may_stay_coresident("chatterbox", "qwen"), "other engines keep single residency"
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (2 * 1024**3, 16 * 1024**3))
+    assert not backends._may_stay_coresident("qwen_voice_design", "qwen"), "no headroom -> unload as before"
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (8 * 1024**3, 16 * 1024**3))
+    monkeypatch.setenv("VOICEBOX_TTS_CORESIDENCY", "0")
+    assert not backends._may_stay_coresident("qwen_voice_design", "qwen")

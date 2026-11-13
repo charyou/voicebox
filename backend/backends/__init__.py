@@ -573,6 +573,34 @@ def engine_has_model_sizes(engine: str) -> bool:
     return len(configs) > 1
 
 
+# Engines that may share the GPU under the default "single" residency policy.
+# The design workflow alternates VoiceDesign takes with Base generations of the
+# saved voice; reloading either 1.7B checkpoint costs ~30 s on the target GPU.
+TTS_CORESIDENCY_ENV = "VOICEBOX_TTS_CORESIDENCY"
+TTS_CORESIDENT_GROUPS = (frozenset({"qwen", "qwen_voice_design"}),)
+# Free device memory required to keep a co-resident model while another loads
+# (one 1.7B BF16 checkpoint plus activation/graph headroom).
+TTS_CORESIDENCY_MIN_FREE_BYTES = 6 * 1024**3
+
+
+def _may_stay_coresident(loaded_engine: str, requested_engine: str) -> bool:
+    if os.environ.get(TTS_CORESIDENCY_ENV, "1").strip().lower() in {"0", "false", "off", "no"}:
+        return False
+    if not any({loaded_engine, requested_engine} <= group for group in TTS_CORESIDENT_GROUPS):
+        return False
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return False
+        free_bytes, _total = torch.cuda.mem_get_info()
+        # Cached-but-free allocator blocks are reusable by the next model.
+        reusable = torch.cuda.memory_reserved() - torch.cuda.memory_allocated()
+    except Exception:  # unknown capacity means "do not risk OOM"
+        return False
+    return free_bytes + max(0, reusable) >= TTS_CORESIDENCY_MIN_FREE_BYTES
+
+
 async def load_engine_model(engine: str, model_size: str = "default") -> None:
     """Load a model for the given engine, handling engines with multiple model sizes."""
     residency = os.environ.get(TTS_MODEL_RESIDENCY_ENV, "single").strip().lower()
@@ -583,6 +611,9 @@ async def load_engine_model(engine: str, model_size: str = "default") -> None:
     if residency == "single":
         for loaded_engine, loaded_backend in list(_tts_backends.items()):
             if loaded_engine == engine or not loaded_backend.is_loaded():
+                continue
+            if _may_stay_coresident(loaded_engine, engine):
+                logger.info("Keeping %s resident beside %s (co-residency group)", loaded_engine, engine)
                 continue
             logger.info(
                 "Unloading resident TTS engine %s before loading %s",
