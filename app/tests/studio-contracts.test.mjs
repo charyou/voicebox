@@ -20,6 +20,7 @@ import {
   voiceboxMcpPresets,
 } from '../src/studio/mcpConfig.ts';
 import { buildStudioHistoryJobs, mergeGenerationHistory } from '../src/studio/history.ts';
+import { engineLabel, installedQwenSizes, isClonedVoice, voiceEngine, voiceKindLabel } from '../src/studio/voices.ts';
 
 test('MCP presets follow the configured backend URL and isolate client bindings', () => {
   const endpoint = voiceboxMcpEndpoint('http://127.0.0.1:18888/');
@@ -262,6 +263,68 @@ test('enhanced negotiation preserves the tensor-batch flow without a second clie
   assert.equal(result.batch_id, 'batch-1');
   assert.equal(calls.at(-1).url, '/api/generate/qwen-batch');
   assert.equal(JSON.parse(calls.at(-1).init.body).batch_size, 2);
+});
+
+test('Studio distinguishes reference clones, Qwen presets and unavailable designed profiles', () => {
+  const clone = { id: 'clone', voice_type: 'cloned', name: 'Narrator' };
+  const aiden = { id: 'aiden', voice_type: 'preset', preset_engine: 'qwen_custom_voice', preset_voice_id: 'Aiden' };
+  const designed = { id: 'design', voice_type: 'designed', design_prompt: 'Warm narrator' };
+  assert.equal(isClonedVoice(clone), true);
+  assert.equal(voiceEngine(clone), 'qwen');
+  assert.equal(voiceEngine(aiden), 'qwen_custom_voice');
+  assert.equal(voiceKindLabel(aiden), 'Qwen preset');
+  assert.equal(engineLabel('qwen_custom_voice'), 'Qwen3-TTS CustomVoice');
+  assert.equal(voiceEngine(designed), null);
+  assert.deepEqual(installedQwenSizes('qwen_custom_voice', [
+    { model_name: 'qwen-custom-voice-1.7B', downloaded: true },
+    { model_name: 'qwen-custom-voice-0.6B', downloaded: false },
+  ]), ['1.7B']);
+});
+
+test('Studio sends preset engine and style without Qwen Base research controls', async () => {
+  const bodies = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/studio/capabilities')) return jsonResponse(enhancedDocument);
+    if (url.endsWith('/models/status')) return jsonResponse({ models: [{ model_name: 'qwen-custom-voice-1.7B', downloaded: true, loaded: true, downloading: false }] });
+    if (url.endsWith('/generate')) {
+      bodies.push(JSON.parse(init.body));
+      return jsonResponse({ id: `generation-${bodies.length}`, status: 'generating' });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  await studioApi.connect();
+  assert.equal((await studioApi.modelStatus()).models[0].loaded, true);
+  const base = { profile_id: 'aiden', text: 'Hello', language: 'en', seed: 42, optimization_mode: 'graph', max_chunk_chars: 800, crossfade_ms: 50, normalize: true };
+  await studioApi.generate({ ...base, engine: 'qwen_custom_voice', model_size: '1.7B', instruct: 'Calm and warm' });
+  assert.equal(bodies[0].engine, 'qwen_custom_voice');
+  assert.equal(bodies[0].model_size, '1.7B');
+  assert.equal(bodies[0].instruct, 'Calm and warm');
+  assert.equal('optimization_mode' in bodies[0], false);
+  await studioApi.generate({ ...base, engine: 'qwen', model_size: '0.6B' });
+  assert.equal(bodies[1].optimization_mode, 'graph');
+  assert.equal(bodies[1].model_size, '0.6B');
+  await studioApi.generate({ ...base, engine: 'kokoro' });
+  assert.equal(bodies[2].engine, 'kokoro');
+  assert.equal('model_size' in bodies[2], false);
+  assert.equal('optimization_mode' in bodies[2], false);
+});
+
+test('Editing preset metadata preserves its engine and personality', async () => {
+  let body;
+  globalThis.fetch = async (input, init) => {
+    assert.equal(String(input), '/api/profiles/aiden');
+    body = JSON.parse(init.body);
+    return jsonResponse({ id: 'aiden', ...body });
+  };
+  await studioApi.updateProfile({
+    id: 'aiden', name: 'Film EN - Aiden', language: 'en', voice_type: 'preset',
+    preset_engine: 'qwen_custom_voice', preset_voice_id: 'Aiden',
+    default_engine: 'qwen_custom_voice', personality: 'A measured narrator',
+  }, { name: 'Film EN - Aiden', language: 'en', description: 'Film narration' });
+  assert.equal(body.voice_type, 'preset');
+  assert.equal(body.default_engine, 'qwen_custom_voice');
+  assert.equal(body.personality, 'A measured narrator');
 });
 
 const series = migratePodcastContract('series-bible', {

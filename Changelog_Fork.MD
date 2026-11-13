@@ -6,6 +6,26 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 19 — 2026-09-27 — Studio preset voices and Qwen model status
+
+### Changes
+
+- Grouped Qwen CustomVoice and Kokoro presets with reference clones in Voices
+  and made supported presets selectable in Create. Create sends the preset's
+  engine and supports an optional Qwen CustomVoice style instruction.
+- Displayed installed and loaded Qwen models using server status and added the
+  recorded engine and model size to generation output. Podcast, Batch, and
+  Research retain the reference-clone selection.
+- The 2026-11-13 verification passed all 15 Studio contract tests, TypeScript,
+  and the multi-entry production build. The earlier browser and loopback API
+  checks are recorded in the Studio handoff.
+
+### Files changed
+
+- `app/src/studio/{App.tsx,api.ts,pages.tsx,studio.css,types.ts,voices.ts}`
+- `app/tests/studio-contracts.test.mjs`
+- `CHANGELOG.md`, `Changelog_Fork.MD`, `HANDSOFF.md`, and `tools/studio/HANDOFF.md`
+
 ## Session 18 — 2026-08-23 — Mixed Studio History and Podcast naming
 
 ### Changes
@@ -70,32 +90,13 @@ transcripts, or secrets.
 
 ## Session 16 — 2026-08-21 — Studio cold-start regression and ROCm launch audit
 
-### Changes
+Fixed the Podcast cold-start render loop by preserving the draft while
+capabilities are unknown and reconciling it idempotently once they are known.
+Verified offline startup and a closed-port launch on ROCm 7.14. Earlier HTTP
+500s traced to SQLite write permissions in the sandboxed launch.
 
-- Reproduced the post-`6cbe967` Podcast failure with the backend unavailable:
-  `PodcastPage` repeatedly rewrote its persisted draft while capabilities were
-  unknown, producing `Maximum update depth exceeded` and an apparent internal
-  runtime/blank-screen failure.
-- Made capability reconciliation inert during connection startup, idempotent
-  once capabilities are known, and reference-preserving when no downgrade is
-  required. Existing B-size/mode choices now survive the unknown-capability
-  interval.
-- Added disconnected, enhanced, baseline-downgrade, and idempotency coverage.
-  Nine Studio contract tests, TypeScript checking, a production build, and an
-  offline browser cold-start passed without update-depth warnings.
-- Repeated the supported launcher test from closed ports with normal AppData
-  access. Studio rendered before backend import completed, then selected the
-  ROCm 7.14 environment and reported Torch 2.12.0/ROCm 7.14 on the RX 9070 XT.
-  Capability, model-load, tensor-batch, and Podcast snapshot writes returned
-  successfully. The earlier reported 500s were SQLite `readonly database`
-  failures from a Codex-sandboxed test launch, not HIP/ROCm runtime failures.
-
-### Files changed
-
-- `app/src/studio/api.ts`, `app/src/studio/pages.tsx`
-- `app/tests/studio-contracts.test.mjs`
-- `CHANGELOG.md`, `Changelog_Fork.MD`, `HANDSOFF.md`,
-  `tools/studio/HANDOFF.md`
+Files: `app/src/studio/{api.ts,pages.tsx}`, `app/tests/studio-contracts.test.mjs`,
+`CHANGELOG.md`, `Changelog_Fork.MD`, `HANDSOFF.md`, and `tools/studio/HANDOFF.md`.
 
 ## Session 15 — 2026-08-20 — Studio packaging and documentation audit
 

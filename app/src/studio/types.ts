@@ -3,6 +3,9 @@ export type Profile = {
   name: string;
   language: string;
   voice_type?: string;
+  preset_engine?: string | null;
+  preset_voice_id?: string | null;
+  personality?: string | null;
   sample_count?: number;
   description?: string | null;
   default_engine?: string | null;
@@ -45,6 +48,7 @@ export type Generation = {
   duration?: number | null;
   seed?: number | null;
   engine?: string | null;
+  model_size?: string | null;
   optimization_mode?: string | null;
   optimization_selected?: string | null;
   runtime_events?: string[];
@@ -69,6 +73,16 @@ export type RuntimeMetrics = {
   total_vram_bytes?: number | null;
   gpu_utilization_percent?: number | null;
   gpu_utilization_reason?: string | null;
+};
+
+export type ModelStatus = {
+  model_name: string;
+  display_name: string;
+  hf_repo_id?: string | null;
+  downloaded: boolean;
+  downloading: boolean;
+  loaded: boolean;
+  size_mb?: number | null;
 };
 
 export type Stats = {

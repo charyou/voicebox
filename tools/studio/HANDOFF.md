@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-08-23
+**Updated:** 2026-09-27
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,39 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-09-27 Qwen preset voices and model visibility
+
+Studio now reads the complete `/profiles` list. Voices groups reference clones
+and presets, puts the latter first, and shows each preset's required engine and
+speaker ID without reference-sample controls. Its selected-voice panel opens
+Create with that profile. Create passes the preset engine explicitly to
+`/generate`, exposes Qwen CustomVoice's optional style instruction, and omits
+Qwen Base-only optimization modes for presets. It offers model-size switching
+only between installed Qwen sizes when `/models/status` is available and
+distinguishes the selected size from the model currently loaded in the server.
+Generation history displays the
+actual engine and size recorded by the backend.
+
+Batch, Podcast, and Research still receive cloned profiles only. Their
+`/generate/qwen-batch` path validates every row against the Qwen Base engine;
+showing a preset there would make an apparently valid selection fail. The
+existing Qwen model registry and model-status route supply the overview;
+Studio does not own a second model inventory or model process. `designed`
+profile metadata remains a future schema path, not a Voice Designer engine.
+
+The 2026-09-27 loopback API reported 19 clones, two Qwen CustomVoice presets,
+three Kokoro presets, Qwen Base 1.7B installed, and Qwen CustomVoice 1.7B
+installed and loaded. MCP `initialize` and `voicebox.list_profiles` succeeded.
+This UI change made no backend edit and required no restart, model unload, or
+generation. Validation: 15 Studio contract tests, TypeScript checking, and a
+multi-entry production build passed. Browser QA confirmed Aiden and Ryan in
+Voices, Aiden preselected in Create with a 1.7B loaded status and style field,
+and clone-only Batch choices. No new audio-quality or performance claim follows.
+
+Next: add a serial preset-capable job contract and corresponding resume path
+before exposing CustomVoice in Podcast or Batch. A real Voice Designer engine
+requires separate model, generation, hardware, and packaging qualification.
 
 ## 2026-08-23 mixed History and Podcast identity UX
 

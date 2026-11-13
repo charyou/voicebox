@@ -3,6 +3,7 @@ import type {
   BackendControlState,
   BatchSummary,
   Generation,
+  ModelStatus,
   PodcastDraft,
   PodcastJobDetail,
   Profile,
@@ -10,6 +11,7 @@ import type {
   RuntimeMetrics,
   Stats,
 } from './types';
+import type { QwenModelSize, StudioVoiceEngine } from './voices';
 
 const API = '/api';
 
@@ -295,6 +297,7 @@ export const studioApi = {
     ? request<RuntimeMetrics>('/health/runtime')
     : Promise.resolve(null),
   profiles: () => request<Profile[]>('/profiles'),
+  modelStatus: () => request<{ models: ModelStatus[] }>('/models/status'),
   stats: () => request<Stats>('/history/stats'),
   active: () => request<ActiveTasks>('/tasks/active'),
   history: (limit = 40, offset = 0) =>
@@ -313,19 +316,26 @@ export const studioApi = {
     max_chunk_chars: number;
     crossfade_ms: number;
     normalize: boolean;
+    engine?: StudioVoiceEngine;
+    model_size?: QwenModelSize;
+    instruct?: string;
   }) => {
     requireFeature('singleGeneration', 'This Voicebox server does not expose the core generation contract.');
+    const engine = payload.engine || 'qwen';
     const allowedModes = activeCapabilities().features.research_modes;
     const optimizationMode = allowedModes.includes(payload.optimization_mode as VoiceboxResearchMode)
       ? payload.optimization_mode
       : 'upstream';
+    const commonPayload = {
+      profile_id: payload.profile_id, text: payload.text, language: payload.language, seed: payload.seed,
+      max_chunk_chars: payload.max_chunk_chars, crossfade_ms: payload.crossfade_ms,
+      normalize: payload.normalize, engine,
+      ...(engine === 'qwen' || engine === 'qwen_custom_voice' ? { model_size: payload.model_size || '1.7B' } : {}),
+      ...(engine === 'qwen_custom_voice' && payload.instruct?.trim() ? { instruct: payload.instruct.trim() } : {}),
+    };
     const requestPayload = serverAdapter?.kind === 'enhanced'
-      ? { ...payload, optimization_mode: optimizationMode, engine: 'qwen', model_size: '1.7B' }
-      : {
-        profile_id: payload.profile_id, text: payload.text, language: payload.language, seed: payload.seed,
-        max_chunk_chars: payload.max_chunk_chars, crossfade_ms: payload.crossfade_ms,
-        normalize: payload.normalize, engine: 'qwen', model_size: '1.7B',
-      };
+      ? { ...commonPayload, ...(engine === 'qwen' ? { optimization_mode: optimizationMode } : {}) }
+      : commonPayload;
     return request<Generation>('/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -359,6 +369,7 @@ export const studioApi = {
         max_chunk_chars: 5000,
         crossfade_ms: 0,
         normalize: true,
+        engine: 'qwen',
       }));
     }
     return { batch_id: `baseline-${crypto.randomUUID()}`, batch_size: 1, generations };
@@ -409,7 +420,8 @@ export const studioApi = {
         language: patch.language,
         description: patch.description,
         voice_type: profile.voice_type || 'cloned',
-        default_engine: profile.default_engine || 'qwen',
+        default_engine: profile.default_engine || profile.preset_engine || ((profile.voice_type || 'cloned') === 'cloned' ? 'qwen' : undefined),
+        personality: profile.personality || null,
       }),
     }),
   updateSampleText: (sampleId: string, referenceText: string) =>

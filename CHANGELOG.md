@@ -15,6 +15,11 @@ without guessing from GPU vendor or server version.
 
 ### Studio
 
+- **Existing preset voices are visible and selectable.** Studio groups Qwen
+  CustomVoice and Kokoro presets with reference clones, routes Create requests
+  through the profile's compatible engine, and shows installed versus loaded
+  Qwen models. Qwen Base tensor-batch workflows continue to offer compatible
+  reference clones only.
 - **A dedicated React Studio covers Create, Podcast, Batch, Research, Voices,
   and History.** It remains an HTTP client of one Voicebox model server and
   keeps experimental controls progressively disclosed.

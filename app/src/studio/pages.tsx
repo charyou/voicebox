@@ -53,6 +53,7 @@ import type {
   HistoryJobKind,
   HistoryJobStatus,
   HistoryJobSummary,
+  ModelStatus,
   PodcastDraft,
   PreparedPodcastRow,
   Profile,
@@ -62,9 +63,12 @@ import type {
   RuntimeMetrics,
   SpeakerMapping,
 } from './types';
+import { engineLabel, installedQwenSizes, isClonedVoice, qwenModelStatus, voiceEngine, voiceKindLabel } from './voices';
+import type { QwenModelSize } from './voices';
 
 type PageProps = {
   profiles: Profile[];
+  models: ModelStatus[] | null;
   history: Generation[];
   runtime: RuntimeMetrics | null;
   recentBatches: BatchSummary[];
@@ -142,11 +146,18 @@ function ProfileSelect({ profiles, value, onChange, label = 'Voice profile' }: {
   onChange: (value: string) => void;
   label?: string;
 }) {
+  const cloned = profiles.filter(isClonedVoice);
+  const presets = profiles.filter((profile) => profile.voice_type === 'preset' && voiceEngine(profile));
   return (
     <Field label={label}>
       <select value={value} onChange={(event) => onChange(event.target.value)}>
-        <option value="">Choose a cloned voice</option>
-        {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+        <option value="">Choose a voice</option>
+        {cloned.length > 0 && <optgroup label="Reference voices">
+          {cloned.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+        </optgroup>}
+        {presets.length > 0 && <optgroup label="Preset voices">
+          {presets.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {engineLabel(profile.preset_engine)}</option>)}
+        </optgroup>}
       </select>
     </Field>
   );
@@ -216,10 +227,11 @@ function GenerationCard({ generation, compact = false, allowFlag = false, allowL
       )}
       {generation.error && <div className="inline-error"><AlertTriangle size={15} /> {generation.error}</div>}
       <div className="generation-meta">
+        <span>{engineLabel(generation.engine)}{generation.model_size ? ` ${generation.model_size}` : ''}</span>
         <span><Clock3 size={14} /> {formatNumber(generation.duration)} s audio</span>
         <span><Gauge size={14} /> {formatNumber(performance?.inference_ms_per_frame)} ms/frame</span>
         <span>RTF {formatNumber(performance?.inference_rtf, 2)}</span>
-        <span>{generation.optimization_mode || 'upstream'} → {generation.optimization_selected || 'pending'}</span>
+        {generation.engine === 'qwen' && <span>{generation.optimization_mode || 'upstream'} → {generation.optimization_selected || 'pending'}</span>}
       </div>
       <div className="card-actions">
         {generation.status === 'failed' && <Button variant="ghost" onClick={retry}><RotateCcw size={15} /> Retry</Button>}
@@ -243,13 +255,19 @@ function GenerationCard({ generation, compact = false, allowFlag = false, allowL
   );
 }
 
-export function CreatePage({ profiles, history, capabilities, notify, refresh }: PageProps) {
+export function CreatePage({ profiles, models, history, capabilities, notify, refresh }: PageProps) {
   const available = studioFeatureAvailability(capabilities);
-  const [profileId, setProfileId] = useState(profiles[0]?.id || '');
+  const [profileId, setProfileId] = usePersistentState('voicebox-studio-create-voice-id', profiles.find((profile) => voiceEngine(profile))?.id || '');
+  const selectedProfile = profiles.find((profile) => profile.id === profileId);
+  const engine = selectedProfile ? voiceEngine(selectedProfile) : null;
+  const installedSizes = engine === 'qwen' || engine === 'qwen_custom_voice' ? installedQwenSizes(engine, models) : [];
+  const selectableSizes: QwenModelSize[] = installedSizes.length ? installedSizes : ['1.7B'];
   const [text, setText] = usePersistentState('voicebox-studio-create-text', '');
   const [language, setLanguage] = useState(profiles[0]?.language || 'de');
   const [mode, setMode] = useState('upstream');
   const [seed, setSeed] = useState(42);
+  const [modelSize, setModelSize] = useState<QwenModelSize>('1.7B');
+  const [instruct, setInstruct] = useState('');
   const [chunking, setChunking] = useState(true);
   const [chunkChars, setChunkChars] = useState(800);
   const [crossfade, setCrossfade] = useState(50);
@@ -259,11 +277,18 @@ export function CreatePage({ profiles, history, capabilities, notify, refresh }:
   const [restoredGeneration, setRestoredGeneration] = useState<Generation | null>(null);
 
   useEffect(() => {
-    if (!profileId && profiles[0]) {
-      setProfileId(profiles[0].id);
-      setLanguage(profiles[0].language || 'de');
+    if (!selectedProfile || !voiceEngine(selectedProfile)) {
+      const first = profiles.find((profile) => voiceEngine(profile));
+      setProfileId(first?.id || '');
+      if (first) setLanguage(first.language || 'de');
     }
-  }, [profileId, profiles]);
+  }, [profiles, selectedProfile]);
+  useEffect(() => {
+    if (selectedProfile?.language) setLanguage(selectedProfile.language);
+  }, [profileId, selectedProfile?.language]);
+  useEffect(() => {
+    if (engine && engine !== 'kokoro' && !selectableSizes.includes(modelSize)) setModelSize(selectableSizes[0]);
+  }, [engine, modelSize, models]);
   useEffect(() => {
     if (!available.researchModes.includes(mode as 'upstream' | 'fast' | 'graph')) setMode('upstream');
   }, [available.researchModes, mode]);
@@ -279,7 +304,7 @@ export function CreatePage({ profiles, history, capabilities, notify, refresh }:
     return () => { cancelled = true; };
   }, [history, submittedId]);
   const submit = async () => {
-    if (!profileId || !text.trim()) return notify('Choose a voice and enter text first.');
+    if (!profileId || !engine || !text.trim()) return notify('Choose a supported voice and enter text first.');
     setPending(true);
     try {
       const generation = await studioApi.generate({
@@ -291,6 +316,9 @@ export function CreatePage({ profiles, history, capabilities, notify, refresh }:
         max_chunk_chars: chunking ? chunkChars : 5000,
         crossfade_ms: chunking ? crossfade : 0,
         normalize,
+        engine,
+        ...(engine === 'qwen' || engine === 'qwen_custom_voice' ? { model_size: modelSize } : {}),
+        ...(engine === 'qwen_custom_voice' ? { instruct } : {}),
       });
       setSubmittedId(generation.id);
       notify('Generation queued in the shared backend.');
@@ -318,6 +346,13 @@ export function CreatePage({ profiles, history, capabilities, notify, refresh }:
             }} />
             <LanguageSelect value={language} onChange={setLanguage} />
           </div>
+          {selectedProfile && engine && <div className="voice-context">
+            <div><span className="eyebrow">Selected voice</span><strong>{voiceKindLabel(selectedProfile)} · {engineLabel(engine)}</strong>
+              <small>{engine === 'qwen' ? 'Uses your reference audio.' : engine === 'qwen_custom_voice' ? `Built-in speaker: ${selectedProfile.preset_voice_id || 'unknown'}` : 'Built-in preset speaker.'}</small></div>
+            {engine !== 'kokoro' && <Pill tone={qwenModelStatus(models, engine, modelSize)?.loaded ? 'success' : 'neutral'}>
+              {modelSize} · {qwenModelStatus(models, engine, modelSize)?.loaded ? 'loaded now' : qwenModelStatus(models, engine, modelSize)?.downloaded ? 'installed' : models ? 'download required' : 'status unavailable'}
+            </Pill>}
+          </div>}
           <Field label="Script" hint={`${text.length.toLocaleString()} characters`}>
             <textarea
               className="hero-textarea"
@@ -327,35 +362,41 @@ export function CreatePage({ profiles, history, capabilities, notify, refresh }:
             />
           </Field>
           <div className="composer-footer">
-            <div className="quality-lock"><ShieldCheck size={16} /><span><strong>Safe reference</strong>Upstream quality path</span></div>
-            <Button variant="primary" onClick={submit} disabled={pending || !profiles.length || !available.singleGeneration}>
+            <div className="quality-lock"><ShieldCheck size={16} /><span><strong>{engine === 'qwen' ? 'Reference clone' : 'Preset speaker'}</strong>{engine === 'qwen' ? 'Upstream quality path' : engine === 'qwen_custom_voice' ? 'Qwen CustomVoice' : engineLabel(engine)}</span></div>
+            <Button variant="primary" onClick={submit} disabled={pending || !engine || !available.singleGeneration}>
               {pending ? <LoaderCircle className="spin" size={17} /> : <Play size={17} fill="currentColor" />}
               Generate audio
             </Button>
           </div>
         </div>
-        <Disclosure title="Advanced controls" summary="Chunking, crossfade, seed, normalization and research mode">
+        <Disclosure title="Advanced controls" summary={engine === 'qwen' ? 'Model, chunking, seed and research settings' : 'Model, style, chunking and seed settings'}>
           <div className="control-grid four">
-            <Field label="Execution mode">
+            {(engine === 'qwen' || engine === 'qwen_custom_voice') && <Field label="Model size" hint={installedSizes.length ? 'Only installed sizes are selectable' : models ? 'No size installed; 1.7B may download when used' : 'Model status unavailable'}>
+              <select value={modelSize} disabled={models !== null && !installedSizes.length} onChange={(event) => setModelSize(event.target.value as QwenModelSize)}>
+                {selectableSizes.map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </Field>}
+            {engine === 'qwen' && <Field label="Execution mode">
               <select value={mode} onChange={(event) => setMode(event.target.value)}>
                 <option value="upstream">Upstream · safe</option>
                 {available.researchModes.includes('fast') && <option value="fast">Fast · experimental</option>}
                 {available.researchModes.includes('graph') && <option value="graph">Graph · known omissions</option>}
               </select>
-            </Field>
+            </Field>}
             <Field label="Seed"><input type="number" value={seed} min={0} onChange={(event) => setSeed(Number(event.target.value))} /></Field>
             <Field label="Max chunk characters"><input type="number" value={chunkChars} min={100} max={5000} disabled={!chunking} onChange={(event) => setChunkChars(Number(event.target.value))} /></Field>
             <Field label="Crossfade (ms)"><input type="number" value={crossfade} min={0} max={500} disabled={!chunking} onChange={(event) => setCrossfade(Number(event.target.value))} /></Field>
           </div>
+          {engine === 'qwen_custom_voice' && <Field label="Style instruction" hint="Optional delivery, emotion or prosody guidance for this preset speaker"><textarea value={instruct} onChange={(event) => setInstruct(event.target.value)} maxLength={500} rows={3} placeholder="e.g. Calm, warm, and unhurried" /></Field>}
           <div className="toggle-row">
             <label><input type="checkbox" checked={chunking} onChange={(event) => setChunking(event.target.checked)} /><span>Automatic long-form chunking</span></label>
             <label><input type="checkbox" checked={normalize} onChange={(event) => setNormalize(event.target.checked)} /><span>Normalize output</span></label>
           </div>
-          {mode !== 'upstream' && <Notice tone="warning">Fast is incompletely qualified. Graph measured 2.04–2.31× faster but reproduced severe spoken-text omissions.</Notice>}
+          {engine === 'qwen' && mode !== 'upstream' && <Notice tone="warning">Fast is incompletely qualified. Graph measured 2.04–2.31× faster but reproduced severe spoken-text omissions.</Notice>}
         </Disclosure>
       </section>
       <aside className="result-column">
-        <div className="aside-heading"><span className="eyebrow">Current output</span><strong>Listen and inspect</strong></div>
+        <div className="aside-heading"><span className="eyebrow">Recent output</span><strong>Listen and inspect</strong></div>
         {submitted ? <GenerationCard generation={submitted} allowFlag={available.outputFlagging} allowLocalActions={available.generationExports} notify={notify} onRefresh={refresh} /> : (
           <div className="empty-result"><AudioWaveform size={34} /><strong>Your next take appears here</strong><p>Audio, timing and fallback details update from backend history—even after a reload.</p></div>
         )}
@@ -537,8 +578,12 @@ export function HistoryPage({ history, total, recentBatches, capabilities, notif
   );
 }
 
-export function VoicesPage({ profiles, capabilities, notify, refresh }: PageProps) {
+export function VoicesPage({ profiles, models, capabilities, notify, refresh }: PageProps) {
   const available = studioFeatureAvailability(capabilities);
+  const cloned = profiles.filter(isClonedVoice);
+  const presets = profiles.filter((profile) => profile.voice_type === 'preset');
+  const unavailable = profiles.filter((profile) => !isClonedVoice(profile) && profile.voice_type !== 'preset');
+  const qwenModels = models?.filter((model) => model.model_name.startsWith('qwen-tts-') || model.model_name.startsWith('qwen-custom-voice-')) || [];
   const [selectedId, setSelectedId] = useState(profiles[0]?.id || '');
   const selected = profiles.find((profile) => profile.id === selectedId);
   const [samples, setSamples] = useState<ProfileSample[]>([]);
@@ -562,14 +607,15 @@ export function VoicesPage({ profiles, capabilities, notify, refresh }: PageProp
     } catch (error) { notify(error instanceof Error ? error.message : 'Voice samples could not be loaded.'); }
   }, [notify]);
   useEffect(() => {
-    if (!selectedId && profiles[0]) setSelectedId(profiles[0].id);
-  }, [profiles, selectedId]);
+    if (!selected && profiles[0]) setSelectedId(profiles[0].id);
+  }, [profiles, selected]);
   useEffect(() => {
     if (!selected) return;
     setEditName(selected.name);
     setEditLanguage(selected.language);
     setEditDescription(selected.description || '');
-    void loadSamples(selected.id);
+    if (isClonedVoice(selected)) void loadSamples(selected.id);
+    else setSamples([]);
   }, [loadSamples, selected]);
   const create = async () => {
     if (!name.trim() || !file || !transcript.trim()) return notify('Name, reference audio and exact transcript are required.');
@@ -607,7 +653,7 @@ export function VoicesPage({ profiles, capabilities, notify, refresh }: PageProp
     finally { setSamplePending(null); }
   };
   const addAnotherSample = async () => {
-    if (!selected || !newSampleFile || !newSampleTranscript.trim()) return notify('Choose audio and enter its exact transcript.');
+    if (!selected || !isClonedVoice(selected) || !newSampleFile || !newSampleTranscript.trim()) return notify('Choose a reference voice, audio and its exact transcript.');
     setSamplePending('new');
     try {
       await studioApi.addSample(selected.id, newSampleFile, newSampleTranscript.trim());
@@ -619,30 +665,51 @@ export function VoicesPage({ profiles, capabilities, notify, refresh }: PageProp
   };
   return (
     <section>
-      <SectionTitle eyebrow="Voice library" title="Persistent cloned voices" description="The same profiles and exact reference transcripts used by Voicebox, Podcast and every batch workflow." />
+      <SectionTitle eyebrow="Voice library" title="Your voices" description="Reference clones and model preset voices share one library. Each voice keeps its own compatible engine." />
       <div className="voice-layout">
-        <div className="voice-grid">
-          {profiles.map((profile) => (
-            <button className={`voice-card ${selectedId === profile.id ? 'selected' : ''}`} key={profile.id} onClick={() => setSelectedId(profile.id)}>
-              <div className="voice-orb">{profile.name.slice(0, 1).toUpperCase()}</div>
-              <div><strong>{profile.name}</strong><span>{profile.language} · {profile.sample_count || 0} samples</span></div>
-              <Pill tone="success">Qwen clone</Pill>
-            </button>
-          ))}
+        <div className="voice-groups">
+          {([['Preset voices', presets], ['Reference voices', cloned], ['Other profiles', unavailable]] as const).map(([title, group]) => group.length > 0 && <section key={title}>
+            <div className="voice-group-heading"><h2>{title}</h2><span>{group.length}</span></div>
+            <div className="voice-grid">{group.map((profile) => (
+              <button className={`voice-card ${selectedId === profile.id ? 'selected' : ''}`} key={profile.id} onClick={() => setSelectedId(profile.id)}>
+                <div className="voice-orb">{profile.name.slice(0, 1).toUpperCase()}</div>
+                <div><strong>{profile.name}</strong><span>{profile.language} · {isClonedVoice(profile) ? `${profile.sample_count || 0} samples` : profile.preset_voice_id || engineLabel(profile.preset_engine)}</span></div>
+                <Pill tone={voiceEngine(profile) ? 'success' : 'neutral'}>{voiceKindLabel(profile)}</Pill>
+              </button>
+            ))}</div>
+          </section>)}
         </div>
-        <aside className="studio-card voice-create">
-          <span className="eyebrow">New voice</span><h2>Add a clean reference</h2>
-          <Field label="Voice name"><input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. German narrator" /></Field>
-          <LanguageSelect value={language} onChange={setLanguage} label="Sample language" />
-          <label className="file-drop"><Upload size={21} /><strong>{file?.name || 'Choose reference audio'}</strong><span>WAV, MP3, FLAC or M4A</span><input type="file" accept="audio/*" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label>
-          <Field label="Exact spoken transcript" hint="Include every audible word, hesitation and repetition."><textarea value={transcript} onChange={(event) => setTranscript(event.target.value)} rows={5} /></Field>
-          <Button variant="primary" onClick={create} disabled={pending}>{pending ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} Create voice</Button>
+        <aside className="voice-sidebar">
+          {selected && <div className="studio-card voice-selected-summary">
+            <span className="eyebrow">Selected voice</span><h2>{selected.name}</h2>
+            <p>{voiceKindLabel(selected)} · {engineLabel(voiceEngine(selected))}{selected.preset_voice_id ? ` · ${selected.preset_voice_id}` : ''}</p>
+            {voiceEngine(selected) && <Button variant="primary" onClick={() => { localStorage.setItem('voicebox-studio-create-voice-id', JSON.stringify(selected.id)); window.location.hash = '/create'; }}><Play size={15} /> Use in Create</Button>}
+          </div>}
+          <div className="studio-card qwen-model-overview">
+            <span className="eyebrow">Qwen models</span><h2>Available for this server</h2>
+            {models === null ? <p>Model status is unavailable on this server.</p> : qwenModels.map((model) => <div className="qwen-model-row" key={model.model_name}>
+              <div><strong>{model.display_name}</strong><span>{model.model_name.startsWith('qwen-custom-voice') ? 'Preset speakers' : 'Reference cloning'}</span></div>
+              <Pill tone={model.loaded ? 'success' : model.downloaded ? 'neutral' : 'warning'}>{model.loaded ? 'loaded now' : model.downloading ? 'downloading' : model.downloaded ? 'installed' : 'not installed'}</Pill>
+            </div>)}
+            {models !== null && <p>Loaded means resident now. A voice selects its required engine; installed model sizes can be chosen in Create.</p>}
+          </div>
+          <div className="studio-card voice-create">
+            <span className="eyebrow">New reference voice</span><h2>Add a clean reference</h2>
+            <Field label="Voice name"><input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. German narrator" /></Field>
+            <LanguageSelect value={language} onChange={setLanguage} label="Sample language" />
+            <label className="file-drop"><Upload size={21} /><strong>{file?.name || 'Choose reference audio'}</strong><span>WAV, MP3, FLAC or M4A</span><input type="file" accept="audio/*" onChange={(event) => setFile(event.target.files?.[0] || null)} /></label>
+            <Field label="Exact spoken transcript" hint="Include every audible word, hesitation and repetition."><textarea value={transcript} onChange={(event) => setTranscript(event.target.value)} rows={5} /></Field>
+            <Button variant="primary" onClick={create} disabled={pending}>{pending ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} Create voice</Button>
+          </div>
         </aside>
       </div>
       {selected && <div className="studio-card voice-detail">
-        <div className="step-heading"><i><Pencil size={16} /></i><div><h2>Edit {selected.name}</h2><p>Profile metadata and the exact canonical samples used to prepare this clone.</p></div></div>
+        <div className="step-heading"><i><Pencil size={16} /></i><div><h2>Edit {selected.name}</h2><p>{isClonedVoice(selected) ? 'Profile metadata and the exact reference samples used for this clone.' : `${voiceKindLabel(selected)} · ${engineLabel(selected.preset_engine)}${selected.preset_voice_id ? ` · ${selected.preset_voice_id}` : ''}`}</p></div></div>
         <div className="control-grid three"><Field label="Voice name"><input value={editName} onChange={(event) => setEditName(event.target.value)} /></Field><LanguageSelect value={editLanguage} onChange={setEditLanguage} /><Field label="Description"><input value={editDescription} onChange={(event) => setEditDescription(event.target.value)} /></Field></div>
-        <div className="form-actions"><Button onClick={saveProfile} disabled={pending}><Save size={15} /> Save profile</Button></div>
+        <div className="form-actions"><Button onClick={saveProfile} disabled={pending}><Save size={15} /> Save profile</Button>{voiceEngine(selected) && <Button variant="primary" onClick={() => { localStorage.setItem('voicebox-studio-create-voice-id', JSON.stringify(selected.id)); window.location.hash = '/create'; }}><Play size={15} /> Use in Create</Button>}</div>
+        {selected.voice_type === 'preset' && <Notice tone="info">This voice uses a built-in speaker. It needs no reference audio. Its model and installed sizes appear above and in Create.</Notice>}
+        {!isClonedVoice(selected) && selected.voice_type !== 'preset' && <Notice tone="warning">This profile type has no supported Studio generation path yet.</Notice>}
+        {isClonedVoice(selected) && <>
         {!available.sampleMaintenance && <Notice tone="info">Voicebox baseline supports profiles, samples and transcript edits. Sample playback/download, audio replacement and mono conversion require Voicebox enhanced.</Notice>}
         <div className="sample-list">
           {samples.map((sample, index) => <article className="sample-editor" key={sample.id}>
@@ -662,6 +729,7 @@ export function VoicesPage({ profiles, capabilities, notify, refresh }: PageProp
           <div className="control-grid two"><label className="file-drop"><Upload size={20} /><strong>{newSampleFile?.name || 'Choose audio'}</strong><span>Automatically stored as validated 24 kHz mono WAV</span><input type="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.ogg,.webm" onChange={(event) => setNewSampleFile(event.target.files?.[0] || null)} /></label><Field label="Exact transcript"><textarea rows={4} value={newSampleTranscript} onChange={(event) => setNewSampleTranscript(event.target.value)} /></Field></div>
           <Button onClick={addAnotherSample} disabled={samplePending === 'new'}><Plus size={15} /> Add sample</Button>
         </Disclosure>
+        </>}
       </div>}
     </section>
   );

@@ -1,6 +1,6 @@
 # AMD/ROCm Performance Handoff
 
-**Updated:** 2026-08-23
+**Updated:** 2026-11-13
 **Branch:** `codex/windows-amd-rocm` (starting commit `5e17e71`)
 **Status:** Canonical roadmap Phase 0 is complete on the local RX 9070 XT.
 Canonical Phase 1 is complete for the active Windows scope with an
@@ -19,6 +19,25 @@ implemented; the optional loopback companion and Podcast MCP remain planned in
 `tools/studio/SEPARATION-RELEASE-MCP-PLAN.md`. This adds no performance evidence
 and does not change the exact Qwen StaticCache investigation. It is a parallel
 no-GPU release track that keeps model/runtime work out of Studio.
+
+## Studio preset voices and Qwen model status
+
+The 2026-09-27 Studio changes expose Qwen CustomVoice and Kokoro presets in
+Voices and Create. Create sends the compatible engine and supports optional
+CustomVoice style instructions. The Qwen model overview reads installed and
+loaded status from the server. Podcast, Batch, and Research keep their
+reference-clone selection. See `tools/studio/HANDOFF.md` for the loopback API
+and browser checks from that session.
+
+On 2026-11-13, the 15 Studio contract tests, TypeScript check, and Vite build
+passed via Node. The build reported a bundle-size warning. This verification
+did not rerun browser QA, live synthesis, or GPU benchmarks. The change covers
+`app/src/studio`, `app/tests/studio-contracts.test.mjs`, the changelogs, and
+the Studio and project handoffs. Roadmap evidence is unchanged.
+
+Next Studio action is to define a serial preset-capable job and resume contract
+before offering presets in Podcast or Batch. The independent performance
+continuation is the Qwen `DynamicCache`/`StaticCache` investigation.
 
 ## Session N+13 Studio mixed History and Podcast naming
 

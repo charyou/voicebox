@@ -39,10 +39,12 @@ import type {
   BackendControlState,
   BatchSummary,
   Generation,
+  ModelStatus,
   Profile,
   RuntimeMetrics,
   Stats,
 } from './types';
+import { isClonedVoice } from './voices';
 
 type PageId = 'create' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
 
@@ -143,6 +145,7 @@ export function StudioApp() {
   const [connected, setConnected] = useState(false);
   const [capabilities, setCapabilities] = useState<VoiceboxServerCapabilities | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [models, setModels] = useState<ModelStatus[] | null>(null);
   const [history, setHistory] = useState<Generation[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -180,7 +183,7 @@ export function StudioApp() {
         studioApi.profiles(), studioApi.history(100), studioApi.stats(), studioApi.recentBatches(),
       ]);
       setCapabilities(nextCapabilities);
-      setProfiles(nextProfiles.filter((profile) => (profile.voice_type || 'cloned') === 'cloned'));
+      setProfiles(nextProfiles);
       setHistory(nextHistory.items);
       setHistoryTotal(nextHistory.total);
       setStats(nextStats);
@@ -192,6 +195,14 @@ export function StudioApp() {
       void recoverBackend();
     }
   }, [recoverBackend]);
+
+  const refreshModels = useCallback(async () => {
+    try {
+      setModels((await studioApi.modelStatus()).models);
+    } catch {
+      setModels(null);
+    }
+  }, []);
 
   const refreshFast = useCallback(async () => {
     if (!studioApi.capabilities()) return;
@@ -209,13 +220,16 @@ export function StudioApp() {
   useEffect(() => {
     void refreshSlow();
     void refreshFast();
+    void refreshModels();
     const fastTimer = window.setInterval(() => void refreshFast(), 1800);
     const slowTimer = window.setInterval(() => void refreshSlow(), 5000);
+    const modelTimer = window.setInterval(() => void refreshModels(), 30000);
     return () => {
       window.clearInterval(fastTimer);
       window.clearInterval(slowTimer);
+      window.clearInterval(modelTimer);
     };
-  }, [refreshFast, refreshSlow]);
+  }, [refreshFast, refreshModels, refreshSlow]);
 
   useEffect(() => {
     const onHashChange = () => setPage(pageFromHash());
@@ -280,7 +294,8 @@ export function StudioApp() {
     }
   };
 
-  const shared = { profiles, history, runtime, recentBatches, capabilities, notify, refresh: refreshSlow };
+  const clonedProfiles = useMemo(() => profiles.filter(isClonedVoice), [profiles]);
+  const shared = { profiles, models, history, runtime, recentBatches, capabilities, notify, refresh: refreshSlow };
   const available = studioFeatureAvailability(capabilities);
 
   return (
@@ -344,9 +359,9 @@ export function StudioApp() {
               transition={{ duration: 0.18, ease: 'easeOut' }}
             >
               {page === 'create' && <CreatePage {...shared} />}
-              {page === 'podcast' && <PodcastPage {...shared} />}
-              {page === 'batch' && <BatchPage {...shared} />}
-              {page === 'research' && <ResearchPage {...shared} />}
+              {page === 'podcast' && <PodcastPage {...shared} profiles={clonedProfiles} />}
+              {page === 'batch' && <BatchPage {...shared} profiles={clonedProfiles} />}
+              {page === 'research' && <ResearchPage {...shared} profiles={clonedProfiles} />}
               {page === 'voices' && <VoicesPage {...shared} />}
               {page === 'history' && <HistoryPage {...shared} total={historyTotal} />}
               {page === 'mcp' && <McpPage connected={connected} notify={notify} />}
@@ -365,10 +380,10 @@ export function StudioApp() {
       >
         <StatsPanel stats={stats} profiles={profiles} />
         <div className="runtime-summary">
-          <span><Mic2 size={15} /> {profiles.length} cloned voices</span>
+          <span><Mic2 size={15} /> {profiles.length} voices · {clonedProfiles.length} reference clones</span>
           {available.runtime ? <>
             <span>VRAM {formatBytes(runtime?.allocated_vram_bytes)} allocated</span>
-            <Pill tone={runtime?.model_loaded ? 'success' : 'neutral'}>{runtime?.model_loaded ? 'Model resident' : 'Model idle'}</Pill>
+            <Pill tone={models?.some((model) => model.loaded) ? 'success' : 'neutral'}>{models === null ? 'Model status unavailable' : models.some((model) => model.loaded) ? 'Model resident' : 'No model resident'}</Pill>
           </> : <Pill tone="neutral">Runtime details unavailable in baseline mode</Pill>}
         </div>
       </Modal>
