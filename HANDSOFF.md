@@ -21,6 +21,10 @@ them first. Evidence: `LEARNINGS.md` L-2026-11-09…14. Decisions: ADR-0005
 | Instruct limit 500 → 2,000 (Studio 1,500) | implemented on measured evidence |
 | Hypothesis B (blend/bake) | research tooling + measurement; **not productized** |
 | Sign in with ChatGPT | **verified end to end** (gpt-6.1-sol) |
+| Windows scheduling (1 ms timer, no EcoQoS) | implemented; **measured on ROCm**: served scalar Qwen 1.7–2.8× faster (CustomVoice 310→145, directed 420→147, faithful 255→148 ms/frame) |
+| Model unload leak | fixed (`gc.collect()`): unloaded VoiceDesign 4,363 MB → 152 MB allocated |
+| MCP agent flow | **verified live**: voice_guide → design_voices → generation_status → keep_voice created a saved voice with provenance |
+| Studio browser QA | Design ideas + render + More like this, Create directed + Suggest, Voices Try deliveries all exercised on the real server |
 | Tests | backend 287 passed / 7 skipped / 2 pre-existing environment failures; Studio 28 contract tests, typecheck, Vite build |
 
 ### Confirmed facts and corrected assumptions
@@ -65,6 +69,14 @@ Listening pages (local, ignored): `backend/tests/results/expressive/<run>/listen
 - Blending as a product feature (decide after listening).
 - `qwen-tts` private helpers are version-guarded (0.1.1); an upgrade must
   re-run `test_expressive_voice.py` and one live directed render.
+
+### Performance facts found this session
+
+- The served path was ~2× slower than standalone because of Windows timer
+  resolution/throttling (L-2026-11-17); now fixed. Old production history
+  (Base median 282 ms/frame) predates the fix.
+- Three co-resident 1.7B Qwen models (12.5 GB) slow design rounds as memory
+  fills; the 6 GiB headroom rule then unloads one (L-2026-11-16).
 
 ### Risks
 

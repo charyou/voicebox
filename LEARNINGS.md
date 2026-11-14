@@ -260,6 +260,50 @@ Primary metric: server-measured inference ms per generated acoustic frame
   tooling (`expressive_clone_probe blend`) stays.
 - **Status:** measured; subjectively unqualified.
 
+## L-2026-11-16 · "Unloaded" Qwen models stayed allocated until a GC pass
+
+- **Finding:** after `POST /models/{name}/unload` the server still reported
+  4,363 MB `torch.cuda.memory_allocated` for an unloaded VoiceDesign model
+  (patched methods, captured graphs and static caches form reference cycles;
+  `del model` + `empty_cache()` frees nothing until the cyclic GC runs). With
+  co-residency and engine switching, ghost models squeeze free VRAM.
+- **Evidence (2026-11-14):** same unload, before 4,363 MB → after the fix
+  (`gc.collect()` in `empty_device_cache`) 152 MB.
+- **Status:** fixed and unit-tested; a churn run with three co-resident
+  Qwen models still slowed design rounds 37.7 → 54.5 ms/frame as memory filled
+  (co-residency of three 1.7B models is tight on 16 GB).
+
+## L-2026-11-17 · Windows background throttling halved served Qwen speed
+
+- **Finding:** the same CustomVoice request took 16 s standalone but ~35 s in
+  the server process — not polling, not configuration (bf16/SDPA/upstream
+  identical), not extra decode steps (115 Talker steps for 114 frames in both).
+  Qwen decoding is launch-bound with ~16 host synchronisations per frame; the
+  detached server process ran with the default 15.6 ms Windows timer
+  resolution and EcoQoS power throttling. Requesting 1 ms timer resolution and
+  opting out of power throttling (`backend/utils/windows_scheduling.py`) at
+  server start restored standalone speed.
+- **Evidence (2026-11-14, same text/seed, warm scalar renders, sequential
+  server restarts, RX 9070 XT, ROCm 7.14):**
+
+  | Path | before (ms/frame) | after (ms/frame) | speedup |
+  |---|---:|---:|---:|
+  | CustomVoice native (114 frames) | 307–319 | 142–145 | ~2.1× |
+  | Directed clone (99 frames) | 408–444 | 144–150 | ~2.8× |
+  | Faithful Base ICL (95 frames) | 242–272 | 146–149 | ~1.7× |
+  | VoiceDesign graph B3 round | 38–42 | 30–40 | small (replay has few host waits) |
+
+  The timer alone gave the full gain (142–145); adding the throttling opt-out
+  did not change it measurably. Real-world Base history before the fix:
+  median 282 ms/frame over 311 renders vs 156 in the Phase-0 harness, so this
+  gap likely explains most of "production slower than benchmark".
+- **Scope:** native Windows only; the effect depends on process type, so
+  benchmarks must record whether they ran in the server process.
+- **Implication:** default on (`VOICEBOX_WINDOWS_SCHEDULING=0` disables);
+  upstream PR candidate (runtime/environment). A clean same-build A/B with the
+  switch off and a 30-request production run are still to do.
+- **Status:** implemented, measured (n = 2–3 warm runs per cell).
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

@@ -205,8 +205,14 @@ def empty_device_cache(device: str) -> None:
     Backends should call this after unloading models so VRAM is returned
     to the OS.
     """
+    import gc
+
     import torch
 
+    # Models with patched methods, captured graphs and static caches form
+    # reference cycles; without a collection pass an "unloaded" 1.7B model
+    # stayed fully allocated (4.3 GB measured, LEARNINGS L-2026-11-16).
+    gc.collect()
     if device == "cuda" and torch.cuda.is_available():
         torch.cuda.empty_cache()
     elif device == "xpu" and hasattr(torch, "xpu"):

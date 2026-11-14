@@ -129,6 +129,9 @@ def safe_content_disposition(disposition_type: str, filename: str) -> str:
 
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
+    from .utils.windows_scheduling import configure_windows_scheduling
+
+    configure_windows_scheduling()
     from .mcp_server.server import build_mcp_server, compose_lifespan
     from .mcp_server.context import ClientIdMiddleware
 

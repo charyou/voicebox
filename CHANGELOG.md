@@ -36,6 +36,10 @@ without guessing from GPU vendor or server version.
   mid-sentence.
 - **Longer voice descriptions.** Descriptions may now be up to 1,500 characters
   in Studio (2,000 via the API); age presets describe audible age traits.
+- **Much faster generation on Windows.** The server no longer runs with
+  Windows background throttling and coarse timers, which made single
+  generations about 1.7–2.8× slower than the GPU allows, and unloading a model
+  now really frees its GPU memory.
 - **Long-running generations stop sooner.** Qwen generation length is bounded
   by the text, so a runaway take no longer blocks a whole batch for minutes.
 - **Agents can design and direct voices.** New MCP tools design voices, keep a

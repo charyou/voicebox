@@ -30,6 +30,7 @@ multi-entry build (a known coupling, ADR-0001 step 5).
 
 | Area | Where | Notes |
 |---|---|---|
+| Process runtime | `backend/utils/windows_scheduling.py`, `backends/base.py:empty_device_cache` | Windows: 1 ms timer + no power throttling at server start; unload collects reference cycles before `empty_cache()`. |
 | Engine registry, residency | `backend/backends/__init__.py` | if/elif dispatch (ADR-0001 step 4). Default `single` residency; any pair of `qwen`, `qwen_voice_design`, `qwen_custom_voice` may stay co-resident with ≥6 GiB headroom (`VOICEBOX_TTS_CORESIDENCY=0` disables). |
 | Qwen engine core | `backend/backends/pytorch_backend.py` (`PyTorchTTSBackend`) | Loading, BF16/SDPA, CodePredictor modes (`upstream`/`fast`/`graph`/`full-graph`) with whole-request eager fallback and duration health check, frame telemetry, padded tensor batching, text-length runaway guard (`max_new_tokens`, `VOICEBOX_QWEN_FRAME_CAP=0` disables). Checkpoint subclasses override `MODEL_REPOS` and `_synthesize[_batch]`. |
 | Qwen Base (clone) | `PyTorchTTSBackend` itself | Owns the prepared-voice prompt cache (`utils/cache.py`). |

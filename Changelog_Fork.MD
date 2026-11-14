@@ -31,6 +31,9 @@ transcripts, or secrets.
 - VoiceDesign probes: age needs acoustic descriptors; English descriptions
   only; 872-char descriptions are fine → instruct limit 500 → 2,000.
 - Sign in with ChatGPT verified end to end (model gpt-6.1-sol).
+- Served Qwen 1.7–2.8× faster on Windows: the server now requests 1 ms timer
+  resolution and opts out of power throttling; unloaded models are actually
+  freed (`gc.collect()`; 4.3 GB → 0.15 GB).
 
 ### Files changed
 
@@ -42,7 +45,8 @@ transcripts, or secrets.
   `backend/engine_guides/*.md`, `backend/services/{engine_guides,generation,profiles}.py`,
   `backend/routes/{engine_guides,generations,studio,__init__}.py`, `backend/models.py`,
   `backend/mcp_server/tools.py`, `backend/build_binary.py`,
-  `backend/benchmarks/{expressive_clone_probe,expressive_analysis,voice_design_probe}.py`,
+  `backend/benchmarks/{expressive_clone_probe,expressive_analysis,voice_design_probe,talker_step_probe}.py`,
+  `backend/utils/windows_scheduling.py`, `backend/backends/base.py`, `backend/app.py`,
   `backend/tests/{test_expressive_voice,test_agent_voice_tools,test_voice_design,test_studio_api}.py`
 - `app/src/studio/{api.ts,components.tsx,delivery.ts,voiceIdeas.ts,VoiceAudition.tsx,DesignPage.tsx,pages.tsx,voiceDesign.ts,studio.css}`,
   `app/tests/studio-contracts.test.mjs`

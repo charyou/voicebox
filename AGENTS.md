@@ -213,6 +213,14 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
 6. Known native-Windows gfx1201 constraints and their evidence are in
    `ROADMAP-STATUS.md`; re-verify after runtime upgrades instead of assuming
    either the old failure or a fix.
+7. Qwen decoding is launch-bound and host-wait sensitive. On Windows the
+   server opts out of background power throttling and requests 1 ms timer
+   resolution (`backend/utils/windows_scheduling.py`, 1.7–2.8× on served
+   scalar paths); record the process type (server, harness, packaged) for
+   every measurement because they differ by this much.
+8. Unloading a model must free it: collect reference cycles before releasing
+   device memory (`empty_device_cache`), and verify allocated memory returns
+   after unload when touching model lifecycle code.
 
 ### Engines and voices
 
