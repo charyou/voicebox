@@ -340,6 +340,10 @@ def evaluate(args: argparse.Namespace) -> None:
             wav, sr = sf.read(str(run_dir / r["wav"]), dtype="float32")
             sims.append(speaker_similarity(encoder.embed((wav, sr)), native))
         alignment[name] = round(statistics.median(sims), 4) if sims else None
+    # Standalone encoder (CPU fp32) vs the Base model's own embedding (GPU bf16).
+    parity = {}
+    for ref in resolve_references(args.base_url, list(emb["refs"])):
+        parity[ref.key] = round(speaker_similarity(encoder.embed(ref.audio), emb["refs"][ref.key]), 5)
     cross = {}
     keys = list(emb["refs"])
     for i, a in enumerate(keys):
@@ -375,6 +379,7 @@ def evaluate(args: argparse.Namespace) -> None:
             for k in [None, *INSTRUCTS]
         },
         "native_row_vs_output_similarity": alignment,
+        "standalone_encoder_parity": parity,
         "reference_cross_similarity": cross,
     }
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

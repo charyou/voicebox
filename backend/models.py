@@ -13,6 +13,12 @@ from .utils.capture_chords import (
 )
 
 
+# VoiceDesign descriptions and delivery directions. 872-char VoiceDesign
+# descriptions rendered cleanly and slightly more consistently than short ones
+# (LEARNINGS L-2026-11-10), so the former 500-char cap was not technical.
+INSTRUCT_MAX_CHARS = 2000
+
+
 class VoiceProfileCreate(BaseModel):
     """Request model for creating a voice profile."""
 
@@ -114,7 +120,7 @@ class GenerationRequest(BaseModel):
     language: str = Field(default="en", pattern="^(zh|en|ja|ko|de|fr|ru|pt|es|it|he|ar|da|el|fi|hi|ms|nl|no|pl|sv|sw|tr)$")
     seed: Optional[int] = Field(None, ge=0)
     model_size: Optional[str] = Field(default="1.7B", pattern="^(1\\.7B|0\\.6B|1B|3B)$")
-    instruct: Optional[str] = Field(None, max_length=500)
+    instruct: Optional[str] = Field(None, max_length=INSTRUCT_MAX_CHARS)
     engine: Optional[str] = Field(default="qwen", pattern="^(qwen|qwen_custom_voice|qwen_voice_design|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$")
     optimization_mode: Optional[str] = Field(
         default=None,
@@ -180,7 +186,7 @@ class QwenBatchItem(BaseModel):
     seed: int | None = Field(None, ge=0)
     instruct: Optional[str] = Field(
         None,
-        max_length=500,
+        max_length=INSTRUCT_MAX_CHARS,
         description=(
             "VoiceDesign: the voice description for this row (defaults to the designed profile's brief). "
             "CustomVoice: the delivery direction (emotion, pace, style). Ignored by Base."

@@ -396,3 +396,19 @@ def test_voice_design_and_base_may_share_the_gpu_only_with_headroom(monkeypatch:
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (8 * 1024**3, 16 * 1024**3))
     monkeypatch.setenv("VOICEBOX_TTS_CORESIDENCY", "0")
     assert not backends._may_stay_coresident("qwen_voice_design", "qwen")
+
+
+def test_long_voice_descriptions_are_accepted_up_to_the_measured_limit(client: TestClient) -> None:
+    """872-char descriptions rendered fine on ROCm; the old 500-char cap was a product choice."""
+    long_brief = ("A warm, slightly husky woman in her thirties, calm and observant. " * 30)[:1500]
+    ok = client.post(
+        "/generate/qwen-batch",
+        json={"engine": "qwen_voice_design", "batch_size": 1, "items": [{"profile_id": "draft", "text": "Hallo.", "language": "de", "instruct": long_brief}]},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["generations"][0]["instruct"] == long_brief.strip()
+    too_long = client.post(
+        "/generate/qwen-batch",
+        json={"engine": "qwen_voice_design", "batch_size": 1, "items": [{"profile_id": "draft", "text": "Hallo.", "language": "de", "instruct": "x" * 2001}]},
+    )
+    assert too_long.status_code == 422

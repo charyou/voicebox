@@ -106,6 +106,9 @@ def generate(args: argparse.Namespace) -> Path:
     records = []
     current_mode = None
     conditions = [c for c in CONDITIONS if not args.only or c[0] in args.only]
+    if args.modes:
+        # Paired mode comparison: every selected condition once per mode.
+        conditions = [(f"{key}@{mode}", instruct, text, mode) for mode in args.modes for key, instruct, text, _ in conditions]
     for key, instruct, text, mode in conditions:
         if mode != current_mode:
             status = configure_qwen_code_predictor(model, mode)
@@ -213,6 +216,7 @@ def main() -> None:
     g.add_argument("--seed", type=int, default=2026)
     g.add_argument("--name")
     g.add_argument("--only", nargs="*")
+    g.add_argument("--modes", nargs="*", help="render every selected condition in each of these CodePredictor modes")
     e = sub.add_parser("evaluate")
     e.add_argument("--run", required=True)
     e.add_argument("--base-url", default="http://127.0.0.1:17493")

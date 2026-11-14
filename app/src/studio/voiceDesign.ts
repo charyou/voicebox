@@ -18,7 +18,8 @@ export const MAX_DESIGN_LINE_CHARS = 350;
 export const REFERENCE_MIN_SECONDS = 2;
 export const REFERENCE_MAX_SECONDS = 30;
 export const REFERENCE_IDEAL_MAX_SECONDS = 20;
-export const MAX_BRIEF_CHARS = 500;
+/** Server accepts 2,000; long descriptions measured fine (LEARNINGS L-2026-11-10). */
+export const MAX_BRIEF_CHARS = 1500;
 
 const LANGUAGE_NAMES: Record<string, string> = {
   de: 'German', en: 'English', fr: 'French', es: 'Spanish', it: 'Italian',
