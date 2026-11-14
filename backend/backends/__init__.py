@@ -315,7 +315,10 @@ DESIGN_ENGINES = frozenset({"qwen_voice_design"})
 # Engines served by the shared optimized Qwen PyTorch path: they accept
 # CodePredictor optimization modes, report Qwen runtime telemetry, and support
 # padded tensor batches (generate_batch).
-QWEN_OPTIMIZED_ENGINES = frozenset({"qwen", "qwen_voice_design"})
+QWEN_OPTIMIZED_ENGINES = frozenset({"qwen", "qwen_voice_design", "qwen_custom_voice"})
+
+# Engines whose rows carry a per-request delivery/voice instruction.
+INSTRUCT_ENGINES = frozenset({"qwen_voice_design", "qwen_custom_voice"})
 
 # Upper bound for one VoiceDesign request. VoiceDesign samples a new voice per
 # call, so its text is never chunked (each chunk would be a different speaker).
@@ -577,7 +580,7 @@ def engine_has_model_sizes(engine: str) -> bool:
 # The design workflow alternates VoiceDesign takes with Base generations of the
 # saved voice; reloading either 1.7B checkpoint costs ~30 s on the target GPU.
 TTS_CORESIDENCY_ENV = "VOICEBOX_TTS_CORESIDENCY"
-TTS_CORESIDENT_GROUPS = (frozenset({"qwen", "qwen_voice_design"}),)
+TTS_CORESIDENT_GROUPS = (frozenset({"qwen", "qwen_voice_design", "qwen_custom_voice"}),)
 # Free device memory required to keep a co-resident model while another loads
 # (one 1.7B BF16 checkpoint plus activation/graph headroom).
 TTS_CORESIDENCY_MIN_FREE_BYTES = 6 * 1024**3

@@ -43,8 +43,10 @@ async def run_qwen_batch_generation(
 ) -> None:
     """Generate and persist scalar rows through bounded Qwen tensor batches.
 
-    ``engine`` is any optimized Qwen engine: Base (cloned profiles) or
-    VoiceDesign (designed profiles; each row carries its own ``instruct``).
+    ``engine`` is any optimized Qwen engine: Base (cloned profiles),
+    VoiceDesign (designed profiles; each row carries its voice brief) or
+    CustomVoice (preset or cloned profiles; each row may carry a delivery
+    ``instruct``).
     """
     from ..backends import get_tts_backend_for_engine, load_engine_model
     from ..utils.audio import normalize_audio, save_audio
@@ -418,7 +420,9 @@ def _qwen_runtime_snapshot(tts_model) -> dict | None:
     try:
         from ..backends.qwen_optimizations import qwen_code_predictor_runtime_status
 
-        return qwen_code_predictor_runtime_status(model)
+        status = dict(qwen_code_predictor_runtime_status(model) or {})
+        status["frame_cap_hits"] = int(getattr(tts_model, "frame_cap_hits", 0) or 0)
+        return status
     except Exception:
         logger.debug("Could not collect Qwen runtime telemetry", exc_info=True)
         return None
@@ -447,6 +451,11 @@ def _qwen_runtime_events(before: dict | None, after: dict | None) -> list[str]:
             reason = after.get(reason_key) or "reason unavailable"
             prefix = "Device event" if _looks_like_device_event(reason) else "Runtime event"
             events.append(f"{prefix}: {label} optimization disabled: {reason}")
+    cap_hits = int(after.get("frame_cap_hits", 0)) - int(before.get("frame_cap_hits", 0))
+    if cap_hits > 0:
+        events.append(
+            f"Runaway guard: {cap_hits} request(s) reached the text-length frame cap; output was truncated"
+        )
     return _deduplicate(events)
 
 

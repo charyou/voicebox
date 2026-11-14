@@ -86,6 +86,7 @@ class QwenVoiceDesignBackend(PyTorchTTSBackend):
             text=text,
             instruct=resolve_design_instruct(voice_prompt, instruct),
             language=language_name,
+            **self._generation_kwargs(),
         )
 
     def _synthesize_batch(
@@ -102,6 +103,7 @@ class QwenVoiceDesignBackend(PyTorchTTSBackend):
                 for prompt, instruct in zip(prompt_items, instructs, strict=True)
             ],
             language=language_names,
+            **self._generation_kwargs(),
         )
 
 

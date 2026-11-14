@@ -55,6 +55,7 @@ async def studio_capabilities() -> models.VoiceboxServerCapabilities:
             # builds do not ship it. Installation state lives in /models/status.
             voice_design=get_backend_type() != "mlx",
             profile_from_generation=True,
+            expressive_clone=get_backend_type() != "mlx",
         ),
     )
 

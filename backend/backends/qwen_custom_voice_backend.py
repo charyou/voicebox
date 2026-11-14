@@ -1,34 +1,44 @@
 """
-Qwen3-TTS CustomVoice backend implementation.
+Qwen3-TTS CustomVoice on the shared optimized Qwen core.
 
-Wraps the Qwen3-TTS-12Hz CustomVoice model for preset-speaker TTS with
-instruction-based style control. Uses the same qwen_tts library as the
-Base model (pytorch_backend.py) but loads a different checkpoint and
-calls generate_custom_voice() instead of generate_voice_clone().
+CustomVoice is the instruction-following Qwen3-TTS checkpoint: ``instruct``
+steers emotion, pace and style ("Speak in a sad, quiet voice …"). Upstream it
+only speaks with nine built-in speakers. The Talker, however, conditions on one
+speaker *vector* in the codec prefill; the built-in speakers are rows of the
+codec embedding table and the Base checkpoint's ECAPA speaker encoder produces
+vectors in a compatible space. Voicebox therefore renders two voice kinds:
 
-Key differences from the Base engine:
-  - Uses preset speakers (9 built-in voices) instead of zero-shot cloning
-  - Supports instruct parameter for tone/emotion/prosody control
-  - Two model sizes: 1.7B and 0.6B
+* ``preset`` profiles  -> the native speaker (upstream ``generate_custom_voice``,
+  including the Chinese dialect tags for Dylan/Eric);
+* ``cloned`` profiles  -> the profile's reference audio is embedded with the
+  standalone Base speaker encoder (``qwen_speaker.QwenSpeakerEncoder``; no full
+  Base model is loaded) and injected as the speaker vector. This is the
+  "expressive clone" delivery path: the same saved identity gets CustomVoice's
+  instruction control. Base ICL remains the reference-faithful default.
 
-Languages supported: zh, en, ja, ko, de, fr, ru, pt, es, it
+Runtime: subclass of :class:`PyTorchTTSBackend` (ADR-0003), so CustomVoice
+inherits BF16/SDPA selection, the CodePredictor modes with eager fallback and
+semantic health check, frame telemetry, cancellation-safe GPU work and padded
+tensor batching. Only the synthesis hooks and voice preparation differ.
+Batches may mix native and cloned rows: native rows become their table vector
+unless a dialect tag applies, in which case the batch is split.
+
+Languages: zh, en, ja, ko, de, fr, ru, pt, es, it. Instruction control is
+published for 1.7B only; 0.6B ignores ``instruct``.
 """
 
-import asyncio
-import logging
+from __future__ import annotations
 
-import numpy as np
+import hashlib
+import logging
+import threading
+from collections import OrderedDict
+from pathlib import Path
+from typing import Any
+
 import torch
 
-from . import LANGUAGE_CODE_TO_NAME
-from .base import (
-    combine_voice_prompts as _combine_voice_prompts,
-    empty_device_cache,
-    get_qwen_attention_implementation,
-    get_torch_device,
-    is_model_cached,
-    model_load_progress,
-)
+from .pytorch_backend import PyTorchTTSBackend, _to_thread_without_orphaning_gpu_work
 
 logger = logging.getLogger(__name__)
 
@@ -46,100 +56,98 @@ QWEN_CUSTOM_VOICES = [
 
 QWEN_CV_DEFAULT_SPEAKER = "Ryan"
 
-# HuggingFace repo IDs per model size
 QWEN_CV_HF_REPOS = {
     "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
     "0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
 }
+# The speaker encoder must come from the Base checkpoint of the same size:
+# its output dimension equals that size's Talker hidden size.
+QWEN_BASE_HF_REPOS = {
+    "1.7B": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "0.6B": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+}
+
+SPEAKER_EMBEDDING_CACHE_ENTRIES = 64
+EXPRESSIVE_CLONE_PROMPT_KIND = "speaker_embedding"
 
 
-class QwenCustomVoiceBackend:
-    """Qwen3-TTS CustomVoice backend — preset speakers with instruct control."""
+def is_speaker_embedding_prompt(voice_prompt: Any) -> bool:
+    return isinstance(voice_prompt, dict) and voice_prompt.get("voice_type") == EXPRESSIVE_CLONE_PROMPT_KIND
+
+
+def _preset_speaker(voice_prompt: Any) -> str:
+    if isinstance(voice_prompt, dict):
+        return str(voice_prompt.get("preset_voice_id") or QWEN_CV_DEFAULT_SPEAKER)
+    return QWEN_CV_DEFAULT_SPEAKER
+
+
+class QwenCustomVoiceBackend(PyTorchTTSBackend):
+    """Qwen3-TTS CustomVoice: native speakers and expressive clones."""
+
+    MODEL_REPOS = QWEN_CV_HF_REPOS
+    MODEL_NAME_PREFIX = "qwen-custom-voice"
+    OWNS_VOICE_PROMPT_CACHE = False
 
     def __init__(self, model_size: str = "1.7B"):
-        self.model = None
-        self.model_size = model_size
-        self.device = self._get_device()
-        self._current_model_size: str | None = None
-        self.attention_implementation: str | None = None
+        super().__init__(model_size=model_size)
+        self.request_acoustic_frames = 0
+        self._embedding_cache: OrderedDict[str, torch.Tensor] = OrderedDict()
+        self._embedding_lock = threading.Lock()
 
-    def _get_device(self) -> str:
-        return get_torch_device(allow_xpu=True, allow_directml=True)
+    async def load_model_async(self, model_size: str | None = None):
+        if model_size in (None, "default"):
+            model_size = self.model_size or "1.7B"
+        await super().load_model_async(model_size)
 
-    def is_loaded(self) -> bool:
-        return self.model is not None
-
-    def _get_model_path(self, model_size: str) -> str:
-        if model_size not in QWEN_CV_HF_REPOS:
-            raise ValueError(f"Unknown model size: {model_size}")
-        return QWEN_CV_HF_REPOS[model_size]
-
-    def _is_model_cached(self, model_size: str | None = None) -> bool:
-        size = model_size or self.model_size
-        return is_model_cached(self._get_model_path(size))
-
-    async def load_model_async(self, model_size: str | None = None) -> None:
-        if model_size is None:
-            model_size = self.model_size
-
-        if self.model is not None and self._current_model_size == model_size:
-            return
-
-        if self.model is not None and self._current_model_size != model_size:
-            self.unload_model()
-
-        await asyncio.to_thread(self._load_model_sync, model_size)
-
-    # Alias for compatibility with the TTSBackend protocol
     load_model = load_model_async
 
-    def _load_model_sync(self, model_size: str) -> None:
-        model_name = f"qwen-custom-voice-{model_size}"
-        is_cached = self._is_model_cached(model_size)
+    def unload_model(self):
+        super().unload_model()
+        # Embeddings are tiny and checkpoint-keyed; keep them across reloads.
 
-        with model_load_progress(model_name, is_cached):
-            from qwen_tts import Qwen3TTSModel
+    # ── voice preparation ──────────────────────────────────────────────
 
-            model_path = self._get_model_path(model_size)
-            logger.info("Loading Qwen CustomVoice %s on %s...", model_size, self.device)
-            attention_implementation = get_qwen_attention_implementation(self.device)
+    def _speaker_encoder_device(self) -> str:
+        return "cuda" if torch.cuda.is_available() and self.device == "cuda" else "cpu"
 
-            if self.device == "cpu":
-                load_kwargs = {
-                    "torch_dtype": torch.float32,
-                    "low_cpu_mem_usage": False,
-                }
-            else:
-                load_kwargs = {
-                    "device_map": self.device,
-                    "torch_dtype": torch.bfloat16,
-                }
-            if attention_implementation is not None:
-                load_kwargs["attn_implementation"] = attention_implementation
+    def _base_checkpoint_dir(self, model_size: str) -> Path:
+        from .qwen_speaker import resolve_checkpoint_dir
 
-            self.model = Qwen3TTSModel.from_pretrained(model_path, **load_kwargs)
+        repo = QWEN_BASE_HF_REPOS.get(model_size)
+        directory = resolve_checkpoint_dir(repo) if repo else None
+        if directory is None:
+            raise ValueError(
+                f"Expressive cloned voices need the Qwen Base {model_size} model's speaker encoder. "
+                f"Download 'qwen-tts-{model_size}' once, then retry."
+            )
+        return directory
 
-        self._current_model_size = model_size
-        self.model_size = model_size
-        self.attention_implementation = attention_implementation or "upstream-default"
-        logger.info(
-            "Qwen CustomVoice %s loaded successfully (device=%s, dtype=%s, attention=%s)",
-            model_size,
-            self.device,
-            load_kwargs["torch_dtype"],
-            self.attention_implementation,
-        )
+    def _embedding_key(self, audio_path: str, model_size: str) -> str:
+        path = Path(audio_path).resolve()
+        stat = path.stat()
+        digest = hashlib.sha256()
+        digest.update(str(path).encode())
+        digest.update(f"{stat.st_size}:{stat.st_mtime_ns}:{model_size}".encode())
+        return digest.hexdigest()
 
-    def unload_model(self) -> None:
-        if self.model is not None:
-            del self.model
-            self.model = None
-            self._current_model_size = None
-            self.attention_implementation = None
+    def compute_speaker_embedding(self, audio_path: str, model_size: str | None = None) -> tuple[torch.Tensor, bool]:
+        """Embed reference audio with the Base speaker encoder (cached)."""
+        from .qwen_speaker import get_speaker_encoder
 
-            empty_device_cache(self.device)
-
-            logger.info("Qwen CustomVoice unloaded")
+        size = model_size or self._current_model_size or self.model_size or "1.7B"
+        key = self._embedding_key(audio_path, size)
+        with self._embedding_lock:
+            cached = self._embedding_cache.get(key)
+            if cached is not None:
+                self._embedding_cache.move_to_end(key)
+                return cached, True
+        encoder = get_speaker_encoder(self._base_checkpoint_dir(size), device=self._speaker_encoder_device())
+        vector = encoder.embed(audio_path)
+        with self._embedding_lock:
+            self._embedding_cache[key] = vector
+            while len(self._embedding_cache) > SPEAKER_EMBEDDING_CACHE_ENTRIES:
+                self._embedding_cache.popitem(last=False)
+        return vector, False
 
     async def create_voice_prompt(
         self,
@@ -147,77 +155,92 @@ class QwenCustomVoiceBackend:
         reference_text: str,
         use_cache: bool = True,
     ) -> tuple[dict, bool]:
-        """
-        Create voice prompt for CustomVoice.
+        """Prepare a cloned profile for CustomVoice: one speaker vector.
 
-        CustomVoice doesn't use reference audio — it uses preset speakers.
-        When called for a cloned profile (fallback), uses the default speaker.
-        For preset profiles, the voice_prompt dict is built by the profile
-        service and bypasses this method entirely.
+        The reference transcript is not needed (x-vector conditioning). Multi-
+        sample profiles arrive here as one combined clip.
         """
+        if not use_cache:
+            with self._embedding_lock:
+                self._embedding_cache.pop(self._embedding_key(audio_path, self.model_size or "1.7B"), None)
+        vector, cached = await _to_thread_without_orphaning_gpu_work(
+            self.compute_speaker_embedding, str(audio_path), None
+        )
         return {
-            "voice_type": "preset",
-            "preset_engine": "qwen_custom_voice",
-            "preset_voice_id": QWEN_CV_DEFAULT_SPEAKER,
-        }, False
+            "voice_type": EXPRESSIVE_CLONE_PROMPT_KIND,
+            "speaker_embedding": vector,
+            "embedding_source": "qwen3-tts-base-speaker-encoder",
+        }, cached
 
-    async def combine_voice_prompts(
+    # ── synthesis hooks ────────────────────────────────────────────────
+
+    def _row_vector(self, prompt: Any) -> torch.Tensor:
+        from .qwen_speaker import native_speaker_embedding
+
+        if is_speaker_embedding_prompt(prompt):
+            return prompt["speaker_embedding"]
+        return native_speaker_embedding(self.model, _preset_speaker(prompt))
+
+    def _uses_dialect_tag(self, prompt: Any, language_name: str) -> bool:
+        if is_speaker_embedding_prompt(prompt):
+            return False
+        dialects = getattr(self.model.model.config.talker_config, "spk_is_dialect", {}) or {}
+        return bool(dialects.get(_preset_speaker(prompt).lower())) and language_name.lower() in {"chinese", "auto"}
+
+    def _synthesize(self, text: str, voice_prompt: Any, language_name: str, instruct: str | None):
+        return self._synthesize_batch([text], [voice_prompt], [language_name], [instruct])
+
+    def _synthesize_batch(
         self,
-        audio_paths: list[str],
-        reference_texts: list[str],
-    ) -> tuple[np.ndarray, str]:
-        return await _combine_voice_prompts(audio_paths, reference_texts)
+        texts: list[str],
+        prompt_items: list[Any],
+        language_names: list[str],
+        instructs: list[str | None],
+    ):
+        from .qwen_speaker import generate_with_speaker_embeddings
 
-    async def generate(
-        self,
-        text: str,
-        voice_prompt: dict,
-        language: str = "en",
-        seed: int | None = None,
-        instruct: str | None = None,
-    ) -> tuple[np.ndarray, int]:
-        """
-        Generate audio using Qwen CustomVoice.
+        rows = list(range(len(texts)))
+        if not any(is_speaker_embedding_prompt(p) for p in prompt_items):
+            # Pure native batch: the upstream call (keeps dialect handling).
+            return self.model.generate_custom_voice(
+                text=texts,
+                speaker=[_preset_speaker(p) for p in prompt_items],
+                language=language_names,
+                instruct=[i or "" for i in instructs],
+                **self._generation_kwargs(),
+            )
+        dialect_rows = [i for i in rows if self._uses_dialect_tag(prompt_items[i], language_names[i])]
+        vector_rows = [i for i in rows if i not in dialect_rows]
+        outputs: dict[int, Any] = {}
+        sample_rate = None
+        if vector_rows:
+            wavs, sample_rate = generate_with_speaker_embeddings(
+                self.model,
+                [texts[i] for i in vector_rows],
+                [self._row_vector(prompt_items[i]) for i in vector_rows],
+                [language_names[i] for i in vector_rows],
+                [instructs[i] for i in vector_rows],
+                **self._generation_kwargs(),
+            )
+            outputs.update(zip(vector_rows, wavs, strict=True))
+        if dialect_rows:
+            wavs, sample_rate = self.model.generate_custom_voice(
+                text=[texts[i] for i in dialect_rows],
+                speaker=[_preset_speaker(prompt_items[i]) for i in dialect_rows],
+                language=[language_names[i] for i in dialect_rows],
+                instruct=[instructs[i] or "" for i in dialect_rows],
+                **self._generation_kwargs(),
+            )
+            outputs.update(zip(dialect_rows, wavs, strict=True))
+        return [outputs[i] for i in rows], sample_rate
 
-        Args:
-            text: Text to synthesize
-            voice_prompt: Dict with preset_voice_id (speaker name)
-            language: Language code (zh, en, ja, ko, etc.)
-            seed: Random seed for reproducibility
-            instruct: Natural language instruction for style control
-                      (e.g. "Speak in an angry tone", "Very happy")
 
-        Returns:
-            Tuple of (audio_array, sample_rate)
-        """
-        await self.load_model_async(None)
-
-        speaker = voice_prompt.get("preset_voice_id") or QWEN_CV_DEFAULT_SPEAKER
-
-        def _generate_sync():
-            if seed is not None:
-                torch.manual_seed(seed)
-                if torch.cuda.is_available():
-                    torch.cuda.manual_seed(seed)
-
-            lang_name = LANGUAGE_CODE_TO_NAME.get(language, "auto")
-
-            kwargs = {
-                "text": text,
-                "language": lang_name.capitalize() if lang_name != "auto" else "Auto",
-                "speaker": speaker,
-            }
-
-            # Only pass instruct if non-empty
-            if instruct:
-                kwargs["instruct"] = instruct
-
-            # Inference runs with the process's default HF_HUB_OFFLINE
-            # state. Forcing offline here (issue #462) regressed online
-            # users whose libraries issue legitimate metadata lookups
-            # during generation.
-            wavs, sample_rate = self.model.generate_custom_voice(**kwargs)
-            return wavs[0], sample_rate
-
-        audio, sample_rate = await asyncio.to_thread(_generate_sync)
-        return audio, sample_rate
+__all__ = [
+    "EXPRESSIVE_CLONE_PROMPT_KIND",
+    "QWEN_BASE_HF_REPOS",
+    "QWEN_CUSTOM_VOICES",
+    "QWEN_CV_DEFAULT_SPEAKER",
+    "QWEN_CV_HF_REPOS",
+    "QwenCustomVoiceBackend",
+    "is_speaker_embedding_prompt",
+]

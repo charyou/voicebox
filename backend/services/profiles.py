@@ -24,7 +24,9 @@ from ..utils.images import process_avatar, validate_image
 
 logger = logging.getLogger(__name__)
 
-CLONING_ENGINES = {"qwen", "luxtts", "chatterbox", "chatterbox_turbo", "tada"}
+# qwen_custom_voice renders cloned profiles as "expressive clones": the
+# reference audio becomes a speaker vector and instruct controls delivery.
+CLONING_ENGINES = {"qwen", "qwen_custom_voice", "luxtts", "chatterbox", "chatterbox_turbo", "tada"}
 # Engines that render a designed profile's text description. Kept in sync with
 # backends.DESIGN_ENGINES without importing the (heavy) backends package here.
 DESIGN_ENGINES = {"qwen_voice_design"}

@@ -84,7 +84,7 @@ async def generate_speech(
     if data.optimization_mode is not None and engine not in QWEN_OPTIMIZED_ENGINES:
         raise HTTPException(
             status_code=400,
-            detail="optimization_mode is supported only by the optimized Qwen engines (Base, VoiceDesign)",
+            detail="optimization_mode is supported only by the optimized Qwen engines (Base, VoiceDesign, CustomVoice)",
         )
     try:
         profiles.validate_profile_engine(profile, engine)
@@ -197,7 +197,7 @@ async def generate_qwen_batch(
             detail="A tensor batch uses one shared RNG seed; all explicit row seeds must match",
         )
 
-    from ..backends import DESIGN_ENGINES, VOICE_DESIGN_MAX_TEXT_CHARS
+    from ..backends import DESIGN_ENGINES, INSTRUCT_ENGINES, VOICE_DESIGN_MAX_TEXT_CHARS
 
     engine = data.engine
     is_design = engine in DESIGN_ENGINES
@@ -223,6 +223,8 @@ async def generate_qwen_batch(
             row_instructs.append(
                 (item.instruct or "").strip() or (getattr(profile, "design_prompt", None) or "").strip()
             )
+        elif engine in INSTRUCT_ENGINES:
+            row_instructs.append((item.instruct or "").strip() or None)
         else:
             row_instructs.append(None)
 

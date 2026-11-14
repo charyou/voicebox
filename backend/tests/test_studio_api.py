@@ -205,6 +205,7 @@ def test_studio_capabilities_are_stable_versioned_and_truthful(studio_client: Te
             "true_audio_streaming": False,
             "voice_design": True,
             "profile_from_generation": True,
+            "expressive_clone": True,
         },
     }
 

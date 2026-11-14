@@ -18,12 +18,10 @@ from fastmcp import FastMCP
 
 from .. import models
 from ..database import get_db
-from ..services import captures as captures_service
-from ..services import profiles as profiles_service
+from ..services import captures as captures_service, profiles as profiles_service
 from . import events as mcp_events
 from .context import current_client_id, request_is_loopback
 from .resolve import resolve_profile
-
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +48,15 @@ def register_tools(mcp: FastMCP) -> None:
         personality: bool | None = None,
         language: str | None = None,
         model_size: Literal["1.7B", "0.6B", "1B", "3B"] | None = None,
+        instruct: str | None = None,
     ) -> dict[str, Any]:
         """Speak ``text`` in a voice profile.
+
+        ``instruct`` is a delivery direction ("Speak in a sad, quiet voice,
+        close to tears."). It needs an instruction-following engine: pass
+        ``engine="qwen_custom_voice"``, which also works for cloned voices
+        ("directed clone": the reference audio becomes the speaker vector).
+        Read ``voicebox.voice_guide(purpose="delivery")`` for what works.
 
         ``profile`` accepts a voice profile name (e.g. "Morgan") or id. If
         omitted, the server looks up the per-client binding for the calling
@@ -107,8 +112,102 @@ def register_tools(mcp: FastMCP) -> None:
                 language=language,
                 personality=use_persona,
                 model_size=model_size,
+                instruct=instruct,
                 db=db,
             )
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="voicebox.voice_guide",
+        description=(
+            "Model knowledge for writing voice descriptions (purpose='voice_design'), "
+            "delivery directions (purpose='delivery') or clone references "
+            "(purpose='cloning'). Read it before voicebox.design_voices or "
+            "voicebox.speak with an instruct."
+        ),
+    )
+    async def voicebox_voice_guide(
+        purpose: Literal["voice_design", "delivery", "cloning"] | None = None,
+        engine: str | None = None,
+    ) -> dict[str, Any]:
+        from ..services import engine_guides
+
+        guides = engine_guides.list_guides(engine=engine, purpose=purpose)
+        return {"guides": [{**guide.summary(), "body": guide.body} for guide in guides]}
+
+    @mcp.tool(
+        name="voicebox.design_voices",
+        description=(
+            "Design new voices from descriptions with Qwen VoiceDesign. Renders "
+            "1-4 takes as one GPU batch; every take is a different speaker and may "
+            "have its own description and script. Returns generation ids; poll "
+            "voicebox.generation_status, then keep the best with voicebox.keep_voice."
+        ),
+    )
+    async def voicebox_design_voices(
+        takes: list[dict[str, str]],
+        language: str = "de",
+        seed: int | None = None,
+        accelerated: bool = True,
+    ) -> dict[str, Any]:
+        """``takes``: up to 4 objects ``{"instruct": "...", "text": "..."}``.
+
+        ``instruct`` describes the voice (see voicebox.voice_guide). ``text`` is
+        the audition line in ``language``; keep it 20-30 seconds when the take
+        may become a saved voice.
+        """
+        db = next(get_db())
+        try:
+            return await _design_voices(takes=takes, language=language, seed=seed, accelerated=accelerated, db=db)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="voicebox.keep_voice",
+        description=(
+            "Save a completed take (typically a VoiceDesign take) as a reusable "
+            "cloned voice: its exact audio and text become the reference sample."
+        ),
+    )
+    async def voicebox_keep_voice(
+        generation_id: str,
+        name: str,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        db = next(get_db())
+        try:
+            profile = await profiles_service.create_profile_from_generation(
+                models.ProfileFromGenerationRequest(generation_id=generation_id, name=name, description=description),
+                db,
+            )
+            return {"profile_id": profile.id, "name": profile.name, "language": profile.language, "origin": profile.origin}
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="voicebox.generation_status",
+        description="Status, duration, text and instruct of one generation (take).",
+    )
+    async def voicebox_generation_status(generation_id: str) -> dict[str, Any]:
+        from ..database import Generation as DBGeneration
+
+        db = next(get_db())
+        try:
+            row = db.query(DBGeneration).filter_by(id=generation_id).first()
+            if row is None:
+                raise ValueError(f"Generation {generation_id} not found")
+            return {
+                "generation_id": row.id,
+                "status": row.status,
+                "error": row.error,
+                "duration": row.duration,
+                "text": row.text,
+                "instruct": row.instruct,
+                "engine": row.engine,
+                "profile_id": row.profile_id,
+                "audio_url": f"/audio/{row.id}" if row.status == "completed" else None,
+            }
         finally:
             db.close()
 
@@ -237,6 +336,7 @@ async def _speak(
     language: str | None,
     personality: bool,
     model_size: str | None = None,
+    instruct: str | None = None,
     db,
 ) -> dict[str, Any]:
     """Delegate to POST /generate — the route handles personality-rewrite
@@ -253,6 +353,7 @@ async def _speak(
         engine=engine,
         personality=personality,
         model_size=model_size,
+        instruct=instruct,
     )
     generation = await generate_speech(req, db)
     return _speak_response(generation, profile_name, source="mcp")
@@ -288,6 +389,55 @@ def _speak_response(
         "poll_url": f"/generate/{generation_id}/status"
         if generation_id
         else None,
+    }
+
+
+# ─── Voice design helper ───────────────────────────────────────────────────
+
+
+async def _design_voices(*, takes: list[dict[str, str]], language: str, seed: int | None, accelerated: bool, db) -> dict[str, Any]:
+    """Queue VoiceDesign takes through the same route Studio uses."""
+    import random
+
+    from ..routes.generations import generate_qwen_batch
+
+    if not 1 <= len(takes) <= 4:
+        raise ValueError("Pass 1 to 4 takes.")
+    rows = []
+    for index, take in enumerate(takes):
+        instruct = str(take.get("instruct") or "").strip()
+        text = str(take.get("text") or "").strip()
+        if not instruct or not text:
+            raise ValueError(f"Take {index + 1} needs both 'instruct' and 'text'.")
+        rows.append((instruct, text))
+    draft = await profiles_service.create_profile(
+        models.VoiceProfileCreate(
+            name=f"Design · agent · {rows[0][0][:40]} · {random.randint(1000, 9999)}",
+            language=language,
+            voice_type="designed",
+            design_prompt=rows[0][0][:2000],
+        ),
+        db,
+    )
+    shared_seed = seed if seed is not None else random.randint(0, 2_000_000_000)
+    response = await generate_qwen_batch(
+        models.QwenBatchRequest(
+            engine="qwen_voice_design",
+            batch_size=4,
+            optimization_mode="graph" if accelerated else "upstream",
+            source="studio_voice_design",
+            items=[
+                models.QwenBatchItem(profile_id=draft.id, text=text, language=language, seed=shared_seed, instruct=instruct)
+                for instruct, text in rows
+            ],
+        ),
+        db,
+    )
+    return {
+        "draft_profile_id": draft.id,
+        "batch_id": response.batch_id,
+        "generation_ids": [generation.id for generation in response.generations],
+        "next": "Poll voicebox.generation_status; keep a take with voicebox.keep_voice.",
     }
 
 

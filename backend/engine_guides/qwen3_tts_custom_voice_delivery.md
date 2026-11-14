@@ -1,0 +1,45 @@
+---
+id: qwen3-tts-custom-voice-delivery
+title: Directing delivery with Qwen3-TTS CustomVoice
+engine: qwen_custom_voice
+purpose: delivery
+models: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+package: qwen-tts 0.1.1
+checked: 2026-11-14
+evidence: LEARNINGS L-2026-11-09; Qwen3-TTS README; InstructTTSEval (arXiv 2506.16381)
+---
+# Qwen3-TTS CustomVoice: delivery directions
+
+CustomVoice speaks with a fixed speaker and follows an `instruct` that
+directs *how* a line is spoken. In Voicebox the speaker is either a built-in
+voice or a saved (cloned) voice ("directed clone": its reference audio is
+turned into the speaker vector). The 0.6B model ignores instructions.
+
+## What to put in a direction
+- **English**, one or two short sentences, even for German text.
+- Emotion and its intensity: "quietly sad, close to tears", "growing
+  excitement and joy".
+- Prosody: pace (slow, fast), loudness (soft, loud), pitch movement
+  (rising, flat), pauses, breathiness, whispering.
+- Style or role: "like a late-night radio host", "dry deadpan irony",
+  "dramatic trailer narrator".
+- An arc is possible within one line: "starts calm, becomes urgent".
+
+## What it does not change
+- It does not change *who* speaks. For a different age, gender or accent use
+  VoiceDesign or another voice. Strong directions can still pull a cloned
+  voice away from its reference identity; prefer moderate wording when
+  identity matters.
+- No inline tags (`[laughs]`, SSML); they are read aloud or dropped.
+- Non-verbal events (sighs, laughter) are unreliable on all current models.
+
+## Reliability (measured, see LEARNINGS)
+Directions that change loudness, pace and pitch (whisper, angry/loud, sad/slow,
+excited/fast) render most reliably. Subtle attitudes (irony, sarcasm) depend on
+the text carrying the attitude too: write the line so it already sounds ironic.
+
+## Text matters
+The model reads emotion from the words as well as from the direction. A line
+that contradicts its direction (a cheerful text with "speak sadly") gives a
+weaker, mixed result. Punctuation shapes delivery: "…" for hesitation, "!" for
+energy, short sentences for tension.

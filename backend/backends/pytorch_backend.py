@@ -4,6 +4,7 @@ PyTorch backend implementation for TTS and STT.
 
 import asyncio
 import logging
+import math
 import os
 import re
 from typing import Any, ClassVar
@@ -32,6 +33,27 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 _SEMANTIC_HEALTH_LANGUAGES = {"de", "en"}
+
+# Runaway guard. Qwen checkpoints ship max_new_tokens=8192 (~11 min at 12.5 Hz);
+# one runaway row then holds a whole tensor batch for many minutes. Bound the
+# Talker by the longest row's text at a pace far below any observed speech
+# (history p5: ~5-10 chars/s for Latin scripts) plus a fixed margin.
+QWEN_FRAME_RATE_HZ = 12.5
+QWEN_FRAME_CAP_MIN_CPS = 4.0
+QWEN_FRAME_CAP_MIN_CPS_CJK = 1.5
+QWEN_FRAME_CAP_MARGIN_SECONDS = 10.0
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def qwen_frame_budget(texts: list[str]) -> int | None:
+    """Upper bound on generated acoustic frames for one (batched) request."""
+    if os.environ.get("VOICEBOX_QWEN_FRAME_CAP", "1").strip().lower() in {"0", "false", "off", "no"}:
+        return None
+    seconds = 0.0
+    for text in texts:
+        cps = QWEN_FRAME_CAP_MIN_CPS_CJK if _CJK.search(text) else QWEN_FRAME_CAP_MIN_CPS
+        seconds = max(seconds, len(text.strip()) / cps)
+    return max(64, math.ceil((seconds + QWEN_FRAME_CAP_MARGIN_SECONDS) * QWEN_FRAME_RATE_HZ))
 _SEMANTIC_SECONDS_PER_WORD = {"en": 0.416, "de": 0.425}
 
 
@@ -173,6 +195,8 @@ class PyTorchTTSBackend:
         self.code_predictor_status: dict | None = None
         self._voice_prompt_reference_hashes: dict[int, str] = {}
         self._serving_runtime_logged = False
+        self.frame_cap_hits = 0
+        self._frame_budget: int | None = None
 
     def _get_device(self) -> str:
         """Get the best available device."""
@@ -411,11 +435,13 @@ class PyTorchTTSBackend:
                             captured_frames["value"] = int(
                                 sum(item.shape[0] for item in codes)
                             )
-                        except (IndexError, TypeError, AttributeError):
+                            self._note_frame_cap(max(item.shape[0] for item in codes))
+                        except (IndexError, TypeError, AttributeError, ValueError):
                             captured_frames["value"] = None
                         return result
 
                     internal.generate = measured_generate
+                self._frame_budget = qwen_frame_budget([text])
                 try:
                     return self._synthesize(
                         text,
@@ -517,11 +543,13 @@ class PyTorchTTSBackend:
                             captured_frames["value"] = int(
                                 sum(item.shape[0] for item in codes)
                             )
-                        except (IndexError, TypeError, AttributeError):
+                            self._note_frame_cap(max(item.shape[0] for item in codes))
+                        except (IndexError, TypeError, AttributeError, ValueError):
                             captured_frames["value"] = None
                         return result
 
                     internal.generate = measured_generate
+                self._frame_budget = qwen_frame_budget(texts)
                 try:
                     return self._synthesize_batch(texts, prompt_items, language_names, row_instructs)
                 finally:
@@ -568,6 +596,21 @@ class PyTorchTTSBackend:
 
         return await _to_thread_without_orphaning_gpu_work(_generate_sync)
 
+    def _generation_kwargs(self) -> dict[str, Any]:
+        """Per-request generate kwargs shared by every checkpoint hook."""
+        budget = getattr(self, "_frame_budget", None)
+        return {"max_new_tokens": budget} if budget else {}
+
+    def _note_frame_cap(self, longest_row_frames: int) -> None:
+        budget = getattr(self, "_frame_budget", None)
+        if budget and longest_row_frames >= budget:
+            self.frame_cap_hits = int(getattr(self, "frame_cap_hits", 0)) + 1
+            logger.warning(
+                "Qwen runaway guard: a row reached the %d-frame cap (%.0f s); output is truncated",
+                budget,
+                budget / QWEN_FRAME_RATE_HZ,
+            )
+
     def _synthesize(self, text: str, voice_prompt: Any, language_name: str, instruct: str | None):
         """One checkpoint-specific qwen-tts call (Base: reference cloning)."""
         return self.model.generate_voice_clone(
@@ -575,6 +618,7 @@ class PyTorchTTSBackend:
             voice_clone_prompt=voice_prompt,
             language=language_name,
             instruct=instruct,
+            **self._generation_kwargs(),
         )
 
     def _synthesize_batch(
@@ -589,6 +633,7 @@ class PyTorchTTSBackend:
             text=texts,
             voice_clone_prompt=prompt_items,
             language=language_names,
+            **self._generation_kwargs(),
         )
 
     def _log_serving_runtime(self) -> None:

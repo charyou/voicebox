@@ -150,8 +150,8 @@ class _FakeVoiceDesignModel:
         self.model = _FakeInternal()
         self.calls: list[dict] = []
 
-    def generate_voice_design(self, *, text, instruct, language):
-        self.calls.append({"text": text, "instruct": instruct, "language": language})
+    def generate_voice_design(self, *, text, instruct, language, **kwargs):
+        self.calls.append({"text": text, "instruct": instruct, "language": language, **kwargs})
         self.model.generate()
         rows = len(text) if isinstance(text, list) else 1
         return [np.zeros(2_400, dtype="float32") for _ in range(rows)], SAMPLE_RATE
@@ -171,7 +171,7 @@ def test_voice_design_inherits_the_optimized_qwen_path() -> None:
     from backend.backends.pytorch_backend import PyTorchTTSBackend
 
     assert issubclass(QwenVoiceDesignBackend, PyTorchTTSBackend)
-    assert {"qwen", "qwen_voice_design"} == QWEN_OPTIMIZED_ENGINES
+    assert {"qwen", "qwen_voice_design", "qwen_custom_voice"} == QWEN_OPTIMIZED_ENGINES
     backend = QwenVoiceDesignBackend()
     assert backend._get_model_path("1.7B") == "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
     assert backend.OWNS_VOICE_PROMPT_CACHE is False
@@ -185,7 +185,9 @@ async def test_backend_passes_description_language_and_counts_real_frames() -> N
     audio, sr = await backend.generate("Hallo", {"design_prompt": "Brief"}, language="de", seed=7)
     assert sr == SAMPLE_RATE
     assert audio.shape == (2_400,)
-    assert model.calls == [{"text": "Hallo", "instruct": "Brief", "language": "german"}]
+    assert model.calls == [{"text": "Hallo", "instruct": "Brief", "language": "german", "max_new_tokens": 141}], (
+        "runaway guard: (5 chars / 4 cps + 10 s) * 12.5 Hz"
+    )
     assert backend.request_acoustic_frames == 42
     with pytest.raises(ValueError, match="reference audio"):
         await backend.create_voice_prompt("ref.wav", "text")

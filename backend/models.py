@@ -181,7 +181,10 @@ class QwenBatchItem(BaseModel):
     instruct: Optional[str] = Field(
         None,
         max_length=500,
-        description="VoiceDesign only: the description for this row (defaults to the designed profile's brief).",
+        description=(
+            "VoiceDesign: the voice description for this row (defaults to the designed profile's brief). "
+            "CustomVoice: the delivery direction (emotion, pace, style). Ignored by Base."
+        ),
     )
 
 
@@ -189,7 +192,7 @@ class QwenBatchRequest(BaseModel):
     """Bounded model-level Qwen batch for batch jobs, podcast turns and VoiceDesign candidates."""
 
     items: list[QwenBatchItem] = Field(..., min_length=1, max_length=500)
-    engine: Literal["qwen", "qwen_voice_design"] = "qwen"
+    engine: Literal["qwen", "qwen_voice_design", "qwen_custom_voice"] = "qwen"
     batch_size: Literal[1, 2, 4, 6, 8] = 2
     model_size: Literal["1.7B", "0.6B"] = "1.7B"
     # full-graph is scalar-only research: never stacked onto tensor batches.
@@ -234,6 +237,9 @@ class VoiceboxServerFeatureSet(BaseModel):
     voice_design: bool = False
     # POST /profiles/from-generation promotes a take to a cloned voice.
     profile_from_generation: bool = False
+    # Cloned profiles render with qwen_custom_voice: their reference audio
+    # becomes the speaker vector and ``instruct`` directs delivery.
+    expressive_clone: bool = False
 
 
 class VoiceboxServerCapabilities(BaseModel):

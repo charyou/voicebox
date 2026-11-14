@@ -123,6 +123,12 @@ def build_server(cuda=False, rocm=False):
             "--hidden-import",
             "backend.backends.qwen_voice_design_backend",
             "--hidden-import",
+            "backend.backends.qwen_speaker",
+            # Model prompting guides are Markdown data files served by
+            # /engines/guides and the MCP voice_guide tool.
+            "--collect-data",
+            "backend.engine_guides",
+            "--hidden-import",
             "backend.utils.audio",
             "--hidden-import",
             "backend.utils.cache",
