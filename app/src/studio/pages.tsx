@@ -43,7 +43,9 @@ import {
   studioFeatureAvailability,
 } from './api';
 import type { VoiceboxServerCapabilities } from './api';
-import { Button, Disclosure, Field, Notice, Pill, SectionTitle } from './components';
+import { Button, DirectionField, Disclosure, Field, Notice, Pill, SectionTitle } from './components';
+import { clonedVoiceEngine, type DeliveryMode } from './delivery';
+import { VoiceAudition } from './VoiceAudition';
 import { buildPodcastPrompt, parsePodcastScript, PODCAST_FORMAT_PRESETS, splitTurn } from './podcast';
 import { createImportedScriptContract } from './podcastContracts';
 import { buildStudioHistoryJobs, mergeGenerationHistory } from './history';
@@ -259,7 +261,11 @@ export function CreatePage({ profiles, models, history, capabilities, notify, re
   const available = studioFeatureAvailability(capabilities);
   const [profileId, setProfileId] = usePersistentState('voicebox-studio-create-voice-id', profiles.find((profile) => voiceEngine(profile))?.id || '');
   const selectedProfile = profiles.find((profile) => profile.id === profileId);
-  const engine = selectedProfile ? voiceEngine(selectedProfile) : null;
+  const voiceDefaultEngine = selectedProfile ? voiceEngine(selectedProfile) : null;
+  const [delivery, setDelivery] = usePersistentState<DeliveryMode>('voicebox-studio-create-delivery', 'faithful');
+  const canDirectClone = voiceDefaultEngine === 'qwen' && available.expressiveClone;
+  const engine = voiceDefaultEngine === 'qwen' ? clonedVoiceEngine(delivery, canDirectClone) : voiceDefaultEngine;
+  const directedClone = canDirectClone && engine === 'qwen_custom_voice';
   const installedSizes = engine === 'qwen' || engine === 'qwen_custom_voice' ? installedQwenSizes(engine, models) : [];
   const selectableSizes: QwenModelSize[] = installedSizes.length ? installedSizes : ['1.7B'];
   const [text, setText] = usePersistentState('voicebox-studio-create-text', '');
@@ -268,6 +274,7 @@ export function CreatePage({ profiles, models, history, capabilities, notify, re
   const [seed, setSeed] = useState(42);
   const [modelSize, setModelSize] = useState<QwenModelSize>('1.7B');
   const [instruct, setInstruct] = useState('');
+  const [suggestedDirections, setSuggestedDirections] = useState<Array<{ label: string; instruct: string; why?: string }>>([]);
   const [chunking, setChunking] = useState(true);
   const [chunkChars, setChunkChars] = useState(800);
   const [crossfade, setCrossfade] = useState(50);
@@ -348,11 +355,29 @@ export function CreatePage({ profiles, models, history, capabilities, notify, re
           </div>
           {selectedProfile && engine && <div className="voice-context">
             <div><span className="eyebrow">Selected voice</span><strong>{voiceKindLabel(selectedProfile)} · {engineLabel(engine)}</strong>
-              <small>{engine === 'qwen' ? 'Uses your reference audio.' : engine === 'qwen_custom_voice' ? `Built-in speaker: ${selectedProfile.preset_voice_id || 'unknown'}` : 'Built-in preset speaker.'}</small></div>
+              <small>{engine === 'qwen' ? 'Uses your reference audio and transcript.' : directedClone ? 'Speaker vector from your reference audio, directed by CustomVoice.' : engine === 'qwen_custom_voice' ? `Built-in speaker: ${selectedProfile.preset_voice_id || 'unknown'}` : 'Built-in preset speaker.'}</small></div>
             {engine !== 'kokoro' && <Pill tone={qwenModelStatus(models, engine, modelSize)?.loaded ? 'success' : 'neutral'}>
               {modelSize} · {qwenModelStatus(models, engine, modelSize)?.loaded ? 'loaded now' : qwenModelStatus(models, engine, modelSize)?.downloaded ? 'installed' : models ? 'download required' : 'status unavailable'}
             </Pill>}
           </div>}
+          {canDirectClone && <div className="segmented delivery-switch" role="radiogroup" aria-label="Delivery">
+            <button type="button" role="radio" aria-checked={delivery === 'faithful'} className={delivery === 'faithful' ? 'active' : ''} onClick={() => setDelivery('faithful')}>
+              <strong>Faithful</strong><small>Closest to the reference</small>
+            </button>
+            <button type="button" role="radio" aria-checked={delivery === 'directed'} className={delivery === 'directed' ? 'active' : ''} onClick={() => setDelivery('directed')}>
+              <strong>Directed</strong><small>Add emotion and style · experimental</small>
+            </button>
+          </div>}
+          {engine === 'qwen_custom_voice' && <DirectionField value={instruct} onChange={setInstruct} suggestions={suggestedDirections}
+            onSuggest={async () => {
+              if (!text.trim()) { notify('Write the script first; directions are suggested for its words.'); return; }
+              try {
+                const result = await studioApi.suggestDirections(text, language, selectedProfile?.origin?.instruct || selectedProfile?.description || '');
+                setSuggestedDirections(result.directions);
+                if (result.directions[0]) setInstruct(result.directions[0].instruct);
+              } catch (error) { notify(error instanceof Error ? error.message : 'No suggestions available.'); }
+            }}
+            hint={directedClone ? 'How this voice should speak. Identity can drift with strong directions; Faithful stays closest to the reference.' : 'Optional delivery, emotion or prosody guidance for this preset speaker.'} />}
           <Field label="Script" hint={`${text.length.toLocaleString()} characters`}>
             <textarea
               className="hero-textarea"
@@ -362,7 +387,7 @@ export function CreatePage({ profiles, models, history, capabilities, notify, re
             />
           </Field>
           <div className="composer-footer">
-            <div className="quality-lock"><ShieldCheck size={16} /><span><strong>{engine === 'qwen' ? 'Reference clone' : 'Preset speaker'}</strong>{engine === 'qwen' ? 'Upstream quality path' : engine === 'qwen_custom_voice' ? 'Qwen CustomVoice' : engineLabel(engine)}</span></div>
+            <div className="quality-lock"><ShieldCheck size={16} /><span><strong>{engine === 'qwen' ? 'Reference clone' : directedClone ? 'Directed clone' : 'Preset speaker'}</strong>{engine === 'qwen' ? 'Upstream quality path' : engine === 'qwen_custom_voice' ? 'Qwen CustomVoice' : engineLabel(engine)}</span></div>
             <Button variant="primary" onClick={submit} disabled={pending || !engine || !available.singleGeneration}>
               {pending ? <LoaderCircle className="spin" size={17} /> : <Play size={17} fill="currentColor" />}
               Generate audio
@@ -387,7 +412,6 @@ export function CreatePage({ profiles, models, history, capabilities, notify, re
             <Field label="Max chunk characters"><input type="number" value={chunkChars} min={100} max={5000} disabled={!chunking} onChange={(event) => setChunkChars(Number(event.target.value))} /></Field>
             <Field label="Crossfade (ms)"><input type="number" value={crossfade} min={0} max={500} disabled={!chunking} onChange={(event) => setCrossfade(Number(event.target.value))} /></Field>
           </div>
-          {engine === 'qwen_custom_voice' && <Field label="Style instruction" hint="Optional delivery, emotion or prosody guidance for this preset speaker"><textarea value={instruct} onChange={(event) => setInstruct(event.target.value)} maxLength={500} rows={3} placeholder="e.g. Calm, warm, and unhurried" /></Field>}
           <div className="toggle-row">
             <label><input type="checkbox" checked={chunking} onChange={(event) => setChunking(event.target.checked)} /><span>Automatic long-form chunking</span></label>
             <label><input type="checkbox" checked={normalize} onChange={(event) => setNormalize(event.target.checked)} /><span>Normalize output</span></label>
@@ -727,6 +751,7 @@ export function VoicesPage({ profiles, models, capabilities, notify, refresh }: 
             {selected.origin.source_generation_id && <span>take {selected.origin.source_generation_id.slice(0, 8)}</span>}
           </div>
         </div>}
+        {(isClonedVoice(selected) || selected.preset_engine === 'qwen_custom_voice') && <VoiceAudition profile={selected} capabilities={capabilities} notify={notify} refresh={refresh} />}
         {isClonedVoice(selected) && <>
         {!available.sampleMaintenance && <Notice tone="info">Voicebox baseline supports profiles, samples and transcript edits. Sample playback/download, audio replacement and mono conversion require Voicebox enhanced.</Notice>}
         <div className="sample-list">

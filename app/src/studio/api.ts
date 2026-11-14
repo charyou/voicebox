@@ -13,6 +13,9 @@ import type {
 } from './types';
 // Explicit extension: the Node contract tests load this module via strip-types.
 import { buildBriefRefinementRequest, DESIGN_ENGINE, sanitizeRefinedBrief } from './voiceDesign.ts';
+import { buildVoiceIdeasPrompt, finalizeIdeas, libraryIdeas, parseVoiceIdeas } from './voiceIdeas.ts';
+import type { VoiceIdea, VoiceIdeaRequest } from './voiceIdeas.ts';
+import { buildDirectionPrompt, parseDirections } from './delivery.ts';
 import type { QwenModelSize, StudioVoiceEngine } from './voices';
 
 const API = '/api';
@@ -39,6 +42,8 @@ export type VoiceboxServerCapabilities = {
     voice_design: boolean;
     /** POST /profiles/from-generation exists (keep a take as a voice). */
     profile_from_generation: boolean;
+    /** Cloned voices render with CustomVoice + a delivery direction. */
+    expressive_clone: boolean;
   };
 };
 
@@ -54,6 +59,7 @@ export type StudioFeatureAvailability = {
   singleGeneration: boolean;
   voiceDesign: boolean;
   profileFromGeneration: boolean;
+  expressiveClone: boolean;
 };
 
 type OpenApiDocument = { paths?: Record<string, Record<string, unknown>> };
@@ -110,6 +116,7 @@ function parseAdvertisedCapabilities(value: unknown): VoiceboxServerCapabilities
       // Additive v1 fields: older enhanced servers omit them (= unsupported).
       voice_design: features.voice_design === true,
       profile_from_generation: features.profile_from_generation === true,
+      expressive_clone: features.expressive_clone === true,
     },
   };
 }
@@ -143,6 +150,7 @@ function baselineCapabilities(document: OpenApiDocument): VoiceboxServerCapabili
       // detected later from its model registry (/models/status).
       voice_design: false,
       profile_from_generation: hasOperation(document, '/profiles/from-generation', 'post'),
+      expressive_clone: false,
     },
   };
 }
@@ -161,6 +169,7 @@ export function studioFeatureAvailability(capabilities: VoiceboxServerCapabiliti
     singleGeneration: Boolean(features?.single_generation),
     voiceDesign: Boolean(features?.voice_design),
     profileFromGeneration: Boolean(features?.profile_from_generation),
+    expressiveClone: Boolean(features?.expressive_clone),
   };
 }
 
@@ -323,6 +332,16 @@ export type AssistStatus = {
   local: { available: boolean; model: string };
 };
 export type AssistResult = { text: string; provider: 'chatgpt' | 'local'; model?: string };
+export type FinalVoiceIdea = VoiceIdea & { estSeconds: number; trimmed: boolean; fits: boolean };
+export type VoiceIdeasResult = {
+  ideas: FinalVoiceIdea[];
+  provider: 'chatgpt' | 'local' | 'library';
+  model?: string;
+  notice?: string | null;
+};
+
+const guideCache = new Map<string, string | null>();
+let libraryRotation = 0;
 
 /** The Studio companion (supervisor) is absent, e.g. under plain Vite. */
 export class AssistUnavailableError extends Error {}
@@ -549,9 +568,25 @@ export const studioApi = {
     profileId: string; text: string; language: string; brief: string;
     count: number; seed: number; mode: VoiceboxResearchMode;
   }) => {
+    const count = Math.max(1, Math.min(4, Math.round(payload.count)));
+    return studioApi.designIdeaTakes({
+      profileId: payload.profileId, language: payload.language, seed: payload.seed, mode: payload.mode,
+      takes: Array.from({ length: count }, () => ({ instruct: payload.brief, text: payload.text })),
+    });
+  },
+  /**
+   * One design round where every take may carry its own description and
+   * script (voice ideas). Rendered as one tensor batch when available.
+   */
+  designIdeaTakes: async (payload: {
+    profileId: string; language: string; seed: number; mode: VoiceboxResearchMode;
+    takes: Array<{ instruct: string; text: string }>;
+  }) => {
     requireFeature('singleGeneration', 'This Voicebox server does not expose the core generation contract.');
     const features = activeCapabilities().features;
-    const count = Math.max(1, Math.min(4, Math.round(payload.count)));
+    const takes = payload.takes.slice(0, 4);
+    const count = takes.length;
+    if (!count) throw new Error('Nothing to design.');
     if (features.tensor_batch) {
       const mode = features.research_modes.includes(payload.mode) ? payload.mode : 'upstream';
       return request<{ batch_id: string; batch_size: number; generations: Generation[] }>('/generate/qwen-batch', {
@@ -564,26 +599,127 @@ export const studioApi = {
           normalize: true,
           sort_by_length: false,
           source: 'studio_voice_design',
-          items: Array.from({ length: count }, () => ({
-            profile_id: payload.profileId, text: payload.text, language: payload.language,
-            seed: payload.seed, instruct: payload.brief,
+          items: takes.map((take) => ({
+            profile_id: payload.profileId, text: take.text, language: payload.language,
+            seed: payload.seed, instruct: take.instruct,
           })),
         }),
       });
     }
     const generations: Generation[] = [];
-    for (let index = 0; index < count; index += 1) {
+    for (const [index, take] of takes.entries()) {
       generations.push(await request<Generation>('/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          profile_id: payload.profileId, text: payload.text, language: payload.language,
-          seed: payload.seed + index, engine: DESIGN_ENGINE, instruct: payload.brief,
+          profile_id: payload.profileId, text: take.text, language: payload.language,
+          seed: payload.seed + index, engine: DESIGN_ENGINE, instruct: take.instruct,
           max_chunk_chars: 5000, crossfade_ms: 0, normalize: true,
         }),
       }));
     }
     return { batch_id: null, batch_size: 1, generations };
+  },
+  /**
+   * Directed takes: one voice, one text, several delivery directions, rendered
+   * by CustomVoice (cloned profiles become directed clones). One tensor batch
+   * when the server supports it.
+   */
+  directedTakes: async (payload: { profileId: string; language: string; text: string; instructs: string[]; seed: number; modelSize?: QwenModelSize }) => {
+    requireFeature('singleGeneration', 'This Voicebox server does not expose the core generation contract.');
+    const features = activeCapabilities().features;
+    const instructs = payload.instructs.slice(0, 4);
+    if (!instructs.length) return { generations: [] as Generation[] };
+    if (features.tensor_batch) {
+      return request<{ batch_id: string; generations: Generation[] }>('/generate/qwen-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          engine: 'qwen_custom_voice',
+          batch_size: instructs.length <= 1 ? 1 : instructs.length <= 2 ? 2 : 4,
+          model_size: payload.modelSize || '1.7B',
+          optimization_mode: 'upstream',
+          normalize: true,
+          sort_by_length: false,
+          source: 'studio_research',
+          items: instructs.map((instruct) => ({
+            profile_id: payload.profileId, text: payload.text, language: payload.language, seed: payload.seed, instruct,
+          })),
+        }),
+      });
+    }
+    const generations: Generation[] = [];
+    for (const instruct of instructs) {
+      generations.push(await request<Generation>('/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile_id: payload.profileId, text: payload.text, language: payload.language, seed: payload.seed,
+          engine: 'qwen_custom_voice', model_size: payload.modelSize || '1.7B', instruct, max_chunk_chars: 800, crossfade_ms: 50, normalize: true,
+        }),
+      }));
+    }
+    return { generations };
+  },
+  /** Three delivery directions that suit a text (assistant + delivery guide). */
+  suggestDirections: async (text: string, language: string, voiceHint: string, provider: AssistProvider = 'auto') => {
+    const guide = (await studioApi.engineGuide('qwen3-tts-custom-voice-delivery')) || '';
+    const prompt = buildDirectionPrompt(text, language, voiceHint, guide);
+    const result = await assistRequest<{ text: string; provider: 'chatgpt' | 'local'; model?: string }>('/assist/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ instructions: prompt.system, input: prompt.prompt, provider, max_tokens: 600, purpose: 'delivery-directions' }),
+    });
+    const directions = parseDirections(result.text);
+    if (!directions.length) throw new Error('The assistant did not return usable directions. Try again or pick a preset.');
+    return { directions, provider: result.provider, model: result.model };
+  },
+  /** Model knowledge pack (ADR-0006); null when the server has none (stock server). */
+  engineGuide: async (guideId: string): Promise<string | null> => {
+    const cached = guideCache.get(guideId);
+    if (cached !== undefined) return cached;
+    let body: string | null = null;
+    try {
+      body = (await request<{ body: string }>(`/engines/guides/${encodeURIComponent(guideId)}`)).body || null;
+    } catch {
+      body = null;
+    }
+    guideCache.set(guideId, body);
+    return body;
+  },
+  /**
+   * Paired VoiceDesign description + audition script ideas. ChatGPT (or the
+   * local model) writes them with the engine guide as context; the curated
+   * library answers when no assistant is available or the output is unusable.
+   */
+  voiceIdeas: async (request_: VoiceIdeaRequest, provider: AssistProvider = 'auto'): Promise<VoiceIdeasResult> => {
+    const guide = (await studioApi.engineGuide('qwen3-tts-voice-design')) || '';
+    const prompt = buildVoiceIdeasPrompt(request_, guide);
+    let raw: { text: string; provider: 'chatgpt' | 'local'; model?: string } | null = null;
+    let failure: string | null = null;
+    try {
+      raw = await assistRequest('/assist/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instructions: prompt.system, input: prompt.prompt, provider,
+          max_tokens: 1400, local_model_size: '1.7B', purpose: 'voice-ideas',
+        }),
+      });
+    } catch (error) {
+      if (provider === 'chatgpt' && !(error instanceof AssistUnavailableError)) throw error;
+      failure = error instanceof Error ? error.message : 'The assistant is unavailable.';
+    }
+    const parsed = raw ? parseVoiceIdeas(raw.text) : [];
+    if (parsed.length) {
+      return { ideas: finalizeIdeas(parsed, request_), provider: raw!.provider, model: raw!.model };
+    }
+    libraryRotation += Math.max(1, request_.count);
+    return {
+      ideas: finalizeIdeas(libraryIdeas(request_, libraryRotation), request_),
+      provider: 'library',
+      notice: failure || (raw ? 'The assistant answer could not be used; showing curated ideas instead.' : null),
+    };
   },
   /** Whisper transcript of a finished generation (used to verify a take before keeping it). */
   transcribeGeneration: async (generationId: string, language: string, model = 'small') => {

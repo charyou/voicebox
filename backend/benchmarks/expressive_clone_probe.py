@@ -409,6 +409,95 @@ def _write_listening_page(run_dir: Path, records: list[dict]) -> None:
     (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
 
 
+# ── Hypothesis B: blending and baking ────────────────────────────────────
+
+
+BLEND_TEXT = TEXTS_DE["narration"]
+BLEND_WEIGHTS = (0.0, 0.25, 0.5, 0.75, 1.0)
+
+
+def blend(args: argparse.Namespace) -> Path:
+    """Interpolate speaker vectors of voice pairs, render each mix, bake t=0.5.
+
+    Evaluated in the same run: similarity of every rendering to both endpoint
+    vectors (does the mix move smoothly?), and for the baked take how close the
+    re-extracted vector stays to the blend it came from.
+    """
+    os.environ.setdefault("HF_HUB_CACHE", str(REPO / "data" / "models"))
+    import soundfile as sf
+    import torch
+    from qwen_tts import Qwen3TTSModel
+
+    sys.path.insert(0, str(REPO))
+    from backend.backends.pytorch_backend import qwen_frame_budget
+    from backend.backends.qwen_speaker import (
+        QwenSpeakerEncoder,
+        blend_speaker_embeddings,
+        generate_with_speaker_embeddings,
+        native_speaker_embedding,
+        speaker_similarity,
+    )
+
+    refs = {r.key: r for r in resolve_references(args.base_url, args.profiles)}
+    run_dir = RESULTS / (args.name or datetime.now().strftime("%Y%m%d-%H%M%S-hypB"))
+    (run_dir / "wav").mkdir(parents=True, exist_ok=True)
+    checkpoint = next((REPO / "data" / "models" / "models--Qwen--Qwen3-TTS-12Hz-1.7B-Base" / "snapshots").iterdir())
+    encoder = QwenSpeakerEncoder(checkpoint, device="cuda")
+    cv = Qwen3TTSModel.from_pretrained(
+        "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", device_map="cuda", torch_dtype=torch.bfloat16,
+        attn_implementation="sdpa", cache_dir=os.environ["HF_HUB_CACHE"],
+    )
+    vectors = {key: encoder.embed(ref.audio) for key, ref in refs.items()}
+    vectors["ryan"] = native_speaker_embedding(cv, "ryan")
+    pairs = [tuple(pair.split("+")) for pair in args.pairs]
+    records = []
+
+    def render(label: str, vector, text: str = BLEND_TEXT, instruct: str | None = None) -> tuple[Path, float]:
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
+        wavs, sr = generate_with_speaker_embeddings(cv, [text], [vector], ["german"], [instruct], max_new_tokens=qwen_frame_budget([text]))
+        path = run_dir / "wav" / f"{label}.wav"
+        sf.write(str(path), wavs[0], sr)
+        return path, len(wavs[0]) / sr
+
+    for a, b in pairs:
+        va, vb = vectors[a], vectors[b]
+        for t in BLEND_WEIGHTS:
+            mixed = blend_speaker_embeddings([va, vb], [1 - t, t])
+            label = f"{a}+{b}@{t:.2f}"
+            path, duration = render(label, mixed)
+            out = encoder.embed(path)
+            records.append({
+                "pair": f"{a}+{b}", "t": t, "wav": f"wav/{path.name}", "duration_s": round(duration, 2),
+                "sim_out_to_a": round(speaker_similarity(out, va), 4), "sim_out_to_b": round(speaker_similarity(out, vb), 4),
+                "sim_out_to_blend": round(speaker_similarity(out, mixed), 4), "kind": "blend",
+            })
+        # Bake: render the 0.5 blend, re-extract, render again from the baked vector.
+        half = blend_speaker_embeddings([va, vb], [0.5, 0.5])
+        baked_path, _ = render(f"{a}+{b}@bake-source", half, TEXTS_DE["dry"])
+        baked = encoder.embed(baked_path)
+        path, duration = render(f"{a}+{b}@baked", baked)
+        out = encoder.embed(path)
+        records.append({
+            "pair": f"{a}+{b}", "t": 0.5, "wav": f"wav/{path.name}", "duration_s": round(duration, 2), "kind": "baked",
+            "sim_baked_vector_to_blend": round(speaker_similarity(baked, half), 4),
+            "sim_out_to_a": round(speaker_similarity(out, va), 4), "sim_out_to_b": round(speaker_similarity(out, vb), 4),
+            "sim_out_to_blend": round(speaker_similarity(out, half), 4),
+        })
+        print(a, b, "done", flush=True)
+    cross = {f"{a}~{b}": round(speaker_similarity(vectors[a], vectors[b]), 4) for a, b in pairs}
+    (run_dir / "blend.json").write_text(json.dumps({"records": records, "endpoint_similarity": cross,
+        "norms": {k: round(float(v.norm()), 2) for k, v in vectors.items()}}, indent=2), encoding="utf-8")
+    parts = ["<!doctype html><meta charset=utf-8><title>Voice blends</title><style>body{font:14px system-ui;margin:24px}td{padding:4px 8px}</style><h1>Voice blends</h1><table>"]
+    for r in records:
+        parts.append(f"<tr><td>{r['pair']}</td><td>{r['kind']} t={r['t']}</td><td><audio controls preload=none src='{r['wav']}'></audio></td>"
+                     f"<td>→A {r['sim_out_to_a']} · →B {r['sim_out_to_b']} · →mix {r['sim_out_to_blend']}</td></tr>")
+    parts.append("</table>")
+    (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
+    print(json.dumps(records, indent=1))
+    return run_dir
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -424,9 +513,17 @@ def main() -> None:
     e.add_argument("--base-url", default=DEFAULT_BASE_URL)
     e.add_argument("--asr-model", default="small")
     e.add_argument("--skip-asr", action="store_true")
+    b = sub.add_parser("blend")
+    b.add_argument("--profiles", nargs="+", required=True)
+    b.add_argument("--pairs", nargs="+", required=True, help="key+key, keys are profile prefixes or 'ryan'")
+    b.add_argument("--base-url", default=DEFAULT_BASE_URL)
+    b.add_argument("--seed", type=int, default=1234)
+    b.add_argument("--name")
     args = parser.parse_args()
     if args.command == "generate":
         generate(args)
+    elif args.command == "blend":
+        blend(args)
     else:
         evaluate(args)
 

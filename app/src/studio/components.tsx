@@ -1,7 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Check, ChevronDown, X } from 'lucide-react';
+import { useState } from 'react';
 import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
+import { DELIVERY_PRESETS, MAX_DIRECTION_CHARS, presetForInstruct } from './delivery';
 
 export function Button({
   children,
@@ -123,5 +125,59 @@ export function Toast({ message }: { message: string | null }) {
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/** Delivery direction input with one-click presets (shared by Create, Voices, Design). */
+export function DirectionField({ value, onChange, hint, label = 'Direction', onSuggest, suggestions = [] }: {
+  value: string;
+  onChange: (value: string) => void;
+  hint?: string;
+  label?: string;
+  /** Ask the assistant for directions that suit the current text. */
+  onSuggest?: () => Promise<void>;
+  suggestions?: Array<{ label: string; instruct: string; why?: string }>;
+}) {
+  const active = presetForInstruct(value);
+  const [suggesting, setSuggesting] = useState(false);
+  return (
+    // A <div>, not <Field>'s <label>: a label would forward clicks on its text
+    // to the first preset button.
+    <div className="studio-field direction-field">
+      <span className="studio-label">{label}</span>
+      <div className="trait-chips direction-chips">
+        {DELIVERY_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            className={`trait-chip${active?.id === preset.id ? ' active' : ''}`}
+            aria-pressed={active?.id === preset.id}
+            onClick={() => onChange(preset.instruct)}
+          >{preset.label}</button>
+        ))}
+        {suggestions.map((suggestion) => (
+          <button
+            key={`s-${suggestion.label}-${suggestion.instruct.length}`}
+            type="button"
+            className={`trait-chip suggested${value.trim() === suggestion.instruct ? ' active' : ''}`}
+            title={suggestion.why ? `${suggestion.instruct} (${suggestion.why})` : suggestion.instruct}
+            onClick={() => onChange(suggestion.instruct)}
+          >✦ {suggestion.label}</button>
+        ))}
+        {onSuggest && <button type="button" className="trait-chip" disabled={suggesting} onClick={async () => {
+          setSuggesting(true);
+          try { await onSuggest(); } finally { setSuggesting(false); }
+        }}>{suggesting ? 'Thinking…' : 'Suggest for this text'}</button>}
+      </div>
+      <textarea
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        maxLength={MAX_DIRECTION_CHARS}
+        rows={2}
+        placeholder="e.g. Speak with quiet amazement that grows into excitement."
+        aria-label={label}
+      />
+      {hint && <span className="studio-hint">{hint}</span>}
+    </div>
   );
 }

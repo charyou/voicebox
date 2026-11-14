@@ -557,3 +557,152 @@ test('Kept takes are verified against their exact line (real omission from the g
   assert.equal(transcriptVerdict(wordErrorRate(line, truncated)), 'mismatch');
   assert.equal(transcriptVerdict(0.2), 'minor');
 });
+
+// ── Voice ideas, duration budget, delivery ──────────────────────────────
+import {
+  AUDITION_MAX_SECONDS,
+  buildVoiceIdeasPrompt,
+  estimateSeconds,
+  finalizeIdeas,
+  fitScript,
+  libraryIdeas,
+  measuredCps,
+  paceClass,
+  parseVoiceIdeas,
+  scriptBudget,
+  VOICE_IDEA_LIBRARY,
+} from '../src/studio/voiceIdeas.ts';
+import { clonedVoiceEngine, DELIVERY_PRESETS, presetForInstruct } from '../src/studio/delivery.ts';
+
+const ideaRequest = (overrides = {}) => ({
+  idea: 'old Bavarian storyteller', language: 'de', count: 3, variation: 'distinct', expressiveness: 'balanced',
+  styles: ['dialect'], target: 'both', ...overrides,
+});
+
+test('Audition budget follows voice pace and never exceeds 30 seconds', () => {
+  assert.equal(paceClass('A slow, elderly man in his seventies'), 'slow');
+  assert.equal(paceClass('energetic, fast host'), 'fast');
+  assert.equal(paceClass('A woman in her thirties'), 'normal');
+  const normal = scriptBudget('de', 'A woman in her thirties');
+  const slow = scriptBudget('de', 'A slow, elderly man');
+  assert.ok(slow.targetChars < normal.targetChars, 'slow voices get shorter scripts');
+  for (const budget of [normal, slow]) {
+    assert.ok(budget.maxChars / budget.cps <= AUDITION_MAX_SECONDS + 0.01);
+    assert.ok(budget.targetChars / budget.cps <= 22.01);
+  }
+  // Measured pace wins over the keyword estimate.
+  const calibrated = scriptBudget('de', 'A slow, elderly man', 22, 16);
+  assert.equal(calibrated.cps, 16);
+  assert.equal(measuredCps([{ text: 'x'.repeat(150), duration: 10, status: 'completed' }, { text: 'y', duration: null, status: 'failed' }]), 15);
+  assert.equal(measuredCps([]), null);
+  assert.ok(estimateSeconds('a'.repeat(270), 'de', '') > 19);
+});
+
+test('Scripts are trimmed only at sentence ends', () => {
+  const script = 'Erster Satz ist hier. Zweiter Satz folgt sogleich! Dritter Satz wird zu lang für das Budget.';
+  const fitted = fitScript(script, 50);
+  assert.equal(fitted.text, 'Erster Satz ist hier. Zweiter Satz folgt sogleich!');
+  assert.equal(fitted.trimmed, true);
+  assert.equal(fitScript(script, 500).trimmed, false);
+  const impossible = fitScript('Ein einziger sehr langer Satz ohne jedes Ende', 10);
+  assert.equal(impossible.fits, false, 'never cut mid-sentence');
+});
+
+test('Voice idea prompt carries model knowledge, budget, variation and keeps fixed fields', () => {
+  const prompt = buildVoiceIdeasPrompt(ideaRequest({ feedback: 'more gravel', avoid: ['Alter Text'] }), 'GUIDE: write English descriptions.');
+  assert.match(prompt.system, /GUIDE: write English descriptions\./);
+  assert.match(prompt.system, /Return exactly 3 ideas/);
+  assert.match(prompt.system, /in German/);
+  assert.match(prompt.system, /clearly different interpretations/);
+  assert.match(prompt.prompt, /regional colouring or dialect/);
+  assert.match(prompt.prompt, /more gravel/);
+  assert.match(prompt.prompt, /Alter Text/);
+  const scriptOnly = buildVoiceIdeasPrompt(ideaRequest({ target: 'script', currentInstruct: 'Fixed voice' }), '');
+  assert.match(scriptOnly.prompt, /Keep "instruct" exactly/);
+});
+
+test('Assistant output is parsed tolerantly and finalized against the request', () => {
+  const raw = 'Here you go:\n```json\n{"ideas":[{"title":"A","concept":"c","instruct":"Old man","script":"Satz eins. Satz zwei."},{"title":"broken"}]}\n```';
+  const ideas = parseVoiceIdeas(raw);
+  assert.equal(ideas.length, 1);
+  assert.equal(parseVoiceIdeas('no json at all').length, 0);
+  const finalized = finalizeIdeas(ideas, ideaRequest({ target: 'script', currentInstruct: 'Kept voice' }));
+  assert.equal(finalized[0].instruct, 'Kept voice');
+  assert.ok(finalized[0].estSeconds > 0);
+  const keptScript = finalizeIdeas(ideas, ideaRequest({ target: 'instruct', currentScript: 'Fester Text.' }));
+  assert.equal(keptScript[0].script, 'Fester Text.');
+});
+
+test('Offline idea library is usable, varied and within the audition budget', () => {
+  const ideas = libraryIdeas(ideaRequest({ count: 4 }));
+  assert.equal(ideas.length, 4);
+  assert.equal(ideas[0].style, 'dialect', 'requested directions come first');
+  assert.notDeepEqual(libraryIdeas(ideaRequest({ count: 2 }), 2).map((i) => i.title), libraryIdeas(ideaRequest({ count: 2 }), 0).map((i) => i.title));
+  for (const entry of VOICE_IDEA_LIBRARY) {
+    for (const [language, script] of Object.entries(entry.scripts)) {
+      const seconds = estimateSeconds(script, language, entry.instruct);
+      assert.ok(seconds >= 12 && seconds <= AUDITION_MAX_SECONDS, `${entry.title}/${language}: ${seconds.toFixed(1)} s`);
+    }
+  }
+  assert.match(libraryIdeas(ideaRequest({ language: 'fr', count: 1, styles: [] }))[0].instruct, /native French speaker/);
+});
+
+test('Voice ideas fall back to the library without a companion and use the engine guide with one', async () => {
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/engines/guides/')) return jsonResponse({ body: 'Guide text' });
+    if (url.startsWith('/studio-control')) throw new TypeError('connection refused');
+    throw new Error(`Unexpected request ${url}`);
+  };
+  const offline = await studioApi.voiceIdeas(ideaRequest({ count: 2 }));
+  assert.equal(offline.provider, 'library');
+  assert.equal(offline.ideas.length, 2);
+
+  let sent = null;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/studio-control/assist/complete')) {
+      sent = JSON.parse(init.body);
+      return jsonResponse({ provider: 'chatgpt', model: 'm', text: '{"ideas":[{"title":"T","concept":"c","instruct":"A deep voice","script":"Hallo Welt. Wie geht es dir?"}]}' });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  const online = await studioApi.voiceIdeas(ideaRequest({ count: 1 }));
+  assert.equal(online.provider, 'chatgpt');
+  assert.equal(online.ideas[0].instruct, 'A deep voice');
+  assert.match(sent.instructions, /Guide text/, 'cached engine guide is part of the instructions');
+});
+
+test('Delivery presets and directed clones map to the right engine', () => {
+  assert.equal(clonedVoiceEngine('directed', true), 'qwen_custom_voice');
+  assert.equal(clonedVoiceEngine('directed', false), 'qwen', 'no capability → faithful Base');
+  assert.equal(clonedVoiceEngine('faithful', true), 'qwen');
+  assert.equal(presetForInstruct(DELIVERY_PRESETS[2].instruct)?.id, DELIVERY_PRESETS[2].id);
+  assert.equal(presetForInstruct('  '), DELIVERY_PRESETS[0]);
+  assert.ok(DELIVERY_PRESETS.every((preset) => preset.instruct.length <= 500));
+});
+
+import { buildDirectionPrompt, parseDirections } from '../src/studio/delivery.ts';
+
+test('Direction suggestions carry the delivery guide and parse safely', async () => {
+  const prompt = buildDirectionPrompt('Das kann doch nicht wahr sein!', 'de', 'Deep female voice', 'GUIDE-DELIVERY');
+  assert.match(prompt.system, /GUIDE-DELIVERY/);
+  assert.match(prompt.system, /exactly 3/);
+  assert.match(prompt.prompt, /Deep female voice/);
+  const parsed = parseDirections('```json\n{"directions":[{"label":"Ungläubig","instruct":"Speak in disbelief, rising pitch.","why":"Ausruf"},{"label":"x","instruct":""}]}\n```');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].instruct, 'Speak in disbelief, rising pitch.');
+  assert.deepEqual(parseDirections('nothing'), []);
+
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.includes('/engines/guides/qwen3-tts-custom-voice-delivery')) return jsonResponse({ body: 'Delivery guide' });
+    if (url.startsWith('/studio-control/assist/complete')) {
+      assert.match(JSON.parse(init.body).instructions, /Delivery guide/);
+      return jsonResponse({ provider: 'chatgpt', text: '{"directions":[{"label":"Leise","instruct":"Whisper it."}]}' });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  const result = await studioApi.suggestDirections('Hallo', 'de', '');
+  assert.equal(result.directions[0].instruct, 'Whisper it.');
+});

@@ -1,6 +1,6 @@
 # Voicebox (AMD/ROCm fork) + Voicebox Studio — architecture
 
-**State as of 2026-11-13** (branch `feature/voicedesign-studio`). This file
+**State as of 2026-11-14** (branch `feature/voicedesign-studio`). This file
 describes what the code does today. Decisions and their rationale live in
 [`docs/adr/`](docs/adr/); measurements and negative results in
 [`LEARNINGS.md`](LEARNINGS.md); the next action in [`HANDSOFF.md`](HANDSOFF.md).
@@ -30,15 +30,18 @@ multi-entry build (a known coupling, ADR-0001 step 5).
 
 | Area | Where | Notes |
 |---|---|---|
-| Engine registry, residency | `backend/backends/__init__.py` | if/elif dispatch (ADR-0001 step 4). Default `single` residency; `qwen` + `qwen_voice_design` may stay co-resident with ≥6 GiB headroom (`VOICEBOX_TTS_CORESIDENCY=0` disables). |
-| Qwen engine core | `backend/backends/pytorch_backend.py` (`PyTorchTTSBackend`) | Loading, BF16/SDPA, CodePredictor modes (`upstream`/`fast`/`graph`/`full-graph`) with whole-request eager fallback and duration health check, frame telemetry, padded tensor batching. Checkpoint subclasses override `MODEL_REPOS` and `_synthesize[_batch]`. |
+| Engine registry, residency | `backend/backends/__init__.py` | if/elif dispatch (ADR-0001 step 4). Default `single` residency; any pair of `qwen`, `qwen_voice_design`, `qwen_custom_voice` may stay co-resident with ≥6 GiB headroom (`VOICEBOX_TTS_CORESIDENCY=0` disables). |
+| Qwen engine core | `backend/backends/pytorch_backend.py` (`PyTorchTTSBackend`) | Loading, BF16/SDPA, CodePredictor modes (`upstream`/`fast`/`graph`/`full-graph`) with whole-request eager fallback and duration health check, frame telemetry, padded tensor batching, text-length runaway guard (`max_new_tokens`, `VOICEBOX_QWEN_FRAME_CAP=0` disables). Checkpoint subclasses override `MODEL_REPOS` and `_synthesize[_batch]`. |
 | Qwen Base (clone) | `PyTorchTTSBackend` itself | Owns the prepared-voice prompt cache (`utils/cache.py`). |
 | Qwen VoiceDesign | `backends/qwen_voice_design_backend.py` | Subclass; `instruct` per row; no prompt cache. |
-| Qwen CustomVoice | `backends/qwen_custom_voice_backend.py` | Still a separate, unoptimized class (not yet on the core). |
+| Qwen CustomVoice | `backends/qwen_custom_voice_backend.py` | Subclass of the core. Preset profiles → native speaker; cloned profiles → "directed clone": speaker vector from the reference audio + `instruct` delivery (ADR-0005). Mixed batches allowed. |
+| Speaker vectors | `backends/qwen_speaker.py` | Model-library helpers: standalone Base speaker encoder (loads only `speaker_encoder.*`), native speaker rows, norm-preserving blend, vector-conditioned synthesis. Uses private qwen-tts 0.1.1 helpers (ledger). |
 | ROCm acceleration | `backends/qwen_optimizations.py`, `qwen_predictor_graph.py`, `qwen_talker_graph.py` | Model-generic over `model.model.talker.code_predictor`; selected per request via `optimization_mode`. |
 | Generation pipeline | `services/generation.py`, `services/task_queue.py` | One serial GPU slot. Scalar `run_generation` and `run_qwen_batch_generation(engine=…)`. VoiceDesign takes are never chunked. |
 | Profiles | `services/profiles.py`, `routes/profiles.py` | `cloned` / `preset` / `designed`; `origin` JSON provenance; `POST /profiles/from-generation`. |
-| Capabilities | `GET /studio/capabilities` (`routes/studio.py`) | Route/build level incl. `voice_design`, `profile_from_generation`; model install state via `/models/status`. |
+| Capabilities | `GET /studio/capabilities` (`routes/studio.py`) | Route/build level incl. `voice_design`, `profile_from_generation`, `expressive_clone`; model install state via `/models/status`. |
+| Engine guides | `backend/engine_guides/*.md`, `services/engine_guides.py`, `GET /engines/guides[/{id}]` | Versioned model knowledge (VoiceDesign descriptions, CustomVoice delivery, cloning references) for the Studio assistant and MCP agents (ADR-0006). |
+| MCP | `backend/mcp_server/tools.py` at `/mcp` | `speak` (incl. `instruct`), `voice_guide`, `design_voices`, `keep_voice`, `generation_status`, `transcribe`, `list_profiles`, `list_captures`; thin wrappers over the same routes/services as Studio. |
 | Studio-only server routes | `routes/studio.py`, `services/podcast_jobs.py` | Podcast job snapshots, export/remix, MP3, open-folder — slated for the companion (ADR-0001 step 2). |
 | Benchmarks | `backend/benchmarks/` | Phase-0/1 harnesses; `voice_design_http` drives the real serving path over HTTP. |
 
@@ -46,7 +49,7 @@ multi-entry build (a known coupling, ADR-0001 step 5).
 
 | `voice_type` | Meaning | Engines | Stable identity |
 |---|---|---|---|
-| `cloned` | reference audio + exact transcript | `qwen`, others in `CLONING_ENGINES` | yes |
+| `cloned` | reference audio + exact transcript | `qwen` (faithful), `qwen_custom_voice` (directed), others in `CLONING_ENGINES` | yes |
 | `preset` | built-in speaker | `qwen_custom_voice`, `kokoro` | yes |
 | `designed` | a text brief (draft) | `qwen_voice_design` only | **no** — every take is a new speaker |
 
@@ -57,7 +60,10 @@ Batch and Podcast; they appear in Design and as "Design drafts" in Voices.
 ## Studio
 
 Workspaces: Create, **Design**, Podcast, Batch, Research, Voices, History, MCP
-(`app/src/studio/App.tsx`). Design logic is split into pure domain code
+(`app/src/studio/App.tsx`). Create offers Faithful/Directed delivery for cloned
+voices (`delivery.ts`); Voices auditions a voice in several deliveries
+(`VoiceAudition.tsx`); Design pairs descriptions with duration-budgeted
+audition scripts and variations (`voiceIdeas.ts`). Design logic is split into pure domain code
 (`voiceDesign.ts`, contract-tested) and the page (`DesignPage.tsx`). All server
 access goes through `api.ts`, which negotiates capabilities (enhanced document,
 or OpenAPI probe for stock servers) and degrades features instead of failing.

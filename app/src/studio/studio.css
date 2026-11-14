@@ -172,3 +172,50 @@ button { color: inherit; }
 .take-verify.match, .take-verify.minor { color: var(--studio-mint); background: rgba(84,214,173,.07); }
 .take-verify.mismatch, .take-verify.error { color: var(--studio-amber); background: rgba(243,186,99,.08); }
 .take-verify.idle { display: none; }
+/* Delivery: faithful vs directed clone, direction presets */
+.delivery-switch { display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin: 0 0 14px; }
+.delivery-switch button { min-height: 44px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 6px 12px; text-align: left; }
+.delivery-switch button strong { font-size: 12px; }
+.delivery-switch button small { color: var(--studio-subtle); font-size: 10px; font-weight: 500; }
+.direction-field { margin-bottom: 14px; }
+.direction-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+/* Voice ideas: paired description + audition script */
+.idea-studio { display: grid; gap: 10px; margin: 6px 0 18px; padding: 14px; border: 1px solid var(--studio-border); border-radius: 13px; background: rgba(155,140,255,.04); }
+.idea-studio-head { display: flex; gap: 10px; align-items: flex-start; color: var(--studio-accent); }
+.idea-studio-head div { display: flex; flex-direction: column; gap: 3px; }
+.idea-studio-head strong { color: var(--studio-text); font-size: 13px; }
+.idea-studio-head span { color: var(--studio-muted); font-size: 11px; line-height: 1.5; }
+.idea-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.idea-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.idea-actions small { color: var(--studio-subtle); font-size: 11px; }
+.idea-board { margin-bottom: 22px; padding: 16px; border: 1px solid rgba(155,140,255,.3); border-radius: var(--studio-radius); background: var(--studio-panel); }
+.idea-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-top: 12px; }
+.idea-card { display: flex; flex-direction: column; gap: 7px; padding: 13px; border: 1px solid var(--studio-border); border-radius: 12px; background: var(--studio-card); }
+.idea-card header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.idea-card header strong { font-size: 13px; }
+.idea-card header span { color: var(--studio-mint); font-size: 11px; white-space: nowrap; }
+.idea-card header span.long { color: var(--studio-amber); }
+.idea-card p { margin: 0; font-size: 12px; line-height: 1.5; }
+.idea-concept { color: var(--studio-text); }
+.idea-instruct { color: var(--studio-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.idea-script { color: #d9dde3; font-style: italic; }
+.idea-card small { color: var(--studio-subtle); font-size: 10px; }
+.idea-card .studio-button { align-self: flex-start; margin-top: auto; }
+.script-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; }
+.duration-meter { position: relative; flex: 1 1 140px; min-width: 120px; height: 22px; overflow: hidden; border: 1px solid var(--studio-border); border-radius: 999px; background: #0d1014; }
+.duration-meter i { position: absolute; inset: 0 auto 0 0; background: rgba(84,214,173,.28); transition: width .2s; }
+.duration-meter.long i { background: rgba(255,190,92,.3); }
+.duration-meter.over i { background: rgba(255,111,121,.38); }
+.duration-meter.short i { background: rgba(120,160,255,.25); }
+.duration-meter span { position: relative; display: block; padding: 0 10px; color: var(--studio-text); font-size: 11px; line-height: 20px; }
+.field-warning .studio-hint { color: var(--studio-amber); }
+.field-error .studio-hint { color: var(--studio-red); }
+.take-actions { display: grid; gap: 6px; }
+.take-actions .studio-button { width: 100%; justify-content: center; }
+.take-brief { font-size: 11px; color: var(--studio-muted); }
+.take-brief summary { cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.take-brief p { margin: 6px 0 0; color: #cfd4da; font-style: italic; line-height: 1.5; }
+.voice-audition { display: grid; gap: 12px; margin: 18px 0; padding: 16px; border: 1px solid var(--studio-border); border-radius: 13px; background: rgba(255,255,255,.015); }
+.audition-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.trait-chip.suggested { border-style: dashed; }
+.trait-chip:disabled { opacity: .6; cursor: progress; }
