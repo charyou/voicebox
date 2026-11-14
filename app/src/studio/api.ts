@@ -16,6 +16,8 @@ import { buildBriefRefinementRequest, DESIGN_ENGINE, sanitizeRefinedBrief } from
 import { buildVoiceIdeasPrompt, finalizeIdeas, libraryIdeas, parseVoiceIdeas } from './voiceIdeas.ts';
 import type { VoiceIdea, VoiceIdeaRequest } from './voiceIdeas.ts';
 import { buildDirectionPrompt, parseDirections } from './delivery.ts';
+import { sparkIdea, sparkToInstruct, surpriseSpark } from './surprise.ts';
+import type { SurpriseLevel } from './surprise.ts';
 import type { QwenModelSize, StudioVoiceEngine } from './voices';
 
 const API = '/api';
@@ -663,6 +665,37 @@ export const studioApi = {
       }));
     }
     return { generations };
+  },
+  /**
+   * "Surprise me": a random persona spark, expanded by the assistant into a
+   * description (and optionally a matching script). Persona-only keeps the
+   * current script. Without an assistant the spark itself is the description.
+   */
+  surpriseVoice: async (payload: {
+    level: SurpriseLevel; language: string; withScript: boolean; currentScript: string; provider?: AssistProvider;
+  }) => {
+    const spark = surpriseSpark(payload.level, payload.language);
+    const result = await studioApi.voiceIdeas({
+      idea: sparkIdea(spark),
+      language: payload.language,
+      count: 1,
+      variation: payload.level === 'absurd' ? 'wild' : 'distinct',
+      expressiveness: payload.level === 'grounded' ? 'balanced' : 'bold',
+      styles: [],
+      target: payload.withScript ? 'both' : 'instruct',
+      currentScript: payload.withScript ? '' : payload.currentScript,
+    }, payload.provider || 'auto');
+    if (result.provider === 'library' || !result.ideas[0]) {
+      return { spark, instruct: sparkToInstruct(spark), script: null as string | null, provider: 'spark' as const, model: undefined };
+    }
+    const idea = result.ideas[0];
+    return {
+      spark,
+      instruct: idea.instruct,
+      script: payload.withScript ? idea.script : null,
+      provider: result.provider,
+      model: result.model,
+    };
   },
   /** Three delivery directions that suit a text (assistant + delivery guide). */
   suggestDirections: async (text: string, language: string, voiceHint: string, provider: AssistProvider = 'auto') => {

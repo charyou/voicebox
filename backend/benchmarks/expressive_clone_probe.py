@@ -56,6 +56,23 @@ TEXTS_DE = {
     ),
 }
 
+TEXTS_EN = {
+    "narration": (
+        "At the edge of the old town stands a small observatory. Every night someone patiently records which "
+        "stars grow brighter and which slowly disappear."
+    ),
+    "excited": (
+        "Wait a moment. This cannot be true! We have actually received a signal, after all these years. "
+        "I am getting goosebumps right now."
+    ),
+    "dry": (
+        "Naturally the printer gave up exactly when the presentation began. One might almost think it had "
+        "its own sense of drama."
+    ),
+}
+TEXTS = {"de": TEXTS_DE, "en": TEXTS_EN}
+LANGUAGE_NAMES = {"de": "German", "en": "English"}
+
 INSTRUCTS = {
     "joy_en": "Speak with growing excitement and joy, energetic, bright and fast.",
     "sad_en": "Speak in a sad, quiet voice, slow and heavy, close to tears.",
@@ -114,7 +131,7 @@ def resolve_references(base: str, prefixes: list[str]) -> list[Reference]:
     return refs
 
 
-def _rows_for(refs: list[Reference]) -> list[dict]:
+def _rows_for(refs: list[Reference], natives: tuple[str, ...] = NATIVE_CONTROLS) -> list[dict]:
     """The condition matrix. Every row is one synthesized clip."""
     rows: list[dict] = []
     for ref in refs:
@@ -124,7 +141,7 @@ def _rows_for(refs: list[Reference]) -> list[dict]:
         for instruct_key in INSTRUCTS:
             text_key = "dry" if instruct_key.startswith("ironic") else "excited"
             rows.append({"voice": ref.key, "condition": "cv_xvec", "text_key": text_key, "instruct_key": instruct_key})
-    for speaker in NATIVE_CONTROLS:
+    for speaker in natives:
         for text_key in TEXTS_DE:
             rows.append({"voice": speaker, "condition": "cv_native", "text_key": text_key, "instruct_key": None})
         for instruct_key in INSTRUCTS:
@@ -155,9 +172,13 @@ def generate(args: argparse.Namespace) -> Path:
         native_speaker_embedding,
     )
 
+    from backend.utils.windows_scheduling import configure_windows_scheduling
+
+    configure_windows_scheduling()  # same process conditions as the server (L-2026-11-17)
     refs = resolve_references(args.base_url, args.profiles)
     run_dir = RESULTS / (args.name or datetime.now().strftime("%Y%m%d-%H%M%S-hypA"))
     (run_dir / "wav").mkdir(parents=True, exist_ok=True)
+    texts_for = TEXTS[args.language]
     rows = _rows_for(refs)
     if args.limit:
         rows = rows[: args.limit]
@@ -194,7 +215,7 @@ def generate(args: argparse.Namespace) -> Path:
     )
 
     # Warmup (unmeasured) on each model.
-    language = "German"
+    language = LANGUAGE_NAMES[args.language]
     base.generate_voice_clone(text="Ein kurzer Aufwärmsatz.", language=language, voice_clone_prompt=[prompts[refs[0].key]["icl"]])
     generate_with_speaker_embeddings(cv, ["Ein kurzer Aufwärmsatz."], [natives["ryan"]], [language])
 
@@ -207,7 +228,7 @@ def generate(args: argparse.Namespace) -> Path:
     for condition, group in groups.items():
         for start in range(0, len(group), args.batch):
             chunk = group[start : start + args.batch]
-            texts = [TEXTS_DE[r["text_key"]] for r in chunk]
+            texts = [texts_for[r["text_key"]] for r in chunk]
             languages = [language] * len(chunk)
             torch.manual_seed(args.seed)
             torch.cuda.manual_seed_all(args.seed)
@@ -246,7 +267,7 @@ def generate(args: argparse.Namespace) -> Path:
                 records.append(
                     {
                         **row,
-                        "text": TEXTS_DE[row["text_key"]],
+                        "text": texts_for[row["text_key"]],
                         "instruct": INSTRUCTS.get(row["instruct_key"] or ""),
                         "wav": str(path.relative_to(run_dir)),
                         "duration_s": round(len(wav) / sr, 3),
@@ -268,6 +289,7 @@ def generate(args: argparse.Namespace) -> Path:
         "attention": "sdpa",
         "code_predictor": "upstream",
         "seed": args.seed,
+        "language": args.language,
         "batch": args.batch,
         "load_s": round(load_s, 1),
         "peak_allocated_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
@@ -313,6 +335,7 @@ def evaluate(args: argparse.Namespace) -> None:
 
     run_dir = Path(args.run)
     records = json.loads((run_dir / "records.json").read_text(encoding="utf-8"))
+    language = json.loads((run_dir / "meta.json").read_text(encoding="utf-8")).get("language", "de")
     emb = torch.load(run_dir / "embeddings.pt")
     checkpoint = next((REPO / "data" / "models" / "models--Qwen--Qwen3-TTS-12Hz-1.7B-Base" / "snapshots").iterdir())
     encoder = QwenSpeakerEncoder(checkpoint, device="cpu")
@@ -326,7 +349,7 @@ def evaluate(args: argparse.Namespace) -> None:
         row["waveform_passed"] = waveform_checks(wav, sr)["passed"]
         row["chars_per_s"] = round(len(row["text"]) / max(0.1, row["duration_s"]), 1)
         if not args.skip_asr:
-            hyp = _transcribe(args.base_url, path.read_bytes(), "de", args.asr_model)
+            hyp = _transcribe(args.base_url, path.read_bytes(), language, args.asr_model)
             row["asr"] = hyp
             row["wer"] = round(word_error_rate(row["text"], hyp), 3)
         print(row["id"], row["voice"], row["condition"], row.get("instruct_key"), row["speaker_sim"], row.get("wer"), flush=True)
@@ -513,6 +536,7 @@ def main() -> None:
     g.add_argument("--seed", type=int, default=1234)
     g.add_argument("--limit", type=int, default=0)
     g.add_argument("--name")
+    g.add_argument("--language", choices=sorted(TEXTS), default="de")
     e = sub.add_parser("evaluate")
     e.add_argument("--run", required=True)
     e.add_argument("--base-url", default=DEFAULT_BASE_URL)

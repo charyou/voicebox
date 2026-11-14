@@ -708,3 +708,50 @@ test('Direction suggestions carry the delivery guide and parse safely', async ()
   const result = await studioApi.suggestDirections('Hallo', 'de', '');
   assert.equal(result.directions[0].instruct, 'Whisper it.');
 });
+
+import { seededRandom, sparkIdea, sparkToInstruct, surpriseSpark } from '../src/studio/surprise.ts';
+
+test('Surprise sparks are reproducible, varied and follow the design guide', () => {
+  assert.equal(surpriseSpark('playful', 'de', 42).spark, surpriseSpark('playful', 'de', 42).spark);
+  const sparks = Array.from({ length: 60 }, (_, seed) => surpriseSpark('grounded', 'de', seed).spark);
+  assert.ok(new Set(sparks).size >= 55, 'neighbouring seeds give different personas');
+  const men = sparks.filter((spark) => spark.includes(' a man ')).length;
+  assert.ok(men > 15 && men < 45, `gender balance ${men}/60`);
+  for (const spark of sparks) {
+    assert.match(spark, /native German speaker/);
+    assert.doesNotMatch(spark, /in their|with a an|with a a /, 'grammatical persona text');
+  }
+  const absurd = surpriseSpark('absurd', 'en', 7);
+  assert.match(absurd.spark, /native English speaker/);
+  assert.match(sparkIdea(absurd), /deliberately absurd/);
+  assert.match(sparkToInstruct(absurd), /intelligible/);
+  const rng = seededRandom(5);
+  assert.ok(rng() >= 0 && rng() < 1);
+});
+
+test('Surprise me keeps the script by default and works without an assistant', async () => {
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('/engines/guides/')) return jsonResponse({ body: '' });
+    if (url.startsWith('/studio-control')) throw new TypeError('connection refused');
+    throw new Error(`Unexpected request ${url}`);
+  };
+  const offline = await studioApi.surpriseVoice({ level: 'absurd', language: 'de', withScript: false, currentScript: 'Mein Text.' });
+  assert.equal(offline.provider, 'spark');
+  assert.equal(offline.script, null, 'persona only');
+  assert.ok(offline.instruct.startsWith(offline.spark.spark));
+
+  let sent = null;
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.startsWith('/studio-control/assist/complete')) {
+      sent = JSON.parse(init.body);
+      return jsonResponse({ provider: 'chatgpt', model: 'm', text: '{"ideas":[{"title":"T","concept":"c","instruct":"Expanded persona","script":"Mein Text."}]}' });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+  const online = await studioApi.surpriseVoice({ level: 'grounded', language: 'de', withScript: false, currentScript: 'Mein Text.' });
+  assert.equal(online.instruct, 'Expanded persona');
+  assert.match(sent.input, /Surprise persona/);
+  assert.match(sent.input, /Keep "script" exactly/, 'persona-only asks the model to keep the script');
+});

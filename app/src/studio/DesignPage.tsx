@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   Heart,
+  Dices,
   Lightbulb,
   LoaderCircle,
   Play,
@@ -48,6 +49,7 @@ import {
   STYLE_DIRECTIONS,
 } from './voiceIdeas';
 import type { Expressiveness, IdeaTarget, VariationLevel, VoiceIdeaRequest } from './voiceIdeas';
+import type { SurpriseLevel } from './surprise';
 
 const LANGUAGES = ['de', 'en', 'fr', 'es', 'it', 'pt', 'zh', 'ja', 'ko', 'ru'];
 const PENDING = new Set(['loading_model', 'generating']);
@@ -160,6 +162,10 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const [ideaSource, setIdeaSource] = usePersistent<string | null>('voicebox-studio-design-idea-source', null);
   const [ideasPending, setIdeasPending] = useState<IdeaTarget | 'variations' | null>(null);
   const [previousLine, setPreviousLine] = useState<string | null>(null);
+  const [surpriseLevel, setSurpriseLevel] = usePersistent<SurpriseLevel>('voicebox-studio-design-surprise-level', 'playful');
+  const [surpriseWithScript, setSurpriseWithScript] = usePersistent('voicebox-studio-design-surprise-script', false);
+  const [surprising, setSurprising] = useState(false);
+  const [lastSpark, setLastSpark] = useState<string | null>(null);
   const [assist, setAssist] = useState<AssistStatus | null>(null);
   const [assistProvider, setAssistProvider] = usePersistent<AssistProvider>('voicebox-studio-assist-provider', 'auto');
   const [lastAssist, setLastAssist] = useState<string | null>(null);
@@ -286,6 +292,24 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
       void loadAssist();
     } finally {
       setIdeasPending(null);
+    }
+  };
+
+  const surprise = async () => {
+    setSurprising(true);
+    try {
+      const result = await studioApi.surpriseVoice({
+        level: surpriseLevel, language, withScript: surpriseWithScript, currentScript: line,
+        provider: effectiveProvider === 'local' ? 'local' : 'auto',
+      });
+      setPreviousBrief(brief);
+      setBrief(result.instruct);
+      if (result.script) { setPreviousLine(line); lineTouched.current = true; setLine(result.script); }
+      setLastSpark(`${result.spark.spark}${result.provider === 'spark' ? ' (used as is: no assistant)' : ` → expanded by ${describeSource(result.provider, result.model)}`}`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'No surprise this time.');
+    } finally {
+      setSurprising(false);
     }
   };
 
@@ -595,6 +619,18 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
                 );
               })}</div>
             </div>
+            <div className="surprise-row">
+              <div className="segmented" role="radiogroup" aria-label="How surprising">
+                {([['grounded', 'Grounded'], ['playful', 'Playful'], ['absurd', 'Absurd']] as const).map(([value, label]) => (
+                  <button type="button" key={value} role="radio" aria-checked={surpriseLevel === value} className={surpriseLevel === value ? 'active' : ''} onClick={() => setSurpriseLevel(value)}>{label}</button>
+                ))}
+              </div>
+              <label className="inline-check"><input type="checkbox" checked={surpriseWithScript} onChange={(event) => setSurpriseWithScript(event.target.checked)} /> with a fitting script</label>
+              <Button onClick={surprise} disabled={surprising || Boolean(ideasPending)} title="A random persona; your script stays unless you tick “with a fitting script”">
+                {surprising ? <LoaderCircle className="spin" size={15} /> : <Dices size={15} />} Surprise me
+              </Button>
+            </div>
+            {lastSpark && <small className="surprise-spark">Spark: {lastSpark}</small>}
             <div className="idea-actions">
               <Button onClick={suggestIdeas} disabled={Boolean(ideasPending)}>
                 {ideasPending === 'both' ? <LoaderCircle className="spin" size={15} /> : <Lightbulb size={15} />} Suggest {count} ideas

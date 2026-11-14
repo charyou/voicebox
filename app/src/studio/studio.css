@@ -219,3 +219,6 @@ button { color: inherit; }
 .audition-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .trait-chip.suggested { border-style: dashed; }
 .trait-chip:disabled { opacity: .6; cursor: progress; }
+.surprise-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inline-check { display: inline-flex; align-items: center; gap: 6px; color: var(--studio-muted); font-size: 12px; }
+.surprise-spark { color: var(--studio-subtle); font-size: 11px; line-height: 1.5; }
