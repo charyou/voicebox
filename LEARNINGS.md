@@ -364,7 +364,14 @@ Primary metric: server-measured inference ms per generated acoustic frame
 - **Implication:** the weak-clone problems were reference quality, not the
   method. Accent removal for built-in speakers is a listening question
   (`accent-aiden-20261115/listen.html`).
-- **Status:** measured; subjectively open.
+- **Status:** measured. **Owner listening 2026-11-15 (accent probe):** no
+  instruction makes an English built-in speaker sound native German. The short
+  English "native German speaker, standard High German" direction helped Aiden
+  somewhat but made him *too* clear and over-articulated; for Ryan the
+  no-direction take was better than with it. The detailed phonetic direction
+  kept an English tinge; the German-language direction had a strong English
+  accent. For native-sounding German use a German voice (clone or design),
+  not an accent instruction on Aiden/Ryan.
 
 ## How to maintain this document
 

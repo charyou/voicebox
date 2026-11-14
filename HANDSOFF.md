@@ -92,7 +92,8 @@ Listening pages (local, ignored): `backend/tests/results/expressive/<run>/listen
 best; dialect needs script + accent named; acoustic age excellent;
 occasional female takes for male descriptions in both graph and upstream
 (sampling, not graph). **Next:** listen to `hypA-20261114` /
-`hypA-hq-en-20261115` / `accent-aiden-20261115` and judge (1) whether directed clones still sound
+`hypA-hq-en-20261115` and judge (accent probe answered: instructions do not
+make Aiden/Ryan native German, L-2026-11-19) (1) whether directed clones still sound
 like their reference, (2) whether the acoustic "68"/"85" designs sound old and
 the Bavarian-script takes sound Bavarian; then decide whether "Directed" loses
 its experimental label and whether the Design default mode stays graph.

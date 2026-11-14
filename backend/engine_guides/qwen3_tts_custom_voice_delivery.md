@@ -43,6 +43,11 @@ turned into the speaker vector). The 0.6B model ignores instructions.
   direction in English.
 - Strong directions move a cloned voice further from its reference identity
   than neutral rendering; moderate wording keeps it recognisable.
+- Directions cannot remove a built-in speaker's accent. Asking the English
+  speakers (Aiden, Ryan) to sound like native German speakers at best made
+  them over-articulated, phonetic detail left an English tinge, and a German
+  direction was worse (listening, LEARNINGS L-2026-11-19). For native German,
+  use a German cloned or designed voice.
 - Subtle attitudes (irony, sarcasm) depend on the text carrying the attitude
   too: write the line so it already sounds ironic.
 
