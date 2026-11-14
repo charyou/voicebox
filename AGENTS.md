@@ -312,6 +312,7 @@ UX, persistence, supervision or its HTTP contracts also read
 | `COMPATIBILITY-LEDGER.md` | divergences from upstream and private-API use |
 | `ROADMAP.md` / `ROADMAP-STATUS.md` | ROCm research plan / phase evidence |
 | `tools/studio/HANDOFF.md` | Studio product reasoning and failure lessons |
+| `docs/harvest/` | dated session harvests: pitfalls, opportunities, retrospectives (immutable; items graduate to `HANDSOFF.md`/ADRs) |
 | `CHANGELOG.md` | generated release notes; edit only `[Unreleased]` |
 
 Each fact has one home; link instead of copying. Verify changing external

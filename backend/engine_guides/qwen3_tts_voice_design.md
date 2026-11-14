@@ -30,24 +30,28 @@ description: generate several takes and keep the best.
   slow, with audible breaths" beats "nice mature voice".
 - Combine several dimensions; "male voice" alone yields a generic speaker.
 - Avoid contradictions (high-pitched *and* deep bass) and stacked synonyms.
-- 20–80 words is a good default. Long descriptions (measured up to ~870
-  characters) render cleanly and slightly more consistently; every sentence
+- **Prefer detailed descriptions (about 40–150 words).** In listening tests
+  an ~870-character description sounded best, ~200 characters good, and a
+  one-line description produced an exaggerated pitch range. Every sentence
   should add a distinct, audible attribute, never a contradiction.
 - Never ask to imitate a real person.
 
 ## Known model limits
 - **Age:** "a man in his sixties" sounds barely different from "in his
-  forties". Name age-related acoustics explicitly — thinner or rougher
+  forties" (listening: "too young"). Name age-related acoustics explicitly — thinner or rougher
   timbre, less breath support, slower tempo, slight tremor, lower energy.
   Measured: a strong description (about 85, frail, quavering, slow) slowed
   speech consistently (7.5–11 chars/s vs ~14); a moderate one (68, slightly
   rough) only in some takes. Design several takes and pick by ear; very frail
   voices lose some intelligibility (LEARNINGS L-2026-11-10).
-- **Accents and dialects:** only Chinese dialects are trained. German regional
-  colour (Bavarian, Saxon, Swiss) is weak from the description alone; it
-  works better when the *script itself* contains dialect words and spellings
-  ("Servus", "a bisserl", "ned", "i hob") and the description asks for the
-  regional accent. Foreign-language voices can drift toward an English accent.
+- **Accents and dialects:** only Chinese dialects are trained, yet German
+  dialect works when **both** hold: the *script* is written in dialect
+  ("Servus", "a bisserl", "ned", "i hob") **and** the description names the
+  regional accent. Listening: a detailed English description or a German
+  description, each with a Bavarian script, gave a very convincing dialect; a
+  Bavarian script without the accent in the description sounded slightly
+  English; a Bavarian description with a standard-German script was not
+  Bavarian at all. Dialect is the one case where a German description is fine.
 - **Variety:** takes for one description share its core traits; to explore,
   vary the description itself (age, temperament, texture, context), not just
   the seed.

@@ -31,6 +31,11 @@ transcripts, or secrets.
 - VoiceDesign probes: age needs acoustic descriptors; English descriptions
   only; 872-char descriptions are fine → instruct limit 500 → 2,000.
 - Sign in with ChatGPT verified end to end (model gpt-6.1-sol).
+- Design "Surprise me": random persona sparks (grounded/playful/absurd),
+  persona-only by default, expanded by the assistant or used as is offline.
+- Owner listening qualified detailed descriptions, dialect-in-script and
+  acoustic age (L-2026-11-18); HQ English clones and an Aiden accent probe
+  (L-2026-11-19); harvest `docs/harvest/2026-11-15-session-21.md`.
 - Served Qwen 1.7–2.8× faster on Windows: the server now requests 1 ms timer
   resolution and opts out of power throttling; unloaded models are actually
   freed (`gc.collect()`; 4.3 GB → 0.15 GB).

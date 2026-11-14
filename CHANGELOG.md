@@ -34,6 +34,9 @@ without guessing from GPU vendor or server version.
   "more like this" from any take. Audition scripts are sized to about 20–25
   seconds of speech based on the voice's measured pace and are never cut
   mid-sentence.
+- **Surprise me.** Design can propose a random persona — grounded, playful
+  or deliberately absurd — and turn it into a voice description, keeping
+  your script unless you ask for a matching one.
 - **Longer voice descriptions.** Descriptions may now be up to 1,500 characters
   in Studio (2,000 via the API); age presets describe audible age traits.
 - **Much faster generation on Windows.** The server no longer runs with

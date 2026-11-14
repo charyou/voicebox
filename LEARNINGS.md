@@ -238,7 +238,9 @@ Primary metric: server-measured inference ms per generated acoustic frame
   (concurrent server work).
 - **Implication:** the first observation is unattributed and withdrawn; graph
   stays the default for design candidates (ADR-0003).
-- **Status:** measured, n=4 per cell.
+- **Status:** measured, n=4 per cell. **Dated note 2026-11-15:** the owner
+  heard a female take among the 4 graph takes of the first run, and female
+  outliers in upstream sets too (L-2026-11-18): not graph-specific.
 
 ## L-2026-11-15 · Speaker-vector blends interpolate smoothly; baking preserves them
 
@@ -303,6 +305,66 @@ Primary metric: server-measured inference ms per generated acoustic frame
   upstream PR candidate (runtime/environment). A clean same-build A/B with the
   switch off and a 30-request production run are still to do.
 - **Status:** implemented, measured (n = 2–3 warm runs per cell).
+
+## L-2026-11-18 · Owner listening of the VoiceDesign probe (`hypC-20261114`)
+
+- **Finding (human judgement, owner, 2026-11-15; first subjective
+  qualification in this repo for VoiceDesign):**
+  - **Description length:** 872-char description "very good", 204-char
+    "good", 45-char short description has an exaggerated pitch range. Longer,
+    detailed descriptions are better, not just tolerated.
+  - **Bavarian:** the dialect comes from the script. Detailed English
+    description + Bavarian script and **German description + Bavarian script**
+    both very good ("very good dialect"; detailed English possibly slightly
+    better). Bavarian script with a description that does not mention the
+    accent has an English tinge. Standard-German script + Bavarian description
+    is not Bavarian (short description worst).
+  - **Age:** acoustic 68-year-old description "excellent"; "in his sixties"
+    too young; German-language age description mostly fails.
+  - **Gender flips:** acoustic 68-year-old on graph "hit and miss, some
+    really good", one take came out as a **female voice**. The owner then
+    noted female outliers in *other* (upstream) male sets as well: occasional
+    gender flips are a VoiceDesign sampling property, not attributable to
+    graph.
+- **Evidence limits:** n=4 takes per condition; F0 (YIN) cannot detect gender
+  flips here (male Bavarian takes measured 200–316 Hz from lively delivery and
+  octave errors), so gender correctness needs listening or a speaker-vector
+  gender check. The paired `hypC2` run (L-2026-11-14) showed no median shift
+  but has not been listened to.
+- **Implication:** recommend detailed descriptions; carry dialect in the script
+  *and* name it in the description (English detailed or German both work for
+  dialect, unlike age); graph stays the design default; an automatic
+  speaker-vector gender check could flag flipped takes (harvest U11).
+- **Status:** subjectively qualified for length, dialect and age; gender
+  flips observed in both modes (rate unmeasured).
+
+## L-2026-11-19 · High-quality clones in English; built-in speakers' German accent
+
+- **Finding:** with clean, high-quality references (two male clones, English
+  texts) every path is intelligible, including Base ICL, which failed on the
+  weak conversational reference (L-2026-11-09). Directions act on these clones
+  in English, **including whisper** (unlike the German weak clones). Whether a
+  CustomVoice built-in speaker (Aiden, Ryan) can be made to sound like a native
+  German speaker by instruction cannot be judged by ASR.
+- **Evidence (2026-11-15):**
+  - `hypA-hq-en-20261115` (Patrick Stewart, Friedrich Merz 20 s clones; local
+    test profiles only; 48 clips, seed 1234, standalone with Windows
+    scheduling): WER median 0.000 for Base ICL, Base x-vector, directed and
+    native (max 0.087). Paired direction deltas on clones (n=2 each): joy
+    +61 Hz F0, +1.8 dB; sad −22 Hz, −4.0 dB, −2.3 chars/s; whisper −21 Hz,
+    −2.7 dB, −2.2 chars/s; angry +35 Hz F0-IQR. German-language joy did not
+    act (−17 Hz IQR) — same as for German clones. Identity: rank-1 6/6
+    directed neutral, 5/6 Base ICL; with only two references the centred
+    metric is unstable (joy 0.18 centred similarity): judge identity by ear.
+  - `accent-aiden-20261115` (German texts × no / English short / English
+    phonetic / German accent instructions for Aiden; Ryan and a German clone
+    as controls): Whisper-small WER median 0.000 in every condition (one
+    phonetic-instruction take 0.312). ASR transcribes accented German
+    correctly, so it is no accent metric.
+- **Implication:** the weak-clone problems were reference quality, not the
+  method. Accent removal for built-in speakers is a listening question
+  (`accent-aiden-20261115/listen.html`).
+- **Status:** measured; subjectively open.
 
 ## How to maintain this document
 

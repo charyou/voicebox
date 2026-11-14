@@ -86,8 +86,13 @@ Listening pages (local, ignored): `backend/tests/results/expressive/<run>/listen
 - Runaway guard truncates rather than repairs; truncated outputs surface as
   runtime events only.
 
-**Exact next action:** listen to `hypA-20261114/listen.html` and
-`hypC-20261114/listen.html` and judge (1) whether directed clones still sound
+**Opportunities and pitfalls:** `docs/harvest/2026-11-15-session-21.md` (ranked; quick wins P1, P5, U3, U8).
+
+**Owner listening 2026-11-15** (`hypC`, L-2026-11-18): detailed descriptions
+best; dialect needs script + accent named; acoustic age excellent;
+occasional female takes for male descriptions in both graph and upstream
+(sampling, not graph). **Next:** listen to `hypA-20261114` /
+`hypA-hq-en-20261115` / `accent-aiden-20261115` and judge (1) whether directed clones still sound
 like their reference, (2) whether the acoustic "68"/"85" designs sound old and
 the Bavarian-script takes sound Bavarian; then decide whether "Directed" loses
 its experimental label and whether the Design default mode stays graph.

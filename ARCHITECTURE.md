@@ -64,7 +64,8 @@ Workspaces: Create, **Design**, Podcast, Batch, Research, Voices, History, MCP
 (`app/src/studio/App.tsx`). Create offers Faithful/Directed delivery for cloned
 voices (`delivery.ts`); Voices auditions a voice in several deliveries
 (`VoiceAudition.tsx`); Design pairs descriptions with duration-budgeted
-audition scripts and variations (`voiceIdeas.ts`). Design logic is split into pure domain code
+audition scripts and variations (`voiceIdeas.ts`) and offers random persona
+sparks (`surprise.ts`). Design logic is split into pure domain code
 (`voiceDesign.ts`, contract-tested) and the page (`DesignPage.tsx`). All server
 access goes through `api.ts`, which negotiates capabilities (enhanced document,
 or OpenAPI probe for stock servers) and degrades features instead of failing.
