@@ -184,8 +184,12 @@ Primary metric: server-measured inference ms per generated acoustic frame
     listening; metrics cannot judge it.
 - **Implication:** guide and Studio trait chips must describe age acoustics,
   stay English, and carry dialect in the script (Hypothesis E).
-- **Status:** measured (n=4 per condition); see L-2026-11-12 for the graph
-  observation in the same run.
+- **Status:** measured (n=4 per condition). **Dated note 2026-11-14
+  (`hypC2`, seed 777):** the 68-year-old acoustic slowdown did not repeat
+  (13.35 chars/s vs 14.55 for the 40-year-old), while the 85-year-old stayed
+  slower in both runs (11.0 / 9.3 vs 7.45 before). Age control is real for
+  strong descriptions but seed-dependent for moderate ones; judge by
+  listening, design several takes.
 
 ## L-2026-11-11 · Paired description + script generation works with ChatGPT
 
@@ -220,6 +224,21 @@ Primary metric: server-measured inference ms per generated acoustic frame
   answers with model `gpt-6.1-sol` (checked 2026-11-14). Supersedes the
   "real sign-in not yet performed" status of L-2026-11-06.
 - **Status:** verified end to end through the Studio proxy.
+
+## L-2026-11-14 · Graph CodePredictor does not change VoiceDesign voice character (paired check)
+
+- **Finding:** in `hypC` the graph run of one description came out at
+  F0 168 Hz vs 91 Hz upstream — possibly the numerical-path drift reported for
+  a C++ port (audio.cpp #1244). A paired re-run did not reproduce it.
+- **Evidence (2026-11-14, `hypC2-graph-vs-upstream`, 5 descriptions × upstream
+  and graph × 4 takes, seed 777):** same-description centroid similarity
+  upstream↔graph 0.995–0.999; F0 medians within 3–8 Hz (68-year-old 101 vs
+  109); within-description similarity equal (0.965–0.983); WER max 0.226
+  (graph, 85-year-old) vs 0.065. Timings in this run are not comparable
+  (concurrent server work).
+- **Implication:** the first observation is unattributed and withdrawn; graph
+  stays the default for design candidates (ADR-0003).
+- **Status:** measured, n=4 per cell.
 
 ## L-2026-11-15 · Speaker-vector blends interpolate smoothly; baking preserves them
 

@@ -31,8 +31,8 @@ them first. Evidence: `LEARNINGS.md` L-2026-11-09…14. Decisions: ADR-0005
   use mean-centred cosine + rank-1 identification.
 - German instructs fail for VoiceDesign (wrong pitch) and barely act on
   directed clones; English everywhere.
-- "Sixties" without acoustic descriptors does not age a voice; acoustic
-  descriptors do. Long descriptions (872 chars) are fine — the 500 cap was a
+- "Sixties" without acoustic descriptors does not age a voice; strong
+  acoustic descriptors do (moderate ones only in some takes). Long descriptions (872 chars) are fine — the 500 cap was a
   product choice, now 2,000.
 - Base ICL is fragile with a conversational reference (2/3 garbage takes,
   one runaway) while vector conditioning of the same voice was clean.
@@ -69,8 +69,8 @@ Listening pages (local, ignored): `backend/tests/results/expressive/<run>/listen
 ### Risks
 
 - Directed identity is judged by the conditioning encoder itself (optimistic).
-- Graph CodePredictor may change VoiceDesign voice character; see
-  L-2026-11-14 for the paired reproduction result.
+- A suspected graph-induced voice-character shift did not reproduce in a
+  paired run (L-2026-11-14); graph stays the design default.
 - Runaway guard truncates rather than repairs; truncated outputs surface as
   runtime events only.
 

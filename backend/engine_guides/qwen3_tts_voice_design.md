@@ -39,9 +39,10 @@ description: generate several takes and keep the best.
 - **Age:** "a man in his sixties" sounds barely different from "in his
   forties". Name age-related acoustics explicitly — thinner or rougher
   timbre, less breath support, slower tempo, slight tremor, lower energy.
-  Measured: such a description slowed a 68-year-old to ~10 chars/s (vs ~13.6)
-  and an 85-year-old to ~7.5; very frail voices lose some intelligibility
-  (LEARNINGS L-2026-11-10).
+  Measured: a strong description (about 85, frail, quavering, slow) slowed
+  speech consistently (7.5–11 chars/s vs ~14); a moderate one (68, slightly
+  rough) only in some takes. Design several takes and pick by ear; very frail
+  voices lose some intelligibility (LEARNINGS L-2026-11-10).
 - **Accents and dialects:** only Chinese dialects are trained. German regional
   colour (Bavarian, Saxon, Swiss) is weak from the description alone; it
   works better when the *script itself* contains dialect words and spellings
