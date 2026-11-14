@@ -203,7 +203,7 @@ def evaluate(args: argparse.Namespace) -> None:
 
 
 def write_listening_page(run_dir: Path, records: list[dict]) -> None:
-    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name, write_page
 
     begin_page(run_dir)
     by_condition: dict[str, list[dict]] = {}
@@ -221,7 +221,7 @@ def write_listening_page(run_dir: Path, records: list[dict]) -> None:
             parts.append(f"<td>{audio_cell(r['wav'], name)}<br>F0 {r.get('f0_median')} · {r['duration_s']} s · "
                          f"WER {r.get('wer', '')}</td>")
         parts.append("</tr></table>")
-    (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
+    write_page(run_dir, parts)
 
 
 def main() -> None:

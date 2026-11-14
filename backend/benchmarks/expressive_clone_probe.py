@@ -420,7 +420,7 @@ def _voice_names(run_dir: Path) -> dict[str, str]:
 
 
 def _write_listening_page(run_dir: Path, records: list[dict]) -> None:
-    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name, write_page
 
     begin_page(run_dir)
     names = _voice_names(run_dir)
@@ -447,7 +447,7 @@ def _write_listening_page(run_dir: Path, records: list[dict]) -> None:
                 f"<td>{r.get('f0_median', '')} / {r.get('f0_iqr', '')}</td></tr>"
             )
         parts.append("</table>")
-    (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
+    write_page(run_dir, parts)
 
 
 # ── Hypothesis B: blending and baking ────────────────────────────────────
@@ -535,7 +535,7 @@ def blend(args: argparse.Namespace) -> Path:
 
 
 def write_blend_page(run_dir: Path, records: list[dict]) -> None:
-    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name, write_page
 
     begin_page(run_dir)
     parts = ["<!doctype html><meta charset=utf-8><title>Voice blends</title><style>body{font:14px system-ui;margin:24px}"
@@ -556,7 +556,7 @@ def write_blend_page(run_dir: Path, records: list[dict]) -> None:
         parts.append(f"<tr><td>{html.escape(pair)}</td><td>{condition}</td><td>{cell}</td>"
                      f"<td>→A {r['sim_out_to_a']} · →B {r['sim_out_to_b']} · →mix {r['sim_out_to_blend']}</td></tr>")
     parts.append("</table>")
-    (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
+    write_page(run_dir, parts)
 
 
 def main() -> None:

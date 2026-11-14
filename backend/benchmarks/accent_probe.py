@@ -127,7 +127,7 @@ SPEAKER_NAMES = {"aiden": "Aiden", "ryan": "Ryan", "german_clone": "German clone
 
 
 def write_listening_page(run_dir: Path, records: list[dict]) -> None:
-    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name, write_page
 
     begin_page(run_dir)
     groups: dict[str, list[dict]] = {}
@@ -146,7 +146,7 @@ def write_listening_page(run_dir: Path, records: list[dict]) -> None:
         )
         parts.append(f"<tr><td><b>{html.escape(key)}</b><br><small>{html.escape(instruct)}</small></td>{cells}</tr>")
     parts.append("</table>")
-    (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
+    write_page(run_dir, parts)
 
 
 def main() -> None:
