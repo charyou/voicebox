@@ -221,6 +221,26 @@ Primary metric: server-measured inference ms per generated acoustic frame
   "real sign-in not yet performed" status of L-2026-11-06.
 - **Status:** verified end to end through the Studio proxy.
 
+## L-2026-11-15 · Speaker-vector blends interpolate smoothly; baking preserves them
+
+- **Finding:** norm-preserving linear blends of two speaker vectors rendered
+  through CustomVoice move monotonically from one voice to the other, and
+  "baking" (render the 0.5 blend, re-extract its vector, render again) keeps
+  the blend closely. Whether the in-between voices are distinct, natural and
+  reusable is a listening question the metrics cannot answer.
+- **Evidence (2026-11-14, `hypB-20261114`, t = 0/0.25/0.5/0.75/1, one German
+  text, seed 1234; raw ECAPA cosine, which compresses distances):** female ×
+  male design: similarity to A 0.988 → 0.962 while to B 0.966 → 0.993; two
+  similar male designs: flat (endpoints already 0.988 apart); design × native
+  Ryan: to Ryan 0.911 → 0.945. Baked vector vs blend 0.986–0.995. Native
+  speaker rows render at only ~0.945 to their own row (table rows are close
+  to, not inside, the encoder's output space). One t=0.25 render ran 18.4 s
+  vs ~13 s for its neighbours (unattributed single observation).
+- **Implication:** blending is technically sound and cheap (no new model);
+  product value depends on listening. Not exposed in Studio yet; probe
+  tooling (`expressive_clone_probe blend`) stays.
+- **Status:** measured; subjectively unqualified.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

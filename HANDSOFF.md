@@ -1,6 +1,88 @@
-# AMD/ROCm Performance Handoff
+# Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 20 (2026-11-13): VoiceDesign end to end
+## Current state — Session 21 (2026-11-14): expressive voices, voice discovery, agent contract
+
+**Branch:** `feature/voicedesign-studio` (local commits only, not pushed).
+`AGENTS.md`/`CLAUDE.md` were rewritten around the product North Star; read
+them first. Evidence: `LEARNINGS.md` L-2026-11-09…14. Decisions: ADR-0005
+(one identity, faithful/directed renderings), ADR-0006 (engine guides).
+
+| Item | State |
+|---|---|
+| Agent contract (`AGENTS.md` = `CLAUDE.md`) | rewritten; old ROCm research state moved verbatim to `ROADMAP-STATUS.md` |
+| CustomVoice on the shared Qwen core | implemented, unit-tested, **runs on ROCm via the real server** |
+| Directed clones (cloned profile → speaker vector → CustomVoice + direction) | implemented; **measured on ROCm** (100 % rank-1 identity, WER ≤ 0.09, directions audible except whisper/German); **not subjectively qualified** |
+| Standalone Base speaker encoder | implemented; parity with full Base = cosine 1.000 |
+| Runaway guard (text-length `max_new_tokens`) | implemented for all Qwen engines; observed capping a real runaway (49 s instead of >14 min) |
+| Engine guides + `/engines/guides` + MCP `voice_guide`/`design_voices`/`keep_voice`/`generation_status`/`speak(instruct)` | implemented, tested, MCP tools listed and `voice_guide` called live |
+| Studio: Create/Batch Faithful–Directed, direction presets, "Suggest for this text" | implemented; browser-verified incl. live ChatGPT suggestions and a directed render |
+| Studio Design: voice ideas, variation/range/style controls, regenerate description/script, "More like this", duration meter | implemented; ideas browser-verified with live ChatGPT; render path covered by contract tests |
+| Studio Voices: "Try deliveries" | implemented; typecheck/build only |
+| Instruct limit 500 → 2,000 (Studio 1,500) | implemented on measured evidence |
+| Hypothesis B (blend/bake) | research tooling + measurement; **not productized** |
+| Sign in with ChatGPT | **verified end to end** (gpt-6.1-sol) |
+| Tests | backend 287 passed / 7 skipped / 2 pre-existing environment failures; Studio 28 contract tests, typecheck, Vite build |
+
+### Confirmed facts and corrected assumptions
+
+- Base and CustomVoice share the speaker slot: Base's ECAPA vector injected
+  into CustomVoice keeps identity in German (rank-1 among 4 voices: 60/60).
+- Raw ECAPA cosine is not an identity metric (different speakers 0.92–0.99);
+  use mean-centred cosine + rank-1 identification.
+- German instructs fail for VoiceDesign (wrong pitch) and barely act on
+  directed clones; English everywhere.
+- "Sixties" without acoustic descriptors does not age a voice; acoustic
+  descriptors do. Long descriptions (872 chars) are fine — the 500 cap was a
+  product choice, now 2,000.
+- Base ICL is fragile with a conversational reference (2/3 garbage takes,
+  one runaway) while vector conditioning of the same voice was clean.
+- ChatGPT access through SIWC works for this account (corrects Session 20's
+  "not yet verified").
+
+### Commands run
+
+```powershell
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_clone_probe generate --profiles 55837816 658fcad1 80d8ff5a 25cf7c25 --batch 4 --name hypA-20261114
+backend\venv\Scripts\python.exe -m backend.benchmarks.expressive_clone_probe evaluate --run backend\tests\results\expressive\hypA-20261114
+backend\venv\Scripts\python.exe -m backend.benchmarks.expressive_analysis --run backend\tests\results\expressive\hypA-20261114
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.voice_design_probe generate --name hypC-20261114
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_clone_probe blend --profiles 55837816 658fcad1 8af529c3 80d8ff5a --pairs 55837816+658fcad1 8af529c3+80d8ff5a 658fcad1+ryan --name hypB-20261114
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.voice_design_probe generate --name hypC2-graph-vs-upstream --seed 777 --only age40_short age68_acoustic age85_acoustic bav_detailed_std len_medium --modes upstream graph
+backend\venv\Scripts\python.exe -m pytest backend\tests -q --ignore=backend\tests\test_all_models_e2e.py --ignore=backend\tests\test_profile_duplicate_names.py --ignore=backend\tests\results
+cd app; npm run typecheck; npm run test:studio-contracts; npx vite build --outDir ..\backend\tests\.tmp-session21-build
+```
+
+Listening pages (local, ignored): `backend/tests/results/expressive/<run>/listen.html`.
+
+### Not run / open
+
+- Blind human A/B: directed vs faithful identity; VoiceDesign age/Bavarian
+  takes; blends. Automated metrics cannot judge dialect or character.
+- Performance qualification of directed rendering (only probe timings, B4
+  84–110 ms/frame typical); no 30-request production run for CustomVoice.
+- Podcast per-speaker delivery mode with per-line directions (job snapshot
+  must persist engine/instruct per row).
+- Blending as a product feature (decide after listening).
+- `qwen-tts` private helpers are version-guarded (0.1.1); an upgrade must
+  re-run `test_expressive_voice.py` and one live directed render.
+
+### Risks
+
+- Directed identity is judged by the conditioning encoder itself (optimistic).
+- Graph CodePredictor may change VoiceDesign voice character; see
+  L-2026-11-14 for the paired reproduction result.
+- Runaway guard truncates rather than repairs; truncated outputs surface as
+  runtime events only.
+
+**Exact next action:** listen to `hypA-20261114/listen.html` and
+`hypC-20261114/listen.html` and judge (1) whether directed clones still sound
+like their reference, (2) whether the acoustic "68"/"85" designs sound old and
+the Bavarian-script takes sound Bavarian; then decide whether "Directed" loses
+its experimental label and whether the Design default mode stays graph.
+
+---
+
+## Previous state — Session 20 (2026-11-13): VoiceDesign end to end
 
 **Branch:** `feature/voicedesign-studio` from `a3977e9` (tag
 `baseline/pre-voicedesign-2026-11-13`); not pushed. Verified backup:

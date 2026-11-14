@@ -20,6 +20,27 @@ without guessing from GPU vendor or server version.
   chosen take against its text, and saves it as a reusable voice that works in
   Create, Batch, Podcast and MCP. An optional assistant polishes descriptions
   through a "Sign in with ChatGPT" connection or the local model.
+- **Saved voices can now act.** Cloned and designed voices can be rendered
+  "Directed": Qwen CustomVoice speaks with the voice's identity and follows a
+  delivery direction (excited, sad, angry, dry irony, dramatic, or your own
+  words). Create and Batch offer Faithful (closest to the reference, still the
+  default) or Directed; Voices compares several deliveries of one voice side
+  by side; the assistant can suggest directions that suit a script. Directed
+  delivery is marked experimental.
+- **Voice ideas instead of blank forms.** Design writes matching voice
+  descriptions and audition scripts together (ChatGPT, the local model, or a
+  built-in idea library), lets you ask for similar, distinct or wild
+  variations, regenerate only the description or only the script, and render
+  "more like this" from any take. Audition scripts are sized to about 20–25
+  seconds of speech based on the voice's measured pace and are never cut
+  mid-sentence.
+- **Longer voice descriptions.** Descriptions may now be up to 1,500 characters
+  in Studio (2,000 via the API); age presets describe audible age traits.
+- **Long-running generations stop sooner.** Qwen generation length is bounded
+  by the text, so a runaway take no longer blocks a whole batch for minutes.
+- **Agents can design and direct voices.** New MCP tools design voices, keep a
+  take as a voice, report a generation's status, provide model-specific
+  writing guidance, and speak with a delivery direction.
 - **Existing preset voices are visible and selectable.** Studio groups Qwen
   CustomVoice and Kokoro presets with reference clones, routes Create requests
   through the profile's compatible engine, and shows installed versus loaded

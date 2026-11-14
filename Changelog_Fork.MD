@@ -6,6 +6,47 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 21 — 2026-11-14 — Expressive voices, AI-assisted discovery, agent contract
+
+### Changes
+
+- Rewrote `AGENTS.md`/`CLAUDE.md` around the product North Star and
+  engineering contract (durable rules only); the old ROCm research state moved
+  verbatim to `ROADMAP-STATUS.md`.
+- Qwen CustomVoice now runs on the shared optimized Qwen core and renders
+  cloned profiles as **directed clones** (Base speaker vector from a standalone
+  encoder + English delivery direction). Measured in German: 100 % rank-1
+  identity, clean WER, working angry/joy/sad/ironic directions; whisper and
+  German directions do not transfer (`LEARNINGS.md` L-2026-11-09).
+- Text-length runaway guard for every Qwen engine (a runaway had held a B4
+  batch >14 min; capped 49 s).
+- Engine guides (model knowledge packs) with `/engines/guides` and MCP tools
+  `voice_guide`, `design_voices`, `keep_voice`, `generation_status`,
+  `speak(instruct)`; capability `expressive_clone`; ADR-0005/0006.
+- Studio: Faithful/Directed delivery in Create and Batch with presets and
+  "Suggest for this text"; Design voice ideas (description + audition script
+  pairs via ChatGPT/local/library, variation and range controls, regenerate
+  either field, "More like this" with feedback, duration meter calibrated by
+  measured pace, 20–25 s target / 30 s max); Voices "Try deliveries".
+- VoiceDesign probes: age needs acoustic descriptors; English descriptions
+  only; 872-char descriptions are fine → instruct limit 500 → 2,000.
+- Sign in with ChatGPT verified end to end (model gpt-6.1-sol).
+
+### Files changed
+
+- `AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `HANDSOFF.md`,
+  `ROADMAP-STATUS.md`, `COMPATIBILITY-LEDGER.md`, `Changelog_Fork.MD`,
+  `CHANGELOG.md`, `docs/adr/0005-*.md`, `docs/adr/0006-*.md`,
+  `tools/studio/HANDOFF.md`
+- `backend/backends/{qwen_speaker,qwen_custom_voice_backend,pytorch_backend,qwen_voice_design_backend,__init__}.py`,
+  `backend/engine_guides/*.md`, `backend/services/{engine_guides,generation,profiles}.py`,
+  `backend/routes/{engine_guides,generations,studio,__init__}.py`, `backend/models.py`,
+  `backend/mcp_server/tools.py`, `backend/build_binary.py`,
+  `backend/benchmarks/{expressive_clone_probe,expressive_analysis,voice_design_probe}.py`,
+  `backend/tests/{test_expressive_voice,test_agent_voice_tools,test_voice_design,test_studio_api}.py`
+- `app/src/studio/{api.ts,components.tsx,delivery.ts,voiceIdeas.ts,VoiceAudition.tsx,DesignPage.tsx,pages.tsx,voiceDesign.ts,studio.css}`,
+  `app/tests/studio-contracts.test.mjs`
+
 ## Session 20 — 2026-11-13 — VoiceDesign, design-then-clone, Studio assistant
 
 ### Changes
@@ -68,41 +109,11 @@ transcripts, or secrets.
 
 ## Session 18 — 2026-08-23 — Mixed Studio History and Podcast naming
 
-### Changes
-
-- Replaced the Podcast-first, newest-100 History surface with a single
-  chronological job stream. Studio reconstructs Podcast/batch/clip jobs from
-  core history `batch_id` values plus its recent-batch and durable Podcast
-  metadata; grouping, filtering, search, and incremental core-history loading
-  do not require a ROCm/model-server job endpoint. The UI adds visible full job
-  IDs with copy actions, type/state chips, month headings, and playback.
-- Added production-time Podcast titles with imported-filename/first-line
-  fallback, durable inline rename, and a clean “prepare another” path that
-  keeps reusable series/format/production preferences but clears episode
-  identity, script, cast, and output state. Large historic matrices now have
-  turn search, state filters, and 40-row progressive rendering.
-- Added capability-gated 192 kbps MP3 derivatives and safe output-folder
-  opening for completed standalone generations while retaining WAV downloads.
-  Added an explicit `generation_exports` capability flag so an older enhanced
-  server never receives MP3/folder controls for routes it lacks.
-- Fixed route scroll restoration, profile-aligned Create/Batch language
-  defaults, Create output restoration by persisted generation ID, recent Batch
-  links into History, and Studio-launcher-only `/` redirection.
-- Validation passed: 43 focused backend tests, 12 Studio contract tests,
-  TypeScript, scoped Ruff, Python compilation, an alternate-output production
-  build, and in-app browser interaction/responsive checks. A live backend
-  restart was deliberately skipped because roughly 100 generation rows were
-  active; no model, GPU benchmark, push, or PR work ran.
-
-### Files changed
-
-- `app/src/studio/App.tsx`, `api.ts`, `components.tsx`, `history.ts`, `pages.tsx`,
-  `types.ts`, `studio.css`, `app/vite.config.ts`,
-  `app/tests/studio-contracts.test.mjs`
-- `backend/models.py`, `backend/routes/{generations,history,studio}.py`,
-  `backend/services/history.py`, `backend/tests/test_studio_api.py`
-- `tools/studio/app.py`, `CHANGELOG.md`, `Changelog_Fork.MD`, `HANDSOFF.md`,
-  `tools/studio/HANDOFF.md`, `README.md`, and `UX.md`
+Chronological job-oriented History rebuilt from core `batch_id`s; Podcast
+titles with durable rename and "prepare another"; capability-gated MP3
+derivatives and output-folder opening (`generation_exports`). Files:
+`app/src/studio/*`, `backend/routes/{generations,history,studio}.py`,
+`backend/services/history.py`, `tools/studio/app.py`, docs.
 
 ## Session 17 — 2026-08-21 — Studio MCP setup workspace
 
