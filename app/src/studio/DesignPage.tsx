@@ -155,8 +155,9 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const [expressiveness, setExpressiveness] = usePersistent<Expressiveness>('voicebox-studio-design-expressiveness', 'balanced');
   const [styles, setStyles] = usePersistent<string[]>('voicebox-studio-design-styles', []);
   const [feedback, setFeedback] = useState('');
-  const [ideas, setIdeas] = useState<FinalVoiceIdea[]>([]);
-  const [ideaSource, setIdeaSource] = useState<string | null>(null);
+  // Ideas are drafts: they survive switching workspaces and reloads (browser storage only).
+  const [ideas, setIdeas] = usePersistent<FinalVoiceIdea[]>('voicebox-studio-design-ideas', []);
+  const [ideaSource, setIdeaSource] = usePersistent<string | null>('voicebox-studio-design-idea-source', null);
   const [ideasPending, setIdeasPending] = useState<IdeaTarget | 'variations' | null>(null);
   const [previousLine, setPreviousLine] = useState<string | null>(null);
   const [assist, setAssist] = useState<AssistStatus | null>(null);
