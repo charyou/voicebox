@@ -47,7 +47,11 @@ def generate(args: argparse.Namespace) -> Path:
 
     sys.path.insert(0, str(REPO))
     from backend.backends.pytorch_backend import qwen_frame_budget
-    from backend.backends.qwen_speaker import QwenSpeakerEncoder, generate_with_speaker_embeddings, native_speaker_embedding
+    from backend.backends.qwen_speaker import (
+        QwenSpeakerEncoder,
+        generate_with_speaker_embeddings,
+        native_speaker_embedding,
+    )
     from backend.benchmarks.expressive_clone_probe import resolve_references
     from backend.utils.windows_scheduling import configure_windows_scheduling
 
