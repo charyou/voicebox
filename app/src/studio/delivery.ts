@@ -18,6 +18,8 @@ export type DeliveryPreset = {
   label: string;
   /** English: Qwen3-TTS instructs are documented and trained in English/Chinese. */
   instruct: string;
+  /** False when the direction did not transfer to directed clones (LEARNINGS L-2026-11-09). */
+  clones?: boolean;
 };
 
 /** Directions that the CustomVoice probe rendered audibly (see LEARNINGS L-2026-11-09). */
@@ -27,12 +29,17 @@ export const DELIVERY_PRESETS: DeliveryPreset[] = [
   { id: 'excited', label: 'Excited', instruct: 'Speak with growing excitement and joy, energetic, bright and fast.' },
   { id: 'sad', label: 'Sad', instruct: 'Speak in a sad, quiet voice, slow and heavy, close to tears.' },
   { id: 'ironic', label: 'Dry irony', instruct: 'Speak in a dry, ironic, deadpan tone, unimpressed.' },
-  { id: 'whisper', label: 'Whisper', instruct: 'Whisper softly and secretively, very quiet and breathy.' },
+  { id: 'whisper', label: 'Whisper', instruct: 'Whisper softly and secretively, very quiet and breathy.', clones: false },
   { id: 'angry', label: 'Angry', instruct: 'Speak angrily, loud, sharp and tense.' },
   { id: 'dramatic', label: 'Dramatic', instruct: 'Speak like a dramatic movie-trailer narrator, deep, slow and intense.' },
 ];
 
 export const MAX_DIRECTION_CHARS = 500;
+
+/** Presets offered for a voice: directed clones skip directions that did not transfer. */
+export function deliveryPresets(forClone: boolean): DeliveryPreset[] {
+  return forClone ? DELIVERY_PRESETS.filter((preset) => preset.clones !== false) : DELIVERY_PRESETS;
+}
 
 export function presetForInstruct(instruct: string): DeliveryPreset | null {
   const clean = instruct.trim();

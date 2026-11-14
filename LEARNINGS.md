@@ -100,8 +100,7 @@ Primary metric: server-measured inference ms per generated acoustic frame
   challenge — non-browser probes get HTTP 403.
 - **Implication:** sign-in must run in the user's real browser; programmatic
   E2E verification of the flow is impossible without the owner's login.
-- **Status:** implemented and unit-tested up to the authorize URL; real
-  sign-in not yet performed.
+- **Status:** implemented; real sign-in verified 2026-11-14 (L-2026-11-13).
 
 ## L-2026-11-07 · Backup scope facts
 
@@ -124,6 +123,103 @@ Primary metric: server-measured inference ms per generated acoustic frame
 - **Implication:** clients page in steps of 100 and delete takes before their
   profile (Studio "Delete draft" and the VoiceDesign harness do this).
 - **Status:** worked around client-side; upstream fix candidates.
+
+## L-2026-11-09 · Directed clones: a Base speaker vector drives CustomVoice in German
+
+- **Finding:** injecting a cloned voice's Base speaker vector into Qwen
+  CustomVoice (`x_vector_only_mode` slot, ADR-0005) keeps the voice
+  identifiable and follows English delivery directions. German directions
+  barely act on clones. Whisper-style directions do not transfer to clones.
+- **Evidence (2026-11-14, `hypA-20261114`, 4 cloned German voices = 3
+  designed + the owner's own conversational recording, 3 texts, 6 directions,
+  natives Ryan/Aiden as control, 78 clips, seed 1234, B4 upstream, frame cap):**
+  - Identity: raw ECAPA cosine is *not* discriminative (different real
+    speakers 0.92–0.99, a female and a male design 0.964). With mean-centred
+    cosine and rank-1 identification among the 4 references, every condition
+    identified 100 %: Base ICL 12/12 (centred 0.679), Base x-vector 12/12
+    (0.617), directed neutral 12/12 (0.694), directed with directions 24/24
+    (0.58–0.66). Caveat: the metric uses the encoder that conditions
+    CustomVoice, so directed rows are favoured; blind listening is pending.
+  - Delivery, paired per voice/text vs the same voice's neutral take
+    (median deltas, clones n=4 / natives n=2): angry +37.5 Hz F0, +2.1 chars/s
+    (natives +61 Hz); joy (English) +18 Hz, +34 Hz F0-IQR, +3.2 dB; sad and
+    ironic flatten intonation (IQR −22 / −29 Hz); whisper −0.6 dB on clones vs
+    −10.2 dB on natives; joy in German −16 Hz IQR on clones vs +34 Hz English.
+  - Intelligibility: directed rows WER median 0.000, max 0.087 (Whisper-small).
+  - The owner's conversational reference failed twice in Base ICL (WER 12.9
+    and 14.9, one runaway) but rendered cleanly as x-vector and as directed
+    clone: vector conditioning is robust where ICL is fragile.
+  - Speed (B4, aggregate ms/frame, mixed lengths): Base ICL 94–99, Base
+    x-vector 63–73, directed 84–110 (two batches ~200), natives 64–70.
+  - Standalone speaker encoder (CPU fp32, `speaker_encoder.*` only) vs the
+    full Base model (GPU bf16): cosine 1.000 for all four references.
+- **Scope:** Qwen3-TTS 1.7B Base/CustomVoice, German, qwen-tts 0.1.1.
+- **Implication:** ship "Directed" as an experimental delivery mode beside
+  the faithful default; English directions only; do not offer whisper as a
+  clone preset; use it as the robust path for difficult references.
+- **Status:** implemented and measured on ROCm; subjectively unqualified
+  (blind A/B pending — `listen.html` in the run folder).
+
+## L-2026-11-10 · VoiceDesign controllability: age needs acoustics, English only, long briefs fine
+
+- **Finding:** "a man in his sixties" barely differs from "in his forties";
+  naming age *acoustics* (thinner rough timbre, less breath support, slower,
+  tremor) changes delivery measurably. German-language descriptions fail.
+  Descriptions of 872 characters render cleanly and slightly *more*
+  consistently; the 500-character cap had no technical basis (raised to
+  2,000 server / 1,500 Studio).
+- **Evidence (2026-11-14, `hypC-20261114`, 4 takes per condition, seed 2026,
+  same German script; timings not comparable — Whisper ran concurrently):**
+  - age 40 short / 60s short / 68 acoustic / 85 acoustic: pace 13.55 / 13.7
+    / 10.35 / 7.45 chars/s, F0 101 / 117 / 91 / 131 Hz, F0-IQR 29 / 33 / 32
+    / 46; 85-year-old WER median 0.097 (frail speech costs intelligibility).
+  - the 68-year-old in German: F0 182 Hz, within-brief similarity 0.934,
+    WER max 0.452 (vs English: 91 Hz, 0.974, 0.000).
+  - length 45 / 204 / 872 chars: within-brief similarity 0.982 / 0.989 /
+    0.987, WER max 0.065 / 0.065 / 0.032.
+  - Bavarian: description alone does not change the standard-German script
+    audibly by metrics; with dialect spelling in the script Whisper scores
+    WER 0.71–0.89 against the dialect text (expected: it normalises to
+    standard German) and F0 rises to 193–259 Hz. Dialect quality needs
+    listening; metrics cannot judge it.
+- **Implication:** guide and Studio trait chips must describe age acoustics,
+  stay English, and carry dialect in the script (Hypothesis E).
+- **Status:** measured (n=4 per condition); see L-2026-11-12 for the graph
+  observation in the same run.
+
+## L-2026-11-11 · Paired description + script generation works with ChatGPT
+
+- **Finding:** generating the VoiceDesign description and the audition script
+  together yields characterful, mutually fitting pairs (dialect words in the
+  script for a Bavarian voice, an ironic-then-excited arc for a curious
+  narrator). The model also chooses the voice's pace, so a single character
+  budget overshoots for slow voices.
+- **Evidence (2026-11-14, `ideas-live-20261114.json`, gpt-6.1-sol via Sign in
+  with ChatGPT, 3 requests × 3 ideas):** ~32 s per request; descriptions
+  356–418 chars; scripts 269–307 chars; estimated 21–29 s with the first
+  prompt. Fix: per-pace targets in the prompt (slow ≈ 231, normal ≈ 297,
+  fast ≈ 341 German chars for 22 s) plus sentence-safe trimming.
+- **Status:** implemented; real-audio duration of assistant scripts still to
+  be measured across voices.
+
+## L-2026-11-12 · Runaway rows block whole Qwen batches; bound frames by text
+
+- **Finding:** Qwen checkpoints allow `max_new_tokens=8192` (~11 min). One
+  runaway row (Base ICL, conversational reference) held its B4 batch for more
+  than 14 minutes before the probe was stopped. With a text-length cap
+  (4 chars/s Latin, 1.5 CJK, +10 s) the same row ended at 49.4 s (618 of 625
+  frames) and the batch took 191 s.
+- **Implication:** the cap is now the default for every Qwen engine
+  (`VOICEBOX_QWEN_FRAME_CAP=0` disables) and cap hits surface as runtime
+  events. It bounds cost; it does not repair the output.
+- **Status:** implemented and observed on ROCm.
+
+## L-2026-11-13 · Sign in with ChatGPT works for this account
+
+- **Finding:** the companion's SIWC flow completed and `/v1/responses`
+  answers with model `gpt-6.1-sol` (checked 2026-11-14). Supersedes the
+  "real sign-in not yet performed" status of L-2026-11-06.
+- **Status:** verified end to end through the Studio proxy.
 
 ## How to maintain this document
 

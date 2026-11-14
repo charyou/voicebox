@@ -16,7 +16,8 @@ description: generate several takes and keep the best.
 
 ## Write the description like this
 - **Language: English**, even when the voice speaks German or another language.
-  English instructions move pitch and style far more reliably than German ones.
+  A German description of an old man produced a high-pitched (~182 Hz),
+  inconsistent voice where the English one gave ~91 Hz (LEARNINGS L-2026-11-10).
 - **Order:** who speaks → acoustic qualities → delivery → personality/use case.
   1. identity: gender, age band in words *and* a number ("a man in his late
      sixties, about 68"), native language ("native German speaker").
@@ -29,15 +30,18 @@ description: generate several takes and keep the best.
   slow, with audible breaths" beats "nice mature voice".
 - Combine several dimensions; "male voice" alone yields a generic speaker.
 - Avoid contradictions (high-pitched *and* deep bass) and stacked synonyms.
-- 20–80 words is the reliable range. Longer descriptions are accepted
-  (see LEARNINGS L-2026-11-10 for the measured effect of length) but every
-  sentence should add a distinct, audible attribute.
+- 20–80 words is a good default. Long descriptions (measured up to ~870
+  characters) render cleanly and slightly more consistently; every sentence
+  should add a distinct, audible attribute, never a contradiction.
 - Never ask to imitate a real person.
 
 ## Known model limits
-- **Age:** the model is conservative with older ages. Name age-related
-  acoustics explicitly — thinner or rougher timbre, less breath support,
-  slower tempo, slight tremor, lower energy — not just a number.
+- **Age:** "a man in his sixties" sounds barely different from "in his
+  forties". Name age-related acoustics explicitly — thinner or rougher
+  timbre, less breath support, slower tempo, slight tremor, lower energy.
+  Measured: such a description slowed a 68-year-old to ~10 chars/s (vs ~13.6)
+  and an 85-year-old to ~7.5; very frail voices lose some intelligibility
+  (LEARNINGS L-2026-11-10).
 - **Accents and dialects:** only Chinese dialects are trained. German regional
   colour (Bavarian, Saxon, Swiss) is weak from the description alone; it
   works better when the *script itself* contains dialect words and spellings

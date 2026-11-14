@@ -33,10 +33,18 @@ turned into the speaker vector). The 0.6B model ignores instructions.
 - No inline tags (`[laughs]`, SSML); they are read aloud or dropped.
 - Non-verbal events (sighs, laughter) are unreliable on all current models.
 
-## Reliability (measured, see LEARNINGS)
-Directions that change loudness, pace and pitch (whisper, angry/loud, sad/slow,
-excited/fast) render most reliably. Subtle attitudes (irony, sarcasm) depend on
-the text carrying the attitude too: write the line so it already sounds ironic.
+## Reliability (measured on German, LEARNINGS L-2026-11-09)
+- Works on built-in and cloned voices: angry/loud (+37 to +61 Hz pitch,
+  faster), joyful/excited (higher, wider pitch, louder), sad and dry/ironic
+  (flatter intonation).
+- Whispering works on built-in speakers (about −10 dB) but **not on cloned
+  voices** (about −0.6 dB): do not rely on it for directed clones.
+- German-language directions barely act on cloned voices; always write the
+  direction in English.
+- Strong directions move a cloned voice further from its reference identity
+  than neutral rendering; moderate wording keeps it recognisable.
+- Subtle attitudes (irony, sarcasm) depend on the text carrying the attitude
+  too: write the line so it already sounds ironic.
 
 ## Text matters
 The model reads emotion from the words as well as from the direction. A line

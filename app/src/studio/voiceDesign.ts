@@ -65,10 +65,13 @@ export function traitGroups(language: string): TraitGroup[] {
       { label: 'Female', phrase: 'female voice' },
       { label: 'Male', phrase: 'male voice' },
     ] },
+    // Age needs audible acoustics: "in their sixties" alone sounds like forty
+    // (LEARNINGS L-2026-11-10). Phrases avoid commas so toggling stays exact.
     { label: 'Age', exclusive: true, options: [
-      { label: '20s', phrase: 'in their twenties' },
-      { label: '40s', phrase: 'in their forties' },
-      { label: '60+', phrase: 'in their sixties' },
+      { label: '20s', phrase: 'in their twenties with a youthful bright timbre' },
+      { label: '40s', phrase: 'in their forties with a mature settled voice' },
+      { label: '60s', phrase: 'in their late sixties with an aged voice: thinner slightly rough timbre and a slower tempo' },
+      { label: '80+', phrase: 'about 85 years old with a frail thin quavering voice and slow hesitant speech' },
     ] },
     { label: 'Tone', options: [
       { label: 'Warm', phrase: 'warm timbre' },

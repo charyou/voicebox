@@ -368,7 +368,7 @@ export function CreatePage({ profiles, models, history, capabilities, notify, re
               <strong>Directed</strong><small>Add emotion and style · experimental</small>
             </button>
           </div>}
-          {engine === 'qwen_custom_voice' && <DirectionField value={instruct} onChange={setInstruct} suggestions={suggestedDirections}
+          {engine === 'qwen_custom_voice' && <DirectionField value={instruct} onChange={setInstruct} suggestions={suggestedDirections} forClone={directedClone}
             onSuggest={async () => {
               if (!text.trim()) { notify('Write the script first; directions are suggested for its words.'); return; }
               try {
@@ -846,7 +846,7 @@ export function BatchPage({ profiles, recentBatches, capabilities, notify, refre
             <button type="button" role="radio" aria-checked={batchDelivery === 'faithful'} className={batchDelivery === 'faithful' ? 'active' : ''} onClick={() => setBatchDelivery('faithful')}><strong>Faithful</strong><small>Closest to the reference</small></button>
             <button type="button" role="radio" aria-checked={batchDelivery === 'directed'} className={batchDelivery === 'directed' ? 'active' : ''} onClick={() => setBatchDelivery('directed')}><strong>Directed</strong><small>One direction for every row · experimental</small></button>
           </div>}
-          {batchEngine === 'qwen_custom_voice' && <DirectionField value={batchDirection} onChange={setBatchDirection} hint="Applied to every row. Rows render with CustomVoice using this voice's speaker vector." />}
+          {batchEngine === 'qwen_custom_voice' && <DirectionField value={batchDirection} onChange={setBatchDirection} forClone hint="Applied to every row. Rows render with CustomVoice using this voice's speaker vector." />}
           <Field label="Template" hint="Use {value} where each row should be inserted."><textarea rows={4} value={template} onChange={(event) => setTemplate(event.target.value)} /></Field>
           <Field label="Values" hint={`${preview.length} output rows`}><textarea rows={8} value={values} onChange={(event) => setValues(event.target.value)} /></Field>
           <Disclosure title="Execution details" summary="Mode and scheduling">

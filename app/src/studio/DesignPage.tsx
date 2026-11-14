@@ -753,7 +753,7 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
           <Field label="Hear it say something new" hint="Neutral uses the saved voice on the Qwen Base engine (faithful, the default everywhere). A direction renders it with CustomVoice.">
             <textarea rows={3} value={tryText} onChange={(event) => setTryText(event.target.value)} />
           </Field>
-          {available.expressiveClone && <DirectionField value={tryDirection} onChange={setTryDirection} label="Delivery (optional)" />}
+          {available.expressiveClone && <DirectionField value={tryDirection} onChange={setTryDirection} label="Delivery (optional)" forClone />}
           <div className="form-actions">
             <Button onClick={trySaved} disabled={Boolean(tryGeneration && PENDING.has(tryGeneration.status))}>
               {tryGeneration && PENDING.has(tryGeneration.status) ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />} Speak

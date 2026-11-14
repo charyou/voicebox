@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Check, ChevronDown, X } from 'lucide-react';
 import { useState } from 'react';
 import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
-import { DELIVERY_PRESETS, MAX_DIRECTION_CHARS, presetForInstruct } from './delivery';
+import { deliveryPresets, MAX_DIRECTION_CHARS, presetForInstruct } from './delivery';
 
 export function Button({
   children,
@@ -129,7 +129,7 @@ export function Toast({ message }: { message: string | null }) {
 }
 
 /** Delivery direction input with one-click presets (shared by Create, Voices, Design). */
-export function DirectionField({ value, onChange, hint, label = 'Direction', onSuggest, suggestions = [] }: {
+export function DirectionField({ value, onChange, hint, label = 'Direction', onSuggest, suggestions = [], forClone = false }: {
   value: string;
   onChange: (value: string) => void;
   hint?: string;
@@ -137,6 +137,8 @@ export function DirectionField({ value, onChange, hint, label = 'Direction', onS
   /** Ask the assistant for directions that suit the current text. */
   onSuggest?: () => Promise<void>;
   suggestions?: Array<{ label: string; instruct: string; why?: string }>;
+  /** Directed clone: hide presets that did not transfer to cloned voices. */
+  forClone?: boolean;
 }) {
   const active = presetForInstruct(value);
   const [suggesting, setSuggesting] = useState(false);
@@ -146,7 +148,7 @@ export function DirectionField({ value, onChange, hint, label = 'Direction', onS
     <div className="studio-field direction-field">
       <span className="studio-label">{label}</span>
       <div className="trait-chips direction-chips">
-        {DELIVERY_PRESETS.map((preset) => (
+        {deliveryPresets(forClone).map((preset) => (
           <button
             key={preset.id}
             type="button"

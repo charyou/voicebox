@@ -3,12 +3,12 @@ import { useEffect, useState } from 'react';
 import { audioUrl, studioApi, studioFeatureAvailability } from './api';
 import type { VoiceboxServerCapabilities } from './api';
 import { Button, Field, Notice } from './components';
-import { comparisonText, DELIVERY_PRESETS } from './delivery';
+import { comparisonText, DELIVERY_PRESETS, deliveryPresets } from './delivery';
 import type { Generation, Profile } from './types';
 import { isClonedVoice } from './voices';
 
 const PENDING = new Set(['loading_model', 'generating']);
-const DEFAULT_DIRECTIONS = ['excited', 'sad', 'whisper'];
+const DEFAULT_DIRECTIONS = ['excited', 'sad', 'angry'];
 
 type Row = { label: string; engine: string; generation: Generation };
 
@@ -115,7 +115,7 @@ export function VoiceAudition({ profile, capabilities, notify, refresh }: {
       </Field>
       <div className="direction-chips">
         {cloned && <button type="button" className={`trait-chip ${includeFaithful ? 'active' : ''}`} aria-pressed={includeFaithful} onClick={() => setIncludeFaithful(!includeFaithful)}>Faithful</button>}
-        {directable && DELIVERY_PRESETS.filter((preset) => preset.id !== 'neutral').map((preset) => (
+        {directable && deliveryPresets(cloned).filter((preset) => preset.id !== 'neutral').map((preset) => (
           <button key={preset.id} type="button" className={`trait-chip ${directions.includes(preset.id) ? 'active' : ''}`} aria-pressed={directions.includes(preset.id)} onClick={() => toggle(preset.id)}>{preset.label}</button>
         ))}
       </div>
