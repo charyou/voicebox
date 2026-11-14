@@ -430,15 +430,17 @@ export const studioApi = {
     });
   },
   generateBatch: async (
-    items: Array<{ profile_id: string; text: string; language: string; seed: number }>,
-    options: { batchSize: number; mode: string; source: string; sortByLength?: boolean },
+    items: Array<{ profile_id: string; text: string; language: string; seed: number; instruct?: string }>,
+    options: { batchSize: number; mode: string; source: string; sortByLength?: boolean; engine?: 'qwen' | 'qwen_custom_voice' },
   ) => {
+    const engine = options.engine || 'qwen';
     if (activeCapabilities().features.tensor_batch) {
       return request<{ batch_id: string; batch_size: number; generations: Generation[] }>('/generate/qwen-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           items,
+          ...(engine !== 'qwen' ? { engine } : {}),
           batch_size: options.batchSize,
           model_size: '1.7B',
           optimization_mode: options.mode,
@@ -456,7 +458,8 @@ export const studioApi = {
         max_chunk_chars: 5000,
         crossfade_ms: 0,
         normalize: true,
-        engine: 'qwen',
+        engine,
+        ...(item.instruct ? { instruct: item.instruct } : {}),
       }));
     }
     return { batch_id: `baseline-${crypto.randomUUID()}`, batch_size: 1, generations };

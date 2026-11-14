@@ -787,6 +787,11 @@ export function BatchPage({ profiles, recentBatches, capabilities, notify, refre
   const [batchSize, setBatchSize] = useState(4);
   const [mode, setMode] = useState('upstream');
   const [pending, setPending] = useState(false);
+  const [batchDelivery, setBatchDelivery] = usePersistentState<DeliveryMode>('voicebox-studio-batch-delivery', 'faithful');
+  const [batchDirection, setBatchDirection] = usePersistentState('voicebox-studio-batch-direction', '');
+  const batchProfile = profiles.find((profile) => profile.id === profileId);
+  const batchCanDirect = Boolean(batchProfile && isClonedVoice(batchProfile) && available.expressiveClone);
+  const batchEngine = batchCanDirect ? clonedVoiceEngine(batchDelivery, true) : 'qwen';
   const preview = useMemo(() => values.split(/\r?\n/).map((value) => value.trim()).filter(Boolean).map((value) => template.split('{value}').join(value)), [template, values]);
   useEffect(() => {
     if (!profileId && profiles[0]) {
@@ -802,9 +807,10 @@ export function BatchPage({ profiles, recentBatches, capabilities, notify, refre
     if (!profileId || !preview.length) return notify('Choose a voice and add at least one value.');
     setPending(true);
     try {
+      const directed = batchEngine === 'qwen_custom_voice';
       const queued = await studioApi.generateBatch(
-        preview.map((text) => ({ profile_id: profileId, text, language, seed: 42 })),
-        { batchSize, mode, source: 'studio_batch' },
+        preview.map((text) => ({ profile_id: profileId, text, language, seed: 42, ...(directed && batchDirection.trim() ? { instruct: batchDirection.trim() } : {}) })),
+        { batchSize, mode: directed ? 'upstream' : mode, source: 'studio_batch', engine: batchEngine },
       );
       localStorage.setItem('voicebox-studio-last-batch', queued.batch_id);
       notify(available.tensorBatch
@@ -836,6 +842,11 @@ export function BatchPage({ profiles, recentBatches, capabilities, notify, refre
               </select>
             </Field>
           </div>
+          {batchCanDirect && <div className="segmented delivery-switch" role="radiogroup" aria-label="Batch delivery">
+            <button type="button" role="radio" aria-checked={batchDelivery === 'faithful'} className={batchDelivery === 'faithful' ? 'active' : ''} onClick={() => setBatchDelivery('faithful')}><strong>Faithful</strong><small>Closest to the reference</small></button>
+            <button type="button" role="radio" aria-checked={batchDelivery === 'directed'} className={batchDelivery === 'directed' ? 'active' : ''} onClick={() => setBatchDelivery('directed')}><strong>Directed</strong><small>One direction for every row · experimental</small></button>
+          </div>}
+          {batchEngine === 'qwen_custom_voice' && <DirectionField value={batchDirection} onChange={setBatchDirection} hint="Applied to every row. Rows render with CustomVoice using this voice's speaker vector." />}
           <Field label="Template" hint="Use {value} where each row should be inserted."><textarea rows={4} value={template} onChange={(event) => setTemplate(event.target.value)} /></Field>
           <Field label="Values" hint={`${preview.length} output rows`}><textarea rows={8} value={values} onChange={(event) => setValues(event.target.value)} /></Field>
           <Disclosure title="Execution details" summary="Mode and scheduling">

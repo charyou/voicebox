@@ -73,8 +73,9 @@ export const AUDITION_MAX_SECONDS = 30;
 const PACE_CPS: Record<'slow' | 'normal' | 'fast', number> = { slow: 10.5, normal: 13.5, fast: 15.5 };
 const LANGUAGE_PACE_FACTOR: Record<string, number> = { de: 1, en: 1, fr: 1.05, es: 1.08, it: 1.05, pt: 1.05, ru: 0.95, zh: 0.3, ja: 0.45, ko: 0.4 };
 
-const SLOW_WORDS = /\b(slow|slowly|unhurried|deliberate|measured|elderly|old|aged|sixties|seventies|eighties|frail|tired|sad|sorrow|melanchol|calm|gentle|drawl|langsam|bedächtig|ruhig|alt|müde|traurig|whisper|flüster)\w*/iu;
-const FAST_WORDS = /\b(fast|quick|rapid|hurried|energetic|excited|lively|nervous|frantic|breathless|schnell|hastig|aufgeregt|lebhaft|energisch)\w*/iu;
+// JS \b is ASCII-only even with /u, so "älter" needs an explicit letter lookbehind.
+const SLOW_WORDS = /(?<!\p{L})(slow|unhurried|deliberate|measured|elderly|old|aged|sixties|seventies|eighties|frail|tired|sad|sorrow|melanchol|calm|gentle|drawl|langsam|bedächtig|ruhig|alt|älter|greis|senior|müde|traurig|whisper|flüster)/iu;
+const FAST_WORDS = /(?<!\p{L})(fast|quick|rapid|hurried|energetic|excited|lively|nervous|frantic|breathless|schnell|hastig|aufgeregt|lebhaft|energisch)/iu;
 
 export function paceClass(instruct: string): 'slow' | 'normal' | 'fast' {
   const slow = SLOW_WORDS.test(instruct);
@@ -159,6 +160,11 @@ export function buildVoiceIdeasPrompt(request: VoiceIdeaRequest, guide: string):
   const language = LANGUAGE_NAMES[request.language] || request.language;
   const anchorInstruct = request.currentInstruct?.trim() || '';
   const budget = scriptBudget(request.language, anchorInstruct || request.idea, request.targetSeconds, request.calibratedCps);
+  const paceBudgets = (['slow', 'normal', 'fast'] as const).map((pace) => [pace, scriptBudget(request.language, pace === 'normal' ? '' : pace, request.targetSeconds)] as const);
+  const seconds = Math.round(Math.min(request.targetSeconds ?? AUDITION_TARGET_SECONDS, AUDITION_MAX_SECONDS));
+  const lengthRule = request.calibratedCps
+    ? `- Script length: about ${budget.targetWords} words / ${budget.targetChars} characters (~${seconds} seconds at this voice's measured pace). Never more than ${budget.maxChars} characters. End with a complete sentence.`
+    : `- Script length depends on the pace of the voice you describe, so each script lasts ~${seconds} seconds: slow, elderly or calm voices about ${paceBudgets[0][1].targetChars} characters; normal pace about ${paceBudgets[1][1].targetChars}; fast or energetic voices about ${paceBudgets[2][1].targetChars}. Never more than ${paceBudgets[2][1].maxChars} characters. End with a complete sentence.`;
   const styles = STYLE_DIRECTIONS.filter((style) => request.styles.includes(style.id));
   const count = Math.max(1, Math.min(4, request.count));
   const system = [
@@ -175,7 +181,7 @@ export function buildVoiceIdeasPrompt(request: VoiceIdeaRequest, guide: string):
     'RULES:',
     `- "instruct" is the voice description in English. Start with who speaks (gender, age, native ${language} speaker or the requested accent), then acoustic qualities, then delivery and personality. Concrete acoustic words beat abstract adjectives. Keep every explicit requirement of the user.`,
     `- "script" is spoken by that voice, in ${language}, written for speaking: natural sentence rhythm, contractions and interjections where they fit, no stage directions, no brackets, no emojis, no speaker labels.`,
-    `- Script length: about ${budget.targetWords} words / ${budget.targetChars} characters (~${Math.round(budget.targetChars / budget.cps)} seconds). Never more than ${budget.maxChars} characters. End with a complete sentence.`,
+    lengthRule,
     '- Make instruct and script fit each other: the script must give this particular voice something characterful to do (an attitude, a turn, a small story), so a listener can judge timbre, range and personality.',
     '- Avoid clichés, brand names, real people, and generic welcome lines. Each script must be new and specific.',
     `- ${VARIATION_TEXT[request.variation]}`,

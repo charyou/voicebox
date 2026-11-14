@@ -583,6 +583,8 @@ test('Audition budget follows voice pace and never exceeds 30 seconds', () => {
   assert.equal(paceClass('A slow, elderly man in his seventies'), 'slow');
   assert.equal(paceClass('energetic, fast host'), 'fast');
   assert.equal(paceClass('A woman in her thirties'), 'normal');
+  assert.equal(paceClass('Ein älterer Mann, gemütlich'), 'slow', 'umlaut words match');
+  assert.equal(paceClass('A boldly cold voice'), 'normal', 'no match inside other words');
   const normal = scriptBudget('de', 'A woman in her thirties');
   const slow = scriptBudget('de', 'A slow, elderly man');
   assert.ok(slow.targetChars < normal.targetChars, 'slow voices get shorter scripts');
