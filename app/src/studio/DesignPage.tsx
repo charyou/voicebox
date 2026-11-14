@@ -18,7 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioUrl, studioApi, studioFeatureAvailability, voiceDesignSupported } from './api';
 import type { AssistProvider, AssistStatus, FinalVoiceIdea, VoiceboxResearchMode, VoiceboxServerCapabilities } from './api';
-import { Button, Disclosure, Field, Modal, Notice, SectionTitle } from './components';
+import { Button, DirectionField, Disclosure, Field, Modal, Notice, SectionTitle } from './components';
 import type { Generation, ModelStatus, Profile } from './types';
 import {
   briefHasPhrase,
@@ -145,6 +145,7 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const [saved, setSaved] = useState<Profile | null>(null);
   const [tryText, setTryText] = useState('');
   const [tryGeneration, setTryGeneration] = useState<Generation | null>(null);
+  const [tryDirection, setTryDirection] = useState('');
   const lineTouched = useRef(false);
   const [verification, setVerification] = useState<{
     takeId: string | null; status: 'idle' | 'checking' | 'done' | 'error';
@@ -426,9 +427,12 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
   const trySaved = async () => {
     if (!saved || !tryText.trim()) return;
     try {
+      const directed = available.expressiveClone && tryDirection.trim().length > 0;
       const generation = await studioApi.generate({
         profile_id: saved.id, text: tryText.trim(), language: saved.language, seed: randomSeed(),
-        optimization_mode: 'upstream', max_chunk_chars: 800, crossfade_ms: 50, normalize: true, engine: 'qwen',
+        optimization_mode: 'upstream', max_chunk_chars: 800, crossfade_ms: 50, normalize: true,
+        engine: directed ? 'qwen_custom_voice' : 'qwen',
+        ...(directed ? { instruct: tryDirection.trim() } : {}),
       });
       setTryGeneration(generation);
       await refresh();
@@ -746,9 +750,10 @@ export function DesignPage({ profiles, models, capabilities, notify, refresh, re
           {!available.profileFromGeneration && <Notice tone="warning">This server cannot save takes as voices (missing /profiles/from-generation).</Notice>}
         </div>}
         {saved && <div className="keep-form">
-          <Field label="Hear it say something new" hint="Uses the saved voice on the Qwen Base engine—exactly what Create, Batch and Podcast use.">
+          <Field label="Hear it say something new" hint="Neutral uses the saved voice on the Qwen Base engine (faithful, the default everywhere). A direction renders it with CustomVoice.">
             <textarea rows={3} value={tryText} onChange={(event) => setTryText(event.target.value)} />
           </Field>
+          {available.expressiveClone && <DirectionField value={tryDirection} onChange={setTryDirection} label="Delivery (optional)" />}
           <div className="form-actions">
             <Button onClick={trySaved} disabled={Boolean(tryGeneration && PENDING.has(tryGeneration.status))}>
               {tryGeneration && PENDING.has(tryGeneration.status) ? <LoaderCircle className="spin" size={15} /> : <Play size={15} />} Speak

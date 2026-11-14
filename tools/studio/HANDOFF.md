@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-09-27
+**Updated:** 2026-11-14
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,55 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-11-14 Voice discovery, directed delivery and agent parity
+
+Journey this serves: Discover → Design → Audition → Compare → Refine → Save →
+Direct → Produce → Reuse. Separate concepts in the UI and code: **identity**
+(profile), **text**, **delivery direction** (`instruct`), model-specific
+controls.
+
+- **Design → voice ideas** (`voiceIdeas.ts`, pure, contract-tested): the
+  assistant writes *pairs* of description + audition script, because the
+  script shapes character as much as the description (Bavarian words carry a
+  dialect better than any description; a dry line makes a dry voice audible).
+  Controls stay few: Similar/Distinct/Wild, Subtle/Balanced/Bold, optional
+  style directions. "Design N ideas" renders every idea as one take of one
+  tensor batch (per-row instruct + text). "More like this" on a take asks for
+  close variants of that take's description, keeps its script for a fair
+  comparison and uses the optional free-text feedback ("older, more gravel").
+  Description and script regenerate independently ("New description",
+  "New script", both undoable).
+- **Audition length is duration-based, not a character cap.** Target 20–25 s,
+  hard maximum 30 s (a kept take becomes the clone reference). Pace differs by
+  voice (German VoiceDesign median 14.7 chars/s, slow voices ~10), so the
+  budget comes from a pace class of the description and, once takes exist,
+  from their *measured* pace. Scripts are trimmed only at sentence ends.
+  The prompt gives the LLM per-pace character targets because it chooses
+  the voice's pace itself.
+- **Without ChatGPT** the same buttons work: local Qwen3 if its JSON parses,
+  otherwise a curated library of eight characterful pairs (de/en). The source
+  is always shown.
+- **Directed delivery** (ADR-0005): Create and Batch offer Faithful (Base ICL,
+  default) vs Directed (CustomVoice with the voice's speaker vector +
+  direction). Direction presets plus "Suggest for this text" (assistant with
+  the delivery guide). Voices → "Try deliveries" auditions one saved voice in
+  Faithful + up to four directions with the same words (fixed comparison text
+  for fair A/B, or a fresh assistant script). This supersedes the 2026-11-13
+  rule "do not expose per-line emotion for saved voices".
+- **Model knowledge** comes from server engine guides (ADR-0006), fetched once
+  per session; stock servers fall back to a one-line default.
+- **Agents** reach the same operations through MCP (`voice_guide`,
+  `design_voices`, `keep_voice`, `generation_status`, `speak` with
+  `instruct`) — no second business logic.
+
+Lessons: JS `\b` is ASCII-only even with `/u` ("älterer" did not match a
+`\balt` pattern) — use `(?<!\p{L})`; a `<Field>` is a `<label>`, so a chip row
+inside it forwards label clicks to the first chip — use a `<div>` wrapper.
+
+Open: Podcast per-speaker delivery mode with per-line directions needs the
+durable job snapshot to persist engine/instruct per row (not done); blind
+listening of directed vs faithful identity.
 
 ## 2026-11-13 Design workspace (Qwen VoiceDesign) and Studio assistant
 
@@ -39,8 +88,8 @@ New eighth workspace **Design** (`DesignPage.tsx`, pure logic in
 
 Product decisions and their reasons: [ADR-0002](../../docs/adr/0002-voice-design-then-clone.md),
 assistant boundary [ADR-0004](../../docs/adr/0004-studio-assistant-llm.md).
-Do not expose per-line emotion for saved voices: Base has no instruct, and
-re-designing per line changes the speaker.
+(Superseded 2026-11-14: per-line direction for saved voices now uses
+directed clones, see above. Re-designing per line still changes the speaker.)
 
 Lessons: an `includes()` trait check produced a visible false positive
 (Female implied Male); the local LLM was briefly removed and restored —
