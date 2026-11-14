@@ -119,15 +119,34 @@ def evaluate(args: argparse.Namespace) -> None:
     }
     (run_dir / "records.eval.json").write_text(json.dumps(records, indent=2, ensure_ascii=False), encoding="utf-8")
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    parts = ["<!doctype html><meta charset=utf-8><title>Accent probe</title><style>body{font:14px system-ui;margin:24px}td{padding:4px 8px;vertical-align:top}audio{width:220px}</style>",
-             "<h1>Accent probe: CustomVoice English speakers on German</h1><table><tr><th>speaker / instruct</th><th>text 1</th><th>text 2</th><th>text 3</th></tr>"]
+    write_listening_page(run_dir, records)
+    print(json.dumps(summary, indent=2))
+
+
+SPEAKER_NAMES = {"aiden": "Aiden", "ryan": "Ryan", "german_clone": "German clone"}
+
+
+def write_listening_page(run_dir: Path, records: list[dict]) -> None:
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+
+    begin_page(run_dir)
+    groups: dict[str, list[dict]] = {}
+    for row in records:
+        groups.setdefault(f"{row['speaker']}:{row['instruct_key']}", []).append(row)
+    parts = ["<!doctype html><meta charset=utf-8><title>Accent probe</title><style>body{font:14px system-ui;margin:24px}"
+             "td{padding:4px 8px;vertical-align:top}audio{width:220px}" + DOWNLOAD_CSS + "</style>",
+             "<h1>Accent probe: CustomVoice English speakers on German</h1><table><tr><th>speaker / instruct</th>"
+             "<th>text 1</th><th>text 2</th><th>text 3</th></tr>"]
     for key, rows in groups.items():
-        cells = "".join(f"<td><audio controls preload=none src='{r['wav']}'></audio><br>WER {r['wer']}</td>" for r in sorted(rows, key=lambda r: r["text_index"]))
         instruct = INSTRUCTS.get(rows[0]["instruct_key"]) or "-"
+        cells = "".join(
+            f"<td>{audio_cell(r['wav'], download_name(SPEAKER_NAMES.get(r['speaker'], r['speaker']), r['instruct_key'], INSTRUCTS.get(r['instruct_key']), f'text {r["text_index"] + 1}'))}"
+            f"<br>WER {r.get('wer', '')}</td>"
+            for r in sorted(rows, key=lambda r: r["text_index"])
+        )
         parts.append(f"<tr><td><b>{html.escape(key)}</b><br><small>{html.escape(instruct)}</small></td>{cells}</tr>")
     parts.append("</table>")
     (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
-    print(json.dumps(summary, indent=2))
 
 
 def main() -> None:

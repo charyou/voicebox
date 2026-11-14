@@ -198,14 +198,30 @@ def evaluate(args: argparse.Namespace) -> None:
     between = {f"{a}~{b}": round(speaker_similarity(centroids[a], centroids[b]), 4) for a, b in itertools.combinations(keys, 2)}
     (run_dir / "records.eval.json").write_text(json.dumps(records, indent=2, ensure_ascii=False), encoding="utf-8")
     (run_dir / "summary.json").write_text(json.dumps({"conditions": summary, "centroid_similarity": between}, indent=2), encoding="utf-8")
+    write_listening_page(run_dir, records)
+    print(json.dumps(summary, indent=2))
+
+
+def write_listening_page(run_dir: Path, records: list[dict]) -> None:
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+
+    begin_page(run_dir)
+    by_condition: dict[str, list[dict]] = {}
+    for row in records:
+        by_condition.setdefault(row["condition"], []).append(row)
     parts = ["<!doctype html><meta charset=utf-8><title>VoiceDesign probe</title><style>body{font:14px system-ui;margin:24px}"
-             "td{padding:4px 8px;border-bottom:1px solid #ddd;vertical-align:top}audio{width:240px}</style><h1>VoiceDesign probe</h1>"]
+             "td{padding:4px 8px;border-bottom:1px solid #ddd;vertical-align:top}audio{width:240px}" + DOWNLOAD_CSS
+             + "</style><h1>VoiceDesign probe</h1>"]
     for key, rows in by_condition.items():
-        parts.append(f"<h2>{html.escape(key)}</h2><p><b>instruct ({rows[0]['instruct_chars']} chars):</b> {html.escape(rows[0]['instruct'])}</p><p><i>{html.escape(rows[0]['text'])}</i></p><table><tr>")
-        parts.extend(f"<td><audio controls preload=none src='{r['wav']}'></audio><br>F0 {r.get('f0_median')} · {r['duration_s']} s · WER {r.get('wer', '')}</td>" for r in rows)
+        text_type = "bavarian script" if rows[0]["text"] == TEXT_BAVARIAN else "standard script"
+        parts.append(f"<h2>{html.escape(key)}</h2><p><b>instruct ({rows[0]['instruct_chars']} chars):</b> "
+                     f"{html.escape(rows[0]['instruct'])}</p><p><i>{html.escape(rows[0]['text'])}</i></p><table><tr>")
+        for r in rows:
+            name = download_name(f"VoiceDesign take {r['take'] + 1}", key, r["instruct"], text_type)
+            parts.append(f"<td>{audio_cell(r['wav'], name)}<br>F0 {r.get('f0_median')} · {r['duration_s']} s · "
+                         f"WER {r.get('wer', '')}</td>")
         parts.append("</tr></table>")
     (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
-    print(json.dumps(summary, indent=2))
 
 
 def main() -> None:

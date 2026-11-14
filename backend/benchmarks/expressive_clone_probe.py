@@ -171,7 +171,6 @@ def generate(args: argparse.Namespace) -> Path:
         generate_with_speaker_embeddings,
         native_speaker_embedding,
     )
-
     from backend.utils.windows_scheduling import configure_windows_scheduling
 
     configure_windows_scheduling()  # same process conditions as the server (L-2026-11-17)
@@ -410,26 +409,40 @@ def evaluate(args: argparse.Namespace) -> None:
     print(json.dumps(summary, indent=2))
 
 
+def _voice_names(run_dir: Path) -> dict[str, str]:
+    """Profile prefix -> profile name from the run metadata; natives capitalised."""
+    try:
+        meta = json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    names = {ref["key"]: ref["name"] for ref in meta.get("references", [])}
+    return names | {native: native.capitalize() for native in NATIVE_CONTROLS}
+
+
 def _write_listening_page(run_dir: Path, records: list[dict]) -> None:
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+
+    begin_page(run_dir)
+    names = _voice_names(run_dir)
     by_voice: dict[str, list[dict]] = {}
     for r in records:
         by_voice.setdefault(r["voice"], []).append(r)
     parts = [
         "<!doctype html><meta charset=utf-8><title>Expressive cloning probe</title>",
         "<style>body{font:14px system-ui;margin:24px;max-width:1100px}td,th{padding:4px 8px;border-bottom:1px solid #ddd;"
-        "vertical-align:top}audio{width:260px}</style>",
+        "vertical-align:top}audio{width:260px}" + DOWNLOAD_CSS + "</style>",
         "<h1>Expressive cloning probe</h1><p>Conditions: base_icl = Base with reference audio + transcript; "
         "base_xvec = Base speaker vector only; cv_xvec = CustomVoice with the cloned speaker vector; cv_native = "
         "built-in CustomVoice speaker.</p>",
     ]
     for voice, rows in by_voice.items():
-        parts.append(f"<h2>{html.escape(voice)}</h2><table><tr><th>condition</th><th>instruct</th><th>text</th>"
+        parts.append(f"<h2>{html.escape(names.get(voice, voice))}</h2><table><tr><th>condition</th><th>instruct</th><th>text</th>"
                      "<th>audio</th><th>sim</th><th>WER</th><th>F0 med / IQR</th></tr>")
         for r in rows:
             parts.append(
                 "<tr>"
                 f"<td>{r['condition']}</td><td>{html.escape(r.get('instruct') or '-')}</td><td>{r['text_key']}</td>"
-                f"<td><audio controls preload=none src='{r['wav']}'></audio></td>"
+                f"<td>{audio_cell(r['wav'], download_name(names.get(voice, voice), r['condition'], r.get('instruct'), r['text_key']))}</td>"
                 f"<td>{r.get('speaker_sim', '')}</td><td>{r.get('wer', '')}</td>"
                 f"<td>{r.get('f0_median', '')} / {r.get('f0_iqr', '')}</td></tr>"
             )
@@ -516,14 +529,34 @@ def blend(args: argparse.Namespace) -> Path:
     cross = {f"{a}~{b}": round(speaker_similarity(vectors[a], vectors[b]), 4) for a, b in pairs}
     (run_dir / "blend.json").write_text(json.dumps({"records": records, "endpoint_similarity": cross,
         "norms": {k: round(float(v.norm()), 2) for k, v in vectors.items()}}, indent=2), encoding="utf-8")
-    parts = ["<!doctype html><meta charset=utf-8><title>Voice blends</title><style>body{font:14px system-ui;margin:24px}td{padding:4px 8px}</style><h1>Voice blends</h1><table>"]
+    write_blend_page(run_dir, records)
+    print(json.dumps(records, indent=1))
+    return run_dir
+
+
+def write_blend_page(run_dir: Path, records: list[dict]) -> None:
+    from backend.benchmarks.listen_page import DOWNLOAD_CSS, audio_cell, begin_page, download_name
+
+    begin_page(run_dir)
+    parts = ["<!doctype html><meta charset=utf-8><title>Voice blends</title><style>body{font:14px system-ui;margin:24px}"
+             "td{padding:4px 8px;vertical-align:top}" + DOWNLOAD_CSS + "</style><h1>Voice blends</h1><table>"]
+    try:  # best effort: show profile names instead of id prefixes
+        profiles = _http_json(DEFAULT_BASE_URL, "/profiles")
+    except OSError:
+        profiles = []
+
+    def label(key: str) -> str:
+        match = [p["name"] for p in profiles if p["id"].startswith(key)]
+        return match[0] if len(match) == 1 else key.capitalize() if key in NATIVE_CONTROLS else key
+
     for r in records:
-        parts.append(f"<tr><td>{r['pair']}</td><td>{r['kind']} t={r['t']}</td><td><audio controls preload=none src='{r['wav']}'></audio></td>"
+        condition = f"{r['kind']} t{r['t']:.2f}"
+        pair = " + ".join(label(key) for key in r["pair"].split("+"))
+        cell = audio_cell(r["wav"], download_name(f"blend {pair}", condition, None, "narration"))
+        parts.append(f"<tr><td>{html.escape(pair)}</td><td>{condition}</td><td>{cell}</td>"
                      f"<td>→A {r['sim_out_to_a']} · →B {r['sim_out_to_b']} · →mix {r['sim_out_to_blend']}</td></tr>")
     parts.append("</table>")
     (run_dir / "listen.html").write_text("\n".join(parts), encoding="utf-8")
-    print(json.dumps(records, indent=1))
-    return run_dir
 
 
 def main() -> None:
