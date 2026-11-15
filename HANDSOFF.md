@@ -29,6 +29,27 @@ them first. Evidence: `LEARNINGS.md` L-2026-11-09…14. Decisions: ADR-0005
 | Studio browser QA | Design ideas + render + More like this, Create directed + Suggest, Voices Try deliveries all exercised on the real server |
 | Tests | backend 287 passed / 7 skipped / 2 pre-existing environment failures (last full run before the runtime fixes; focused suites after); Studio 30 contract tests, typecheck, Vite build |
 
+### Research continuation 2026-11-15 (hypotheses H1–H18)
+
+Research only; no production path changed (probe scripts in
+`backend/benchmarks/{hypotheses_probe,weight_delta_probe,gender_axis_probe}.py`).
+Full log, status board and ranked recommendation:
+`docs/harvest/2026-11-15-session-21.md` §11–13. Verified findings:
+`LEARNINGS.md` L-2026-11-20…23.
+
+| Result | Label |
+|---|---|
+| CV/VD are full, correlated fine-tunes of Base (no low-rank deltas) | verified |
+| Gender axis flags flipped design takes; identity fixed within 2 s | verified |
+| 12 codebooks + mean fill ≈ −16…−23 %/frame, WER 0, identity 0.77 vs 0.83 | timing verified, quality observed |
+| VoiceDesign accepts speaker vectors (identity-anchored redesign) | observed |
+| CV↔VD weight merge (t ≈ 0.3) designs from text and directs vectors | observed — most promising |
+| Sampled vectors = new intelligible voices; age/gender axes work | observed |
+| Vector norm/blend tricks; accent removal by instruction; low-rank deltas | refuted |
+
+Listening pages (viewer `http://127.0.0.1:8765/index.html`): `hypE-20261115`,
+`hypD-20261115` are the priority.
+
 ### Working context (implicit facts a new session would miss)
 
 - **Services:** Studio `http://127.0.0.1:7860/studio.html` (Vite + companion,
@@ -196,11 +217,11 @@ candidates are not); listening quality of German designs not judged by a
 human; English-vs-German briefs untested; `fast` anti-scales with batches;
 pre-existing `/history` limit>100 → 500.
 
-**Exact next action:** sign in once via Design → "Connect ChatGPT" and polish a
-brief (confirms SIWC eligibility for this account); then listen to the three
-saved rounds of "Design · native German speaker…" and judge German
-naturalness. Engineering next: move Qwen CustomVoice onto `PyTorchTTSBackend`
-(ADR-0003), then the StaticCache divergence fix that would let Base use graph.
+**Exact next action:** add rating capture to the listening viewer, then
+have the owner rate `hypE-20261115` and `hypD-20261115` (merged model,
+anchored redesign, sampled voices, 12-codebook mode); the ratings decide
+whether the next session builds the merged expressive engine (harvest §13,
+recommendation 2) or the speaker-space layer first.
 
 ---
 
