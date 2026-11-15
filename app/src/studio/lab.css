@@ -302,3 +302,43 @@
   .vl-take-grid, .lab-take-grid { grid-template-columns: 1fr; }
   .lab-tabs { width: 100%; overflow-x: auto; }
 }
+
+/* ── Voice Lab v2: entries, flags, pairs, intent palette (2026-11-15) ─────── */
+.vl-entry-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.vl-entry { display: flex; flex-direction: column; gap: 6px; padding: 14px; text-align: left; cursor: pointer; color: inherit; border: 1px solid var(--studio-border); border-radius: 14px; background: rgba(9,11,14,.45); transition: border-color .15s, background .15s; }
+.vl-entry:hover:not(:disabled) { border-color: var(--studio-border-strong); }
+.vl-entry.active { border-color: rgba(155,140,255,.6); background: linear-gradient(150deg, rgba(155,140,255,.14), transparent 70%), rgba(9,11,14,.45); }
+.vl-entry:disabled { opacity: .4; cursor: not-allowed; }
+.vl-entry-top { display: flex; align-items: center; justify-content: space-between; color: var(--studio-accent); }
+.vl-entry strong { font-size: 13px; }
+.vl-entry > span:last-child { color: var(--studio-muted); font-size: 10.5px; line-height: 1.45; }
+.vl-reaches { display: flex; gap: 7px; margin: 0; padding: 9px 11px; color: #c9cdd4; border-radius: 10px; background: rgba(104,168,255,.06); font-size: 11px; line-height: 1.5; }
+.vl-reaches svg { flex: 0 0 auto; margin-top: 2px; color: var(--studio-blue); }
+.vl-saved-pick { display: grid; gap: 8px; }
+.vl-saved-pick select, .vl-saved-pick input, .vl-change { height: 38px; padding: 0 10px; color: var(--studio-text); border: 1px solid var(--studio-border); border-radius: 10px; outline: none; background: #0e1115; font-size: 12px; }
+.vl-change { width: 100%; border-color: rgba(155,140,255,.4); }
+.vl-flags-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px dashed rgba(243,186,99,.3); border-radius: 12px; }
+.vl-flags-box .eyebrow { display: inline-flex; align-items: center; gap: 5px; color: var(--studio-amber); }
+.vl-flags-box small { color: var(--studio-muted); font-size: 10.5px; line-height: 1.45; }
+.vl-session-switch { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; color: var(--studio-muted); border: 1px solid var(--studio-border); border-radius: 999px; }
+.vl-session-switch select { max-width: 230px; color: var(--studio-text); border: 0; outline: none; background: transparent; font-size: 11px; }
+.vl-session-switch option { background: #15191f; }
+.vl-recover { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; padding: 12px; border: 1px solid rgba(104,168,255,.22); border-radius: 12px; background: rgba(104,168,255,.04); }
+.vl-recover .eyebrow { display: inline-flex; align-items: center; gap: 5px; color: var(--studio-blue); }
+.vl-palette { gap: 12px; }
+.vl-group { display: flex; flex-direction: column; gap: 5px; }
+.vl-group .eyebrow em { margin-left: 6px; color: var(--studio-subtle); font-style: normal; letter-spacing: 0; text-transform: none; font-weight: 500; }
+.vl-group-item { display: flex !important; align-items: center !important; justify-content: space-between; gap: 8px; width: 100%; min-height: 40px !important; padding: 6px 10px !important; text-align: left; border-radius: 10px !important; }
+.vl-group-item > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.vl-group-item strong { font-size: 11.5px; color: #e6e8ec; }
+.vl-group-item small { color: var(--studio-subtle); font-size: 10px; line-height: 1.35; }
+.vl-take-detail { display: -webkit-box; overflow: hidden; margin: -3px 0 0; color: var(--studio-muted); font-size: 10.5px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.vl-variant { padding: 2px 7px; border: 1px solid rgba(243,186,99,.35); border-radius: 999px; color: var(--studio-amber); font-size: 9.5px; font-weight: 700; white-space: nowrap; }
+.vl-pair { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px dashed rgba(243,186,99,.28); border-radius: 16px; }
+.vl-pair-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.vl-pair-vote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--studio-muted); font-size: 10.5px; }
+.vl-pair-vote span { margin-right: 4px; }
+.vl-pair-vote button { height: 28px; padding: 0 10px; cursor: pointer; color: #c8ccd4; border: 1px solid var(--studio-border); border-radius: 8px; background: transparent; font-size: 10.5px; }
+.vl-pair-vote button.on { color: #0d0f13; border-color: transparent; background: linear-gradient(135deg, #b6abff, var(--studio-accent)); }
+@media (max-width: 1100px) { .vl-entry-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .vl-pair-grid { grid-template-columns: 1fr; } }

@@ -984,13 +984,15 @@ const jsonInit = (method: string, payload: unknown): RequestInit => ({
 });
 
 export const labStore = {
+  /** 404 here means the running companion predates the Lab (the page hot-reloads, the companion does not). */
+  version: () => labRequest<{ lab_store: number; features: string[]; root: string }>('/version'),
   overview: () => labRequest<{ root: string; experiments: ExperimentSummary[]; sessions: Array<Pick<LabSession, 'id' | 'title' | 'idea' | 'language' | 'updated_at'> & { takes: number; rounds: number; kept: number }> }>('/overview'),
   experiment: (id: string) => labRequest<ExperimentDetail>(`/experiments/${encodeURIComponent(id)}`),
   createExperiment: (manifest: ExperimentManifest) => labRequest<ExperimentDetail>('/experiments', jsonInit('POST', manifest)),
   feedback: (id: string, events: Array<Partial<FeedbackEvent> & { kind: FeedbackEvent['kind']; context?: Record<string, unknown> }>) =>
     labRequest<{ events: FeedbackEvent[] }>(`/experiments/${encodeURIComponent(id)}/feedback`, jsonInit('POST', { events })),
   evidence: () => labRequest<{ methods: Record<string, MethodEvidence> }>('/evidence'),
-  sessions: () => labRequest<{ sessions: Array<{ id: string; title: string; idea?: string; updated_at?: string; takes: number; rounds: number; kept: number }> }>('/sessions'),
+  sessions: () => labRequest<{ sessions: Array<{ id: string; title: string; idea?: string; updated_at?: string; takes: number; rounds: number; kept: number; draft_profile_id?: string | null }> }>('/sessions'),
   session: (id: string) => labRequest<LabSession>(`/sessions/${encodeURIComponent(id)}`),
   saveSession: (session: LabSession) => labRequest<LabSession>(`/sessions/${encodeURIComponent(session.id)}`, jsonInit('PUT', session)),
   deleteSession: (id: string) => labRequest<{ deleted: string }>(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),

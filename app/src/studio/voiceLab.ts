@@ -20,7 +20,7 @@ export type Maturity = 'stable' | 'beta' | 'experimental';
 export type LabEngine = 'qwen_voice_design' | 'qwen_custom_voice' | 'qwen_hybrid';
 export type LabMethodId =
   | 'describe' | 'variations' | 'redescribe' | 'anchored' | 'nudge' | 'direct'
-  | 'blend' | 'discover' | 'hybrid-design' | 'hybrid-direct';
+  | 'blend' | 'discover' | 'siblings' | 'hybrid-design' | 'hybrid-direct';
 
 export type LabMethod = {
   id: LabMethodId;
@@ -81,6 +81,12 @@ export const LAB_METHODS: Record<LabMethodId, LabMethod> = {
     description: 'Mixes the speaker vectors of two takes (norm-preserving) — a new voice between them.',
     research: 'Blends are smooth in vector space (L-2026-11-15); listening pending.',
   },
+  siblings: {
+    id: 'siblings', label: 'Relatives', verb: 'Similar voices around this one', maturity: 'experimental', engine: 'qwen_custom_voice',
+    keepsIdentity: false, needsParent: true, needsRecipes: true,
+    description: 'Draws voices close to the selected one in the speaker space: same family, small differences in timbre and character.',
+    research: 'Measured 2026-11-15: below ≈0.9σ the rendered voice is indistinguishable from the source by the encoder (≈0.6, CustomVoice rendering ceiling); 1.2σ → 0.52, 1.8σ → 0.40, ≥2.5σ may flip gender. Not yet listened.',
+  },
   discover: {
     id: 'discover', label: 'Discover', verb: 'Draw new voices from the speaker space', maturity: 'experimental', engine: 'qwen_custom_voice',
     keepsIdentity: false, needsParent: false, needsRecipes: true,
@@ -105,13 +111,17 @@ export const MATURITY_LABEL: Record<Maturity, string> = { stable: 'Stable', beta
 
 export type SpeakerRecipe = {
   sources?: Array<{ generation_id?: string; profile_id?: string; preset?: string; weight?: number; via?: 'auto' | 'audio' | 'conditioning' }>;
-  sample?: { seed: number; spread?: number; gender?: 'f' | 'm' };
+  sample?: { seed: number; spread?: number; gender?: 'f' | 'm'; around?: { generation_id?: string; profile_id?: string } };
   moves?: { age?: number; gender?: number };
   label?: string;
 };
 
 export type LabTake = {
   generation_id: string;
+  /** Lab flag variant (e.g. brief-en / brief-zh, engine-vd / engine-hybrid). */
+  variant?: string;
+  /** Takes rendered from the same candidate share a pair key (A/B pairs). */
+  pair_key?: string;
   method: LabMethodId;
   label: string;
   engine: LabEngine;
@@ -133,6 +143,8 @@ export type LabRound = {
   understanding?: string;
   source?: string;
   takes: LabTake[];
+  /** Lab-flag comparisons: the same candidate rendered two ways. */
+  pairs?: Array<{ a: string; b: string; factor: string }>;
 };
 
 export type LabSession = {
@@ -164,6 +176,12 @@ export type LabMove = {
   blendWith?: string;
   blendWeight?: number;
   sample?: { seed: number; spread?: number; gender?: 'f' | 'm' };
+  /** "Same person, but …": the change in a few English words (composed into the brief). */
+  change?: string;
+  /** Root a saved voice (profile) instead of a take. */
+  fromProfile?: string;
+  variant?: string;
+  pairKey?: string;
   why?: string;
   enabled: boolean;
 };
@@ -197,6 +215,59 @@ export function methodAvailable(method: LabMethod, caps: LabCapabilities, hasPar
   if (method.engine === 'qwen_hybrid' && !caps.hybrid) return { ok: false, reason: 'The Hybrid engine is not available.' };
   if (method.needsParent && !hasParent) return { ok: false, reason: 'Select a take first.' };
   return { ok: true };
+}
+
+/**
+ * The palette by user intent (owner feedback 2026-11-15: "Make older" is
+ * immediately clear, method names are not). Methods stay the implementation.
+ */
+export const METHOD_GROUPS: Array<{ title: string; hint: string; items: Array<{ method: LabMethodId; label: string; hint: string }> }> = [
+  {
+    title: 'Keep this person', hint: 'Same speaker, something changes',
+    items: [
+      { method: 'anchored', label: 'Change something…', hint: 'Say what should change; the voice keeps its identity anchor.' },
+      { method: 'nudge', label: 'Older / younger', hint: 'Moves the speaker along the age axis.' },
+      { method: 'direct', label: 'Other deliveries', hint: 'Same speaker, warm / excited / dry.' },
+      { method: 'hybrid-direct', label: 'Direct (Hybrid)', hint: 'Delivery with the merged model.' },
+    ],
+  },
+  {
+    title: 'Find relatives', hint: 'New people close to this one',
+    items: [
+      { method: 'siblings', label: 'Relatives', hint: 'Voices near this one in the speaker space.' },
+      { method: 'variations', label: 'More takes', hint: 'Same description, new people.' },
+      { method: 'redescribe', label: 'Re-describe', hint: 'Edit the description, cast again.' },
+    ],
+  },
+  {
+    title: 'Mix', hint: 'Combine voices',
+    items: [{ method: 'blend', label: 'Blend with…', hint: 'A voice between this take and another.' }],
+  },
+];
+
+const FEMALE_WORDS = /(?<![\p{L}])(woman|female|girl|lady|she|her|frau|weiblich|mädchen|oma|\p{L}*(?:frau|wirtin|mutter|tante|oma|\p{L}erin))(?![\p{L}])/iu;
+// German compounds count too (Gastwirt, Hausmeister, Staatsbürger).
+const MALE_WORDS = /(?<![\p{L}])(man|male|boy|he|his|mann|männlich|junge|herr|\p{L}*(?:mann|wirt|herr|bürger|meister|vater|onkel|opa|grantler|erzähler|bauer))(?![\p{L}])/iu;
+
+/**
+ * Where in the speaker space a description points: gender side and an age
+ * step. Used by Discover so the description steers which voices are drawn.
+ */
+export function regionFromIdea(idea: string): { gender?: 'f' | 'm'; ageStep: number; age?: number } {
+  const female = FEMALE_WORDS.test(idea);
+  const male = MALE_WORDS.test(idea);
+  const gender = female === male ? undefined : female ? 'f' : 'm';
+  const years = idea.match(/(?<!\d)([1-9]\d)(?:\s*(?:years?|jahre|jährig|er\b|ern\b|s\b)|(?=\s|,|$))/i);
+  const decadeWords: Record<string, number> = { zwanzig: 25, dreißig: 35, vierzig: 45, fünfzig: 55, sechzig: 65, siebzig: 75, achtzig: 85, twenties: 25, thirties: 35, forties: 45, fifties: 55, sixties: 65, seventies: 75, eighties: 85 };
+  let age = years ? Number(years[1]) : undefined;
+  if (age === undefined) {
+    const word = Object.keys(decadeWords).find((key) => idea.toLowerCase().includes(key));
+    if (word) age = decadeWords[word];
+  }
+  if (age === undefined && /(?<![\p{L}])(alt|alte|alter|altes|älter|ältere|älterer|old|older|elderly|greis|greisin)(?![\p{L}])/iu.test(idea)) age = 72;
+  if (age === undefined && /(?<![\p{L}])(jung|junge|young|teen)(?![\p{L}])/iu.test(idea)) age = 24;
+  const ageStep = age === undefined ? 0 : age >= 65 ? 1 : age >= 55 ? 0.5 : age <= 30 ? -1 : age <= 40 ? -0.5 : 0;
+  return { gender, ageStep, age };
 }
 
 export function allTakes(session: LabSession): LabTake[] {
@@ -277,7 +348,7 @@ export function buildMoveRequests(moves: LabMove[], context: MoveContext, findBy
   for (const move of moves.filter((item) => item.enabled)) {
     const method = LAB_METHODS[move.method];
     if (!method) continue;
-    if (method.needsParent && !parent) continue;
+    if (method.needsParent && !parent && !(move.fromProfile && (move.method === 'direct' || move.method === 'hybrid-direct'))) continue;
     const text = context.script.trim();
     if (!text) continue;
     const base = { profile_id: context.draftProfileId, text, language: context.language };
@@ -286,7 +357,8 @@ export function buildMoveRequests(moves: LabMove[], context: MoveContext, findBy
     const lineageIds = parent ? [parent.generation_id] : [];
     const meta = (extra: Partial<Omit<LabTake, 'generation_id'>>): Omit<LabTake, 'generation_id'> => ({
       method: move.method, label: moveLabel(move), engine: method.engine, text, parent_ids: lineageIds,
-      identity_of: method.keepsIdentity && parent ? parent.generation_id : null, why: move.why, ...extra,
+      identity_of: method.keepsIdentity && parent ? parent.generation_id : null, why: move.why,
+      ...(move.variant ? { variant: move.variant } : {}), ...(move.pairKey ? { pair_key: move.pairKey } : {}), ...extra,
     });
     switch (move.method) {
       case 'describe':
@@ -299,7 +371,8 @@ export function buildMoveRequests(moves: LabMove[], context: MoveContext, findBy
         break;
       }
       case 'anchored': {
-        const instruct = brief || `The same voice, ${context.parentBrief}`;
+        const change = (move.change || '').trim();
+        const instruct = change ? `The same voice, but ${change.replace(/^but\s+/i, '')}. ${context.parentBrief}`.slice(0, 1500) : brief || `The same voice. ${context.parentBrief}`;
         const recipe: SpeakerRecipe = { sources: [sourceOf(parent!)], label: moveLabel(move) };
         push(method.engine, { ...base, instruct, speaker: recipe }, meta({ instruct, recipe }));
         break;
@@ -312,8 +385,15 @@ export function buildMoveRequests(moves: LabMove[], context: MoveContext, findBy
       }
       case 'direct':
       case 'hybrid-direct': {
-        const recipe: SpeakerRecipe = { sources: [sourceOf(parent!)], label: moveLabel(move) };
+        const source = move.fromProfile && !parent ? { profile_id: move.fromProfile } : sourceOf(parent!);
+        const recipe: SpeakerRecipe = { sources: [source], label: moveLabel(move) };
         push(method.engine, { ...base, ...(delivery ? { instruct: delivery } : {}), speaker: recipe }, meta({ instruct: delivery || null, recipe }));
+        break;
+      }
+      case 'siblings': {
+        const sample = move.sample || { seed: randomSeed(), spread: 1.2 };
+        const recipe: SpeakerRecipe = { sample: { seed: sample.seed, spread: sample.spread ?? 1.2, around: sourceOf(parent!) }, label: moveLabel(move) };
+        push(method.engine, { ...base, ...(delivery ? { instruct: delivery } : {}), speaker: recipe }, meta({ instruct: delivery || null, recipe, identity_of: null }));
         break;
       }
       case 'blend': {
@@ -330,7 +410,12 @@ export function buildMoveRequests(moves: LabMove[], context: MoveContext, findBy
       }
       case 'discover': {
         const sample = move.sample || { seed: randomSeed(), spread: 1 };
-        const recipe: SpeakerRecipe = { sample: { seed: sample.seed, spread: sample.spread ?? 1, ...(sample.gender ? { gender: sample.gender } : {}) }, label: moveLabel(move) };
+        const steps = pruneMoves({ age: clampStep(move.moves?.age), gender: clampStep(move.moves?.gender) });
+        const recipe: SpeakerRecipe = {
+          sample: { seed: sample.seed, spread: sample.spread ?? 1, ...(sample.gender ? { gender: sample.gender } : {}) },
+          ...(steps && Object.keys(steps).length ? { moves: steps } : {}),
+          label: moveLabel(move),
+        };
         push(method.engine, { ...base, ...(delivery ? { instruct: delivery } : {}), speaker: recipe },
           meta({ instruct: delivery || null, recipe, parent_ids: [], identity_of: null }));
         break;
@@ -365,6 +450,13 @@ function pruneMoves(moves: { age: number; gender: number }): SpeakerRecipe['move
   return result;
 }
 
+/** A/B pairs of a round: takes that share a pair key (first two). */
+export function pairsOf(takes: LabTake[], factor: string): Array<{ a: string; b: string; factor: string }> {
+  const groups = new Map<string, LabTake[]>();
+  for (const take of takes) if (take.pair_key) groups.set(take.pair_key, [...(groups.get(take.pair_key) || []), take]);
+  return [...groups.values()].filter((group) => group.length >= 2).map((group) => ({ a: group[0].generation_id, b: group[1].generation_id, factor }));
+}
+
 export function randomSeed(): number {
   return Math.floor(Math.random() * 2_000_000_000);
 }
@@ -376,7 +468,8 @@ export function batchSizeFor(rows: number): 1 | 2 | 4 {
 export function recipeSummary(recipe: SpeakerRecipe | null | undefined, code: (id: string) => string): string {
   if (!recipe) return 'Description only';
   const parts: string[] = [];
-  if (recipe.sample) parts.push(`new voice · seed ${recipe.sample.seed} · ${recipe.sample.spread ?? 1}σ${recipe.sample.gender ? ` · ${recipe.sample.gender === 'f' ? 'female' : 'male'} side` : ''}`);
+  if (recipe.sample?.around) parts.push(`relative of ${recipe.sample.around.generation_id ? code(recipe.sample.around.generation_id) : 'a saved voice'} · seed ${recipe.sample.seed} · ${recipe.sample.spread ?? 0.35}σ`);
+  else if (recipe.sample) parts.push(`new voice · seed ${recipe.sample.seed} · ${recipe.sample.spread ?? 1}σ${recipe.sample.gender ? ` · ${recipe.sample.gender === 'f' ? 'female' : 'male'} side` : ''}`);
   if (recipe.sources?.length) {
     parts.push(recipe.sources.map((source) => {
       const name = source.generation_id ? code(source.generation_id) : source.profile_id ? 'saved voice' : source.preset || '?';
@@ -536,9 +629,11 @@ export type CastingRequest = {
   variation: VariationLevel;
   script?: string;
   guide?: string;
+  /** Lab flag: also write each brief in Chinese (Qwen documents EN and ZH descriptions; H4). */
+  chinese?: boolean;
 };
 
-export type CastingResult = { title: string; script: string; candidates: Array<{ label: string; brief: string; concept: string }> };
+export type CastingResult = { title: string; script: string; candidates: Array<{ label: string; brief: string; concept: string; briefZh?: string }> };
 
 export function buildCastingPrompt(request: CastingRequest): AssistPrompt {
   const language = LANGUAGE_NAMES[request.language] || request.language;
@@ -558,13 +653,16 @@ export function buildCastingPrompt(request: CastingRequest): AssistPrompt {
     (request.guide || 'Descriptions in English; concrete acoustic words; name accent and native language; describe age acoustically.').trim().slice(0, 4000),
     '',
     'OUTPUT: only JSON, no markdown:',
-    '{"title":"2-5 words naming the voice","script":"...","candidates":[{"label":"2-4 words","brief":"English description","concept":"one short sentence in the user\'s language"}]}',
+    request.chinese
+      ? '{"title":"2-5 words naming the voice","script":"...","candidates":[{"label":"2-4 words","brief":"English description","brief_zh":"the same description in natural Simplified Chinese","concept":"one short sentence in the user\'s language"}]}'
+      : '{"title":"2-5 words naming the voice","script":"...","candidates":[{"label":"2-4 words","brief":"English description","concept":"one short sentence in the user\'s language"}]}',
     `Return exactly ${count} candidates.`,
     'RULES:',
     `- "brief": who speaks (gender, age, native ${language} speaker or requested accent), then acoustic qualities, then delivery and personality.`,
     `- "script" in ${language}, spoken style, no stage directions, about ${budget.targetChars} characters (~${AUDITION_TARGET_SECONDS} s), never more than ${budget.maxChars}. End with a complete sentence.`,
     `- ${variation}`,
     request.script?.trim() ? '- Keep the given script exactly; write only the candidates.' : '',
+    request.chinese ? '- "brief_zh" says exactly the same as "brief" in natural Simplified Chinese (keep accent and language names; the voice still speaks the script language).' : '',
   ].filter(Boolean).join('\n');
   const prompt = [
     `Voice idea: ${request.idea}`,
@@ -582,6 +680,7 @@ export function parseCasting(text: string, request: CastingRequest): CastingResu
       label: String(item.label || '').trim().slice(0, 40) || 'Candidate',
       brief: String(item.brief || '').trim().slice(0, 1500),
       concept: String(item.concept || '').trim().slice(0, 240),
+      ...(typeof item.brief_zh === 'string' && item.brief_zh.trim() ? { briefZh: item.brief_zh.trim().slice(0, 1500) } : {}),
     }))
     .filter((item) => item.brief.length >= 20)
     .slice(0, Math.max(2, Math.min(4, request.count)));
@@ -592,4 +691,72 @@ export function parseCasting(text: string, request: CastingRequest): CastingResu
 
 export function auditionSecondsLimit(): number {
   return AUDITION_MAX_SECONDS;
+}
+
+
+// ── recovery from server history ──────────────────────────────────────────
+
+type HistoryTake = {
+  id: string; text: string; instruct?: string | null; engine?: string | null; status: string;
+  batch_id?: string | null; created_at: string;
+  conditioning?: { recipe?: Record<string, any>; resolved?: { sources?: Array<{ kind: string; ref: string }> } } | null;
+};
+
+function inferMethod(take: HistoryTake): LabMethodId {
+  const recipe = take.conditioning?.recipe as SpeakerRecipe | undefined;
+  if (take.engine === 'qwen_hybrid') return recipe ? 'hybrid-direct' : 'hybrid-design';
+  if (take.engine === 'qwen_voice_design') return recipe ? 'anchored' : 'describe';
+  if (recipe?.sample?.around) return 'siblings';
+  if (recipe?.sample) return 'discover';
+  if ((recipe?.sources?.length || 0) > 1) return 'blend';
+  if (recipe?.moves && Object.keys(recipe.moves).length) return 'nudge';
+  return 'direct';
+}
+
+/**
+ * Rebuild a Voice Lab session from a Lab draft profile and its takes when the
+ * session document is missing (e.g. a stale companion could not save it).
+ * History is authoritative for takes; lineage comes from stored recipes.
+ */
+export function sessionFromHistory(profile: { id: string; name: string; language: string; design_prompt?: string | null }, takes: HistoryTake[]): LabSession {
+  const done = takes.filter((take) => take.status === 'completed').sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const byBatch = new Map<string, HistoryTake[]>();
+  for (const take of done) {
+    const key = take.batch_id || take.id;
+    byBatch.set(key, [...(byBatch.get(key) || []), take]);
+  }
+  const scripts = new Map<string, number>();
+  for (const take of done) scripts.set(take.text, (scripts.get(take.text) || 0) + 1);
+  const script = [...scripts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  const idea = (profile.design_prompt || '').trim();
+  const rounds: LabRound[] = [...byBatch.values()].map((group, index) => {
+    const methods = new Set(group.map(inferMethod));
+    return {
+      id: `recovered-${index}`,
+      at: group[0].created_at,
+      kind: (index === 0 ? 'cast' : methods.size === 1 ? [...methods][0] : 'mixed') as LabRound['kind'],
+      source: 'recovered from History',
+      takes: group.map((take) => {
+        const method = inferMethod(take);
+        const recipe = (take.conditioning?.recipe as SpeakerRecipe | undefined) || null;
+        const parents = (take.conditioning?.resolved?.sources || []).filter((source) => source.kind === 'generation').map((source) => source.ref);
+        return {
+          generation_id: take.id, method, label: LAB_METHODS[method].label, engine: LAB_METHODS[method].engine,
+          text: take.text, instruct: take.instruct ?? null, recipe, parent_ids: parents,
+          identity_of: LAB_METHODS[method].keepsIdentity ? parents[0] || null : null,
+        } satisfies LabTake;
+      }),
+    };
+  }).reverse();
+  const name = profile.name.replace(/^Voice Lab · /, '').replace(/ · \d{4}$/, '');
+  return {
+    schema_version: 1, id: `vl-${profile.id.replace(/-/g, '').slice(0, 12)}`, title: titleFromIdea(name || idea), idea,
+    language: profile.language || 'de', draft_profile_id: profile.id, script,
+    scripts: script ? [{ text: script, source: 'recovered', at: done[0]?.created_at || new Date().toISOString() }] : [],
+    rounds, shortlist: [], kept: [],
+  };
+}
+
+export function isLabDraft(profile: { name: string; voice_type?: string | null }): boolean {
+  return (profile.voice_type || '') === 'designed' && profile.name.startsWith('Voice Lab · ');
 }

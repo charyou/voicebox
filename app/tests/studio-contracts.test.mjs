@@ -915,3 +915,65 @@ test('capabilities expose the Voice Lab foundations only when advertised', () =>
   assert.equal(caps.hybridEngine, false);
   assert.equal(studioFeatureAvailability(null).voiceAnalysis, false);
 });
+
+// ── Voice Lab v2: entries, flags, recovery (owner feedback 2026-11-15) ───────
+import { pairsOf, regionFromIdea, sessionFromHistory, isLabDraft, METHOD_GROUPS } from '../src/studio/voiceLab.ts';
+
+test('Discover reads gender and age from the idea instead of ignoring it', () => {
+  assert.deepEqual(regionFromIdea('Ein alter wissenschaftlicher Bayerischer Staatsbürger, ziemlich nerdy, 70'), { gender: 'm', ageStep: 1, age: 70 });
+  assert.equal(regionFromIdea('Ein Bayerischer Gastwirt in seinen 60ern').ageStep, 0.5);
+  assert.equal(regionFromIdea('a young cheerful woman').gender, 'f');
+  assert.equal(regionFromIdea('a young cheerful woman').ageStep, -1);
+  assert.deepEqual(regionFromIdea('eine Stimme wie Samt'), { gender: undefined, ageStep: 0, age: undefined });
+});
+
+test('relatives, saved-voice roots, change-only anchors and lab-flag pairs', () => {
+  const parent = labTake('p', { instruct: 'An older Bavarian narrator.' });
+  const ctx = { draftProfileId: 'd', script: 'Servus.', language: 'de', parent, parentBrief: parent.instruct };
+  const [custom] = buildMoveRequests([{ method: 'siblings', label: 'Relative', sample: { seed: 3, spread: 0.4 }, enabled: true }], ctx, () => null);
+  assert.deepEqual(custom.items[0].speaker.sample, { seed: 3, spread: 0.4, around: { generation_id: 'p' } });
+  assert.equal(custom.meta[0].identity_of, null, 'a relative is a new person');
+  const [anchor] = buildMoveRequests([{ method: 'anchored', label: 'x', change: 'but ten years younger', enabled: true }], ctx, () => null);
+  assert.equal(anchor.items[0].instruct, 'The same voice, but ten years younger. An older Bavarian narrator.');
+  const [root] = buildMoveRequests([{ method: 'direct', label: 'As saved', fromProfile: 'voice-1', enabled: true }],
+    { ...ctx, parent: null, parentBrief: '' }, () => null);
+  assert.deepEqual(root.items[0].speaker.sources, [{ profile_id: 'voice-1' }]);
+  const flagged = buildMoveRequests([
+    { method: 'describe', label: 'A EN', brief: 'A man in his seventies, Bavarian.', variant: 'brief-en', pairKey: 'c0', enabled: true },
+    { method: 'describe', label: 'A ZH', brief: '一位七十多岁的巴伐利亚男子。', variant: 'brief-zh', pairKey: 'c0', enabled: true },
+  ], { ...ctx, parent: null }, () => null);
+  const takes = flagged[0].meta.map((meta, index) => ({ ...meta, generation_id: `g${index}` }));
+  assert.deepEqual(takes.map((take) => take.variant), ['brief-en', 'brief-zh']);
+  assert.deepEqual(pairsOf(takes, 'language'), [{ a: 'g0', b: 'g1', factor: 'language' }]);
+  assert.ok(METHOD_GROUPS.flatMap((group) => group.items).some((item) => item.method === 'siblings'));
+});
+
+test('casting can write Chinese twins of every brief', () => {
+  const request = { idea: 'Bayerischer Erzähler', language: 'de', count: 2, variation: 'distinct', chinese: true };
+  assert.match(buildCastingPrompt(request).system, /brief_zh/);
+  const cast = parseCasting(JSON.stringify({ title: 'T', script: 'Servus.', candidates: [
+    { label: 'A', brief: 'A man in his seventies from Upper Bavaria, warm and dry.', brief_zh: '一位来自上巴伐利亚的七十多岁男子，声音温暖而冷幽默。' },
+  ] }), request);
+  assert.match(cast.candidates[0].briefZh, /巴伐利亚/);
+});
+
+test('a lost session is rebuilt from History with lineage from stored recipes', () => {
+  const profile = { id: '706c97da-0000-0000-0000-000000000000', name: 'Voice Lab · Ein alter Staatsbürger · 7933', language: 'de', design_prompt: 'Ein alter Staatsbürger, 70', voice_type: 'designed' };
+  assert.equal(isLabDraft(profile), true);
+  const session = sessionFromHistory(profile, [
+    { id: 'a', text: 'Servus.', instruct: 'A man, 70.', engine: 'qwen_voice_design', status: 'completed', batch_id: 'b1', created_at: '2026-11-15T21:44:00' },
+    { id: 'b', text: 'Servus.', instruct: 'A man, 72.', engine: 'qwen_voice_design', status: 'completed', batch_id: 'b1', created_at: '2026-11-15T21:44:01' },
+    { id: 'c', text: 'Servus.', instruct: null, engine: 'qwen_custom_voice', status: 'completed', batch_id: 'b2', created_at: '2026-11-15T21:50:00',
+      conditioning: { recipe: { sources: [{ generation_id: 'a' }], moves: { age: -1 } }, resolved: { sources: [{ kind: 'generation', ref: 'a' }] } } },
+    { id: 'x', text: 'nope', engine: 'qwen_voice_design', status: 'failed', batch_id: 'b3', created_at: '2026-11-15T22:00:00' },
+  ]);
+  assert.equal(session.title, 'Ein alter Staatsbürger');
+  assert.equal(session.draft_profile_id, profile.id);
+  assert.equal(session.rounds.length, 2, 'failed takes are skipped');
+  assert.equal(session.rounds[1].kind, 'cast');
+  const nudge = session.rounds[0].takes[0];
+  assert.equal(nudge.method, 'nudge');
+  assert.deepEqual(nudge.parent_ids, ['a']);
+  assert.equal(nudge.identity_of, 'a');
+  assert.equal(session.script, 'Servus.');
+});
