@@ -1,6 +1,6 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 21 (2026-11-14): expressive voices, voice discovery, agent contract
+## Current state — Session 21 (2026-11-14/15): expressive voices, voice discovery, agent contract
 
 **Branch:** `feature/voicedesign-studio` (local commits only, not pushed).
 `AGENTS.md`/`CLAUDE.md` were rewritten around the product North Star; read
@@ -11,13 +11,15 @@ them first. Evidence: `LEARNINGS.md` L-2026-11-09…14. Decisions: ADR-0005
 |---|---|
 | Agent contract (`AGENTS.md` = `CLAUDE.md`) | rewritten; old ROCm research state moved verbatim to `ROADMAP-STATUS.md` |
 | CustomVoice on the shared Qwen core | implemented, unit-tested, **runs on ROCm via the real server** |
-| Directed clones (cloned profile → speaker vector → CustomVoice + direction) | implemented; **measured on ROCm** (100 % rank-1 identity, WER ≤ 0.09, directions audible except whisper/German); **not subjectively qualified** |
+| Directed clones (cloned profile → speaker vector → CustomVoice + direction) | implemented; **measured on ROCm** (100 % rank-1 identity, WER ≤ 0.09, directions audible except whisper/German); owner: "works very well in many cases" (weak clone excepted); identity of HQ clones not yet listened |
 | Standalone Base speaker encoder | implemented; parity with full Base = cosine 1.000 |
 | Runaway guard (text-length `max_new_tokens`) | implemented for all Qwen engines; observed capping a real runaway (49 s instead of >14 min) |
 | Engine guides + `/engines/guides` + MCP `voice_guide`/`design_voices`/`keep_voice`/`generation_status`/`speak(instruct)` | implemented, tested, MCP tools listed and `voice_guide` called live |
 | Studio: Create/Batch Faithful–Directed, direction presets, "Suggest for this text" | implemented; browser-verified incl. live ChatGPT suggestions and a directed render |
 | Studio Design: voice ideas, variation/range/style controls, regenerate description/script, "More like this", duration meter | implemented; ideas browser-verified with live ChatGPT; render path covered by contract tests |
-| Studio Voices: "Try deliveries" | implemented; typecheck/build only |
+| Studio Voices: "Try deliveries" | implemented; **browser-verified** on the real server (faithful + 3 directions) |
+| Studio Design "Surprise me" (grounded/playful/absurd, persona-first) | implemented; browser-verified with live ChatGPT; offline spark path contract-tested |
+| Probe listening pages | download per sample with descriptive names; real downloads only via `python -m backend.benchmarks.listen_page --serve` (loopback :8765) |
 | Instruct limit 500 → 2,000 (Studio 1,500) | implemented on measured evidence |
 | Hypothesis B (blend/bake) | research tooling + measurement; **not productized** |
 | Sign in with ChatGPT | **verified end to end** (gpt-6.1-sol) |
@@ -25,7 +27,61 @@ them first. Evidence: `LEARNINGS.md` L-2026-11-09…14. Decisions: ADR-0005
 | Model unload leak | fixed (`gc.collect()`): unloaded VoiceDesign 4,363 MB → 152 MB allocated |
 | MCP agent flow | **verified live**: voice_guide → design_voices → generation_status → keep_voice created a saved voice with provenance |
 | Studio browser QA | Design ideas + render + More like this, Create directed + Suggest, Voices Try deliveries all exercised on the real server |
-| Tests | backend 287 passed / 7 skipped / 2 pre-existing environment failures; Studio 28 contract tests, typecheck, Vite build |
+| Tests | backend 287 passed / 7 skipped / 2 pre-existing environment failures (last full run before the runtime fixes; focused suites after); Studio 30 contract tests, typecheck, Vite build |
+
+### Working context (implicit facts a new session would miss)
+
+- **Services:** Studio `http://127.0.0.1:7860/studio.html` (Vite + companion,
+  started by `python tools/studio/app.py` or the owner's `start-studio*.bat`);
+  Voicebox server `:17493`. Restart the backend gracefully through the
+  companion: `POST http://127.0.0.1:7860/studio-control/restart` (the Vite
+  proxy injects the token). Backend log: `%TEMP%\voicebox-studio-backend-*.log`.
+  After a server restart MCP clients must reconnect to see changed tool schemas.
+- **Assistant:** the owner's ChatGPT account is signed in through the
+  companion (`/studio-control/assist/complete`); one 3-idea request ≈ 32 s and
+  counts against the owner's plan window — use sparingly in tests.
+- **Data:** user data in `%APPDATA%\sh.voicebox.app` (SQLite + profile audio);
+  models in `data/models` (standalone probes need `HF_HUB_CACHE=data/models`).
+- **Standalone GPU probes:** unload server models first
+  (`POST /models/{name}/unload` for `qwen-tts-1.7B`, `qwen-custom-voice-1.7B`,
+  `qwen-voice-design-1.7B`, `whisper-small`); never run evaluation (server
+  Whisper) while a timed probe runs; cap frames (`qwen_frame_budget`).
+- **Test profiles (local only; celebrity clones are never published):**
+
+  | Prefix | Voice | Quality | Used for |
+  |---|---|---|---|
+  | `55837816` | Emma – Deep German Female (designed) | good | A, B |
+  | `658fcad1` | Jakob – Raspy Male (designed) | good | A, B |
+  | `80d8ff5a` | Old Curious German Male (designed) | good | A, B |
+  | `8af529c3` | Markus – Upper Bavaria (designed) | good | B |
+  | `25cf7c25` | Sebastian – Bored (owner's own, conversational) | **weak** — ICL gibberish/artifacts, owner knows | A |
+  | `42c5a535` | Patrick Stewart (en) | high | A-hq |
+  | `f58db882` | Friedrich Merz 20 s (de profile, tested in English) | high | A-hq, accent control |
+
+- **Probe runs** (`backend/tests/results/expressive/`, ignored; index at the
+  viewer): listened by the owner — `hypC-20261114` (L-2026-11-18),
+  `accent-aiden-20261115` (L-2026-11-19); not yet listened — `hypA-20261114`
+  (partly: "works very well in many cases"), `hypA-hq-en-20261115`,
+  `hypC2-graph-vs-upstream`, `hypB-20261114`.
+- **Test leftovers in the owner's library** (kept; delete only on request):
+  saved voice `Agent test · Ruhige Doku-Erzählerin` (`0de64b40`, from the MCP
+  test) with ~19 test renders; design drafts `32b53b25` (agent) and
+  `dd76345d` (UI test, ~36 takes incl. timing/churn rounds); ~10 Ryan preset
+  timing renders.
+- **Branch:** `feature/voicedesign-studio`, 25+ local commits since
+  `a3977e9` (tag `baseline/pre-voicedesign-2026-11-13`), not pushed; no new
+  backup archive this session (no destructive migration happened).
+
+### Open decisions (owner)
+
+- Quick wins from the harvest (P1 re-baseline, U11 gender check, P5, U3, U8)
+  — offered, not started.
+- Whether "Directed" loses its experimental label (needs HQ-clone listening).
+- Podcast per-speaker delivery task (proposed as a separate session card on
+  2026-11-14; cards expire after a week).
+- Push / PR strategy for the branch, and a fresh verified backup before it.
+- Hypothesis backlog H1–H11 (`docs/harvest/2026-11-15-session-21.md` §8);
+  recommended first batch H1, H3, H10-diff, H6.
 
 ### Confirmed facts and corrected assumptions
 
@@ -85,6 +141,10 @@ Listening pages (local, ignored): `backend/tests/results/expressive/<run>/listen
   paired run (L-2026-11-14); graph stays the design default.
 - Runaway guard truncates rather than repairs; truncated outputs surface as
   runtime events only.
+- Not verified: a PyInstaller build including `backend/engine_guides`
+  (`--collect-data`), and whether the stdio MCP shim (`backend/mcp_shim`)
+  exposes the new tools; Studio "Try deliveries" and Batch directed rely on
+  `/generate/qwen-batch` with `qwen_custom_voice` (tested), not on the shim.
 
 **Opportunities and pitfalls:** `docs/harvest/2026-11-15-session-21.md` (ranked; quick wins P1, P5, U3, U8).
 

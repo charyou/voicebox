@@ -157,8 +157,12 @@ Primary metric: server-measured inference ms per generated acoustic frame
 - **Implication:** ship "Directed" as an experimental delivery mode beside
   the faithful default; English directions only; do not offer whisper as a
   clone preset; use it as the robust path for difficult references.
-- **Status:** implemented and measured on ROCm; subjectively unqualified
-  (blind A/B pending — `listen.html` in the run folder).
+- **Status:** implemented and measured on ROCm. **Owner listening
+  2026-11-15 (partial, not blind):** "the technique works very well in many
+  cases"; the owner's own conversational reference (`25cf7c25`) is a weak clone
+  with artifacts in some takes and mostly gibberish in Base ICL, as expected
+  from the reference. HQ-clone identity (`hypA-hq-en-20261115`) not yet
+  judged.
 
 ## L-2026-11-10 · VoiceDesign controllability: age needs acoustics, English only, long briefs fine
 

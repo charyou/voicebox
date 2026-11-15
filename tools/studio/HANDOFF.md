@@ -55,6 +55,18 @@ Lessons: JS `\b` is ASCII-only even with `/u` ("älterer" did not match a
 `\balt` pattern) — use `(?<!\p{L})`; a `<Field>` is a `<label>`, so a chip row
 inside it forwards label clicks to the first chip — use a `<div>` wrapper.
 
+- **Surprise me** (`surprise.ts`, owner request 2026-11-15): one random
+  persona *spark* from local pools (role, audible age traits, temperament,
+  timbre, German regional accent; "absurd" = role-breaking characters). It is
+  persona-first by default because the persona is the strongest creative lever
+  and the user's script should survive; "with a fitting script" writes both.
+  Offline the spark itself becomes the description; with an assistant it is
+  expanded, not replaced. Franchise characters are expressed generically
+  ("fairy-tale princess"), never by name. Seeds are scrambled so neighbouring
+  seeds do not correlate.
+- **Voice ideas are browser drafts** (localStorage): they survive workspace
+  switches and reloads; takes remain backend history.
+
 Open: Podcast per-speaker delivery mode with per-line directions needs the
 durable job snapshot to persist engine/instruct per row (not done); blind
 listening of directed vs faithful identity.
