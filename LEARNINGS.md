@@ -377,6 +377,52 @@ Primary metric: server-measured inference ms per generated acoustic frame
   accent. For native-sounding German use a German voice (clone or design),
   not an accent instruction on Aiden/Ryan.
 
+## L-2026-11-20 · CustomVoice and VoiceDesign are full, correlated fine-tunes of Base
+
+- **Finding:** both checkpoints differ from Base in every Talker tensor
+  (relative delta norm: CustomVoice ~0.06–0.07, VoiceDesign ~0.12–0.14,
+  CustomVoice↔VoiceDesign ~0.11–0.13; ~3 % bit-identical weights), with
+  high-rank deltas (rank for 90 % energy 353–1,420 of 2,048). The two deltas
+  are correlated (cosine 0.30 attention, 0.40 MLP, 0.65 CodePredictor): a
+  shared fine-tuning component. Text embeddings are 97.5 % unchanged in
+  CustomVoice; its codec table carries the speaker rows (delta 1.31× the table).
+- **Evidence:** `weight_delta_probe.py`, `weight-deltas-20261115.json` (CPU,
+  2026-11-15).
+- **Implication:** low-rank/sparse delta storage is not viable; weight
+  interpolation between the two is plausible and was tried (harvest §11,
+  H10B: a 50/50 merge designed from text *and* accepted speaker vectors —
+  observation, listening pending).
+- **Status:** measured.
+
+## L-2026-11-21 · A speaker-vector gender axis flags flipped design takes; identity sets in within ~2 s
+
+- **Finding:** axis = mean(female designs) − mean(male designs) of Base
+  speaker-encoder vectors separates 84 VoiceDesign takes (female ≥ +1.30, male
+  core ≤ −0.68) and flags 5 male-described takes at +0.44…+0.92, including the
+  owner-reported female take. The gender side measured on the first 1 s agrees
+  with the full take in 96 %, on the first 2 s in 100 % (centred identity
+  first-2 s vs full 0.76).
+- **Evidence:** `gender_axis_probe.py`, `gender-axis-20261115.{json,pt}`.
+- **Implication:** cheap automatic flip flagging (CPU encoder per take) and a
+  screen-then-finish design loop are feasible. The four other flagged takes
+  still need owner confirmation.
+- **Status:** measured; partially owner-confirmed.
+
+## L-2026-11-22 · Generating fewer residual codebooks is much faster; zero-filling breaks below 12
+
+- **Finding:** CustomVoice scalar, clean GPU: generating 12 instead of 16
+  codebooks costs 133 vs 158 ms/frame (−16 %), 8 codebooks 96 ms/frame (−39 %).
+  With the skipped embeddings zero-filled in the Talker input, k = 12 stayed
+  intelligible (WER 0, identity 0.74 vs 0.78) but k = 8 produced content errors
+  (WER 0.35–0.52) and k = 4 broke down. Decode-only truncation shows codebooks
+  13–16 carry little (log-mel L1 0.22) and ~5–12 carry speaker detail.
+- **Evidence:** `hypD-20261115` H1a/H1b (n = 1 per cell) and the clean timing
+  run (`hypotheses_probe h1 --timing-only`, 3 runs per k).
+- **Implication:** a "draft speed" mode with 12 codebooks is a candidate; the
+  Talker needs a better substitute than zeros for k ≤ 8 (mean-embedding fill
+  under test in `hypE`). Quality needs listening.
+- **Status:** timing measured; quality observed (n = 1).
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

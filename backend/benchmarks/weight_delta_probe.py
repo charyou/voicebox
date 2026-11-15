@@ -28,7 +28,7 @@ def checkpoint(name: str) -> Path:
 def group_of(key: str) -> str:
     if key.startswith("talker.code_predictor"):
         return "code_predictor"
-    if "codec_embedding" in key or "embed_tokens" in key and "codec" in key:
+    if "codec_embedding" in key or ("embed_tokens" in key and "codec" in key):
         return "codec_embedding"
     if "text_embedding" in key or "text_projection" in key:
         return "text_path"
@@ -47,7 +47,7 @@ def main() -> None:
     from safetensors import safe_open
 
     base_f, cv_f, vd_f = (safe_open(str(checkpoint(n)), "pt") for n in ("Base", "CustomVoice", "VoiceDesign"))
-    keys = [k for k in base_f.keys() if not k.startswith("speaker_encoder")]
+    keys = [k for k in base_f.keys() if not k.startswith("speaker_encoder")]  # noqa: SIM118 - safe_open is not a dict
     cv_keys, vd_keys = set(cv_f.keys()), set(vd_f.keys())
     rows = []
     svd = []

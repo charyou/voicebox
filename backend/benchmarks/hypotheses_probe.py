@@ -401,6 +401,181 @@ def run_space(args):
     render("H7", "gender_flip", "658fcad1", [jakob, jakob + flip * float(jakob.norm()) / 10], gender_steps=[0, 2.5])
 
 
+def _space(encoder=None):
+    """Gaussian speaker space saved by the `space` phase (hypD)."""
+    import torch
+
+    return torch.load(RESULTS / "hypD-20261115" / "space.pt")
+
+
+def _sample_gendered(space, gender, want, count, gen, scale=1.0):
+    """Sample vectors whose gender-axis score has the wanted sign (|score| > 0.8)."""
+    import torch
+
+    out = []
+    norms = float(space["mean"].norm())
+    while len(out) < count:
+        z = torch.randn(space["basis"].shape[0], generator=gen) * space["std"] * scale
+        vector = space["mean"] + z @ space["basis"]
+        vector = vector * (norms / float(vector.norm())) * 1.0
+        score = float((vector - gender["center"]) @ gender["axis"]) - gender["threshold"]
+        if (score < -0.8) if want == "m" else (score > 0.8):
+            out.append(vector)
+    return out
+
+
+def run_anchored(args):
+    """H13: VoiceDesign anchored on vectors sampled from the described gender region."""
+    _setup()
+    import torch
+    from qwen_tts import Qwen3TTSModel
+
+    from backend.backends.pytorch_backend import qwen_frame_budget
+    from backend.backends.qwen_speaker import generate_with_speaker_embeddings
+
+    rec = Recorder(args.name)
+    space = _space()
+    gender = torch.load(RESULTS / "gender-axis-20261115.pt")
+    gen = torch.Generator().manual_seed(args.seed)
+    vd = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", device_map="cuda", torch_dtype=torch.bfloat16,
+                                       attn_implementation="sdpa", cache_dir=os.environ["HF_HUB_CACHE"])
+    cap = qwen_frame_budget([TEXT])
+    for brief_key, brief in (("short_man", SHORT_MAN), ("age68", AGE68)):
+        vectors = _sample_gendered(space, gender, "m", 4, gen)
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
+        (wavs, sr), wall = _timed(lambda: generate_with_speaker_embeddings(
+            vd, [TEXT] * 4, vectors, ["german"] * 4, [brief] * 4, max_new_tokens=cap))
+        rec.add("H13", "anchored_male", brief_key, brief, wavs, sr, wall, described="m")
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
+        (wavs, sr), wall = _timed(lambda: vd.generate_voice_design(
+            text=[TEXT] * 4, instruct=[brief] * 4, language=["german"] * 4, max_new_tokens=cap))
+        rec.add("H13", "plain_control", brief_key, brief, wavs, sr, wall, described="m")
+    # "More like this" via one anchor vector + varied descriptions (close variants).
+    anchor = _sample_gendered(space, gender, "m", 1, gen)[0]
+    variants = [AGE68, AGE68.replace("gravelly", "smooth"), AGE68.replace("slower tempo", "lively tempo"), SHORT_MAN]
+    torch.manual_seed(args.seed)
+    torch.cuda.manual_seed_all(args.seed)
+    (wavs, sr), wall = _timed(lambda: generate_with_speaker_embeddings(
+        vd, [TEXT] * 4, [anchor] * 4, ["german"] * 4, variants, max_new_tokens=cap))
+    rec.add("H13", "one_anchor_varied_briefs", "anchor", " | ".join(v[:40] for v in variants), wavs, sr, wall, described="m")
+
+
+def run_h1c(args):
+    """H1c: skipped codebooks filled with their mean embedding instead of zeros."""
+    _setup()
+    import torch
+    from qwen_tts import Qwen3TTSModel
+
+    from backend.backends.pytorch_backend import qwen_frame_budget
+    from backend.backends.qwen_speaker import native_speaker_embedding
+
+    rec = Recorder(args.name)
+    cv = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", device_map="cuda", torch_dtype=torch.bfloat16,
+                                       attn_implementation="sdpa", cache_dir=os.environ["HF_HUB_CACHE"])
+    cap = qwen_frame_budget([TEXT])
+    inner = cv.model
+    predictor = inner.talker.code_predictor
+    groups = inner.talker.config.num_code_groups
+    original_generate = predictor.generate
+    originals = list(predictor.get_input_embeddings())
+    rest_vq = inner.speech_tokenizer.model.decoder.quantizer.rvq_rest.vq
+    original_rest_decode = rest_vq.decode
+
+    class MeanEmbedding(torch.nn.Module):
+        def __init__(self, table):
+            super().__init__()
+            self.register_buffer("mean", table.weight.detach().mean(0))
+
+        def forward(self, ids):
+            return self.mean.expand(*ids.shape, -1).to(torch.bfloat16)
+
+    jakob = _encoder().embed(_refs(["658fcad1"])["658fcad1"].audio)
+    voices = {"ryan": native_speaker_embedding(cv, "ryan"), "658fcad1": jakob}
+
+    def render(vector, k):
+        if k < groups:
+            def limited(*a, max_new_tokens=None, **kw):
+                out = original_generate(*a, max_new_tokens=k - 1, **kw)
+                pad = torch.zeros(out.sequences.shape[0], groups - k, dtype=out.sequences.dtype, device=out.sequences.device)
+                out.sequences = torch.cat([out.sequences, pad], dim=-1)
+                return out
+            predictor.generate = limited
+            embeddings = predictor.get_input_embeddings()
+            for i in range(k - 1, groups - 1):
+                embeddings[i] = MeanEmbedding(originals[i])
+            rest_vq.decode = lambda layer_codes: original_rest_decode(layer_codes[: k - 1])
+        try:
+            torch.manual_seed(args.seed)
+            torch.cuda.manual_seed_all(args.seed)
+            ids = cv._tokenize_texts([cv._build_assistant_text(TEXT)])
+            prompt = {"ref_code": [None], "ref_spk_embedding": [vector], "x_vector_only_mode": [True], "icl_mode": [False]}
+            torch.cuda.synchronize()
+            started = time.perf_counter()
+            codes, _ = inner.generate(input_ids=ids, instruct_ids=[None], voice_clone_prompt=prompt, languages=["german"],
+                                      non_streaming_mode=True, **cv._merge_generate_kwargs(max_new_tokens=cap))
+            torch.cuda.synchronize()
+            wall = time.perf_counter() - started
+            wavs, sr = inner.speech_tokenizer.decode([{"audio_codes": codes[0]}])
+            return wavs, sr, wall, codes[0].shape[0]
+        finally:
+            predictor.generate = original_generate
+            rest_vq.decode = original_rest_decode
+            embeddings = predictor.get_input_embeddings()
+            for i, module in enumerate(originals):
+                embeddings[i] = module
+
+    render(voices["ryan"], groups)  # warmup
+    for voice, vector in voices.items():
+        for k in (16, 12, 10, 8):
+            wavs, sr, wall, frames = render(vector, k)
+            rec.add("H1c", f"meanfill_k{k:02d}", voice, None, wavs, sr, wall, k=k, frames=frames,
+                    ms_per_frame=round(1000 * wall / frames, 1))
+
+
+def run_mergesweep(args):
+    """H10B sweep: CustomVoice→VoiceDesign interpolation at t = 0.3 and 0.7."""
+    _setup()
+    import torch
+    from qwen_tts import Qwen3TTSModel
+    from safetensors import safe_open
+
+    from backend.backends.pytorch_backend import qwen_frame_budget
+    from backend.backends.qwen_speaker import generate_with_speaker_embeddings
+
+    rec = Recorder(args.name)
+    cv = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", device_map="cuda", torch_dtype=torch.bfloat16,
+                                       attn_implementation="sdpa", cache_dir=os.environ["HF_HUB_CACHE"])
+    cap = qwen_frame_budget([TEXT])
+    jakob = _encoder().embed(_refs(["658fcad1"])["658fcad1"].audio)
+    vd_file = next((REPO / "data" / "models" / "models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign" / "snapshots").iterdir()) / "model.safetensors"
+    params = dict(cv.model.named_parameters())
+    current = 0.0
+    for t in (0.3, 0.7):
+        step = (t - current) / (1 - current)  # lerp from the current mix toward VoiceDesign
+        with safe_open(str(vd_file), "pt") as handle, torch.no_grad():
+            for key in handle.keys():  # noqa: SIM118 - safe_open is not a dict
+                if key in params and tuple(params[key].shape) == tuple(handle.get_slice(key).get_shape()) and not key.endswith("codec_embedding.weight"):
+                    params[key].lerp_(handle.get_tensor(key).to(params[key].device, params[key].dtype), step)
+        current = t
+        for variant, vectors, instructs in (("vector_neutral", [jakob] * 2, [None, None]), ("vector_older", [jakob] * 2, [OLDER, OLDER]),
+                                            ("vector_joy", [jakob] * 2, [JOY, JOY])):
+            torch.manual_seed(args.seed)
+            torch.cuda.manual_seed_all(args.seed)
+            (wavs, sr), wall = _timed(lambda: generate_with_speaker_embeddings(
+                cv, [TEXT] * 2, vectors, ["german"] * 2, instructs, max_new_tokens=cap))
+            rec.add("H10B", f"t{t}_{variant}", "658fcad1", instructs[0], wavs, sr, wall, merge_t=t)
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
+        (codes, _), wall = _timed(lambda: cv.model.generate(
+            input_ids=cv._tokenize_texts([cv._build_assistant_text(TEXT)] * 2),
+            instruct_ids=[cv._tokenize_texts([cv._build_instruct_text(DESIGN_NEW)])[0]] * 2,
+            languages=["german"] * 2, non_streaming_mode=True, **cv._merge_generate_kwargs(max_new_tokens=cap)))
+        wavs, sr = cv.model.speech_tokenizer.decode([{"audio_codes": c} for c in codes])
+        rec.add("H10B", f"t{t}_design_without_vector", "none", DESIGN_NEW, wavs, sr, wall, merge_t=t, described="f")
+
+
 def evaluate(args):
     import soundfile as sf
     import torch
@@ -489,13 +664,13 @@ def write_listening_page(run_dir: Path, records: list[dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["vd", "cv", "merge", "h1", "space", "evaluate"])
+    parser.add_argument("command", choices=["vd", "cv", "merge", "h1", "space", "anchored", "h1c", "mergesweep", "evaluate"])
     parser.add_argument("--name", default="hypD-20261115")
     parser.add_argument("--seed", type=int, default=515)
     parser.add_argument("--merge-t", type=float, default=0.5)
     parser.add_argument("--timing-only", action="store_true", help="h1: clean per-k timing, no records")
     args = parser.parse_args()
-    {"vd": run_vd, "cv": run_cv, "merge": run_merge, "h1": run_h1, "space": run_space, "evaluate": evaluate}[args.command](args)
+    {"vd": run_vd, "cv": run_cv, "merge": run_merge, "h1": run_h1, "anchored": run_anchored, "h1c": run_h1c, "mergesweep": run_mergesweep, "space": run_space, "evaluate": evaluate}[args.command](args)
 
 
 if __name__ == "__main__":
