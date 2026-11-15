@@ -36,6 +36,11 @@ transcripts, or secrets.
 - Owner listening qualified detailed descriptions, dialect-in-script and
   acoustic age (L-2026-11-18); HQ English clones and an Aiden accent probe
   (L-2026-11-19); harvest `docs/harvest/2026-11-15-session-21.md`.
+- Research continuation (no production change): checkpoint deltas are full,
+  correlated fine-tunes; gender axis + early identity; 12-codebook mode with
+  mean fill (−16…−23 %/frame); VoiceDesign accepts speaker vectors; a
+  CustomVoice↔VoiceDesign weight merge designs and directs (L-2026-11-20…23,
+  harvest §11–13 with ranked recommendation).
 - Served Qwen 1.7–2.8× faster on Windows: the server now requests 1 ms timer
   resolution and opts out of power throttling; unloaded models are actually
   freed (`gc.collect()`; 4.3 GB → 0.15 GB).
