@@ -67,13 +67,19 @@ async def run_qwen_batch_generation(
         )
 
         prompt_by_profile: dict[str, Any] = {}
-        for profile_id in dict.fromkeys(str(row["profile_id"]) for row in rows):
+        for profile_id in dict.fromkeys(str(row["profile_id"]) for row in rows if not row.get("speaker")):
             prompt_by_profile[profile_id] = await profiles.create_voice_prompt_for_profile(
                 profile_id,
                 bg_db,
                 use_cache=True,
                 engine=engine,
             )
+        # Voice recipes (ADR-0007): resolve each row's speaker vector on the CPU
+        # and persist it before rendering, so the take is reproducible.
+        prompt_by_generation = await _resolve_recipe_prompts(rows, engine, bg_db)
+
+        def row_prompt(row: dict[str, Any]) -> Any:
+            return prompt_by_generation.get(str(row["generation_id"])) or prompt_by_profile[str(row["profile_id"])]
 
         scheduled = list(rows)
         if sort_by_length:
@@ -95,7 +101,7 @@ async def run_qwen_batch_generation(
             started = time.perf_counter()
             wavs, sample_rate = await tts_model.generate_batch(
                 [str(row["text"]) for row in group],
-                [prompt_by_profile[str(row["profile_id"])] for row in group],
+                [row_prompt(row) for row in group],
                 [str(row["language"]) for row in group],
                 seed=next((row["seed"] for row in group if row.get("seed") is not None), None),
                 instructs=[row.get("instruct") for row in group],
@@ -179,6 +185,39 @@ async def run_qwen_batch_generation(
         for generation_id in generation_ids:
             get_task_manager().complete_generation(generation_id)
         bg_db.close()
+
+
+async def _resolve_recipe_prompts(rows: list[dict[str, Any]], engine: str, db) -> dict[str, Any]:
+    """Speaker-embedding prompts for rows that carry a voice recipe."""
+    recipe_rows = [row for row in rows if row.get("speaker")]
+    if not recipe_rows:
+        return {}
+    from ..database import VoiceProfile as DBVoiceProfile
+    from ..services.speaker_space import build_conditioning, get_speaker_space
+
+    service = get_speaker_space()
+
+    def resolve_all() -> list[tuple[Any, dict[str, Any]]]:
+        thread_db = next(get_db())
+        try:
+            return [service.resolve(row["speaker"], thread_db) for row in recipe_rows]
+        finally:
+            thread_db.close()
+
+    resolved = await asyncio.to_thread(resolve_all)
+    prompts: dict[str, Any] = {}
+    for row, (vector, trace) in zip(recipe_rows, resolved, strict=True):
+        profile = db.query(DBVoiceProfile).filter_by(id=str(row["profile_id"])).first()
+        prompts[str(row["generation_id"])] = {
+            "voice_type": "speaker_embedding",
+            "speaker_embedding": vector,
+            "embedding_source": "voice_recipe",
+            "design_prompt": getattr(profile, "design_prompt", None),
+        }
+        await history.set_generation_conditioning(
+            str(row["generation_id"]), build_conditioning(row["speaker"], vector, trace, engine), db
+        )
+    return prompts
 
 
 async def run_generation(

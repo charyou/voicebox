@@ -204,6 +204,28 @@ def blend_speaker_embeddings(vectors: Sequence[torch.Tensor], weights: Sequence[
     return mixed
 
 
+def native_speaker_vector_from_checkpoint(checkpoint_dir: str | Path, speaker: str) -> torch.Tensor:
+    """A CustomVoice built-in speaker vector read straight from the safetensors.
+
+    Same values as :func:`native_speaker_embedding` but without loading the
+    1.7B model: only one row of ``talker.model.codec_embedding.weight`` is read.
+    """
+    from safetensors import safe_open
+
+    checkpoint_dir = Path(checkpoint_dir)
+    config = json.loads((checkpoint_dir / "config.json").read_text(encoding="utf-8"))
+    table = dict((config.get("talker_config") or {}).get("spk_id") or {})
+    row = table.get(speaker.lower())
+    if row is None:
+        raise ValueError(f"Unknown CustomVoice speaker {speaker!r}; supported: {sorted(table)}")
+    key = "talker.model.codec_embedding.weight"
+    for weights in sorted(checkpoint_dir.glob("*.safetensors")):
+        with safe_open(str(weights), framework="pt") as handle:
+            if key in handle.keys():  # noqa: SIM118 - safe_open is not a dict
+                return handle.get_slice(key)[row : row + 1][0].float().cpu()
+    raise ValueError(f"{checkpoint_dir} has no {key}")
+
+
 def speaker_similarity(a: torch.Tensor, b: torch.Tensor) -> float:
     return float(torch.nn.functional.cosine_similarity(a.float().flatten(), b.float().flatten(), dim=0))
 
@@ -297,6 +319,7 @@ __all__ = [
     "generate_with_speaker_embeddings",
     "get_speaker_encoder",
     "native_speaker_embedding",
+    "native_speaker_vector_from_checkpoint",
     "qwen_tts_version",
     "release_speaker_encoders",
     "resolve_checkpoint_dir",

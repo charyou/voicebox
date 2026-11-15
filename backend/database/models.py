@@ -84,6 +84,9 @@ class Generation(Base):
     optimization_selected = Column(String, nullable=True)
     runtime_events = Column(JSON, nullable=False, default=list)
     performance = Column(JSON, nullable=True)
+    # Speaker conditioning of vector-rendered takes (voice recipe, resolved
+    # vector, trace); see services/speaker_space.py and ADR-0007.
+    conditioning = Column(JSON, nullable=True)
     batch_id = Column(String, nullable=True, index=True)
     batch_index = Column(Integer, nullable=True)
     status = Column(String, default="completed")

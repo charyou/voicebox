@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # qwen_custom_voice renders cloned profiles as "expressive clones": the
 # reference audio becomes a speaker vector and instruct controls delivery.
-CLONING_ENGINES = {"qwen", "qwen_custom_voice", "luxtts", "chatterbox", "chatterbox_turbo", "tada"}
+CLONING_ENGINES = {"qwen", "qwen_custom_voice", "qwen_hybrid", "luxtts", "chatterbox", "chatterbox_turbo", "tada"}
 # Engines that render a designed profile's text description. Kept in sync with
 # backends.DESIGN_ENGINES without importing the (heavy) backends package here.
 DESIGN_ENGINES = {"qwen_voice_design"}
@@ -156,8 +156,35 @@ def _validate_profile_fields(
     return None
 
 
-def validate_profile_engine(profile, engine: str) -> None:
+def validate_profile_engine(profile, engine: str, *, has_recipe: bool = False) -> None:
+    """Which engines may render a profile.
+
+    ``has_recipe``: the row carries a ``speaker`` voice recipe (ADR-0007). The
+    recipe then supplies the identity, so a designed draft (the container of
+    Voice Lab takes) may also render with CustomVoice/Hybrid.
+    """
+    from ..backends import HYBRID_ENGINES, VECTOR_ENGINES
+
     voice_type = getattr(profile, "voice_type", None) or "cloned"
+    if has_recipe:
+        if engine not in VECTOR_ENGINES:
+            raise ValueError(
+                f"Voice recipes need a vector-capable engine ({', '.join(sorted(VECTOR_ENGINES))}), not '{engine}'"
+            )
+        if voice_type not in {"designed", "cloned"}:
+            raise ValueError(f"Voice recipes render under a designed or cloned profile, not '{voice_type}'")
+        if voice_type == "cloned" and engine in DESIGN_ENGINES:
+            raise ValueError("Anchored VoiceDesign takes belong to a designed draft profile")
+        if voice_type == "designed" and engine in DESIGN_ENGINES:
+            design_prompt = getattr(profile, "design_prompt", None)
+            if not design_prompt or not design_prompt.strip():
+                raise ValueError(f"Designed profile {profile.id} is missing design_prompt")
+        return
+    if engine in HYBRID_ENGINES and voice_type == "designed":
+        design_prompt = getattr(profile, "design_prompt", None)
+        if not design_prompt or not design_prompt.strip():
+            raise ValueError(f"Designed profile {profile.id} is missing design_prompt")
+        return
 
     if voice_type == "preset":
         preset_engine = getattr(profile, "preset_engine", None)

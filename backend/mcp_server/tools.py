@@ -164,6 +164,76 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="voicebox.lab_takes",
+        description=(
+            "Voice Lab (experimental): render 1-4 takes whose speaker is a voice recipe - blend takes/voices, "
+            "sample a new voice from the learned speaker space, or move a voice along age/gender axes - with "
+            "CustomVoice (identity + delivery), VoiceDesign (recipe = identity anchor, description acts on it) "
+            "or the Hybrid engine. Returns generation ids; poll voicebox.generation_status, check "
+            "voicebox.voice_analysis, keep with voicebox.keep_voice."
+        ),
+    )
+    async def voicebox_lab_takes(
+        takes: list[dict[str, Any]],
+        language: str = "de",
+        engine: Literal["qwen_custom_voice", "qwen_voice_design", "qwen_hybrid"] = "qwen_custom_voice",
+        brief: str | None = None,
+        draft_profile_id: str | None = None,
+        seed: int | None = None,
+    ) -> dict[str, Any]:
+        """``takes``: up to 4 objects ``{"text": str, "instruct": str?, "speaker": recipe?}``.
+
+        A recipe is ``{"sources": [{"generation_id"|"profile_id"|"preset": ..., "weight": 1}],
+        "moves": {"age": 0.0, "gender": 0.0}}`` or ``{"sample": {"seed": 7, "spread": 1.0,
+        "gender": "f"|"m"}, "moves": {...}}``. ``instruct``: delivery direction (CustomVoice/Hybrid) or
+        voice description (VoiceDesign; Hybrid without a recipe designs from it). Takes are stored
+        under a designed draft profile (``draft_profile_id`` or a new one from ``brief``).
+        """
+        db = next(get_db())
+        try:
+            return await _lab_takes(
+                takes=takes, language=language, engine=engine, brief=brief,
+                draft_profile_id=draft_profile_id, seed=seed, db=db,
+            )
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="voicebox.voice_analysis",
+        description=(
+            "Automated estimates for a take (not a listening judgement): gender-axis side vs its description "
+            "(flip warning) and mean-centred identity similarity to its recipe sources."
+        ),
+    )
+    async def voicebox_voice_analysis(generation_id: str) -> dict[str, Any]:
+        from ..services.speaker_space import get_speaker_space
+
+        db = next(get_db())
+        try:
+            return await asyncio.to_thread(get_speaker_space().analyze_generation, generation_id, db)
+        finally:
+            db.close()
+
+    @mcp.tool(
+        name="voicebox.speaker_space",
+        description=(
+            "Status of the learned speaker space (vectors, axes, labelled counts). rebuild=true relearns it "
+            "from this installation's design takes and saved voices (CPU, seconds)."
+        ),
+    )
+    async def voicebox_speaker_space(rebuild: bool = False) -> dict[str, Any]:
+        from ..services.speaker_space import get_speaker_space
+
+        service = get_speaker_space()
+        if not rebuild:
+            return await asyncio.to_thread(service.status)
+        db = next(get_db())
+        try:
+            return await asyncio.to_thread(service.rebuild, db)
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="voicebox.keep_voice",
         description=(
             "Save a completed take (typically a VoiceDesign take) as a reusable "
@@ -438,6 +508,64 @@ async def _design_voices(*, takes: list[dict[str, str]], language: str, seed: in
         "batch_id": response.batch_id,
         "generation_ids": [generation.id for generation in response.generations],
         "next": "Poll voicebox.generation_status; keep a take with voicebox.keep_voice.",
+    }
+
+
+async def _lab_takes(
+    *,
+    takes: list[dict[str, Any]],
+    language: str,
+    engine: str,
+    brief: str | None,
+    draft_profile_id: str | None,
+    seed: int | None,
+    db,
+) -> dict[str, Any]:
+    """Queue recipe-conditioned takes through the same batch route Studio's Voice Lab uses."""
+    import random
+
+    from ..routes.generations import generate_qwen_batch
+
+    if not 1 <= len(takes) <= 4:
+        raise ValueError("Pass 1 to 4 takes.")
+    if draft_profile_id is None:
+        if not (brief or "").strip():
+            raise ValueError("Pass draft_profile_id or a brief for a new Voice Lab draft.")
+        draft = await profiles_service.create_profile(
+            models.VoiceProfileCreate(
+                name=f"Voice Lab · agent · {brief.strip()[:40]} · {random.randint(1000, 9999)}",
+                language=language,
+                voice_type="designed",
+                design_prompt=brief.strip()[:2000],
+                description="Voice Lab session (agent).",
+            ),
+            db,
+        )
+        draft_profile_id = draft.id
+    shared_seed = seed if seed is not None else random.randint(0, 2_000_000_000)
+    items = []
+    for index, take in enumerate(takes):
+        text = str(take.get("text") or "").strip()
+        if not text:
+            raise ValueError(f"Take {index + 1} needs 'text'.")
+        speaker = take.get("speaker")
+        items.append(models.QwenBatchItem(
+            profile_id=draft_profile_id, text=text, language=language, seed=shared_seed,
+            instruct=(str(take.get("instruct") or "").strip() or None),
+            speaker=models.SpeakerRecipe(**speaker) if speaker else None,
+        ))
+    response = await generate_qwen_batch(
+        models.QwenBatchRequest(
+            engine=engine, batch_size=1 if len(items) == 1 else 2 if len(items) == 2 else 4,
+            optimization_mode="upstream", source="studio_voice_lab", sort_by_length=False, items=items,
+        ),
+        db,
+    )
+    return {
+        "draft_profile_id": draft_profile_id,
+        "batch_id": response.batch_id,
+        "generation_ids": [generation.id for generation in response.generations],
+        "next": "Poll voicebox.generation_status; voicebox.voice_analysis for estimates; keep with voicebox.keep_voice.",
     }
 
 

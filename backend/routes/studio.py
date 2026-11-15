@@ -56,6 +56,9 @@ async def studio_capabilities() -> models.VoiceboxServerCapabilities:
             voice_design=get_backend_type() != "mlx",
             profile_from_generation=True,
             expressive_clone=get_backend_type() != "mlx",
+            speaker_recipes=get_backend_type() != "mlx",
+            voice_analysis=get_backend_type() != "mlx",
+            hybrid_engine=get_backend_type() != "mlx",
         ),
     )
 
@@ -77,6 +80,7 @@ def _history_payload(generation: DBGeneration, profile_name: str | None = None) 
         optimization_selected=generation.optimization_selected,
         runtime_events=generation.runtime_events or [],
         performance=generation.performance,
+        conditioning=getattr(generation, "conditioning", None),
         batch_id=generation.batch_id,
         batch_index=generation.batch_index,
         source=generation.source or "manual",

@@ -23,6 +23,12 @@ check), real acoustic-frame telemetry, and padded tensor batching. Only the
 synthesis call differs. There is no reusable reference prompt, so the
 prepared-voice cache does not apply and is left untouched on unload.
 
+Identity anchor (experimental, ADR-0007): VoiceDesign was never trained with
+a speaker vector, yet it uses one when injected into the speaker slot (H8,
+harvest §11): the description then acts *on* that identity ("the same voice,
+but older"). Rows whose prompt is a speaker-embedding dict (a resolved voice
+recipe) render that way; plain rows stay upstream ``generate_voice_design``.
+
 Only a 1.7B checkpoint is published upstream.
 """
 
@@ -49,6 +55,11 @@ def resolve_design_instruct(voice_prompt: Any, instruct: str | None) -> str:
     if not candidate:
         raise ValueError("VoiceDesign requires a voice description (instruct or design_prompt).")
     return candidate
+
+
+def is_anchored_prompt(voice_prompt: Any) -> bool:
+    """A designed row carrying a resolved voice recipe (identity anchor)."""
+    return isinstance(voice_prompt, dict) and voice_prompt.get("voice_type") == "speaker_embedding"
 
 
 class QwenVoiceDesignBackend(PyTorchTTSBackend):
@@ -82,6 +93,8 @@ class QwenVoiceDesignBackend(PyTorchTTSBackend):
         )
 
     def _synthesize(self, text: str, voice_prompt: Any, language_name: str, instruct: str | None):
+        if is_anchored_prompt(voice_prompt):
+            return self._synthesize_batch([text], [voice_prompt], [language_name], [instruct])
         return self.model.generate_voice_design(
             text=text,
             instruct=resolve_design_instruct(voice_prompt, instruct),
@@ -96,15 +109,39 @@ class QwenVoiceDesignBackend(PyTorchTTSBackend):
         language_names: list[str],
         instructs: list[str | None],
     ):
-        return self.model.generate_voice_design(
-            text=texts,
-            instruct=[
-                resolve_design_instruct(prompt, instruct)
-                for prompt, instruct in zip(prompt_items, instructs, strict=True)
-            ],
-            language=language_names,
+        from .qwen_speaker import generate_with_speaker_embeddings
+
+        row_instructs = [
+            resolve_design_instruct(prompt, instruct)
+            for prompt, instruct in zip(prompt_items, instructs, strict=True)
+        ]
+        anchored = [i for i, prompt in enumerate(prompt_items) if is_anchored_prompt(prompt)]
+        if not anchored:
+            wavs, sample_rate = self.model.generate_voice_design(
+                text=texts, instruct=row_instructs, language=language_names, **self._generation_kwargs()
+            )
+            return (wavs if isinstance(wavs, list) else [wavs]), sample_rate
+        plain = [i for i in range(len(texts)) if i not in anchored]
+        outputs: dict[int, Any] = {}
+        sample_rate = None
+        wavs, sample_rate = generate_with_speaker_embeddings(
+            self.model,
+            [texts[i] for i in anchored],
+            [prompt_items[i]["speaker_embedding"] for i in anchored],
+            [language_names[i] for i in anchored],
+            [row_instructs[i] for i in anchored],
             **self._generation_kwargs(),
         )
+        outputs.update(zip(anchored, wavs, strict=True))
+        if plain:
+            wavs, sample_rate = self.model.generate_voice_design(
+                text=[texts[i] for i in plain],
+                instruct=[row_instructs[i] for i in plain],
+                language=[language_names[i] for i in plain],
+                **self._generation_kwargs(),
+            )
+            outputs.update(zip(plain, wavs, strict=True))
+        return [outputs[i] for i in range(len(texts))], sample_rate
 
 
-__all__ = ["QWEN_VD_HF_REPOS", "QwenVoiceDesignBackend", "resolve_design_instruct"]
+__all__ = ["QWEN_VD_HF_REPOS", "QwenVoiceDesignBackend", "is_anchored_prompt", "resolve_design_instruct"]

@@ -206,6 +206,9 @@ def test_studio_capabilities_are_stable_versioned_and_truthful(studio_client: Te
             "voice_design": True,
             "profile_from_generation": True,
             "expressive_clone": True,
+            "speaker_recipes": True,
+            "voice_analysis": True,
+            "hybrid_engine": True,
         },
     }
 

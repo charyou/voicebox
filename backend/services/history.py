@@ -69,6 +69,7 @@ async def create_generation(
     optimization_mode: Optional[str] = None,
     batch_id: Optional[str] = None,
     batch_index: Optional[int] = None,
+    conditioning: Optional[dict] = None,
 ) -> GenerationResponse:
     """
     Create a new generation history entry.
@@ -110,6 +111,7 @@ async def create_generation(
         optimization_mode=optimization_mode,
         batch_id=batch_id,
         batch_index=batch_index,
+        conditioning=conditioning,
         runtime_events=[],
         created_at=datetime.utcnow(),
     )
@@ -131,6 +133,7 @@ async def update_generation_status(
     optimization_selected: Optional[str] = None,
     runtime_events: Optional[list[str]] = None,
     performance: Optional[dict] = None,
+    conditioning: Optional[dict] = None,
 ) -> Optional[GenerationResponse]:
     """Update the status of a generation (used by async generation flow)."""
     generation = db.query(DBGeneration).filter_by(id=generation_id).first()
@@ -150,10 +153,20 @@ async def update_generation_status(
         generation.runtime_events = runtime_events
     if performance is not None:
         generation.performance = performance
+    if conditioning is not None:
+        generation.conditioning = conditioning
 
     db.commit()
     db.refresh(generation)
     return GenerationResponse.model_validate(generation)
+
+
+async def set_generation_conditioning(generation_id: str, conditioning: dict, db: Session) -> None:
+    """Persist the resolved speaker conditioning of a vector-rendered take."""
+    generation = db.query(DBGeneration).filter_by(id=generation_id).first()
+    if generation is not None:
+        generation.conditioning = conditioning
+        db.commit()
 
 
 async def get_generation(
@@ -241,6 +254,7 @@ async def list_generations(
             optimization_selected=generation.optimization_selected,
             runtime_events=generation.runtime_events or [],
             performance=generation.performance,
+            conditioning=getattr(generation, "conditioning", None),
             batch_id=generation.batch_id,
             batch_index=generation.batch_index,
             source=generation.source or "manual",

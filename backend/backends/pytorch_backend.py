@@ -540,7 +540,9 @@ class PyTorchTTSBackend:
                         result = original_generate(*args, **kwargs)
                         try:
                             codes = result[0]
-                            captured_frames["value"] = int(
+                            # Checkpoint hooks may split one batch into several
+                            # model calls (dialect rows, identity anchors): sum them.
+                            captured_frames["value"] = (captured_frames["value"] or 0) + int(
                                 sum(item.shape[0] for item in codes)
                             )
                             self._note_frame_cap(max(item.shape[0] for item in codes))

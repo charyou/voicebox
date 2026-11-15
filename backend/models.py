@@ -5,7 +5,7 @@ Pydantic models for request/response validation.
 from datetime import datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .utils.capture_chords import (
     default_push_to_talk_chord,
@@ -17,6 +17,74 @@ from .utils.capture_chords import (
 # descriptions rendered cleanly and slightly more consistently than short ones
 # (LEARNINGS L-2026-11-10), so the former 500-char cap was not technical.
 INSTRUCT_MAX_CHARS = 2000
+
+
+def _public_conditioning(value):
+    """API responses never carry the raw stored speaker vector."""
+    if value is None:
+        return None
+    from .services.speaker_space import public_conditioning
+
+    return public_conditioning(value)
+
+
+class SpeakerRecipeSource(BaseModel):
+    """One weighted source of a voice recipe: a take, a saved voice or a built-in speaker."""
+
+    generation_id: Optional[str] = None
+    profile_id: Optional[str] = None
+    preset: Optional[str] = Field(None, max_length=40, description="CustomVoice built-in speaker, e.g. 'ryan'.")
+    weight: float = Field(default=1.0, ge=0, le=100)
+    via: Literal["auto", "audio", "conditioning"] = Field(
+        default="auto",
+        description=(
+            "Takes only: 'conditioning' reuses the take's stored recipe vector (exact), 'audio' re-encodes "
+            "its audio (the voice as heard). 'auto' prefers the stored vector for vector-faithful engines."
+        ),
+    )
+
+
+class SpeakerRecipeSample(BaseModel):
+    """Draw a new voice from the learned speaker space (H12)."""
+
+    seed: int = Field(..., ge=0)
+    spread: float = Field(default=1.0, ge=0.1, le=3.0, description="Standard deviations; 1 = typical, 2 = unusual.")
+    gender: Optional[Literal["f", "m"]] = None
+
+
+class SpeakerRecipeMoves(BaseModel):
+    """Steps along learned axes; 1.0 = one typical group difference."""
+
+    age: float = Field(default=0.0, ge=-3, le=3)
+    gender: float = Field(default=0.0, ge=-3, le=3)
+
+
+class SpeakerRecipe(BaseModel):
+    """Declarative speaker identity for vector-conditioned takes (ADR-0007).
+
+    Either blend 1-4 ``sources`` or ``sample`` a new voice, then optionally
+    ``moves`` along learned axes. The server stores the resolved vector with
+    the generation, so the take stays reproducible.
+    """
+
+    sources: list[SpeakerRecipeSource] = Field(default_factory=list, max_length=4)
+    sample: Optional[SpeakerRecipeSample] = None
+    moves: Optional[SpeakerRecipeMoves] = None
+    label: Optional[str] = Field(None, max_length=200, description="Human label, e.g. 'older', 'blend A+B'.")
+
+    def as_dict(self) -> dict:
+        data = self.model_dump(exclude_none=True)
+        if "moves" in data:
+            data["moves"] = {key: value for key, value in data["moves"].items() if value}
+            if not data["moves"]:
+                data.pop("moves")
+        data["sources"] = [
+            {key: value for key, value in source.items() if not (key == "via" and value == "auto")}
+            for source in data.get("sources", [])
+        ]
+        if not data["sources"]:
+            data.pop("sources")
+        return data
 
 
 class VoiceProfileCreate(BaseModel):
@@ -121,7 +189,7 @@ class GenerationRequest(BaseModel):
     seed: Optional[int] = Field(None, ge=0)
     model_size: Optional[str] = Field(default="1.7B", pattern="^(1\\.7B|0\\.6B|1B|3B)$")
     instruct: Optional[str] = Field(None, max_length=INSTRUCT_MAX_CHARS)
-    engine: Optional[str] = Field(default="qwen", pattern="^(qwen|qwen_custom_voice|qwen_voice_design|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$")
+    engine: Optional[str] = Field(default="qwen", pattern="^(qwen|qwen_custom_voice|qwen_voice_design|qwen_hybrid|luxtts|chatterbox|chatterbox_turbo|tada|kokoro)$")
     optimization_mode: Optional[str] = Field(
         default=None,
         pattern="^(upstream|fast|graph)$",
@@ -160,6 +228,7 @@ class GenerationResponse(BaseModel):
     optimization_selected: Optional[str] = None
     runtime_events: List[str] = Field(default_factory=list)
     performance: Optional[dict] = None
+    conditioning: Optional[dict] = None
     batch_id: Optional[str] = None
     batch_index: Optional[int] = None
     status: str = "completed"
@@ -169,6 +238,8 @@ class GenerationResponse(BaseModel):
     created_at: datetime
     versions: Optional[List["GenerationVersionResponse"]] = None
     active_version_id: Optional[str] = None
+
+    _strip_vector = field_validator("conditioning", mode="before")(staticmethod(_public_conditioning))
 
     class Config:
         from_attributes = True
@@ -192,13 +263,20 @@ class QwenBatchItem(BaseModel):
             "CustomVoice: the delivery direction (emotion, pace, style). Ignored by Base."
         ),
     )
+    speaker: Optional[SpeakerRecipe] = Field(
+        None,
+        description=(
+            "Vector-conditioned identity (voice recipe). CustomVoice/Hybrid: the speaker; VoiceDesign: an "
+            "identity anchor the description acts on (experimental). Requires a designed or cloned row profile."
+        ),
+    )
 
 
 class QwenBatchRequest(BaseModel):
     """Bounded model-level Qwen batch for batch jobs, podcast turns and VoiceDesign candidates."""
 
     items: list[QwenBatchItem] = Field(..., min_length=1, max_length=500)
-    engine: Literal["qwen", "qwen_voice_design", "qwen_custom_voice"] = "qwen"
+    engine: Literal["qwen", "qwen_voice_design", "qwen_custom_voice", "qwen_hybrid"] = "qwen"
     batch_size: Literal[1, 2, 4, 6, 8] = 2
     model_size: Literal["1.7B", "0.6B"] = "1.7B"
     # full-graph is scalar-only research: never stacked onto tensor batches.
@@ -206,7 +284,7 @@ class QwenBatchRequest(BaseModel):
     normalize: bool = True
     sort_by_length: bool = True
     source: Literal[
-        "qwen_batch", "studio_batch", "studio_podcast", "studio_research", "studio_voice_design"
+        "qwen_batch", "studio_batch", "studio_podcast", "studio_research", "studio_voice_design", "studio_voice_lab"
     ] = "qwen_batch"
 
 
@@ -246,6 +324,20 @@ class VoiceboxServerFeatureSet(BaseModel):
     # Cloned profiles render with qwen_custom_voice: their reference audio
     # becomes the speaker vector and ``instruct`` directs delivery.
     expressive_clone: bool = False
+    # Batch rows accept ``speaker`` voice recipes; /voices/space and
+    # /voices/analysis exist (ADR-0007). Experimental capabilities.
+    speaker_recipes: bool = False
+    voice_analysis: bool = False
+    # The experimental merged CustomVoice/VoiceDesign engine ``qwen_hybrid``
+    # is registered (installation state: /models/status).
+    hybrid_engine: bool = False
+
+
+class SpeakerSimilarityRequest(BaseModel):
+    """Two voices to compare by speaker vector (automated estimate)."""
+
+    a: SpeakerRecipeSource
+    b: SpeakerRecipeSource
 
 
 class VoiceboxServerCapabilities(BaseModel):
@@ -366,6 +458,7 @@ class HistoryResponse(BaseModel):
     optimization_selected: Optional[str] = None
     runtime_events: List[str] = Field(default_factory=list)
     performance: Optional[dict] = None
+    conditioning: Optional[dict] = None
     batch_id: Optional[str] = None
     batch_index: Optional[int] = None
     source: str = "manual"
@@ -375,6 +468,8 @@ class HistoryResponse(BaseModel):
     created_at: datetime
     versions: Optional[List["GenerationVersionResponse"]] = None
     active_version_id: Optional[str] = None
+
+    _strip_vector = field_validator("conditioning", mode="before")(staticmethod(_public_conditioning))
 
     class Config:
         from_attributes = True

@@ -214,6 +214,7 @@ TTS_ENGINES = {
     "qwen": "Qwen TTS",
     "qwen_custom_voice": "Qwen CustomVoice",
     "qwen_voice_design": "Qwen VoiceDesign",
+    "qwen_hybrid": "Qwen Hybrid (experimental)",
     "luxtts": "LuxTTS",
     "chatterbox": "Chatterbox TTS",
     "chatterbox_turbo": "Chatterbox Turbo",
@@ -308,17 +309,47 @@ def _get_qwen_voice_design_configs() -> list[ModelConfig]:
     ]
 
 
+def _get_qwen_hybrid_configs() -> list[ModelConfig]:
+    """Experimental merged CustomVoice/VoiceDesign engine (ADR-0007, H10B).
+
+    It loads the CustomVoice checkpoint and merges it toward VoiceDesign at
+    load time; both checkpoints must be downloaded (the hub repo listed here
+    is the CustomVoice one).
+    """
+    if get_backend_type() == "mlx":
+        return []
+    return [
+        ModelConfig(
+            model_name="qwen-hybrid-1.7B",
+            display_name="Qwen Hybrid 1.7B (experimental)",
+            engine="qwen_hybrid",
+            hf_repo_id="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+            model_size="1.7B",
+            size_mb=3500,
+            supports_instruct=True,
+            languages=["zh", "en", "ja", "ko", "de", "fr", "ru", "pt", "es", "it"],
+        ),
+    ]
+
+
 # Engines that synthesize from a text description (designed profiles) rather
 # than from reference audio or a preset speaker.
 DESIGN_ENGINES = frozenset({"qwen_voice_design"})
 
+# Engines that both design from a description and render cloned/vector voices.
+HYBRID_ENGINES = frozenset({"qwen_hybrid"})
+
+# Engines whose batch rows accept a ``speaker`` voice recipe (ADR-0007):
+# CustomVoice/Hybrid speak with the vector; VoiceDesign uses it as an anchor.
+VECTOR_ENGINES = frozenset({"qwen_custom_voice", "qwen_voice_design", "qwen_hybrid"})
+
 # Engines served by the shared optimized Qwen PyTorch path: they accept
 # CodePredictor optimization modes, report Qwen runtime telemetry, and support
 # padded tensor batches (generate_batch).
-QWEN_OPTIMIZED_ENGINES = frozenset({"qwen", "qwen_voice_design", "qwen_custom_voice"})
+QWEN_OPTIMIZED_ENGINES = frozenset({"qwen", "qwen_voice_design", "qwen_custom_voice", "qwen_hybrid"})
 
 # Engines whose rows carry a per-request delivery/voice instruction.
-INSTRUCT_ENGINES = frozenset({"qwen_voice_design", "qwen_custom_voice"})
+INSTRUCT_ENGINES = frozenset({"qwen_voice_design", "qwen_custom_voice", "qwen_hybrid"})
 
 # Upper bound for one VoiceDesign request. VoiceDesign samples a new voice per
 # call, so its text is never chunked (each chunk would be a different speaker).
@@ -517,6 +548,7 @@ def get_all_model_configs() -> list[ModelConfig]:
         _get_qwen_model_configs()
         + _get_qwen_custom_voice_configs()
         + _get_qwen_voice_design_configs()
+        + _get_qwen_hybrid_configs()
         + _get_non_qwen_tts_configs()
         + _get_whisper_configs()
         + _get_qwen_llm_configs()
@@ -529,6 +561,7 @@ def get_tts_model_configs() -> list[ModelConfig]:
         _get_qwen_model_configs()
         + _get_qwen_custom_voice_configs()
         + _get_qwen_voice_design_configs()
+        + _get_qwen_hybrid_configs()
         + _get_non_qwen_tts_configs()
     )
 
@@ -580,7 +613,7 @@ def engine_has_model_sizes(engine: str) -> bool:
 # The design workflow alternates VoiceDesign takes with Base generations of the
 # saved voice; reloading either 1.7B checkpoint costs ~30 s on the target GPU.
 TTS_CORESIDENCY_ENV = "VOICEBOX_TTS_CORESIDENCY"
-TTS_CORESIDENT_GROUPS = (frozenset({"qwen", "qwen_voice_design", "qwen_custom_voice"}),)
+TTS_CORESIDENT_GROUPS = (frozenset({"qwen", "qwen_voice_design", "qwen_custom_voice", "qwen_hybrid"}),)
 # Free device memory required to keep a co-resident model while another loads
 # (one 1.7B BF16 checkpoint plus activation/graph headroom).
 TTS_CORESIDENCY_MIN_FREE_BYTES = 6 * 1024**3
@@ -626,7 +659,7 @@ async def load_engine_model(engine: str, model_size: str = "default") -> None:
             loaded_backend.unload_model()
 
     backend = get_tts_backend_for_engine(engine)
-    if engine in ("qwen", "qwen_custom_voice", "qwen_voice_design"):
+    if engine in ("qwen", "qwen_custom_voice", "qwen_voice_design", "qwen_hybrid"):
         await backend.load_model_async(model_size)
     elif engine == "tada":
         await backend.load_model(model_size)
@@ -645,7 +678,7 @@ async def ensure_model_cached_or_raise(engine: str, model_size: str = "default")
             cfg = c
             break
 
-    if engine in ("qwen", "qwen_custom_voice", "qwen_voice_design", "tada"):
+    if engine in ("qwen", "qwen_custom_voice", "qwen_voice_design", "qwen_hybrid", "tada"):
         if not backend._is_model_cached(model_size):
             raise HTTPException(
                 status_code=400,
@@ -688,7 +721,7 @@ def unload_model_by_config(config: ModelConfig) -> bool:
             return True
         return False
 
-    if config.engine in ("qwen_custom_voice", "qwen_voice_design"):
+    if config.engine in ("qwen_custom_voice", "qwen_voice_design", "qwen_hybrid"):
         backend = get_tts_backend_for_engine(config.engine)
         loaded_size = getattr(backend, "_current_model_size", None) or getattr(backend, "model_size", None)
         if backend.is_loaded() and loaded_size == config.model_size:
@@ -724,7 +757,7 @@ def check_model_loaded(config: ModelConfig) -> bool:
             loaded_size = getattr(tts_model, "_current_model_size", None) or getattr(tts_model, "model_size", None)
             return tts_model.is_loaded() and loaded_size == config.model_size
 
-        if config.engine in ("qwen_custom_voice", "qwen_voice_design"):
+        if config.engine in ("qwen_custom_voice", "qwen_voice_design", "qwen_hybrid"):
             backend = get_tts_backend_for_engine(config.engine)
             loaded_size = getattr(backend, "_current_model_size", None) or getattr(backend, "model_size", None)
             return backend.is_loaded() and loaded_size == config.model_size
@@ -818,6 +851,10 @@ def get_tts_backend_for_engine(engine: str) -> TTSBackend:
             from .qwen_voice_design_backend import QwenVoiceDesignBackend
 
             backend = QwenVoiceDesignBackend()
+        elif engine == "qwen_hybrid":
+            from .qwen_hybrid_backend import QwenHybridBackend
+
+            backend = QwenHybridBackend()
         else:
             raise ValueError(f"Unknown TTS engine: {engine}. Supported: {list(TTS_ENGINES.keys())}")
 

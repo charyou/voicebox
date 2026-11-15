@@ -171,7 +171,7 @@ def test_voice_design_inherits_the_optimized_qwen_path() -> None:
     from backend.backends.pytorch_backend import PyTorchTTSBackend
 
     assert issubclass(QwenVoiceDesignBackend, PyTorchTTSBackend)
-    assert {"qwen", "qwen_voice_design", "qwen_custom_voice"} == QWEN_OPTIMIZED_ENGINES
+    assert {"qwen", "qwen_voice_design", "qwen_custom_voice", "qwen_hybrid"} == QWEN_OPTIMIZED_ENGINES
     backend = QwenVoiceDesignBackend()
     assert backend._get_model_path("1.7B") == "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
     assert backend.OWNS_VOICE_PROMPT_CACHE is False

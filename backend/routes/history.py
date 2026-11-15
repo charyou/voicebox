@@ -104,6 +104,7 @@ async def get_generation(
         optimization_selected=gen.optimization_selected,
         runtime_events=gen.runtime_events or [],
         performance=gen.performance,
+        conditioning=getattr(gen, "conditioning", None),
         batch_id=gen.batch_id,
         batch_index=gen.batch_index,
         source=gen.source or "manual",

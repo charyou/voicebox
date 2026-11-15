@@ -211,6 +211,8 @@ def _migrate_generations(engine, inspector, tables: set[str]) -> None:
         _add_column(engine, "generations", "batch_id VARCHAR", "batch_id")
     if "batch_index" not in columns:
         _add_column(engine, "generations", "batch_index INTEGER", "batch_index")
+    if "conditioning" not in columns:
+        _add_column(engine, "generations", "conditioning JSON", "conditioning")
 
 
 def _migrate_effect_presets(engine, inspector, tables: set[str]) -> None:

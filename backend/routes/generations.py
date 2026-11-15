@@ -61,6 +61,26 @@ def _get_or_create_import_profile(db: Session) -> DBVoiceProfile:
     return row
 
 
+def _validate_recipe_references(recipe: dict, db: Session) -> None:
+    """Fail fast on malformed recipes and missing source takes/voices (ADR-0007)."""
+    from ..services.speaker_space import recipe_sources, validate_recipe
+
+    validate_recipe(recipe)
+    for source in recipe_sources(recipe):
+        if source.kind == "generation":
+            row = db.query(DBGeneration).filter_by(id=source.ref).first()
+            if row is None:
+                raise ValueError(f"Source take {source.ref} not found")
+            stored = isinstance(getattr(row, "conditioning", None), dict) and bool(row.conditioning.get("vector"))
+            finished = (row.status or "completed") == "completed" and bool(row.audio_path)
+            if source.via == "conditioning" and not stored:
+                raise ValueError(f"Source take {source.ref} has no stored speaker vector")
+            if not finished and not stored:
+                raise ValueError(f"Source take {source.ref} has no finished audio yet")
+        elif source.kind == "profile" and db.query(DBVoiceProfile).filter_by(id=source.ref).first() is None:
+            raise ValueError(f"Source voice {source.ref} not found")
+
+
 def _resolve_generation_engine(data: models.GenerationRequest, profile) -> str:
     return data.engine or getattr(profile, "default_engine", None) or getattr(profile, "preset_engine", None) or "qwen"
 
@@ -197,12 +217,13 @@ async def generate_qwen_batch(
             detail="A tensor batch uses one shared RNG seed; all explicit row seeds must match",
         )
 
-    from ..backends import DESIGN_ENGINES, INSTRUCT_ENGINES, VOICE_DESIGN_MAX_TEXT_CHARS
+    from ..backends import DESIGN_ENGINES, HYBRID_ENGINES, INSTRUCT_ENGINES, VOICE_DESIGN_MAX_TEXT_CHARS
 
     engine = data.engine
     is_design = engine in DESIGN_ENGINES
-    model_size = "1.7B" if is_design else data.model_size
+    model_size = "1.7B" if is_design or engine in HYBRID_ENGINES else data.model_size
     row_instructs: list[str | None] = []
+    row_recipes: list[dict | None] = []
     for index, item in enumerate(data.items):
         profile = await profiles.get_profile(item.profile_id, db)
         if not profile:
@@ -210,11 +231,18 @@ async def generate_qwen_batch(
                 status_code=404,
                 detail=f"Profile not found for batch row {index + 1}: {item.profile_id}",
             )
+        recipe = item.speaker.as_dict() if item.speaker is not None else None
         try:
-            profiles.validate_profile_engine(profile, engine)
+            profiles.validate_profile_engine(profile, engine, has_recipe=recipe is not None)
+            if recipe is not None:
+                _validate_recipe_references(recipe, db)
         except ValueError as error:
-            raise HTTPException(status_code=400, detail=str(error)) from error
-        if is_design:
+            raise HTTPException(status_code=400, detail=f"Row {index + 1}: {error}") from error
+        row_recipes.append(recipe)
+        hybrid_design = (
+            engine in HYBRID_ENGINES and recipe is None and (getattr(profile, "voice_type", None) or "") == "designed"
+        )
+        if is_design or hybrid_design:
             if len(item.text) > VOICE_DESIGN_MAX_TEXT_CHARS:
                 raise HTTPException(
                     status_code=400,
@@ -247,6 +275,12 @@ async def generate_qwen_batch(
             optimization_mode=data.optimization_mode,
             batch_id=batch_id,
             batch_index=index,
+            conditioning=(
+                {"schema_version": 1, "kind": "speaker_recipe", "engine": engine, "recipe": row_recipes[index],
+                 "status": "pending"}
+                if row_recipes[index] is not None
+                else None
+            ),
         )
         generations.append(generation)
         rows.append(
@@ -258,6 +292,7 @@ async def generate_qwen_batch(
                 "language": item.language,
                 "seed": item.seed,
                 "instruct": row_instructs[index],
+                "speaker": row_recipes[index],
             }
         )
 
@@ -312,6 +347,7 @@ async def get_qwen_batch(batch_id: str, db: Session = Depends(get_db)):
                 optimization_selected=row.optimization_selected,
                 runtime_events=row.runtime_events or [],
                 performance=row.performance,
+                conditioning=getattr(row, "conditioning", None),
                 batch_id=row.batch_id,
                 batch_index=row.batch_index,
                 source=row.source or "manual",
