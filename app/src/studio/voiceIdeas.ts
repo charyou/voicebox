@@ -137,7 +137,7 @@ export function fitScript(script: string, maxChars: number): { text: string; tri
 
 // ── prompt ──────────────────────────────────────────────────────────────
 
-const LANGUAGE_NAMES: Record<string, string> = {
+export const LANGUAGE_NAMES: Record<string, string> = {
   de: 'German', en: 'English', fr: 'French', es: 'Spanish', it: 'Italian',
   pt: 'Portuguese', zh: 'Chinese', ja: 'Japanese', ko: 'Korean', ru: 'Russian',
 };
@@ -202,7 +202,7 @@ export function buildVoiceIdeasPrompt(request: VoiceIdeaRequest, guide: string):
   return { system, prompt: parts.filter(Boolean).join('\n') };
 }
 
-function extractJson(text: string): unknown {
+export function extractJson(text: string): unknown {
   const clean = text.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```(?:json)?/gi, '').trim();
   try { return JSON.parse(clean); } catch { /* fall through */ }
   const start = clean.search(/[[{]/);

@@ -7,6 +7,7 @@ import {
   Boxes,
   ChevronRight,
   CircleUserRound,
+  Dna,
   History,
   LoaderCircle,
   Menu,
@@ -35,6 +36,8 @@ import {
   VoicesPage,
 } from './pages';
 import { DesignPage } from './DesignPage';
+import { ResearchWorkspace } from './ListeningLab';
+import { VoiceLabPage } from './VoiceLabPage';
 import { McpPage } from './McpPage';
 import type {
   ActiveTasks,
@@ -48,11 +51,12 @@ import type {
 } from './types';
 import { isClonedVoice } from './voices';
 
-type PageId = 'create' | 'design' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
+type PageId = 'create' | 'design' | 'lab' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
 
 const NAVIGATION = [
   { id: 'create' as const, label: 'Create', icon: Sparkles },
   { id: 'design' as const, label: 'Design', icon: WandSparkles },
+  { id: 'lab' as const, label: 'Voice Lab', icon: Dna, badge: 'beta' },
   { id: 'podcast' as const, label: 'Podcast', icon: Podcast },
   { id: 'batch' as const, label: 'Batch', icon: Boxes },
   { id: 'research' as const, label: 'Research', icon: Beaker },
@@ -62,7 +66,8 @@ const NAVIGATION = [
 ];
 
 function pageFromHash(): PageId {
-  const value = window.location.hash.replace('#/', '') as PageId;
+  // Hash routes may carry parameters (#/research?experiment=…).
+  const value = window.location.hash.replace('#/', '').split('?')[0] as PageId;
   return NAVIGATION.some((item) => item.id === value) ? value : 'create';
 }
 
@@ -319,6 +324,7 @@ export function StudioApp() {
                 title={item.label}
               >
                 <Icon size={19} strokeWidth={1.8} /><span>{item.label}</span>
+                {'badge' in item && item.badge && <em className="rail-badge">{item.badge}</em>}
               </button>
             );
           })}
@@ -365,7 +371,8 @@ export function StudioApp() {
               {page === 'design' && <DesignPage profiles={profiles} models={models} capabilities={capabilities} notify={notify} refresh={refreshSlow} refreshModels={refreshModels} />}
               {page === 'podcast' && <PodcastPage {...shared} profiles={clonedProfiles} />}
               {page === 'batch' && <BatchPage {...shared} profiles={clonedProfiles} />}
-              {page === 'research' && <ResearchPage {...shared} profiles={clonedProfiles} />}
+              {page === 'lab' && <VoiceLabPage profiles={profiles} models={models} capabilities={capabilities} notify={notify} refresh={refreshSlow} />}
+              {page === 'research' && <ResearchWorkspace notify={notify} harness={<ResearchPage {...shared} profiles={clonedProfiles} />} />}
               {page === 'voices' && <VoicesPage {...shared} />}
               {page === 'history' && <HistoryPage {...shared} total={historyTotal} />}
               {page === 'mcp' && <McpPage connected={connected} notify={notify} />}

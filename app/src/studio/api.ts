@@ -9,8 +9,12 @@ import type {
   Profile,
   ProfileSample,
   RuntimeMetrics,
+  SpeakerSpaceStatus,
   Stats,
+  VoiceAnalysis,
 } from './types';
+import type { ExperimentDetail, ExperimentManifest, ExperimentSummary, FeedbackEvent, MethodEvidence } from './research.ts';
+import type { LabBatchItem, LabEngine, LabSession } from './voiceLab.ts';
 // Explicit extension: the Node contract tests load this module via strip-types.
 import { buildBriefRefinementRequest, DESIGN_ENGINE, sanitizeRefinedBrief } from './voiceDesign.ts';
 import { buildVoiceIdeasPrompt, finalizeIdeas, libraryIdeas, parseVoiceIdeas } from './voiceIdeas.ts';
@@ -46,6 +50,12 @@ export type VoiceboxServerCapabilities = {
     profile_from_generation: boolean;
     /** Cloned voices render with CustomVoice + a delivery direction. */
     expressive_clone: boolean;
+    /** Batch rows accept ``speaker`` voice recipes; /voices/space exists (ADR-0007). */
+    speaker_recipes: boolean;
+    /** /voices/analysis/{id} gives automated estimates for a take. */
+    voice_analysis: boolean;
+    /** The experimental merged engine ``qwen_hybrid`` is registered. */
+    hybrid_engine: boolean;
   };
 };
 
@@ -62,6 +72,9 @@ export type StudioFeatureAvailability = {
   voiceDesign: boolean;
   profileFromGeneration: boolean;
   expressiveClone: boolean;
+  speakerRecipes: boolean;
+  voiceAnalysis: boolean;
+  hybridEngine: boolean;
 };
 
 type OpenApiDocument = { paths?: Record<string, Record<string, unknown>> };
@@ -119,6 +132,9 @@ function parseAdvertisedCapabilities(value: unknown): VoiceboxServerCapabilities
       voice_design: features.voice_design === true,
       profile_from_generation: features.profile_from_generation === true,
       expressive_clone: features.expressive_clone === true,
+      speaker_recipes: features.speaker_recipes === true,
+      voice_analysis: features.voice_analysis === true,
+      hybrid_engine: features.hybrid_engine === true,
     },
   };
 }
@@ -153,6 +169,9 @@ function baselineCapabilities(document: OpenApiDocument): VoiceboxServerCapabili
       voice_design: false,
       profile_from_generation: hasOperation(document, '/profiles/from-generation', 'post'),
       expressive_clone: false,
+      speaker_recipes: false,
+      voice_analysis: false,
+      hybrid_engine: false,
     },
   };
 }
@@ -172,6 +191,9 @@ export function studioFeatureAvailability(capabilities: VoiceboxServerCapabiliti
     voiceDesign: Boolean(features?.voice_design),
     profileFromGeneration: Boolean(features?.profile_from_generation),
     expressiveClone: Boolean(features?.expressive_clone),
+    speakerRecipes: Boolean(features?.speaker_recipes),
+    voiceAnalysis: Boolean(features?.voice_analysis),
+    hybridEngine: Boolean(features?.hybrid_engine),
   };
 }
 
@@ -710,6 +732,43 @@ export const studioApi = {
     if (!directions.length) throw new Error('The assistant did not return usable directions. Try again or pick a preset.');
     return { directions, provider: result.provider, model: result.model };
   },
+  /**
+   * Voice Lab takes: one tensor batch whose rows may carry a voice recipe
+   * (``speaker``). VoiceDesign rows use the recipe as an identity anchor,
+   * CustomVoice/Hybrid rows speak with it (ADR-0007).
+   */
+  labTakes: (payload: { engine: LabEngine; items: LabBatchItem[]; seed: number }) => {
+    requireFeature('tensorBatch', 'Voice Lab needs a server with tensor batches.');
+    const items = payload.items.slice(0, 4);
+    return request<{ batch_id: string; batch_size: number; generations: Generation[] }>('/generate/qwen-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        engine: payload.engine,
+        batch_size: items.length <= 1 ? 1 : items.length <= 2 ? 2 : 4,
+        model_size: '1.7B',
+        optimization_mode: 'upstream',
+        normalize: true,
+        sort_by_length: false,
+        source: 'studio_voice_lab',
+        items: items.map((item) => ({ ...item, seed: payload.seed })),
+      }),
+    });
+  },
+  speakerSpace: () => request<SpeakerSpaceStatus>('/voices/space'),
+  rebuildSpeakerSpace: () => request<SpeakerSpaceStatus & { seconds?: number }>('/voices/space/rebuild', { method: 'POST' }),
+  voiceAnalysis: (generationId: string) => request<VoiceAnalysis>(`/voices/analysis/${encodeURIComponent(generationId)}`),
+  /** One assistant call with Studio-owned instructions (ChatGPT preferred, local fallback). */
+  assistComplete: async (payload: { system: string; input: string; purpose: string; maxTokens?: number; provider?: AssistProvider }) => {
+    return assistRequest<{ text: string; provider: 'chatgpt' | 'local'; model?: string }>('/assist/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instructions: payload.system, input: payload.input, provider: payload.provider || 'auto',
+        max_tokens: payload.maxTokens || 1400, local_model_size: '1.7B', purpose: payload.purpose,
+      }),
+    });
+  },
   /** Model knowledge pack (ADR-0006); null when the server has none (stock server). */
   engineGuide: async (guideId: string): Promise<string | null> => {
     const cached = guideCache.get(guideId);
@@ -897,6 +956,45 @@ export const studioApi = {
     }
     return response.blob();
   },
+};
+
+/**
+ * Studio Lab store (companion): Voice Lab sessions, experiments, listening
+ * feedback and method evidence. Plain files under data/studio-lab (ADR-0007).
+ */
+async function labRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/studio-control/lab${path}`, options);
+  } catch {
+    throw new AssistUnavailableError('The Studio companion is not running (start Studio with python tools/studio/app.py).');
+  }
+  const raw = await response.text();
+  let body: any = null;
+  try { body = JSON.parse(raw); } catch { /* not a companion response */ }
+  if (!response.ok || !body) {
+    const detail = body?.detail || (response.status === 404 && !body ? 'The Studio companion is not running or too old for the Lab.' : raw || response.statusText);
+    throw new ApiError(String(detail), response.status);
+  }
+  return body as T;
+}
+
+const jsonInit = (method: string, payload: unknown): RequestInit => ({
+  method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+});
+
+export const labStore = {
+  overview: () => labRequest<{ root: string; experiments: ExperimentSummary[]; sessions: Array<Pick<LabSession, 'id' | 'title' | 'idea' | 'language' | 'updated_at'> & { takes: number; rounds: number; kept: number }> }>('/overview'),
+  experiment: (id: string) => labRequest<ExperimentDetail>(`/experiments/${encodeURIComponent(id)}`),
+  createExperiment: (manifest: ExperimentManifest) => labRequest<ExperimentDetail>('/experiments', jsonInit('POST', manifest)),
+  feedback: (id: string, events: Array<Partial<FeedbackEvent> & { kind: FeedbackEvent['kind']; context?: Record<string, unknown> }>) =>
+    labRequest<{ events: FeedbackEvent[] }>(`/experiments/${encodeURIComponent(id)}/feedback`, jsonInit('POST', { events })),
+  evidence: () => labRequest<{ methods: Record<string, MethodEvidence> }>('/evidence'),
+  sessions: () => labRequest<{ sessions: Array<{ id: string; title: string; idea?: string; updated_at?: string; takes: number; rounds: number; kept: number }> }>('/sessions'),
+  session: (id: string) => labRequest<LabSession>(`/sessions/${encodeURIComponent(id)}`),
+  saveSession: (session: LabSession) => labRequest<LabSession>(`/sessions/${encodeURIComponent(session.id)}`, jsonInit('PUT', session)),
+  deleteSession: (id: string) => labRequest<{ deleted: string }>(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  reportUrl: (id: string) => `/studio-control/lab/experiments/${encodeURIComponent(id)}/report`,
 };
 
 export const audioUrl = (generationId: string) => `${API}/audio/${generationId}`;

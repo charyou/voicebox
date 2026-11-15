@@ -75,12 +75,43 @@ export type Generation = {
   optimization_selected?: string | null;
   runtime_events?: string[];
   performance?: Performance | null;
+  /** Speaker conditioning of vector-rendered takes (voice recipe + trace; the raw vector stays server-side). */
+  conditioning?: GenerationConditioning | null;
   batch_id?: string | null;
   batch_index?: number | null;
   source?: string;
   status: string;
   error?: string | null;
   created_at: string;
+};
+
+export type GenerationConditioning = {
+  schema_version?: number;
+  kind?: string;
+  engine?: string;
+  status?: string;
+  recipe?: Record<string, unknown>;
+  resolved?: { sources?: Array<{ kind: string; ref: string; weight: number; via: string }>; moves?: Record<string, number>; gender_score?: number; sample?: Record<string, unknown> };
+  vector?: { dim?: number; norm?: number; sha1?: string };
+};
+
+export type VoiceAnalysis = {
+  generation_id: string;
+  label: string;
+  gender?: { score: number; side: 'f' | 'm'; described: 'f' | 'm' | null; confidence: 'low' | 'normal'; flip_suspected: boolean };
+  identity?: Array<{ to: string; label: string; similarity: number }>;
+  space?: { available: boolean; vectors?: number };
+};
+
+export type SpeakerSpaceStatus = {
+  available: boolean;
+  vectors: number;
+  axes: string[];
+  counts: Record<string, number>;
+  built_at?: string;
+  building?: boolean;
+  last_error?: string | null;
+  min_vectors?: number;
 };
 
 export type RuntimeMetrics = {

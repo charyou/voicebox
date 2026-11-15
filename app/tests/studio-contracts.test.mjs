@@ -755,3 +755,163 @@ test('Surprise me keeps the script by default and works without an assistant', a
   assert.match(sent.input, /Surprise persona/);
   assert.match(sent.input, /Keep "script" exactly/, 'persona-only asks the model to keep the script');
 });
+
+// ── Voice Lab (Designer Beta) and Listening Lab (ADR-0007) ──────────────────
+import {
+  buildCastingPrompt,
+  buildDirectorPrompt,
+  buildMoveRequests,
+  emptySession,
+  LAB_METHODS,
+  lineage,
+  localPlan,
+  methodAvailable,
+  parseCasting,
+  parseDirectorPlan,
+  recipeSummary,
+  takeCode,
+} from '../src/studio/voiceLab.ts';
+import { abSides, nextOpenTrial, shortlistExperiment, statusLabel, trialAnswers } from '../src/studio/research.ts';
+
+const labCaps = { recipes: true, hybrid: false, designer: true };
+const labTake = (id, overrides = {}) => ({
+  generation_id: id, method: 'describe', label: id, engine: 'qwen_voice_design', text: 'Servus.', instruct: 'An older Bavarian narrator', parent_ids: [], ...overrides,
+});
+
+test('Voice Lab maturity labels follow the research record', () => {
+  assert.equal(LAB_METHODS.describe.maturity, 'stable');
+  assert.equal(LAB_METHODS.direct.maturity, 'beta', 'directed clones: measured identity, owner positive');
+  for (const id of ['anchored', 'nudge', 'blend', 'discover', 'hybrid-design', 'hybrid-direct']) {
+    assert.equal(LAB_METHODS[id].maturity, 'experimental', `${id} stays visibly experimental until listening supports it`);
+  }
+  assert.equal(methodAvailable(LAB_METHODS['hybrid-design'], labCaps, false).ok, false, 'hybrid needs the engine');
+  assert.equal(methodAvailable(LAB_METHODS.nudge, { ...labCaps, recipes: false }, true).ok, false);
+  assert.equal(methodAvailable(LAB_METHODS.direct, labCaps, false).reason, 'Select a take first.');
+});
+
+test('moves become one tensor batch per engine with recipes and lineage', () => {
+  const parent = labTake('g-parent');
+  const other = labTake('g-other');
+  const requests = buildMoveRequests([
+    { method: 'anchored', label: 'Younger', brief: 'The same voice, but younger.', enabled: true },
+    { method: 'nudge', label: 'Age -1', moves: { age: -1 }, enabled: true },
+    { method: 'direct', label: 'Dry', delivery: 'Speak in a dry, ironic tone.', enabled: true },
+    { method: 'blend', label: 'Mix', blendWith: 'g-other', blendWeight: 0.3, enabled: true },
+    { method: 'redescribe', label: 'Off', brief: 'x', enabled: false },
+  ], { draftProfileId: 'draft', script: 'Servus miteinander.', language: 'de', parent, parentBrief: parent.instruct },
+  (id) => (id === 'g-other' ? other : null));
+  assert.deepEqual(requests.map((request) => [request.engine, request.items.length]), [['qwen_voice_design', 1], ['qwen_custom_voice', 3]]);
+  const [design, custom] = requests;
+  assert.deepEqual(design.items[0].speaker.sources, [{ generation_id: 'g-parent' }], 'anchored = VoiceDesign + parent vector');
+  assert.equal(design.meta[0].identity_of, 'g-parent');
+  assert.deepEqual(custom.items[0].speaker, { sources: [{ generation_id: 'g-parent' }], moves: { age: -1 }, label: 'Age -1' });
+  assert.equal(custom.items[1].instruct, 'Speak in a dry, ironic tone.');
+  assert.deepEqual(custom.items[2].speaker.sources, [{ generation_id: 'g-parent', weight: 0.7 }, { generation_id: 'g-other', weight: 0.3 }]);
+  assert.deepEqual(custom.meta[2].parent_ids, ['g-parent', 'g-other']);
+  assert.equal(custom.meta[2].identity_of, null, 'a blend is a new voice');
+  assert.ok(custom.items.every((item) => item.text === 'Servus miteinander.' && item.profile_id === 'draft'));
+  const none = buildMoveRequests([{ method: 'direct', label: 'x', delivery: 'y', enabled: true }],
+    { draftProfileId: 'd', script: 'x', language: 'de', parent: null, parentBrief: '' }, () => null);
+  assert.deepEqual(none, [], 'parent-bound methods need a selected take');
+});
+
+test('the director plan is validated against available methods', () => {
+  const text = JSON.stringify({
+    understanding: 'Etwas juenger, gleiche Person.',
+    moves: [
+      { method: 'anchored', label: 'Juenger', brief: 'The same voice, but younger.', why: 'Haelt die Identitaet.' },
+      { method: 'nudge', label: 'Alter -1', age: -1.4 },
+      { method: 'hybrid-direct', label: 'Hybrid', delivery: 'x' },
+      { method: 'direct', label: 'missing delivery' },
+      { method: 'teleport', label: 'nope' },
+    ],
+    script: 'Servus, heid erklaer i eich, wia a Schwarzes Loch funktioniert.',
+  });
+  const plan = parseDirectorPlan('Sure!\n```json\n' + text + '\n```', labCaps, true);
+  assert.deepEqual(plan.moves.map((move) => move.method), ['anchored', 'nudge']);
+  assert.equal(plan.moves[1].moves.age, -1.4);
+  assert.match(plan.script, /Schwarzes Loch/);
+  const prompt = buildDirectorPrompt({ idea: 'Bavarian narrator', language: 'de', wish: 'juenger', script: 'Servus.', parent: labTake('p'), caps: labCaps, evidence: { anchored: { judgments: 3, positive: 2, negative: 1 } } });
+  assert.match(prompt.system, /anchored \[experimental, keeps identity\]/);
+  assert.doesNotMatch(prompt.system, /hybrid-direct \[/, 'unavailable methods are not offered');
+  assert.match(prompt.prompt, /anchored: 3 listening judgements, 2 positive/);
+});
+
+test('the offline planner maps common wishes without an assistant', () => {
+  const parent = labTake('p');
+  const younger = localPlan('etwas jünger bitte', parent, labCaps);
+  assert.deepEqual(younger.moves.map((move) => move.method), ['nudge', 'anchored']);
+  assert.equal(younger.moves[0].moves.age, -1);
+  const dry = localPlan('trockener, ironischer', parent, labCaps);
+  assert.equal(dry.moves[0].method, 'direct');
+  const generic = localPlan('mehr wie ein Pirat', parent, { ...labCaps, recipes: false });
+  assert.deepEqual(generic.moves.map((move) => move.method), ['redescribe']);
+});
+
+test('casting keeps one shared audition script', () => {
+  const request = { idea: 'Bayerischer Wissenschaftserzaehler', language: 'de', count: 3, variation: 'distinct' };
+  assert.match(buildCastingPrompt(request).system, /Return exactly 3 candidates/);
+  const cast = parseCasting(JSON.stringify({ title: 'Der Sternenschreiner', script: 'Servus.', candidates: [
+    { label: 'A', brief: 'A man in his late sixties, native German speaker with a Bavarian accent.' },
+    { label: 'B', brief: 'too short' },
+  ] }), request);
+  assert.equal(cast.candidates.length, 1);
+  assert.equal(cast.script, 'Servus.');
+  assert.equal(parseCasting('{"candidates":[]}', request), null);
+});
+
+test('session codes, lineage and recipe summaries', () => {
+  const session = emptySession('Idee', 'de', 'Servus.');
+  session.rounds = [
+    { id: 'r2', at: '', kind: 'mixed', takes: [labTake('c', { method: 'nudge', parent_ids: ['a'], recipe: { sources: [{ generation_id: 'a' }], moves: { age: -1 } } })] },
+    { id: 'r1', at: '', kind: 'cast', takes: [labTake('a'), labTake('b')] },
+  ];
+  assert.equal(takeCode(session, 'b'), 'A2');
+  assert.equal(takeCode(session, 'c'), 'B1');
+  assert.deepEqual(lineage(session, 'c').map((take) => take.generation_id), ['a', 'c']);
+  assert.equal(recipeSummary(session.rounds[0].takes[0].recipe, (id) => takeCode(session, id)), 'A1 · age -1');
+  assert.equal(recipeSummary({ sample: { seed: 7, spread: 1.5, gender: 'f' } }, () => '?'), 'new voice · seed 7 · 1.5σ · female side');
+});
+
+test('listening helpers: blind sides, latest answers, next open trial, status', () => {
+  const detail = {
+    manifest: { schema_version: 1, id: 'e', title: 'E', arms: [], takes: [], trials: [
+      { id: 't1', kind: 'ab', a: 'x', b: 'y', criterion: 'identity' },
+      { id: 't2', kind: 'rate', take: 'x', criteria: ['naturalness', 'usability'] },
+    ] },
+    feedback: [
+      { id: '1', at: '1', experiment_id: 'e', kind: 'choice', trial_id: 't1', criterion: 'identity', value: 'x' },
+      { id: '2', at: '2', experiment_id: 'e', kind: 'choice', trial_id: 't1', criterion: 'identity', value: 'same' },
+      { id: '3', at: '3', experiment_id: 'e', kind: 'rating', trial_id: 't2', criterion: 'naturalness', value: 4 },
+    ],
+    results: { progress: { answered: 1, total: 2 }, trials: [], arms: [], verdict: null, comments: [] },
+    swap: { t1: true }, criteria: {}, editable: false,
+  };
+  assert.deepEqual(abSides(detail, detail.manifest.trials[0]), ['y', 'x'], 'the store decides the hidden swap');
+  assert.equal(trialAnswers(detail, 't1').identity.value, 'same', 'latest answer wins');
+  assert.equal(nextOpenTrial(detail), 1, 't2 still lacks usability');
+  assert.deepEqual(statusLabel({ status: 'x', progress: { answered: 0, total: 3 }, verdict: null }), { label: 'Needs listening', tone: 'warning' });
+  assert.equal(statusLabel({ status: 'x', progress: { answered: 3, total: 3 }, verdict: 'promising' }).tone, 'success');
+});
+
+test('a Voice Lab shortlist becomes a blind pairwise experiment', () => {
+  const session = emptySession('Bayerischer Erzaehler', 'de', 'Servus.');
+  session.rounds = [{ id: 'r', at: '', kind: 'cast', takes: [labTake('aaa'), labTake('bbb', { method: 'anchored' }), labTake('ccc', { method: 'nudge' })] }];
+  const manifest = shortlistExperiment(session, ['aaa', 'bbb', 'ccc', 'missing'], (id) => takeCode(session, id));
+  assert.equal(manifest.takes.length, 3);
+  assert.equal(manifest.trials.filter((trial) => trial.kind === 'ab').length, 3, 'all pairs');
+  assert.ok(manifest.trials.filter((trial) => trial.kind === 'ab').every((trial) => trial.blind));
+  assert.deepEqual(manifest.arms.map((arm) => arm.method), ['describe', 'anchored', 'nudge'], 'method evidence flows back to the Lab');
+  assert.match(manifest.id, /^lab-compare-/);
+});
+
+test('capabilities expose the Voice Lab foundations only when advertised', () => {
+  const caps = studioFeatureAvailability({ schema_version: 1, api_contract: 'voicebox-http/1', server_version: 'x', features: {
+    single_generation: true, generation_cancel: true, profile_samples: true, runtime_metrics: true, tensor_batch: true, podcast_jobs: true,
+    generation_exports: true, research_modes: ['upstream'], sample_maintenance: true, research_output_flagging: true, true_audio_streaming: false,
+    voice_design: true, profile_from_generation: true, expressive_clone: true, speaker_recipes: true, voice_analysis: true, hybrid_engine: false,
+  } });
+  assert.equal(caps.speakerRecipes, true);
+  assert.equal(caps.hybridEngine, false);
+  assert.equal(studioFeatureAvailability(null).voiceAnalysis, false);
+});
