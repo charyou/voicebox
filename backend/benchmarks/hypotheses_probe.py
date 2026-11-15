@@ -133,7 +133,6 @@ def run_cv(args):
     _setup()
     import torch
     from qwen_tts import Qwen3TTSModel
-    from safetensors import safe_open
 
     from backend.backends.pytorch_backend import qwen_frame_budget
     from backend.backends.qwen_speaker import blend_speaker_embeddings, generate_with_speaker_embeddings, native_speaker_embedding
@@ -167,13 +166,40 @@ def run_cv(args):
         }
         for variant, vector in variants.items():
             render("H6", variant, key, [vector] * 3, [None, WHISPER, JOY], norm=round(float(vector.norm()), 2))
+
+
+def run_merge(args):
+    """H10B: interpolate CustomVoice weights toward VoiceDesign in place."""
+    _setup()
+    import torch
+    from qwen_tts import Qwen3TTSModel
+    from safetensors import safe_open
+
+    from backend.backends.pytorch_backend import qwen_frame_budget
+    from backend.backends.qwen_speaker import generate_with_speaker_embeddings
+
+    rec = Recorder(args.name)
+    rec.records = [r for r in rec.records if r["experiment"] != "H10B"]  # drop the invalid unmerged run
+    cv = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", device_map="cuda", torch_dtype=torch.bfloat16,
+                                       attn_implementation="sdpa", cache_dir=os.environ["HF_HUB_CACHE"])
+    cap = qwen_frame_budget([TEXT])
+    encoder = _encoder()
+    vectors = {"658fcad1": encoder.embed(_refs(["658fcad1"])["658fcad1"].audio)}
+
+    def render(experiment, variant, voice, vectors_, instructs, **extra):
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
+        (wavs, sr), wall = _timed(lambda: generate_with_speaker_embeddings(
+            cv, [TEXT] * len(vectors_), vectors_, ["german"] * len(vectors_), instructs, max_new_tokens=cap))
+        rec.add(experiment, variant, voice, " | ".join(i or "neutral" for i in instructs), wavs, sr, wall, **extra)
+
     # H10B: interpolate CustomVoice weights halfway toward VoiceDesign, in place.
     vd_file = next((REPO / "data" / "models" / "models--Qwen--Qwen3-TTS-12Hz-1.7B-VoiceDesign" / "snapshots").iterdir()) / "model.safetensors"
     params = dict(cv.model.named_parameters())
     changed = 0
     with safe_open(str(vd_file), "pt") as handle, torch.no_grad():
         for key in handle.keys():  # noqa: SIM118 - safe_open is not a dict
-            if key in params and params[key].shape == handle.get_slice(key).get_shape() and not key.endswith("codec_embedding.weight"):
+            if key in params and tuple(params[key].shape) == tuple(handle.get_slice(key).get_shape()) and not key.endswith("codec_embedding.weight"):
                 target = handle.get_tensor(key).to(params[key].device, params[key].dtype)
                 params[key].lerp_(target, args.merge_t)
                 changed += 1
@@ -203,7 +229,8 @@ def run_h1(args):
     from backend.backends.pytorch_backend import qwen_frame_budget
     from backend.backends.qwen_speaker import native_speaker_embedding
 
-    rec = Recorder(args.name)
+    rec = Recorder(args.name if not getattr(args, "timing_only", False) else args.name + "-timing")
+    rec.records = [r for r in rec.records if r["experiment"] not in ("H1a", "H1b")]  # rerun replaces partial H1 rows
     cv = Qwen3TTSModel.from_pretrained("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", device_map="cuda", torch_dtype=torch.bfloat16,
                                        attn_implementation="sdpa", cache_dir=os.environ["HF_HUB_CACHE"])
     cap = qwen_frame_budget([TEXT])
@@ -253,11 +280,29 @@ def run_h1(args):
             for i, module in enumerate(original_embeddings):
                 embeddings[i] = module
 
+    # The codec insists on 16 codebook columns; drop residual layers inside the
+    # quantizer instead (layer 0 is the semantic codebook, rvq_rest holds 1..15).
+    rest_vq = inner.speech_tokenizer.model.decoder.quantizer.rvq_rest.vq
+    original_rest_decode = rest_vq.decode
+
     def decode(codes, k):
-        wavs, sr = inner.speech_tokenizer.decode([{"audio_codes": codes[:, :k]}])
-        return wavs, sr
+        def truncated(layer_codes):
+            if k <= 1:
+                return original_rest_decode(layer_codes[:1]) * 0
+            return original_rest_decode(layer_codes[: k - 1])
+
+        rest_vq.decode = truncated
+        try:
+            return inner.speech_tokenizer.decode([{"audio_codes": codes}])
+        finally:
+            rest_vq.decode = original_rest_decode
 
     generate_codes(voices["ryan"], groups)  # warmup
+    if getattr(args, "timing_only", False):
+        for k in (16, 12, 8, 16, 12, 8, 16, 12, 8):
+            codes, wall = generate_codes(voices["ryan"], k)
+            print(f"TIMING k={k} frames={codes.shape[0]} wall={wall:.2f}s ms_per_frame={1000 * wall / codes.shape[0]:.1f}", flush=True)
+        return
     for voice, vector in voices.items():
         full, wall = generate_codes(vector, groups)
         frames = full.shape[0]
@@ -444,12 +489,13 @@ def write_listening_page(run_dir: Path, records: list[dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["vd", "cv", "h1", "space", "evaluate"])
+    parser.add_argument("command", choices=["vd", "cv", "merge", "h1", "space", "evaluate"])
     parser.add_argument("--name", default="hypD-20261115")
     parser.add_argument("--seed", type=int, default=515)
     parser.add_argument("--merge-t", type=float, default=0.5)
+    parser.add_argument("--timing-only", action="store_true", help="h1: clean per-k timing, no records")
     args = parser.parse_args()
-    {"vd": run_vd, "cv": run_cv, "h1": run_h1, "space": run_space, "evaluate": evaluate}[args.command](args)
+    {"vd": run_vd, "cv": run_cv, "merge": run_merge, "h1": run_h1, "space": run_space, "evaluate": evaluate}[args.command](args)
 
 
 if __name__ == "__main__":
