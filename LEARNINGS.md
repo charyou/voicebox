@@ -419,9 +419,12 @@ Primary metric: server-measured inference ms per generated acoustic frame
 - **Evidence:** `hypD-20261115` H1a/H1b (n = 1 per cell) and the clean timing
   run (`hypotheses_probe h1 --timing-only`, 3 runs per k).
 - **Implication:** a "draft speed" mode with 12 codebooks is a candidate; the
-  Talker needs a better substitute than zeros for k ≤ 8 (mean-embedding fill
-  under test in `hypE`). Quality needs listening.
-- **Status:** timing measured; quality observed (n = 1).
+  Talker needs a better substitute than zeros for k ≤ 8. Quality needs
+  listening.
+- **Status:** timing measured; quality observed (n = 1). **Update 2026-11-15
+  (`hypE`):** filling skipped codebooks with each codebook's *mean embedding*
+  keeps k = 8 intelligible (WER ≤ 0.087) but identity still falls below k = 12
+  (centred 0.83 → 0.77 k12 → 0.39 k8); best candidate: k = 12 + mean fill.
 
 ## How to maintain this document
 
