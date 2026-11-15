@@ -24,8 +24,7 @@ Decision: [ADR-0007](docs/adr/0007-voice-lab-and-listening-lab.md). Reference:
 - **Restart your Studio** (`start-studio.bat`) to get the new companion (Lab
   routes). The backend was already restarted gracefully through the companion
   at 21:48 and carries the new routes/DB column. QA used a second Studio on
-  `http://127.0.0.1:7861` (background process of the QA session; it stops when
-  that session's shell ends — close it if still running).
+  `http://127.0.0.1:7861`; it was stopped at the end of the session.
 - **Owner data created by QA:** Voice Lab session `vl-29afae7e4c64` ("Kosmos aus
   der Werkstatt", the owner's example idea: 4 cast takes + 3 "younger" takes)
   and the blind comparison `lab-compare-29afae7e4c-202611152059` (no answers) —
