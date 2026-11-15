@@ -431,9 +431,40 @@ def _assist_module() -> Any:
     return _ASSIST_MODULE
 
 
-def _backend_control_handler(base_url: str, token: str, assistant: Any = None) -> type[BaseHTTPRequestHandler]:
+_LAB_MODULE: Any = None
+
+
+def _lab_module() -> Any:
+    """Load the dependency-free Lab store module beside this launcher."""
+    global _LAB_MODULE
+    if _LAB_MODULE is None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("voicebox_studio_lab_store", Path(__file__).with_name("lab_store.py"))
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _LAB_MODULE = module
+    return _LAB_MODULE
+
+
+def _fetch_generation_audio(base_url: str, generation_id: str) -> bytes:
+    try:
+        response = httpx.get(f"{base_url.rstrip('/')}/audio/{generation_id}", timeout=30)
+        response.raise_for_status()
+    except httpx.HTTPError as error:
+        raise RuntimeError(f"Voicebox audio {generation_id} unavailable: {error}") from error
+    return response.content
+
+
+def _backend_control_handler(
+    base_url: str, token: str, assistant: Any = None, lab_store: Any = None
+) -> type[BaseHTTPRequestHandler]:
     assist = _assist_module()
     assistant = assistant or assist.StudioAssistant(base_url)
+    lab = _lab_module()
+    store = lab_store or lab.LabStore()
 
     class BackendControlHandler(BaseHTTPRequestHandler):
         def _send(self, status: int, payload: dict[str, Any]) -> None:
@@ -457,9 +488,76 @@ def _backend_control_handler(base_url: str, token: str, assistant: Any = None) -
             except assist.AssistError as error:
                 self._send(error.status, {"detail": str(error), "code": error.code})
 
-        def _json_body(self) -> dict[str, Any]:
+        def _send_bytes(self, status: int, body: bytes, content_type: str, filename: str | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _lab(self, method: str) -> bool:
+            """Lab store routes (/lab/*); returns False when the path is not a Lab route."""
+            from urllib.parse import parse_qs, unquote
+
+            parsed = urlparse(self.path)
+            parts = [unquote(part) for part in parsed.path.strip("/").split("/")]
+            if not parts or parts[0] != "lab":
+                return False
+            parts = parts[1:]
+            query = parse_qs(parsed.query)
+            try:
+                if method == "GET" and parts == ["overview"]:
+                    self._send(200, store.overview())
+                elif method == "GET" and parts == ["evidence"]:
+                    self._send(200, {"methods": store.evidence()})
+                elif method == "GET" and parts == ["feedback"]:
+                    self._send(200, {"events": store.all_feedback((query.get("since") or [None])[0])})
+                elif method == "GET" and parts == ["sessions"]:
+                    self._send(200, {"sessions": store.list_sessions()})
+                elif len(parts) == 2 and parts[0] == "sessions":
+                    if method == "GET":
+                        self._send(200, store.session(parts[1]))
+                    elif method == "PUT":
+                        self._send(200, store.save_session(parts[1], self._json_body(limit=2_500_000)))
+                    elif method == "DELETE":
+                        store.delete_session(parts[1])
+                        self._send(200, {"deleted": parts[1]})
+                    else:
+                        self._send(405, {"detail": "Method not allowed"})
+                elif method == "POST" and parts == ["experiments"]:
+                    self._send(200, store.create_experiment(self._json_body(limit=2_500_000)))
+                elif len(parts) == 2 and parts[0] == "experiments":
+                    if method == "GET":
+                        self._send(200, store.experiment(parts[1]))
+                    elif method == "PATCH":
+                        self._send(200, store.update_experiment(parts[1], self._json_body(limit=2_500_000)))
+                    else:
+                        self._send(405, {"detail": "Method not allowed"})
+                elif len(parts) == 3 and parts[0] == "experiments" and parts[2] == "feedback" and method == "POST":
+                    body = self._json_body()
+                    events = body.get("events") if isinstance(body.get("events"), list) else [body]
+                    self._send(200, {"events": store.add_feedback(parts[1], events)})
+                elif len(parts) == 3 and parts[0] == "experiments" and parts[2] == "report" and method == "GET":
+                    name, payload = store.export_report(parts[1], lambda gid: _fetch_generation_audio(base_url, gid))
+                    self._send_bytes(200, payload, "application/zip", name)
+                elif len(parts) == 4 and parts[0] == "experiments" and parts[2] == "audio" and method == "GET":
+                    path = store.take_audio(parts[1], parts[3])
+                    self._send_bytes(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "audio/wav")
+                else:
+                    self._send(404, {"detail": "Not found"})
+            except assist.AssistError as error:
+                self._send(error.status, {"detail": str(error), "code": error.code})
+            except Exception as error:  # noqa: BLE001 - every Lab failure must answer, never drop the socket
+                status = getattr(error, "status", None)
+                self._send(status if isinstance(status, int) else 500, {"detail": str(error) or type(error).__name__})
+            return True
+
+        def _json_body(self, limit: int = 256_000) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length") or 0)
-            if length > 256_000:
+            if length > limit:
                 raise assist.AssistError("invalid_request", "Request body too large.", 413)
             try:
                 value = json.loads(self.rfile.read(length) or b"{}")
@@ -470,6 +568,8 @@ def _backend_control_handler(base_url: str, token: str, assistant: Any = None) -
         def do_GET(self) -> None:
             if not self._authorized():
                 return
+            if self._lab("GET"):
+                return
             path = self.path.rstrip("/")
             if path == "/assist/status":
                 self._assist(assistant.status)
@@ -479,8 +579,22 @@ def _backend_control_handler(base_url: str, token: str, assistant: Any = None) -
                 return
             self._send(200, backend_control_status(base_url))
 
+        def do_PUT(self) -> None:
+            if self._authorized() and not self._lab("PUT"):
+                self._send(404, {"detail": "Not found"})
+
+        def do_PATCH(self) -> None:
+            if self._authorized() and not self._lab("PATCH"):
+                self._send(404, {"detail": "Not found"})
+
+        def do_DELETE(self) -> None:
+            if self._authorized() and not self._lab("DELETE"):
+                self._send(404, {"detail": "Not found"})
+
         def do_POST(self) -> None:
             if not self._authorized():
+                return
+            if self._lab("POST"):
                 return
             action = self.path.rstrip("/")
             if action.startswith("/assist/"):

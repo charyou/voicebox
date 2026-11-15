@@ -169,6 +169,7 @@ $UniqueIgnored = [ordered]@{
   '^test data/'                        = 'local reference recordings + exact transcripts (benchmark corpus)'
   '^backend/tests/results/'            = 'benchmark/qualification records (WAV only with -IncludeBenchmarkAudio)'
   '^data/[^/]+\.db$'                   = 'repo-local SQLite database (snapshotted)'
+  '^data/studio-lab/'                  = 'Studio Lab store: Voice Lab sessions, experiments, listening feedback (owner judgements; not reproducible)'
   '^(backend/)?voicebox-[a-z-]+\.spec$' = 'local PyInstaller spec variants (ignored by *.spec)'
 }
 
