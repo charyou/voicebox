@@ -51,6 +51,14 @@ parameters (`#/research?experiment=…`).
 Open: owner listening of the seven probe experiments; method graduation;
 Podcast per-speaker delivery (still open from 2026-11-14).
 
+**Same evening, after the owner's first use:** the three entries were engines
+disguised as intents and Discover ignored the description; methods were named
+by implementation. Rebuilt around intents ("what reaches the model" line,
+intent-grouped palette, Lab flags for A/B pairs, Relatives). The lost sessions
+came from a stale companion behind a hot-reloaded page — every companion
+feature now needs the `/lab/version` handshake and a client fallback. Owner's
+words that guided it: "Make older … sofort klar, was es hilft."
+
 ## 2026-11-14 Voice discovery, directed delivery and agent parity
 
 Journey this serves: Discover → Design → Audition → Compare → Refine → Save →

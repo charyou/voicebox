@@ -44,6 +44,10 @@ GET|PUT|DELETE http://127.0.0.1:7860/studio-control/lab/sessions/<id>     (PUT c
 ```
 
 The Vite proxy at :7860 injects the companion token; the companion itself listens on a random loopback port.
+`GET /studio-control/lab/version` is the handshake: a 404 means the running companion predates the Lab (the page
+hot-reloads, the companion does not) — the Lab then keeps sessions as browser drafts (`voicebox-studio-lab-doc:*`)
+and syncs them after a restart. Lab drafts in History without a session document can be restored
+(`sessionFromHistory`, lineage from stored recipes; titles/wishes/shortlists are not recoverable).
 
 ## Experiment manifest (schema v1)
 
@@ -85,10 +89,18 @@ Arms with a `method` from the Voice Lab catalog feed that method's evidence.
 | Nudge | CustomVoice + recipe moves | experimental | age/gender axis steps (H7) |
 | Direct | CustomVoice + recipe | beta | same speaker, new delivery (ADR-0005) |
 | Blend | CustomVoice + 2-source recipe | experimental | voice between two takes |
-| Discover | CustomVoice + sampled recipe | experimental | new speakers from the learned space (H12) |
+| Discover | CustomVoice + sampled recipe | experimental | new speakers from the learned space (H12); the start page derives gender side + age step from the description |
+| Relatives | CustomVoice + `sample.around` | experimental | voices near a take; 1.0–2.0σ (below ≈ 0.9σ renders like the source, L-2026-11-25) |
 | Hybrid cast / Hybrid direct | `qwen_hybrid` | experimental | merged model designs and directs (H10B) |
 
 The catalog (labels, maturity, research note) is `app/src/studio/voiceLab.ts`; change maturity only with evidence.
+
+## Lab flags (paired comparisons)
+
+A start round can render each candidate twice with the same seed and script, varying one factor: description
+language (`brief-en` / `brief-zh`, ChatGPT writes the Chinese twin) or engine (`engine-vd` / `engine-hybrid`). Takes
+carry `variant` and `pair_key`; rounds carry `pairs`. The synthetic `lab-<session>` experiment turns pairs into blind
+A/B trials and variant arms (`describe.brief-zh` …), so pair votes in the Lab become method evidence.
 
 ## MCP (server capabilities)
 

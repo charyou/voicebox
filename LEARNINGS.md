@@ -478,6 +478,34 @@ Primary metric: server-measured inference ms per generated acoustic frame
   engine rounds pay model switches — group rounds by engine when speed matters.
 - **Status:** implemented · technically tested · run on ROCm · not subjectively qualified.
 
+## L-2026-11-25 · CustomVoice renders identity with a ceiling; "relatives" need ≥ 1σ
+
+- **Finding (served ROCm path, one source voice, same seed/text):** a
+  CustomVoice take re-encodes to only ≈ 0.6–0.7 centred similarity of the vector
+  it was rendered from. Sampling around a voice ("relatives") with spread
+  0.2–0.9σ stays inside that ceiling (identity to source 0.55–0.65, not distinct);
+  1.2σ → 0.52, 1.8σ → 0.40, 2.5σ → 0.37 (weak gender flip), 3.0σ → 0.35.
+  Closed-loop input correction (`v += α·(target − enc(render(v)))`, standalone,
+  2 seeds) gained only +0.04…0.07 at α = 0.5 and overshot at α = 1 — within seed
+  noise.
+- **Evidence:** HTTP runs 2026-11-15 (draft `5a567791`), probe
+  `backend/benchmarks/vector_feedback_probe.py` → `h20-vector-feedback-20261115`.
+- **Implication:** sibling defaults 1.0/1.5/2.0σ (slider 0.6–2.4); identity
+  estimates near 0.6 for directed takes are the engine's normal, not a failure;
+  vector feedback is not a cheap fidelity fix (H20 weak).
+- **Status:** measured on ROCm (encoder estimates) · not listened.
+
+## L-2026-11-26 · Hot-reloaded Studio page + stale companion lost Voice Lab sessions
+
+- **Finding:** Vite updated the Studio page live while the owner's companion
+  process kept old code; the Lab rendered (server routes) but every session save
+  returned `Not found`. Three sessions survived only as server History.
+- **Evidence:** owner report 2026-11-15; `/studio-control/lab/sessions` → 404 on :7860.
+- **Implication:** every new companion capability needs a version handshake
+  (`/lab/version`) and a client fallback (browser draft mirror + recovery from
+  History). Telling users "restart Studio" is necessary but not sufficient.
+- **Status:** fixed and browser-verified (stale banner on :7860, recovery on :7861).
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

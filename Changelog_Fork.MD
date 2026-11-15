@@ -35,6 +35,15 @@ transcripts, or secrets.
 - Docs: ADR-0007, `tools/studio/LAB.md`, LEARNINGS L-2026-11-24, ledger,
   architecture, handoffs; backup script classifies `data/studio-lab`.
 
+- **Evening (owner feedback):** stale-companion detection (`/lab/version`),
+  browser draft mirror + recovery from History (owner's 3 sessions restored),
+  session switcher, intent-based entries (description · discover in that
+  direction · evolve a saved voice), Lab flags EN vs 中文 / VoiceDesign vs
+  Hybrid with pair votes, Relatives (`sample.around`), intent-grouped palette,
+  German compound gender labels. Experiments: H4 brief language (served),
+  sibling calibration, H20 vector feedback (weak). Harvest
+  `docs/harvest/2026-11-15-session-22.md`, LEARNINGS L-2026-11-25/26.
+
 ### Verification
 
 Backend: 18 new speaker-space/recipe/hybrid tests, 9 Lab-store tests, related

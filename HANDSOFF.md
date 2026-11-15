@@ -2,6 +2,26 @@
 
 ## Current state — Session 22 (2026-11-15): Voice Lab (Designer Beta) + Listening Lab
 
+### Update after first owner contact (same day, evening)
+
+Owner feedback → fixes and redesign (harvest: `docs/harvest/2026-11-15-session-22.md`):
+
+| Item | State |
+|---|---|
+| "Not found" / lost sessions | root cause: hot-reloaded page + **stale companion**; fixed with `/lab/version` handshake + restart banner, browser draft mirror with auto-sync, **recovery from History**. Owner's 3 sessions restored (`vl-706c97da2474`, `vl-159507eee738`, `vl-02f22e23087a`) |
+| Session reopening | session switcher in the header + "Your sessions" list |
+| Entry modes | rebuilt as intents with "what reaches the model": cast from description · discover in that direction (description → gender/age region + script) · evolve a saved voice; Hybrid moved to a Lab flag |
+| Lab flags (owner idea) | "Description EN vs 中文" and "VoiceDesign vs Hybrid": one candidate rendered twice (same seed/script), pair vote → blind A/B trials + method evidence. Browser-verified with ChatGPT Chinese twins (`vl-0fd3ce7b0683`) |
+| Methods | palette grouped by intent with plain hints; new **Relatives** (sample around a voice, server `sample.around`); "Change something…" takes only the change |
+| Experiments run | H4 EN vs ZH briefs (served, 8 takes, experiment `h4-brief-language-20261115-2206`); sibling distance calibration (L-2026-11-25); H20 vector feedback (weak, experiment `h20-vector-feedback`, priority 3) |
+| Tests | backend focused 78 passed; Studio 43 contracts, typecheck |
+
+**Restart your Studio now** (the running companion is stale; the page tells you).
+After many new German-described takes, relearn the speaker space (compound
+labels fixed: Gastwirt, Wirtin). QA sessions created: `vl-0fd3ce7b0683`
+(Augsburger Wirtin, EN/中文 pairs, no votes), Discover "Gastwirt" session,
+"Emma … variations" (saved-voice entry) — keep or delete as you like.
+
 **Branch:** `feature/voicedesign-studio` (local commits only, not pushed).
 Decision: [ADR-0007](docs/adr/0007-voice-lab-and-listening-lab.md). Reference:
 [`tools/studio/LAB.md`](tools/studio/LAB.md). Evidence: `LEARNINGS.md` L-2026-11-24.
@@ -73,6 +93,8 @@ to `hypE-merge-hybrid` and `hypD-anchored-redesign` (the two highest
 priorities, 18 trials, ≈ 15 min) and record a verdict for each; the verdicts
 decide whether the next session builds the Hybrid engine into the default
 Design → Direct journey or invests in the anchored "same person, but…" path.
+In parallel (no listening needed) the next session can start bet 1 of the
+harvest: 2-second previews (H21: seed determinism across batch shapes).
 
 ---
 
