@@ -15,6 +15,22 @@ without guessing from GPU vendor or server version.
 
 ### Studio
 
+- **Voice Lab (beta): grow a voice take by take.** Describe a voice in your own
+  words; ChatGPT casts several candidates with one shared audition script.
+  Pick one and say what should change ("etwas jünger", "weniger Dialekt",
+  "this speaker with another delivery"): the director plans model-aware moves —
+  re-describe, *same person but…* (VoiceDesign with an identity anchor),
+  age/gender nudges, deliveries, blends, newly discovered voices, or the
+  experimental Hybrid engine. Every method shows its maturity and the listening
+  evidence so far; every take keeps its lineage and voice recipe, and the best
+  one becomes a regular voice for Create, Batch, Podcast and MCP. Works without
+  ChatGPT through a simple planner and manual methods.
+- **Listening Lab in Research.** Experiments explain their question, baseline,
+  what is new, what to listen for and which decision they drive. Blind A/B
+  (incl. "no audible difference", "both bad", "can't judge"), 1–5 ratings and
+  identity checks are stored as structured, agent-readable feedback with a
+  verdict per experiment, method evidence across experiments, and shareable
+  HTML report exports.
 - **Design voices from a description and keep the best one.** The new Design
   workspace generates several Qwen VoiceDesign takes per round, verifies a
   chosen take against its text, and saves it as a reusable voice that works in

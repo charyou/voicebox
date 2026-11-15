@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-11-14
+**Updated:** 2026-11-15
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,47 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-11-15 Voice Lab (Designer Beta) and Listening Lab
+
+Decision: [ADR-0007](../../docs/adr/0007-voice-lab-and-listening-lab.md); practical reference: [LAB.md](LAB.md).
+
+- **Why a second designer instead of rebuilding Design:** the classic Design
+  workspace is a reliable, assistant-independent path (owner request: keep
+  it). The Lab is AI-first and exposes experimental methods; mixing both would
+  make the reliable path harder to trust.
+- **Mental model: a family of takes.** A session = idea + one shared audition
+  script + rounds. Every take records method, label, parent takes (lineage)
+  and `identity_of` (the take it should still sound like); vector methods also
+  carry the server-stored voice recipe. The shared script makes rounds
+  comparable; script changes are versioned in the session.
+- **Wish → plan → takes.** ChatGPT gets the method catalog (with maturity and
+  research notes), the engine guides and the listening evidence, and returns
+  2–4 moves (usually identity-keeping experimental ones plus a stable
+  alternative). The plan is editable before rendering (labels, briefs,
+  deliveries, sliders, blend partner, seeds). Without ChatGPT: keyword planner
+  + manual method palette. Moves are grouped into one tensor batch per engine.
+- **Product use = research evidence.** ♥/✕/"same person?" in the Lab are
+  feedback events on the synthetic experiment `lab-<session>`; a shortlist
+  becomes a blind pairwise experiment. Method badges show the evidence.
+- **Listening Lab replaces static listening pages for collaboration.** The
+  owner's complaint (2026-11-15) was not knowing what each page tested; every
+  experiment now opens with question, why, baseline vs new, listen-for,
+  promising-if and the decision it drives. Measurements are revealed only after
+  answering. `listen_page --serve` remains for raw browsing.
+- **Persistence:** sessions/experiments/feedback in the companion Lab store
+  (files, revision-guarded session PUTs, append-only feedback); takes in server
+  history. The Lab saves through one serialised chain with the latest revision
+  so quick successive edits never conflict; state updaters stay pure.
+
+Lessons: Windows Git Bash cut long heredocs in tool calls — write patch scripts
+to files. Vite dev server must be restarted for a new companion (the Studio
+already running on :7860 keeps the old companion until restarted; QA ran a
+second instance on :7861 against the same backend). Hash routes now accept
+parameters (`#/research?experiment=…`).
+
+Open: owner listening of the seven probe experiments; method graduation;
+Podcast per-speaker delivery (still open from 2026-11-14).
 
 ## 2026-11-14 Voice discovery, directed delivery and agent parity
 

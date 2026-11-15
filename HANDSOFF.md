@@ -1,6 +1,83 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 21 (2026-11-14/15): expressive voices, voice discovery, agent contract
+## Current state — Session 22 (2026-11-15): Voice Lab (Designer Beta) + Listening Lab
+
+**Branch:** `feature/voicedesign-studio` (local commits only, not pushed).
+Decision: [ADR-0007](docs/adr/0007-voice-lab-and-listening-lab.md). Reference:
+[`tools/studio/LAB.md`](tools/studio/LAB.md). Evidence: `LEARNINGS.md` L-2026-11-24.
+
+| Item | State |
+|---|---|
+| Voice recipes on batch rows + `generations.conditioning` (vector + trace stored) | implemented, tested, **run on ROCm** |
+| Learned speaker space (own voices), `/voices/space`, `/voices/analysis`, `/voices/similarity` | implemented, tested, **run on ROCm** (218 vectors, axes age/gender, 54.5 s first fit) |
+| VoiceDesign identity anchor (H8) | implemented, tested, run on ROCm; **not listened** |
+| `qwen_hybrid` engine (CV→VD merge t = 0.3) | implemented, tested, run on ROCm (403 tensors merged; design + direct); **not listened**, experimental |
+| MCP `lab_takes`, `voice_analysis`, `speaker_space` | implemented, **verified live** (agent rendered 6 takes) |
+| Studio Lab store (companion) `/studio-control/lab/*`, `data/studio-lab` | implemented, tested, verified over HTTP + browser |
+| Voice Lab workspace | implemented; **browser-verified on the real server**: ChatGPT casting (4 takes), wish "younger" → director plan (nudge + anchored + re-describe) → 3 takes, shortlist, reload/resume, blind comparison, mobile width |
+| Listening Lab (Research) | implemented; browser-verified incl. keyboard A/B, change of mind, rating, results, report zip (on a QA experiment, removed afterwards) |
+| Probe experiments for listening | 7 experiments / 50 trials: hybrid merge (H10B), anchored redesign (H8), discover (H12), axes (H7), directed HQ identity, draft speed (H1c), anchored sampling (H13) |
+| Tests | backend: 18 speaker-space + 9 Lab-store tests + related suites green; Studio: 39 contracts, typecheck, Vite build. Full backend suite: 319 passed / 7 skipped / 2 pre-existing environment failures (`test_amd_gpu_detect::test_no_amd_via_wmi`, `test_progress::test_hf_progress_tracker`) |
+
+### Working context
+
+- **Restart your Studio** (`start-studio.bat`) to get the new companion (Lab
+  routes). The backend was already restarted gracefully through the companion
+  at 21:48 and carries the new routes/DB column. QA used a second Studio on
+  `http://127.0.0.1:7861` (background process of the QA session; it stops when
+  that session's shell ends — close it if still running).
+- **Owner data created by QA:** Voice Lab session `vl-29afae7e4c64` ("Kosmos aus
+  der Werkstatt", the owner's example idea: 4 cast takes + 3 "younger" takes)
+  and the blind comparison `lab-compare-29afae7e4c-202611152059` (no answers) —
+  kept for the owner to use. MCP test draft `5a567791` "Voice Lab · agent · Voice
+  Lab QA …" with 6 takes (CustomVoice/anchor/Hybrid) — delete on request.
+  No feedback was recorded in the owner's experiments.
+- Speaker-space cache: `%APPDATA%\sh.voicebox.app\cache\speaker_space` (derived).
+  Rebuild after many new design takes (`POST /voices/space/rebuild` or the
+  refresh button in the Lab header).
+
+### Corrected assumptions / facts
+
+- `/tasks/active` does not list tensor-batch rows; Studio's activity dock uses
+  history status. A cast round looked "stuck" only because three 1.7B models
+  were briefly co-resident (L-2026-11-16 effect); it finished at 50 ms/frame.
+- Labels from descriptions are skewed in this library (25 female vs 170 male).
+
+### Commands run
+
+```powershell
+backendenv\Scripts\python.exe -m pytest backend	ests	est_speaker_space.py backend	ests	est_studio_lab_store.py backend	ests	est_voice_design.py backend	ests	est_expressive_voice.py backend	ests	est_studio_api.py backend	ests	est_agent_voice_tools.py backend	ests	est_tts_model_residency.py backend	ests	est_mcp_speak.py backend	ests	est_voice_prompt_cache.py backend	ests	est_runtime_hygiene.py backend	ests	est_studio_helpers.py -q
+backendenv\Scripts\python.exe -m ruff check backend\services\speaker_space.py backend
+outesoices.py backendackends\qwen_hybrid_backend.py tools\studio
+backendenv\Scripts\python.exe -m backend.benchmarks.research_experiments
+cd app; npm run typecheck; npm run test:studio-contracts; npx vite build --outDir ..ackend	ests\.tmp-lab-build
+```
+
+### Not run / open
+
+- Owner listening of the seven experiments (everything experimental waits on it).
+- Performance qualification of recipe/hybrid paths (single served runs only).
+- PyInstaller build with the new modules.
+- Podcast per-speaker delivery (open since 2026-11-14).
+
+### Risks
+
+- Experimental methods may sound worse than their automated estimates; the UI
+  labels them, but users can still keep such a take (Whisper check applies).
+- The gender axis rests on 25 female labelled takes; flip warnings are estimates.
+- Hybrid merge reads 3.4 GB of VoiceDesign weights at load and adds a third
+  resident 1.7B model; on 16 GB the headroom rule unloads one model.
+- `qwen-tts` private helpers (0.1.1) now also drive anchored VoiceDesign.
+
+**Exact next action:** restart Studio, open Research → Listening Lab and listen
+to `hypE-merge-hybrid` and `hypD-anchored-redesign` (the two highest
+priorities, 18 trials, ≈ 15 min) and record a verdict for each; the verdicts
+decide whether the next session builds the Hybrid engine into the default
+Design → Direct journey or invests in the anchored "same person, but…" path.
+
+---
+
+## Previous state — Session 21 (2026-11-14/15): expressive voices, voice discovery, agent contract
 
 **Branch:** `feature/voicedesign-studio` (local commits only, not pushed).
 `AGENTS.md`/`CLAUDE.md` were rewritten around the product North Star; read

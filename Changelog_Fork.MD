@@ -6,6 +6,61 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 22 — 2026-11-15 — Voice Lab (Designer Beta) and Listening Lab
+
+### Changes
+
+- **Voice recipes + speaker space (server, ADR-0007):** batch rows accept a
+  `speaker` recipe (blend takes/voices/presets, sample from a learned space,
+  age/gender axis moves); resolved on the CPU encoder and stored with vector
+  and trace in the new `generations.conditioning` column. Learned space from
+  the installation's own voices (`/voices/space[/rebuild]`), take analysis
+  (gender flip warning, identity vs sources), similarity. VoiceDesign renders
+  recipe rows as identity-anchored redesign.
+- **Experimental `qwen_hybrid` engine:** CustomVoice merged toward VoiceDesign
+  at load (t = 0.3) — designs from a brief and directs vectors in one model.
+- **MCP:** `lab_takes`, `voice_analysis`, `speaker_space` (verified live).
+- **Studio Lab store (companion):** sessions, experiments, append-only
+  feedback, method evidence, report export (`data/studio-lab`, `/studio-control/lab/*`).
+- **Voice Lab (new workspace, beta):** AI casting from an idea, take families
+  with lineage, wish → ChatGPT director plan (offline keyword planner and a
+  manual method palette as fallback), methods with maturity + evidence,
+  reactions recorded as research evidence, shortlist → blind comparison,
+  automated check, keep as a regular voice.
+- **Listening Lab (Research):** experiment briefing (question, why, baseline,
+  novelty, listen for, decision), blind A/B / rating / identity trials with
+  keyboard flow, results, verdicts, notes, flags, method evidence, report zip;
+  speed harness kept as a tab. Seven probe experiments (50 trials) written for
+  `hypE`, `hypD`, `hypA-hq-en` by `backend/benchmarks/research_experiments.py`.
+- Docs: ADR-0007, `tools/studio/LAB.md`, LEARNINGS L-2026-11-24, ledger,
+  architecture, handoffs; backup script classifies `data/studio-lab`.
+
+### Verification
+
+Backend: 18 new speaker-space/recipe/hybrid tests, 9 Lab-store tests, related
+suites (voice design, expressive voice, Studio API, agent tools, residency,
+MCP, prompt cache, runtime hygiene, Studio helpers) green; Ruff clean on new
+modules. Studio: 39 contract tests, typecheck, Vite build. Live on ROCm: space
+fit (218 vectors), CustomVoice recipe takes, anchored VoiceDesign, Hybrid
+design + direct, ChatGPT casting and director plan in the browser, shortlist,
+reload/resume, blind comparison, feedback persistence, report export, mobile
+width without horizontal scroll. Full backend suite: 319 passed, 7 skipped, 2 pre-existing environment
+failures. Not done: owner listening; performance qualification.
+
+### Files changed
+
+- `backend/services/speaker_space.py`, `backend/routes/voices.py`,
+  `backend/backends/{qwen_hybrid_backend.py,qwen_voice_design_backend.py,qwen_speaker.py,pytorch_backend.py,__init__.py}`,
+  `backend/{models.py,database/models.py,database/migrations.py}`,
+  `backend/services/{generation.py,history.py,profiles.py}`,
+  `backend/routes/{generations.py,history.py,studio.py,__init__.py}`, `backend/mcp_server/tools.py`,
+  `backend/benchmarks/research_experiments.py`, tests `test_speaker_space.py`, `test_studio_lab_store.py`
+- `tools/studio/{lab_store.py,app.py,LAB.md,HANDOFF.md}`
+- `app/src/studio/{VoiceLabPage.tsx,ListeningLab.tsx,voiceLab.ts,research.ts,lab.css,App.tsx,api.ts,types.ts,voiceIdeas.ts}`,
+  `app/tests/studio-contracts.test.mjs`
+- `docs/adr/0007-voice-lab-and-listening-lab.md`, `ARCHITECTURE.md`, `LEARNINGS.md`,
+  `COMPATIBILITY-LEDGER.md`, `CHANGELOG.md`, `HANDSOFF.md`, `AGENTS.md`/`CLAUDE.md`, `scripts/backup-workspace.ps1`
+
 ## Session 21 — 2026-11-14 — Expressive voices, AI-assisted discovery, agent contract
 
 ### Changes
@@ -103,23 +158,10 @@ transcripts, or secrets.
 
 ## Session 19 — 2026-09-27 — Studio preset voices and Qwen model status
 
-### Changes
-
-- Grouped Qwen CustomVoice and Kokoro presets with reference clones in Voices
-  and made supported presets selectable in Create. Create sends the preset's
-  engine and supports an optional Qwen CustomVoice style instruction.
-- Displayed installed and loaded Qwen models using server status and added the
-  recorded engine and model size to generation output. Podcast, Batch, and
-  Research retain the reference-clone selection.
-- The 2026-11-13 verification passed all 15 Studio contract tests, TypeScript,
-  and the multi-entry production build. The earlier browser and loopback API
-  checks are recorded in the Studio handoff.
-
-### Files changed
-
-- `app/src/studio/{App.tsx,api.ts,pages.tsx,studio.css,types.ts,voices.ts}`
-- `app/tests/studio-contracts.test.mjs`
-- `CHANGELOG.md`, `Changelog_Fork.MD`, `HANDSOFF.md`, and `tools/studio/HANDOFF.md`
+Qwen CustomVoice/Kokoro presets in Voices and Create (engine + optional style
+instruction), installed/loaded Qwen model status. Files:
+`app/src/studio/{App.tsx,api.ts,pages.tsx,studio.css,types.ts,voices.ts}`,
+contract tests, changelogs, handoffs.
 
 ## Session 18 — 2026-08-23 — Mixed Studio History and Podcast naming
 

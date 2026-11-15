@@ -447,7 +447,36 @@ Primary metric: server-measured inference ms per generated acoustic frame
 - **Implication:** identity-anchored redesign, a merged single-model engine
   (≈ 4.3 GB less VRAM) and a controllable speaker space are realistic research
   directions; none is qualified for product use.
-- **Status:** observed on ROCm; listening pending.
+- **Status:** observed on ROCm; listening pending. 2026-11-15: productized as
+  experimental Voice Lab methods (ADR-0007) — still not listened.
+
+## L-2026-11-24 · Recipe takes, anchors and the merged engine run on the served path
+
+- **Finding (served ROCm 7.14 server, one run each, not a performance claim):**
+  - The speaker space fitted on this installation's own voices: 218 vectors
+    (175 VoiceDesign takes, 34 saved voices, 9 built-in speakers) in 54.5 s on
+    the CPU encoder, first fit (encodes are cached afterwards). Labels from
+    descriptions are skewed: 25 female vs 170 male, 56 old vs 61 young — the
+    gender axis rests on few female takes.
+  - CustomVoice recipe takes (direct, age −1 nudge, 1σ male sample) rendered as
+    one B4 tensor batch: 127.6 ms/frame aggregate (scalar-equivalent rows,
+    upstream mode). Stored conditioning traces matched the requests;
+    analysis put all three on the male side.
+  - Automated identity to the source take: directed 0.63, VoiceDesign anchor
+    "twenty years younger" 0.45 (consistent with H8's 0.19–0.67), Hybrid
+    t = 0.3 directed "joy" 0.58. Hybrid merged 403 tensors (same as the probe)
+    and designed a male voice from a brief alone.
+  - A Voice Lab cast of four VoiceDesign takes ran at 50.0 ms/frame aggregate
+    after a co-residency phase with three 1.7B models (CustomVoice, VoiceDesign,
+    Hybrid); the headroom rule then unloaded CustomVoice.
+  - ChatGPT as voice director answered "a bit younger" with exactly the intended
+    mix: two identity-keeping experimental moves (nudge −0.5, anchored brief
+    with acoustic changes) plus one stable re-describe, reasons in German.
+- **Evidence:** HTTP/MCP/browser QA 2026-11-15 (session `vl-29afae7e4c64`,
+  draft `5a567791` from the MCP test); backend log `voicebox-studio-backend-12880.log`.
+- **Implication:** the foundations work end to end; quality is unjudged. Mixed-
+  engine rounds pay model switches — group rounds by engine when speed matters.
+- **Status:** implemented · technically tested · run on ROCm · not subjectively qualified.
 
 ## How to maintain this document
 
