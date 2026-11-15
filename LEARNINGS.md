@@ -426,6 +426,29 @@ Primary metric: server-measured inference ms per generated acoustic frame
   keeps k = 8 intelligible (WER ≤ 0.087) but identity still falls below k = 12
   (centred 0.83 → 0.77 k12 → 0.39 k8); best candidate: k = 12 + mean fill.
 
+## L-2026-11-23 · VoiceDesign accepts speaker vectors; a CV↔VD weight merge does both jobs (observations)
+
+- **Finding (observational, n = 2–4 per cell, not yet listened):**
+  - VoiceDesign conditioned on an injected speaker vector keeps part of the
+    identity (centred 0.48–0.67 for a designed female voice, 0.19–0.37 for a
+    male one, vs ≈ −0.1…−0.2 without vector) while its description still acts
+    ("much older" slower; "young woman" on a male vector → F0 ≈ 224 Hz).
+  - Linear interpolation of CustomVoice weights toward VoiceDesign (keeping
+    CustomVoice's speaker table) yields one model that designs from text alone
+    (female brief → F0 260–332 Hz) and still takes speaker vectors with
+    directions; identity falls with the mix (0.83 pure CustomVoice → 0.63 at
+    t = 0.3 → 0.62 at 0.5 → 0.43 at 0.7).
+  - Vector arithmetic works directionally: a gender axis moved a male clone to
+    the female side (−1.11 → +1.99); an age axis slowed and lowered a voice
+    while keeping most identity (0.82 → 0.74).
+  - Vectors sampled from a 24-component Gaussian over 243 takes are
+    intelligible new voices of both genders.
+- **Evidence:** `hypD-20261115`, `hypE-20261115`; harvest §11.
+- **Implication:** identity-anchored redesign, a merged single-model engine
+  (≈ 4.3 GB less VRAM) and a controllable speaker space are realistic research
+  directions; none is qualified for product use.
+- **Status:** observed on ROCm; listening pending.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what
