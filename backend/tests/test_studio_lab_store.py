@@ -231,3 +231,16 @@ def test_companion_serves_lab_routes_behind_the_token(lab, store, tmp_path: Path
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_lab_flag_pairs_become_blind_ab_trials_with_variant_arms(store) -> None:
+    store.save_session("s2", {"idea": "x", "rounds": [{"id": "r", "kind": "cast", "takes": [
+        {"generation_id": "en1", "method": "describe", "variant": "brief-en"},
+        {"generation_id": "zh1", "method": "describe", "variant": "brief-zh"},
+    ], "pairs": [{"a": "en1", "b": "zh1", "factor": "brief language"}]}]})
+    manifest = store.experiment("lab-s2")["manifest"]
+    assert {arm["id"] for arm in manifest["arms"]} == {"describe.brief-en", "describe.brief-zh"}
+    pair = next(trial for trial in manifest["trials"] if trial["kind"] == "ab")
+    assert pair["a"] == "en1" and pair["blind"] is True
+    store.add_feedback("lab-s2", [{"kind": "choice", "trial_id": pair["id"], "value": "zh1"}])
+    assert store.evidence()["describe.brief-zh"]["positive"] == 1

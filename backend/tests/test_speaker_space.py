@@ -375,3 +375,19 @@ def test_recipe_rows_fail_fast_on_missing_or_unfinished_sources(client: TestClie
 def test_capabilities_advertise_the_voice_lab_foundations(client: TestClient) -> None:
     features = client.get("/studio/capabilities").json()["features"]
     assert features["speaker_recipes"] and features["voice_analysis"] and features["hybrid_engine"]
+
+
+def test_siblings_stay_near_their_center_and_keep_its_norm() -> None:
+    space, _f, _a = _synthetic_space()
+    center = space.sample(21, gender="m")
+
+    def lookup(source: SourceRef):
+        return center, "conditioning"
+
+    near, trace = resolve_recipe({"sample": {"seed": 4, "spread": 0.3, "around": {"generation_id": "c"}}}, lookup, space)
+    far = space.sample(99)
+    assert abs(float(near.norm()) - float(center.norm())) < 1e-4
+    assert space.centred_similarity(near, center) > space.centred_similarity(far, center)
+    assert trace["sample"]["around"]["ref"] == "c" and trace["sources"][0]["role"] == "center"
+    again, _ = resolve_recipe({"sample": {"seed": 4, "spread": 0.3, "around": {"generation_id": "c"}}}, lookup, space)
+    assert torch.allclose(near, again), "siblings are reproducible"

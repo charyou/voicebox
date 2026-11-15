@@ -44,6 +44,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
+# Bumped when the Studio page needs a newer companion (the page hot-reloads, the
+# companion process does not): sessions, experiments, pair trials, history recovery.
+FEATURES = ("sessions", "experiments", "evidence", "reports", "pairs")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 CHOICE_ANSWERS = ("same", "both_bad", "cannot_judge")
 VERDICTS = ("promising", "not_promising", "inconclusive")
@@ -594,6 +597,7 @@ class LabStore:
                 "language": session.get("language"), "updated_at": session.get("updated_at"),
                 "created_at": session.get("created_at"), "rounds": len(session.get("rounds") or []),
                 "takes": takes, "kept": len(session.get("kept") or []),
+                "draft_profile_id": session.get("draft_profile_id"),
             })
         sessions.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
         return sessions
@@ -673,9 +677,13 @@ def session_experiment(session: dict[str, Any]) -> dict[str, Any]:
             method = str(take.get("method") or round_.get("kind") or "describe")
             if not _ID_RE.match(method):
                 continue
-            arms.setdefault(method, {"id": method, "label": method.replace("-", " "), "role": "candidate", "method": method})
+            # Lab flags render one candidate several ways (brief language, engine):
+            # each variant is its own arm so its evidence stays separate.
+            variant = str(take.get("variant") or "")
+            arm_id = f"{method}.{variant}" if variant and _ID_RE.match(variant) else method
+            arms.setdefault(arm_id, {"id": arm_id, "label": arm_id.replace("-", " ").replace(".", " · "), "role": "candidate", "method": arm_id})
             takes.append({
-                "id": generation_id, "arm": method, "method": method, "label": take.get("label") or method,
+                "id": generation_id, "arm": arm_id, "method": arm_id, "label": take.get("label") or method,
                 "audio": {"generation_id": generation_id}, "text": take.get("text"), "instruct": take.get("instruct"),
                 "recipe": take.get("recipe"), "parents": take.get("parent_ids") or [], "round": round_.get("id"),
                 "wish": round_.get("wish"),
@@ -691,6 +699,14 @@ def session_experiment(session: dict[str, Any]) -> dict[str, Any]:
                 "reference": identity_of if identity_of in seen else None,
                 "question": round_.get("wish") or session.get("idea"),
             })
+    for round_ in session.get("rounds") or []:
+        for pair in round_.get("pairs") or []:
+            a, b = pair.get("a"), pair.get("b")
+            if a in seen and b in seen and a != b:
+                trials.append({
+                    "id": f"p-{a}-{b}"[:120], "kind": "ab", "a": a, "b": b, "criterion": "preference", "blind": True,
+                    "question": f"Same candidate, two ways ({pair.get('factor') or 'variant'}): which is better?",
+                })
     for trial in trials:
         if trial.get("reference") is None:
             trial.pop("reference", None)

@@ -41,7 +41,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -63,11 +63,12 @@ AXES = ("age", "gender")
 VECTOR_FAITHFUL_ENGINES = frozenset({"qwen_custom_voice", "qwen_hybrid"})
 
 _FEMALE = re.compile(
-    r"(?<![\w])(woman|women|female|girl|lady|she|her|frau|weiblich|mädchen|madchen|sängerin|erzählerin)(?![\w])",
+    r"(?<![\w])(woman|women|female|girl|lady|she|her|frau|weiblich|mädchen|madchen|oma|\w*(?:frau|wirtin|mutter|tante|\werin))(?![\w])",
     re.IGNORECASE,
 )
+# German compounds count too (Gastwirt, Hausmeister, Staatsbürger).
 _MALE = re.compile(
-    r"(?<![\w])(man|men|male|boy|gentleman|he|his|him|mann|männlich|junge|erzähler|opa|großvater|grandfather)(?![\w])",
+    r"(?<![\w])(man|men|male|boy|gentleman|he|his|him|mann|männlich|junge|herr|grandfather|\w*(?:mann|wirt|herr|bürger|meister|vater|onkel|opa|grantler|erzähler|bauer))(?![\w])",
     re.IGNORECASE,
 )
 _DECADES = {
@@ -227,6 +228,17 @@ class SpaceModel:
         assert best is not None
         return best
 
+    def sample_around(self, center: torch.Tensor, seed: int, spread: float = 1.2) -> torch.Tensor:
+        """A "sibling": the center moved by Gaussian noise in the principal subspace.
+
+        ``spread`` is in units of the space's per-component standard deviation;
+        the result keeps the center's norm.
+        """
+        generator = torch.Generator().manual_seed(int(seed))
+        z = torch.randn(self.basis.shape[0], generator=generator) * self.std * float(spread)
+        vector = center.float() + z @ self.basis
+        return vector * (float(center.norm()) / max(float(vector.norm()), 1e-6))
+
     def gender_score(self, vector: torch.Tensor) -> float:
         """Signed position on the female(+)/male(-) axis; 0 = decision boundary."""
         if self.gender_unit is None:
@@ -293,7 +305,7 @@ def fit_space(
     return SpaceModel(
         mean=mean, basis=basis, std=std, target_norm=target_norm, axes=axes, gender_unit=gender_unit,
         gender_threshold=threshold, gender_spread=spread, counts=counts,
-        built_at=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"), fingerprint=digest,
+        built_at=datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"), fingerprint=digest,
     )
 
 
@@ -334,6 +346,10 @@ def validate_recipe(recipe: dict[str, Any]) -> None:
     """Structural checks shared by the route (fail fast) and the job."""
     sources = recipe_sources(recipe)
     sample = recipe.get("sample")
+    if sample and sample.get("around"):
+        around = recipe_sources({"sources": [sample["around"]]})
+        if len(around) != 1:
+            raise ValueError("sample.around needs one generation_id, profile_id or preset")
     if sources and sample:
         raise ValueError("A voice recipe uses either sources or a sample, not both")
     if not sources and not sample:
@@ -379,8 +395,16 @@ def resolve_recipe(
             raise ValueError("Sampling a new voice needs the learned speaker space (POST /voices/space/rebuild)")
         sample = recipe["sample"]
         seed = int(sample.get("seed", 0))
-        vector = space.sample(seed, float(sample.get("spread", 1.0)), sample.get("gender"))
-        trace["sample"] = {"seed": seed, "spread": float(sample.get("spread", 1.0)), "gender": sample.get("gender")}
+        if sample.get("around"):
+            [center_ref] = recipe_sources({"sources": [sample["around"]]})
+            center, via = lookup(center_ref)
+            spread = float(sample.get("spread", 1.2))
+            vector = space.sample_around(center.float().flatten(), seed, spread)
+            trace["sample"] = {"seed": seed, "spread": spread, "around": {"kind": center_ref.kind, "ref": center_ref.ref, "via": via}}
+            trace["sources"].append({"kind": center_ref.kind, "ref": center_ref.ref, "weight": 1.0, "via": via, "role": "center"})
+        else:
+            vector = space.sample(seed, float(sample.get("spread", 1.0)), sample.get("gender"))
+            trace["sample"] = {"seed": seed, "spread": float(sample.get("spread", 1.0)), "gender": sample.get("gender")}
     for axis, step in (recipe.get("moves") or {}).items():
         if abs(float(step)) < 1e-9:
             continue
@@ -403,7 +427,7 @@ def build_conditioning(recipe: dict[str, Any], vector: torch.Tensor, trace: dict
         "recipe": recipe,
         "resolved": trace,
         "vector": encode_vector(vector),
-        "resolved_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "resolved_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
     }
 
 

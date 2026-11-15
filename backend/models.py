@@ -50,6 +50,9 @@ class SpeakerRecipeSample(BaseModel):
     seed: int = Field(..., ge=0)
     spread: float = Field(default=1.0, ge=0.1, le=3.0, description="Standard deviations; 1 = typical, 2 = unusual.")
     gender: Optional[Literal["f", "m"]] = None
+    around: Optional["SpeakerRecipeSource"] = Field(
+        None, description="Sample a relative of this voice instead of anywhere in the space (spread 1.0-2.0; below ~0.9 it renders like the source)."
+    )
 
 
 class SpeakerRecipeMoves(BaseModel):

@@ -66,7 +66,8 @@ def _validate_recipe_references(recipe: dict, db: Session) -> None:
     from ..services.speaker_space import recipe_sources, validate_recipe
 
     validate_recipe(recipe)
-    for source in recipe_sources(recipe):
+    around = (recipe.get("sample") or {}).get("around")
+    for source in recipe_sources(recipe) + (recipe_sources({"sources": [around]}) if around else []):
         if source.kind == "generation":
             row = db.query(DBGeneration).filter_by(id=source.ref).first()
             if row is None:

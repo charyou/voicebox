@@ -509,7 +509,9 @@ def _backend_control_handler(
             parts = parts[1:]
             query = parse_qs(parsed.query)
             try:
-                if method == "GET" and parts == ["overview"]:
+                if method == "GET" and parts == ["version"]:
+                    self._send(200, {"lab_store": lab.SCHEMA_VERSION, "features": list(lab.FEATURES), "root": str(store.root)})
+                elif method == "GET" and parts == ["overview"]:
                     self._send(200, store.overview())
                 elif method == "GET" and parts == ["evidence"]:
                     self._send(200, {"methods": store.evidence()})
