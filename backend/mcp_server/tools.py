@@ -217,8 +217,8 @@ def register_tools(mcp: FastMCP) -> None:
             "Example take: {'instruct': 'A man of about 70, native German speaker. Aged voice: thin, slightly "
             "rough, slow, warm.', 'text': 'Guten Abend, schön, dass Sie da sind ...'}. Returns generation_ids; "
             "poll voicebox.generation_status (wait_seconds), check voicebox.voice_analysis, keep the best "
-            "with voicebox.keep_voice. accelerated=true uses the faster graph mode (about 1 % of takes may "
-            "drop words; kept voices are verified). Same seed + same inputs reproduces a batch."
+            "with voicebox.keep_voice. Returns {draft_profile_id, batch_id, generation_ids[]}. accelerated=true uses the faster graph mode (about 1 % of takes may "
+            "drop words - verify with voicebox.transcribe before keeping). Same seed + same inputs reproduces a batch."
         ),
     )
     async def voicebox_design_voices(
@@ -253,7 +253,8 @@ def register_tools(mcp: FastMCP) -> None:
             "direction in instruct), 'qwen_voice_design' (recipe = identity anchor, instruct = 'The same voice, "
             "but ...'; experimental) or 'qwen_hybrid' (experimental single engine: without speaker the instruct is "
             "a voice description = new speaker, with speaker it directs that voice). Pass brief (name of a new "
-            "draft that collects the takes) or draft_profile_id (from an earlier call). Returns generation_ids; "
+            "draft that collects the takes) or draft_profile_id (from an earlier call; one of the two is "
+            "required). Returns {draft_profile_id, batch_id, generation_ids[]}; "
             "poll voicebox.generation_status, check voicebox.voice_analysis, keep with voicebox.keep_voice. "
             "Examples: voicebox.voice_guide(purpose='workflows')."
         ),
@@ -289,7 +290,9 @@ def register_tools(mcp: FastMCP) -> None:
             "Automated estimates for a completed take (not a listening judgement): gender.side ('f'/'m' as heard), "
             "gender.flip_suspected (heard side contradicts the description - reject such design takes) and "
             "identity[] = mean-centred similarity to its recipe vector and source takes (0.6-0.8 is normal for a "
-            "directed take; below ~0.4 the voice has drifted)."
+            "directed take; below ~0.4 the voice has drifted). Returns {generation_id, gender{score, side, "
+            "described, confidence, flip_suspected}, identity[{to, label, similarity}], space{...}}. There is no "
+            "automated age, accent or whisper estimate: those need the user's ears."
         ),
     )
     async def voicebox_voice_analysis(generation_id: str) -> dict[str, Any]:
@@ -321,11 +324,44 @@ def register_tools(mcp: FastMCP) -> None:
             db.close()
 
     @mcp.tool(
+        name="voicebox.list_takes",
+        description=(
+            "List recent takes (generations), newest first: id, status, engine, duration, text, instruct, "
+            "profile_id and whether the take carries a voice recipe. Filter with profile (name or id of a saved "
+            "voice or of a design/Voice Lab draft, e.g. the draft_profile_id a render call returned). Use the "
+            "ids with generation_status, voice_analysis, transcribe, keep_voice or as recipe sources."
+        ),
+    )
+    async def voicebox_list_takes(profile: str | None = None, limit: int = 20) -> dict[str, Any]:
+        from ..database import Generation as DBGeneration
+
+        if not 1 <= limit <= 100:
+            raise ValueError("`limit` must be between 1 and 100.")
+        db = next(get_db())
+        try:
+            query = db.query(DBGeneration)
+            if profile:
+                row = profiles_service.get_profile_orm_by_name_or_id(profile, db)
+                if row is None:
+                    raise ValueError(f"No profile named or with id '{profile}'.")
+                query = query.filter(DBGeneration.profile_id == row.id)
+            rows = query.order_by(DBGeneration.created_at.desc()).limit(limit).all()
+            return {"takes": [{
+                "generation_id": r.id, "status": r.status, "engine": r.engine, "duration": r.duration,
+                "text": (r.text or "")[:200], "instruct": (r.instruct or None) and r.instruct[:200], "profile_id": r.profile_id,
+                "has_recipe": bool(getattr(r, "conditioning", None)),
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            } for r in rows]}
+        finally:
+            db.close()
+
+    @mcp.tool(
         name="voicebox.keep_voice",
         description=(
             "Save a completed take (design, Lab or Hybrid take) as a reusable saved voice: its exact audio "
             "and text become the reference sample. Returns profile_id; use the name with voicebox.speak or "
-            "the id in recipes. Takes of 15-30 s make the best references."
+            "the id in recipes. Takes of 15-30 s make the best references. Returns {profile_id, name, "
+            "language, origin}. Verify the take's words first (voicebox.transcribe generation_id=...)."
         ),
     )
     async def voicebox_keep_voice(
@@ -349,7 +385,8 @@ def register_tools(mcp: FastMCP) -> None:
             "Status of one generation (take): status is 'generating' | 'completed' | 'failed' | 'cancelled'; plus error, "
             "duration (seconds of audio), text, instruct, engine, profile_id, audio_url (HTTP path) and, for "
             "loopback callers, audio_path (local file). wait_seconds (0-120) blocks until the take finishes "
-            "or the time is up, so one call usually replaces a polling loop. A 4-take batch of ~20 s takes "
+            "or the time is up, so one call usually replaces a polling loop. Takes of one render call are one "
+            "GPU batch and finish together: wait on the last id, then read the others. A 4-take batch of ~20 s takes "
             "typically needs 20-60 s, plus 10-30 s when a model must be loaded."
         ),
     )
@@ -399,7 +436,9 @@ def register_tools(mcp: FastMCP) -> None:
         description=(
             "Transcribe audio to text with Voicebox's local Whisper. Pass exactly one of `generation_id` "
             "(a completed take - the way to verify what a render actually says), `audio_base64` (bytes as "
-            "base64) or `audio_path` (absolute local file path - loopback callers only). language e.g. 'de'."
+            "base64) or `audio_path` (absolute local file path - loopback callers only). language e.g. 'de'. "
+            "Returns {text, duration, language, model} plus intended_text for a generation_id (compare the two; "
+            "dialect scripts are normalised to standard German by Whisper)."
         ),
     )
     async def voicebox_transcribe(
@@ -594,7 +633,10 @@ async def _capabilities() -> dict[str, Any]:
     return {
         "api_contract": document.api_contract,
         "server_version": document.server_version,
-        "features": document.features.model_dump(),
+        "server_features": document.features.model_dump(),
+        "server_features_note": "HTTP contract flags of the whole server (Studio uses them); only the tools of this MCP "
+                                "server are reachable for you - see workflows and studio_only.",
+        "tool_names": "Tools are registered as voicebox.<name>; some clients show them as voicebox_<name>.",
         "engines": [{**role, **installed.get(role["model"], {"downloaded": None, "loaded": None})} for role in ENGINE_ROLES],
         "limits": {"takes_per_call": 4, "instruct_language": "English", "status_wait_seconds_max": MAX_STATUS_WAIT_SECONDS,
                    "audition_seconds_for_a_kept_voice": "20-25"},

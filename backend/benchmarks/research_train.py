@@ -66,8 +66,11 @@ def frame_embeddings(wrapper, codes):
 
 
 def teacher_force(wrapper, row: dict, codes, *, pre: dict | None = None, slot_offset=None, hidden_layers: bool = False,
-                  sub: bool = True) -> dict[str, Any]:
-    """Score ``codes`` ``(T, 16)`` for ``row``. Differentiable w.r.t. adapters and ``slot_offset``."""
+                  sub: bool = True, eos: bool = True) -> dict[str, Any]:
+    """Score ``codes`` ``(T, 16)`` for ``row``. Differentiable w.r.t. adapters and ``slot_offset``.
+
+    ``eos=False`` for truncated takes (previews): the end-of-speech label is not trained.
+    """
     import torch
 
     inner = wrapper.model
@@ -87,9 +90,14 @@ def teacher_force(wrapper, row: dict, codes, *, pre: dict | None = None, slot_of
     prefix = embeds.shape[1]
     labels = torch.full((1, sequence.shape[1]), -100, dtype=torch.long, device=sequence.device)
     labels[0, prefix - 1 : prefix - 1 + steps] = codes[:, 0]
-    labels[0, prefix - 1 + steps] = inner.config.talker_config.codec_eos_token_id
+    if eos:
+        labels[0, prefix - 1 + steps] = inner.config.talker_config.codec_eos_token_id
     captured = {}
-    handle = talker.model.register_forward_hook(lambda _m, _a, out: captured.setdefault("last", out.last_hidden_state))
+
+    def remember(_module, _args, output):  # must return None: a returned value would replace the module output
+        captured["last"] = output.last_hidden_state
+
+    handle = talker.model.register_forward_hook(remember)
     try:
         out = talker(inputs_embeds=sequence, attention_mask=torch.ones(sequence.shape[:2], dtype=torch.long, device=sequence.device),
                      use_cache=False, output_hidden_states=hidden_layers)
@@ -97,7 +105,7 @@ def teacher_force(wrapper, row: dict, codes, *, pre: dict | None = None, slot_of
         handle.remove()
     logits = out.logits[0, prefix - 1 : prefix + steps].float()
     targets = labels[0, prefix - 1 : prefix + steps]
-    loss0 = torch.nn.functional.cross_entropy(logits, targets)
+    loss0 = torch.nn.functional.cross_entropy(logits, targets, ignore_index=-100)
     result = {"loss0": loss0, "steps": steps, "prefix": prefix,
               "frame_nll": torch.nn.functional.cross_entropy(logits[:-1], targets[:-1], reduction="none").detach()}
     if sub:

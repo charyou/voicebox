@@ -5,7 +5,7 @@ engine: qwen_custom_voice
 purpose: delivery
 models: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
 package: qwen-tts 0.1.1
-checked: 2026-11-14
+checked: 2026-11-23
 evidence: LEARNINGS L-2026-11-09; Qwen3-TTS README; InstructTTSEval (arXiv 2506.16381)
 ---
 # Qwen3-TTS CustomVoice: delivery directions
@@ -37,8 +37,11 @@ turned into the speaker vector). The 0.6B model ignores instructions.
 - Works on built-in and cloned voices: angry/loud (+37 to +61 Hz pitch,
   faster), joyful/excited (higher, wider pitch, louder), sad and dry/ironic
   (flatter intonation).
-- Whispering works on built-in speakers (about −10 dB) but **not on cloned
-  voices** (about −0.6 dB): do not rely on it for directed clones.
+- Whispering works on built-in speakers (about −10 dB) but is **unreliable on
+  cloned voices**: most takes are only quieter or breathier, and real voiceless
+  whispering appeared in roughly 1 of 20 takes (measured 2026-11-23, 12 voices,
+  L-2026-11-29). Do not rely on it for directed clones; render several takes
+  and let the user choose, or say that it may fail.
 - German-language directions barely act on cloned voices; always write the
   direction in English.
 - Strong directions move a cloned voice further from its reference identity

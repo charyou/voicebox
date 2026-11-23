@@ -17,6 +17,9 @@ blends, relatives, newly sampled speakers) and check takes automatically.
 
 Rules that apply everywhere:
 
+- Tools are registered as `voicebox.<name>`; some clients show `voicebox_<name>`.
+- `voicebox.list_takes` finds earlier takes (ids) of a voice or draft.
+
 - Voice **descriptions** and delivery **directions** are written in **English**,
   even for German speech. The spoken `text` is in the target `language`
   (`de`, `en`, ...).
@@ -49,7 +52,7 @@ Rules that apply everywhere:
 voicebox.voice_guide {"purpose": "voice_design"}
 voicebox.design_voices {"language": "de", "takes": [
   {"instruct": "A man of about 70 from Upper Bavaria, native German speaker with a strong Bavarian accent. Aged voice: thinner, slightly rough and gravelly, less breath support, slow tempo, warm and good-humoured.",
-   "text": "Servus, griaß di! Hock di her, i hob grad a bisserl Zeit. Woaßt, in dera Wirtschaft is scho mei Großvater hinterm Tresen g'standn, und i mog koan Tag davo missn."},
+   "text": "Servus, griaß di! Hock di her, i hob grad a bisserl Zeit. Woaßt, in dera Wirtschaft is scho mei Großvater hinterm Tresen g'standn, und i mog koan Tag davo missn. Heit gibt's an frischen Schweinsbraten mit Knödl, und wennst mogst, a Hoibe dazua. Lass da ruhig Zeit, bei uns pressiert nix."},
   {"instruct": "...variant 2...", "text": "..."}]}
 voicebox.generation_status {"generation_id": "<id>", "wait_seconds": 90}
 voicebox.voice_analysis {"generation_id": "<id>"}
@@ -75,8 +78,8 @@ voicebox.speak {"profile": "Wirt Sepp", "language": "de", "engine": "qwen_custom
 Without `engine` the voice is rendered faithfully from its reference (`qwen`,
 no direction). A direction needs `engine: "qwen_custom_voice"` ("directed
 clone"). Reliable: angry, joyful, sad, calm, pace. Whispering is hit and miss
-(measured 2026-11-23: real voiceless whispering in a minority of takes, mostly
-on female voices); render several takes and check, or tell the user.
+(measured 2026-11-23: real voiceless whispering in roughly 1 of 20 takes);
+render several takes with `lab_takes` and let the user choose, or say so.
 Strong directions (sad, whisper) can pull a voice away from its identity.
 
 ## 3. Voice Lab: transform and combine voices (`voicebox.lab_takes`)

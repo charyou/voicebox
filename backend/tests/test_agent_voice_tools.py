@@ -115,7 +115,9 @@ async def test_server_instructions_describe_production_capabilities():
     instructions, tools_by_name = await _surface()
     for word in ("design", "keep", "direction", "Hybrid", "voicebox.capabilities", "purpose='workflows'"):
         assert word in instructions
-    assert {"voicebox.capabilities", "voicebox.clone_voice", "voicebox.lab_takes"} <= set(tools_by_name)
+    assert {"voicebox.capabilities", "voicebox.clone_voice", "voicebox.lab_takes", "voicebox.list_takes"} <= set(tools_by_name)
+    for name in ("voicebox.design_voices", "voicebox.lab_takes", "voicebox.keep_voice", "voicebox.voice_analysis"):
+        assert "Returns {" in tools_by_name[name].description, name
 
 
 @pytest.mark.asyncio
@@ -161,6 +163,6 @@ async def test_capabilities_reuses_the_server_capability_document(monkeypatch):
     result = await tools._capabilities()
     hybrid = next(engine for engine in result["engines"] if engine["engine"] == "qwen_hybrid")
     assert hybrid["maturity"] == "experimental" and hybrid["downloaded"] is True
-    assert result["features"]["hybrid_engine"] in (True, False)
+    assert result["server_features"]["hybrid_engine"] in (True, False)
     assert result["limits"]["takes_per_call"] == 4
     assert result["start_here"].startswith("voicebox.voice_guide")
