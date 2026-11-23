@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastmcp import FastMCP
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from .. import models
 from ..database import get_db
@@ -28,17 +29,76 @@ logger = logging.getLogger(__name__)
 # Absolute-path transcribes are bounded to keep a bad client from
 # asking us to ingest a 20 GB file.
 MAX_TRANSCRIBE_BYTES = 200 * 1024 * 1024  # 200 MB
+MAX_STATUS_WAIT_SECONDS = 120
+
+# What each engine is for, as agents need it (id, purpose, maturity). The
+# model catalogue and installation state stay in /models/status.
+ENGINE_ROLES = [
+    {"engine": "qwen", "model": "qwen-tts-1.7B", "use": "faithful rendering of a saved (cloned) voice; ignores instruct",
+     "maturity": "stable"},
+    {"engine": "qwen_custom_voice", "model": "qwen-custom-voice-1.7B",
+     "use": "saved voice or built-in speaker with a delivery direction (instruct); voice recipes (blend, sample, age/gender moves)",
+     "maturity": "beta"},
+    {"engine": "qwen_voice_design", "model": "qwen-voice-design-1.7B",
+     "use": "new speaker from an English description; with a recipe: identity-anchored redesign (experimental)", "maturity": "stable"},
+    {"engine": "qwen_hybrid", "model": "qwen-hybrid-1.7B",
+     "use": "one merged model: designs from a description (no recipe) and directs recipe voices (with recipe)", "maturity": "experimental"},
+]
+WORKFLOWS = [
+    {"goal": "design a voice and keep it", "tools": ["voice_guide", "design_voices", "generation_status", "voice_analysis", "keep_voice"]},
+    {"goal": "speak with a saved voice, faithfully or with a direction", "tools": ["list_profiles", "speak"]},
+    {"goal": "transform or combine voices (older, blend, relative, new sampled speaker, same person but ...)", "tools": ["lab_takes"]},
+    {"goal": "design and direct with one engine (experimental)", "tools": ["lab_takes engine=qwen_hybrid"]},
+    {"goal": "verify a take without ears", "tools": ["generation_status", "transcribe generation_id=", "voice_analysis"]},
+    {"goal": "clone a voice from an audio file", "tools": ["clone_voice"]},
+]
+STUDIO_ONLY = ["podcast production (multi-speaker jobs, mixing, export)", "listening experiments and feedback",
+               "short previews and audio streaming (research, not a served route)"]
+
+
+class DesignTake(BaseModel):
+    """One VoiceDesign candidate."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    instruct: str = Field(..., validation_alias=AliasChoices("instruct", "description"),
+                          description="Voice description in English (who speaks: age, gender, timbre, pace, accent). "
+                                      "'description' is accepted as an alias.")
+    text: str = Field(..., description="Audition script in the target language; 20-25 s if the take may be kept.")
+
+
+class LabTake(BaseModel):
+    """One Voice Lab take."""
+
+    text: str = Field(..., description="Spoken text in the target language.")
+    instruct: str | None = Field(None, description=(
+        "English. With a speaker recipe: delivery direction ('Angry and loud.') or, on qwen_voice_design/qwen_hybrid, "
+        "'The same voice, but ...'. Without a recipe (qwen_voice_design, qwen_hybrid): the voice description."))
+    speaker: models.SpeakerRecipe | None = Field(None, description=(
+        "Voice recipe. Blend: {'sources':[{'profile_id':'A','weight':1},{'profile_id':'B','weight':1}]}. "
+        "Older: {'sources':[{'generation_id':'<take>'}],'moves':{'age':1.0}}. "
+        "Relative: {'sample':{'seed':7,'spread':1.5,'around':{'profile_id':'<id>'}}}. "
+        "New speaker: {'sample':{'seed':7,'spread':1.0,'gender':'f'}}."))
+
+
+def _as_dict(item: Any) -> dict[str, Any]:
+    return item.model_dump(exclude_none=True) if isinstance(item, BaseModel) else dict(item)
 
 
 def register_tools(mcp: FastMCP) -> None:
     """Attach all Voicebox tools to the given FastMCP instance."""
+    register_clone_tool(mcp)
 
     @mcp.tool(
         name="voicebox.speak",
         description=(
-            "Speak text in a Voicebox voice profile. Returns a generation id "
-            "the caller can poll at /generate/{id}/status. Audio plays on the "
-            "user's speakers and is saved to the Captures / History tab."
+            "Speak text in a saved voice (name or id from voicebox.list_profiles). Plays on the user's "
+            "speakers and is saved to History; returns a generation_id - poll voicebox.generation_status. "
+            "Default: faithful rendering (engine 'qwen'). For a delivery direction pass "
+            "engine='qwen_custom_voice' and instruct='Angry and loud, sharp and fast.' (English, also for "
+            "German text). Other engines: 'qwen_hybrid' (experimental), 'kokoro', 'chatterbox', "
+            "'chatterbox_turbo', 'luxtts', 'tada' when installed (see voicebox.capabilities). "
+            "language: 'de', 'en', ... personality=true rewrites the text in the profile's persona first."
         ),
     )
     async def voicebox_speak(
@@ -121,14 +181,15 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="voicebox.voice_guide",
         description=(
-            "Model knowledge for writing voice descriptions (purpose='voice_design'), "
-            "delivery directions (purpose='delivery') or clone references "
-            "(purpose='cloning'). Read it before voicebox.design_voices or "
-            "voicebox.speak with an instruct."
+            "Read this first. purpose='workflows': the agent playbook - end-to-end examples for designing, "
+            "keeping, directing, transforming (recipes), verifying and cloning voices, incl. the experimental "
+            "Hybrid engine. purpose='voice_design': how to write voice descriptions. purpose='delivery': "
+            "delivery directions. purpose='cloning': clone references. Optional engine filter: 'voicebox', "
+            "'qwen', 'qwen_custom_voice', 'qwen_voice_design', 'qwen_hybrid'."
         ),
     )
     async def voicebox_voice_guide(
-        purpose: Literal["voice_design", "delivery", "cloning"] | None = None,
+        purpose: Literal["workflows", "voice_design", "delivery", "cloning"] | None = None,
         engine: str | None = None,
     ) -> dict[str, Any]:
         from ..services import engine_guides
@@ -137,16 +198,31 @@ def register_tools(mcp: FastMCP) -> None:
         return {"guides": [{**guide.summary(), "body": guide.body} for guide in guides]}
 
     @mcp.tool(
+        name="voicebox.capabilities",
+        description=(
+            "What this Voicebox can do right now: engines with their purpose, maturity and installed/loaded "
+            "state, server feature flags, limits, the workflow index (which tools serve which goal) and what "
+            "is Studio-only. Cheap; call it once before planning."
+        ),
+    )
+    async def voicebox_capabilities() -> dict[str, Any]:
+        return await _capabilities()
+
+    @mcp.tool(
         name="voicebox.design_voices",
         description=(
-            "Design new voices from descriptions with Qwen VoiceDesign. Renders "
-            "1-4 takes as one GPU batch; every take is a different speaker and may "
-            "have its own description and script. Returns generation ids; poll "
-            "voicebox.generation_status, then keep the best with voicebox.keep_voice."
+            "Design new voices from descriptions with Qwen VoiceDesign. takes: 1-4 objects "
+            "{'instruct': '<English voice description>', 'text': '<audition script in `language`, 20-25 s>'}, "
+            "rendered as one GPU batch; every take is a different speaker (also for identical descriptions). "
+            "Example take: {'instruct': 'A man of about 70, native German speaker. Aged voice: thin, slightly "
+            "rough, slow, warm.', 'text': 'Guten Abend, schön, dass Sie da sind ...'}. Returns generation_ids; "
+            "poll voicebox.generation_status (wait_seconds), check voicebox.voice_analysis, keep the best "
+            "with voicebox.keep_voice. accelerated=true uses the faster graph mode (about 1 % of takes may "
+            "drop words; kept voices are verified). Same seed + same inputs reproduces a batch."
         ),
     )
     async def voicebox_design_voices(
-        takes: list[dict[str, str]],
+        takes: list[DesignTake],
         language: str = "de",
         seed: int | None = None,
         accelerated: bool = True,
@@ -159,22 +235,31 @@ def register_tools(mcp: FastMCP) -> None:
         """
         db = next(get_db())
         try:
-            return await _design_voices(takes=takes, language=language, seed=seed, accelerated=accelerated, db=db)
+            return await _design_voices(takes=[_as_dict(take) for take in takes], language=language, seed=seed,
+                                        accelerated=accelerated, db=db)
         finally:
             db.close()
 
     @mcp.tool(
         name="voicebox.lab_takes",
         description=(
-            "Voice Lab (experimental): render 1-4 takes whose speaker is a voice recipe - blend takes/voices, "
-            "sample a new voice from the learned speaker space, or move a voice along age/gender axes - with "
-            "CustomVoice (identity + delivery), VoiceDesign (recipe = identity anchor, description acts on it) "
-            "or the Hybrid engine. Returns generation ids; poll voicebox.generation_status, check "
-            "voicebox.voice_analysis, keep with voicebox.keep_voice."
+            "Voice Lab: render 1-4 takes {'text', 'instruct'?, 'speaker'?} whose speaker is a voice recipe. "
+            "Recipes: same voice {'sources':[{'profile_id':'<id>'}]} | older {'sources':[{'generation_id':'<take>'}],"
+            "'moves':{'age':1.0}} (steps of one typical group difference, -3..3; gender: positive = female side) | "
+            "blend {'sources':[{'profile_id':'A','weight':1},{'profile_id':'B','weight':1}]} | relative "
+            "{'sample':{'seed':7,'spread':1.5,'around':{'profile_id':'<id>'}}} (spread in standard deviations, "
+            "1.0-2.0 = distinct relatives) | new speaker {'sample':{'seed':7,'spread':1.0,'gender':'f'}}. "
+            "Sources may also be {'preset':'ryan'}. engine: 'qwen_custom_voice' (recipe voice + delivery "
+            "direction in instruct), 'qwen_voice_design' (recipe = identity anchor, instruct = 'The same voice, "
+            "but ...'; experimental) or 'qwen_hybrid' (experimental single engine: without speaker the instruct is "
+            "a voice description = new speaker, with speaker it directs that voice). Pass brief (name of a new "
+            "draft that collects the takes) or draft_profile_id (from an earlier call). Returns generation_ids; "
+            "poll voicebox.generation_status, check voicebox.voice_analysis, keep with voicebox.keep_voice. "
+            "Examples: voicebox.voice_guide(purpose='workflows')."
         ),
     )
     async def voicebox_lab_takes(
-        takes: list[dict[str, Any]],
+        takes: list[LabTake],
         language: str = "de",
         engine: Literal["qwen_custom_voice", "qwen_voice_design", "qwen_hybrid"] = "qwen_custom_voice",
         brief: str | None = None,
@@ -192,7 +277,7 @@ def register_tools(mcp: FastMCP) -> None:
         db = next(get_db())
         try:
             return await _lab_takes(
-                takes=takes, language=language, engine=engine, brief=brief,
+                takes=[_as_dict(take) for take in takes], language=language, engine=engine, brief=brief,
                 draft_profile_id=draft_profile_id, seed=seed, db=db,
             )
         finally:
@@ -201,8 +286,10 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="voicebox.voice_analysis",
         description=(
-            "Automated estimates for a take (not a listening judgement): gender-axis side vs its description "
-            "(flip warning) and mean-centred identity similarity to its recipe sources."
+            "Automated estimates for a completed take (not a listening judgement): gender.side ('f'/'m' as heard), "
+            "gender.flip_suspected (heard side contradicts the description - reject such design takes) and "
+            "identity[] = mean-centred similarity to its recipe vector and source takes (0.6-0.8 is normal for a "
+            "directed take; below ~0.4 the voice has drifted)."
         ),
     )
     async def voicebox_voice_analysis(generation_id: str) -> dict[str, Any]:
@@ -236,8 +323,9 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="voicebox.keep_voice",
         description=(
-            "Save a completed take (typically a VoiceDesign take) as a reusable "
-            "cloned voice: its exact audio and text become the reference sample."
+            "Save a completed take (design, Lab or Hybrid take) as a reusable saved voice: its exact audio "
+            "and text become the reference sample. Returns profile_id; use the name with voicebox.speak or "
+            "the id in recipes. Takes of 15-30 s make the best references."
         ),
     )
     async def voicebox_keep_voice(
@@ -257,17 +345,42 @@ def register_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(
         name="voicebox.generation_status",
-        description="Status, duration, text and instruct of one generation (take).",
+        description=(
+            "Status of one generation (take): status is 'generating' | 'completed' | 'failed' | 'cancelled'; plus error, "
+            "duration (seconds of audio), text, instruct, engine, profile_id, audio_url (HTTP path) and, for "
+            "loopback callers, audio_path (local file). wait_seconds (0-120) blocks until the take finishes "
+            "or the time is up, so one call usually replaces a polling loop. A 4-take batch of ~20 s takes "
+            "typically needs 20-60 s, plus 10-30 s when a model must be loaded."
+        ),
     )
-    async def voicebox_generation_status(generation_id: str) -> dict[str, Any]:
+    async def voicebox_generation_status(generation_id: str, wait_seconds: float = 0) -> dict[str, Any]:
+        from .. import config
         from ..database import Generation as DBGeneration
 
+        deadline = asyncio.get_running_loop().time() + max(0.0, min(float(wait_seconds), MAX_STATUS_WAIT_SECONDS))
+        while True:
+            db = next(get_db())
+            try:
+                row = db.query(DBGeneration).filter_by(id=generation_id).first()
+                if row is None:
+                    raise ValueError(f"Generation {generation_id} not found")
+                pending = row.status not in {"completed", "failed", "cancelled"}
+            finally:
+                db.close()
+            if not pending or asyncio.get_running_loop().time() >= deadline:
+                break
+            await asyncio.sleep(1.0)
         db = next(get_db())
         try:
             row = db.query(DBGeneration).filter_by(id=generation_id).first()
             if row is None:
                 raise ValueError(f"Generation {generation_id} not found")
+            audio_path = None
+            if row.status == "completed" and row.audio_path and request_is_loopback():
+                resolved = config.resolve_storage_path(row.audio_path)
+                audio_path = str(resolved) if resolved else None
             return {
+                "audio_path": audio_path,
                 "generation_id": row.id,
                 "status": row.status,
                 "error": row.error,
@@ -284,9 +397,9 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="voicebox.transcribe",
         description=(
-            "Transcribe an audio clip to text using Voicebox's local Whisper. "
-            "Pass exactly one of `audio_base64` (bytes as base64) or "
-            "`audio_path` (absolute local file path — loopback callers only)."
+            "Transcribe audio to text with Voicebox's local Whisper. Pass exactly one of `generation_id` "
+            "(a completed take - the way to verify what a render actually says), `audio_base64` (bytes as "
+            "base64) or `audio_path` (absolute local file path - loopback callers only). language e.g. 'de'."
         ),
     )
     async def voicebox_transcribe(
@@ -294,11 +407,17 @@ def register_tools(mcp: FastMCP) -> None:
         audio_path: str | None = None,
         language: str | None = None,
         model: str | None = None,
+        generation_id: str | None = None,
     ) -> dict[str, Any]:
-        if bool(audio_base64) == bool(audio_path):
+        if sum(bool(value) for value in (audio_base64, audio_path, generation_id)) != 1:
             raise ValueError(
-                "Pass exactly one of `audio_base64` or `audio_path`."
+                "Pass exactly one of `generation_id`, `audio_base64` or `audio_path`."
             )
+
+        if generation_id is not None:
+            path, text, row_language = _generation_audio(generation_id)
+            result = await _transcribe_file(path, language or row_language, model)
+            return {**result, "generation_id": generation_id, "intended_text": text}
 
         # Absolute-path mode: validate and transcribe in place. Restricted
         # to loopback callers so a Voicebox bound on 0.0.0.0 doesn't double
@@ -370,14 +489,20 @@ def register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="voicebox.list_profiles",
         description=(
-            "List available voice profiles (both cloned voices and presets). "
-            "Use the returned `name` with voicebox.speak(profile=...)."
+            "List voice profiles. voice_type: 'cloned' = saved voice (speak with it; use its id in recipes), "
+            "'preset' = built-in speaker of one engine, 'designed' = design/Voice Lab draft (a container of "
+            "takes, not a voice - keep a take with voicebox.keep_voice to get a saved voice). kind='saved' "
+            "hides drafts, kind='drafts' shows only them. Use `name` with voicebox.speak(profile=...)."
         ),
     )
-    async def voicebox_list_profiles() -> dict[str, Any]:
+    async def voicebox_list_profiles(kind: Literal["all", "saved", "drafts"] = "all") -> dict[str, Any]:
         db = next(get_db())
         try:
             profiles = await profiles_service.list_profiles(db)
+            if kind == "saved":
+                profiles = [p for p in profiles if (p.voice_type or "cloned") != "designed"]
+            elif kind == "drafts":
+                profiles = [p for p in profiles if p.voice_type == "designed"]
             return {
                 "profiles": [
                     {
@@ -392,6 +517,91 @@ def register_tools(mcp: FastMCP) -> None:
             }
         finally:
             db.close()
+
+
+def register_clone_tool(mcp: FastMCP) -> None:
+    @mcp.tool(
+        name="voicebox.clone_voice",
+        description=(
+            "Create a saved voice from an audio file on this machine (loopback callers only): 10-30 s of clean, "
+            "dry speech of one speaker plus its exact transcript (reference_text). Returns profile_id; use the "
+            "name with voicebox.speak. Only clone voices the user has the right to use. "
+            "voicebox.transcribe(audio_path=...) can draft the transcript."
+        ),
+    )
+    async def voicebox_clone_voice(
+        name: str,
+        audio_path: str,
+        reference_text: str,
+        language: str = "de",
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        if not request_is_loopback():
+            raise ValueError("`voicebox.clone_voice` reads a local file and is only available to loopback callers.")
+        path = Path(audio_path)
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError(f"`audio_path` must be an existing absolute file path: {audio_path}")
+        if path.stat().st_size > MAX_TRANSCRIBE_BYTES:
+            raise ValueError(f"File exceeds {MAX_TRANSCRIBE_BYTES // (1024 * 1024)} MB limit.")
+        if not reference_text.strip():
+            raise ValueError("`reference_text` (the exact transcript of the clip) is required.")
+        db = next(get_db())
+        try:
+            profile = await profiles_service.create_profile(
+                models.VoiceProfileCreate(name=name, language=language, description=description, voice_type="cloned"), db)
+            try:
+                sample = await profiles_service.add_profile_sample(profile.id, str(path), reference_text.strip(), db)
+            except Exception:
+                await profiles_service.delete_profile(profile.id, db)
+                raise
+            return {"profile_id": profile.id, "name": profile.name, "language": profile.language, "sample_id": sample.id}
+        finally:
+            db.close()
+
+
+def _generation_audio(generation_id: str) -> tuple[Path, str, str | None]:
+    """Local audio file, intended text and language of a completed take."""
+    from .. import config
+    from ..database import Generation as DBGeneration
+
+    db = next(get_db())
+    try:
+        row = db.query(DBGeneration).filter_by(id=generation_id).first()
+        if row is None:
+            raise ValueError(f"Generation {generation_id} not found")
+        if row.status != "completed" or not row.audio_path:
+            raise ValueError(f"Generation {generation_id} is '{row.status}'; wait for 'completed' (voicebox.generation_status).")
+        path = config.resolve_storage_path(row.audio_path)
+        if path is None or not Path(path).is_file():
+            raise ValueError(f"Audio of generation {generation_id} is no longer on disk.")
+        return Path(path), row.text, getattr(row, "language", None)
+    finally:
+        db.close()
+
+
+async def _capabilities() -> dict[str, Any]:
+    """Agent-facing capability summary built from the server's own capability document and model status."""
+    from ..routes.models import get_model_status
+    from ..routes.studio import studio_capabilities
+
+    document = await studio_capabilities()
+    try:
+        status = await get_model_status()
+        installed = {m.model_name: {"downloaded": bool(m.downloaded), "loaded": bool(m.loaded)} for m in status.models}
+    except Exception as error:  # status probing must never break discovery
+        logger.warning("capabilities: model status unavailable: %s", error)
+        installed = {}
+    return {
+        "api_contract": document.api_contract,
+        "server_version": document.server_version,
+        "features": document.features.model_dump(),
+        "engines": [{**role, **installed.get(role["model"], {"downloaded": None, "loaded": None})} for role in ENGINE_ROLES],
+        "limits": {"takes_per_call": 4, "instruct_language": "English", "status_wait_seconds_max": MAX_STATUS_WAIT_SECONDS,
+                   "audition_seconds_for_a_kept_voice": "20-25"},
+        "workflows": WORKFLOWS,
+        "studio_only": STUDIO_ONLY,
+        "start_here": "voicebox.voice_guide(purpose='workflows')",
+    }
 
 
 # ─── Speak helper ──────────────────────────────────────────────────────────

@@ -1,8 +1,10 @@
 # Voicebox MCP server
 
 Local **Model Context Protocol** server — lets any MCP-aware agent
-(Claude Code, Cursor, Windsurf, VS Code MCP extensions, etc.) speak text
-in your cloned voices, transcribe audio, and browse captures.
+(Claude Code, Cursor, Windsurf, VS Code MCP extensions, etc.) use Voicebox as a
+voice **production** tool: design voices from a description, keep them, speak
+faithfully or with a delivery direction, transform and combine voices, clone
+from a file, verify takes, transcribe audio and browse captures.
 
 The server runs inside the same `uvicorn` process as the rest of Voicebox
 and is mounted at `/mcp` (Streamable HTTP transport).
@@ -45,16 +47,42 @@ claude mcp add voicebox \
   --header "X-Voicebox-Client-Id: claude-code"
 ```
 
+After a server restart, MCP clients must reconnect to see changed tool schemas.
+
+## Where an agent should start
+
+1. `voicebox.capabilities` — engines (purpose, maturity, installed/loaded),
+   feature flags, limits, workflow index, what is Studio-only.
+2. `voicebox.voice_guide(purpose="workflows")` — the agent playbook with
+   end-to-end examples (`backend/engine_guides/voicebox_workflows.md`), including
+   the experimental Hybrid single-engine path.
+
+The server `instructions` say the same. Knowledge lives in the engine guides
+(`backend/engine_guides/*.md`, one home for Studio, agents and humans); the
+tools are thin wrappers over the routes and services Studio uses.
+
 ## Tools
 
 | Name | Purpose |
 |---|---|
-| `voicebox.speak`          | Speak text in a voice profile. Returns a generation id you can poll. |
-| `voicebox.transcribe`     | Whisper transcription of a base64 blob or an absolute local path. |
-| `voicebox.list_captures`  | Recent captures (dictation / recording / file) with transcripts. |
-| `voicebox.list_profiles`  | Available voice profiles (cloned + preset). |
+| `voicebox.capabilities` | What this server can do right now (engines, maturity, limits, workflow index). |
+| `voicebox.voice_guide` | Playbook (`workflows`) and model knowledge (`voice_design`, `delivery`, `cloning`). |
+| `voicebox.design_voices` | 1–4 VoiceDesign takes `{instruct, text}`; every take is a new speaker. |
+| `voicebox.lab_takes` | 1–4 takes whose speaker is a voice recipe (same voice + direction, older/younger, blend, relative, new sampled speaker, "same person, but …"); engines CustomVoice, VoiceDesign (anchor) or Hybrid. |
+| `voicebox.generation_status` | Status of a take; `wait_seconds` blocks until it finishes; `audio_path` for loopback callers. |
+| `voicebox.voice_analysis` | Automated estimates: heard gender side, flip warning, identity to recipe/sources. |
+| `voicebox.transcribe` | Whisper transcription of a take (`generation_id`), a base64 blob or an absolute local path. |
+| `voicebox.keep_voice` | Save a completed take as a reusable voice (exact audio + text). |
+| `voicebox.clone_voice` | Create a saved voice from a local audio file + transcript (loopback only). |
+| `voicebox.speak` | Speak text in a saved voice; `engine="qwen_custom_voice"` + `instruct` for a delivery direction. |
+| `voicebox.speaker_space` | Status / rebuild of the learned speaker space (axes for recipes). |
+| `voicebox.list_profiles` | Voice profiles; `kind="saved"` hides design drafts. |
+| `voicebox.list_captures` | Recent captures (dictation / recording / file) with transcripts. |
 
-All tools resolve voice profiles in this precedence:
+Not available over MCP (Studio only): podcast production, listening experiments,
+short previews and audio streaming (research state, see the playbook).
+
+`voicebox.speak` resolves voice profiles in this precedence:
 
 1. Explicit `profile` arg (name or id — case-insensitive)
 2. Per-client binding keyed by `X-Voicebox-Client-Id`
@@ -63,13 +91,27 @@ All tools resolve voice profiles in this precedence:
 Bindings are managed via `GET|PUT /mcp/bindings` or in the app under
 Settings → MCP.
 
+## Discoverability is tested
+
+`backend/tests/test_agent_voice_tools.py` asserts what a fresh agent needs to
+see: production capabilities in the server instructions, typed take/recipe
+schemas with examples in the tool descriptions, the shipped workflow and Hybrid
+guides, and that `capabilities` reuses the server's capability document. The
+baseline that motivated this (an agent with no project knowledge planned nine
+tasks from the MCP surface alone) is recorded in `LEARNINGS.md` L-2026-11-31.
+
+FastMCP exposes only the `description=` text and the parameter schema — Python
+docstrings of tool functions are **not** visible to agents. Put parameter
+semantics, units and one example into the description or the field
+descriptions.
+
 ## Debug with MCP Inspector
 
 ```
 npx @modelcontextprotocol/inspector http://127.0.0.1:17493/mcp
 ```
 
-Point it at the URL, hit "List tools," call `voicebox.list_profiles`
+Point it at the URL, hit "List tools," call `voicebox.capabilities`
 first to confirm wiring, then `voicebox.speak` for end-to-end.
 
 ## Non-MCP REST surface

@@ -96,3 +96,71 @@ def test_shipped_guides_cover_design_delivery_and_cloning():
         assert guide.engine
         assert guide.checked
         assert len(guide.body) > 200
+
+
+# ── discoverability of the MCP surface (session 23 baseline test) ──────────
+
+
+async def _surface():
+    from fastmcp import Client
+
+    from backend.mcp_server.server import build_mcp_server
+
+    async with Client(build_mcp_server()) as client:
+        return client.initialize_result.instructions, {tool.name: tool for tool in await client.list_tools()}
+
+
+@pytest.mark.asyncio
+async def test_server_instructions_describe_production_capabilities():
+    instructions, tools_by_name = await _surface()
+    for word in ("design", "keep", "direction", "Hybrid", "voicebox.capabilities", "purpose='workflows'"):
+        assert word in instructions
+    assert {"voicebox.capabilities", "voicebox.clone_voice", "voicebox.lab_takes"} <= set(tools_by_name)
+
+
+@pytest.mark.asyncio
+async def test_take_schemas_are_typed_and_carry_examples():
+    _, tools_by_name = await _surface()
+    lab = tools_by_name["voicebox.lab_takes"]
+    schema = str(lab.inputSchema)
+    for key in ("speaker", "sources", "moves", "sample", "around", "spread"):
+        assert key in schema, key
+    for example in ("'moves':{'age':1.0}", "qwen_hybrid", "'around'"):
+        assert example in lab.description
+    design = str(tools_by_name["voicebox.design_voices"].inputSchema)
+    assert "instruct" in design and "text" in design
+    status = tools_by_name["voicebox.generation_status"]
+    assert "wait_seconds" in str(status.inputSchema) and "completed" in status.description
+    assert "generation_id" in str(tools_by_name["voicebox.transcribe"].inputSchema)
+
+
+def test_design_take_accepts_description_alias():
+    take = tools.DesignTake.model_validate({"description": "An old man.", "text": "Servus."})
+    assert tools._as_dict(take) == {"instruct": "An old man.", "text": "Servus."}
+    recipe = tools.LabTake.model_validate({"text": "Hallo", "speaker": {"sources": [{"profile_id": "p"}], "moves": {"age": 1}}})
+    assert tools._as_dict(recipe)["speaker"]["moves"]["age"] == 1
+
+
+def test_workflow_and_hybrid_guides_are_shipped():
+    engine_guides.reload_guides()
+    workflows = engine_guides.list_guides(purpose="workflows")
+    assert {guide.engine for guide in workflows} >= {"voicebox", "qwen_hybrid"}
+    playbook = engine_guides.get_guide("voicebox-workflows")
+    for needle in ("voicebox.lab_takes", "qwen_hybrid", "wait_seconds", "voicebox.clone_voice", "Not available over MCP"):
+        assert needle in playbook.body
+
+
+@pytest.mark.asyncio
+async def test_capabilities_reuses_the_server_capability_document(monkeypatch):
+    import backend.routes.models as model_routes
+
+    async def fake_status():
+        return SimpleNamespace(models=[SimpleNamespace(model_name="qwen-hybrid-1.7B", downloaded=True, loaded=False)])
+
+    monkeypatch.setattr(model_routes, "get_model_status", fake_status)
+    result = await tools._capabilities()
+    hybrid = next(engine for engine in result["engines"] if engine["engine"] == "qwen_hybrid")
+    assert hybrid["maturity"] == "experimental" and hybrid["downloaded"] is True
+    assert result["features"]["hybrid_engine"] in (True, False)
+    assert result["limits"]["takes_per_call"] == 4
+    assert result["start_here"].startswith("voicebox.voice_guide")

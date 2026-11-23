@@ -165,6 +165,8 @@ class Control:
     * ``prefix``: per-row code tensors ``(n_i, 16)`` that are replayed exactly
       (the CodePredictor is skipped while every row is still inside its prefix).
     * ``tap``: records a timestamp per finished frame (for streaming latency).
+    * ``on_frame(step, codes)``: called with every finished frame ``(B, 16)`` while
+      generation is still running (incremental decoding / streaming).
     """
 
     def __init__(self, guidance: float | None = None, prefix: list | None = None, tap: bool = False,
@@ -178,6 +180,7 @@ class Control:
         self.residual_step = 0
         self.frame_times: list[float] = []
         self.predictor_calls = 0
+        self.code0 = None
 
     def logits(self, scores):
         import torch
@@ -258,14 +261,19 @@ def controlled(wrapper, control: Control | None):
         if control.tap:
             torch.cuda.synchronize()
             control.frame_times.append(time.perf_counter())
-        if control.on_frame is not None:
-            control.on_frame(step, embeds, result.sequences)
+        if control.on_frame is not None:  # the finished frame: codebook 0 (Talker input) + 15 residual codes
+            control.on_frame(step, torch.cat((control.code0, result.sequences), dim=-1))
         return result
 
+    def remember_code0(_module, _args, kwargs):
+        control.code0 = kwargs.get("input_ids")
+
+    handle = talker.register_forward_pre_hook(remember_code0, with_kwargs=True)
     talker.generate, predictor.generate = talker_generate, predictor_generate
     try:
         yield
     finally:
+        handle.remove()
         talker.generate, predictor.generate = original_talker_generate, original_predictor_generate
 
 

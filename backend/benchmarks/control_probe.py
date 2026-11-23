@@ -39,6 +39,12 @@ def _context(args):
         vectors = {key: scorer.embed(ref.audio) for key, ref in lab.references().items()}
         torch.save(vectors, vectors_path)
     wrapper = load_engine(args.engine)
+    if args.predictor != "upstream":
+        from backend.backends.qwen_optimizations import configure_qwen_code_predictor
+
+        status = configure_qwen_code_predictor(wrapper, args.predictor)
+        print(f"code predictor: requested {args.predictor}, selected {status.selected} ({status.reason})", flush=True)
+        args.engine = f"{args.engine}-{status.selected}"
     lab.generate(wrapper, [{"text": "Kurzer Aufwärmsatz.", "instruct": "A calm man."}], cap=48)
     return run, scorer, vectors, wrapper
 
@@ -151,6 +157,82 @@ def stream(args) -> None:
     (run.dir / f"h18-stream-{tag}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
 
 
+def streamdemo(args) -> None:
+    """H18 end to end in the harness: audio chunks are decoded and handed out while the Talker is still generating.
+
+    Packets of ``packet`` frames are decoded with a bounded left context (fixed
+    tensor shapes, warmed once, so no MIOpen search can stall playback). Reports
+    time to first audio, the worst lateness against a real-time playback clock
+    and how far the streamed waveform is from the one-shot decode.
+    """
+    run, _scorer, vectors, wrapper = _context(args)
+    import numpy as np
+    import torch
+
+    tag = args.engine
+    tokenizer = wrapper.model.speech_tokenizer
+    samples_per_frame = 1920  # 24 kHz / 12.5 Hz
+
+    def decode(codes):
+        wavs, sr = tokenizer.decode([{"audio_codes": codes}])
+        return wavs[0], sr
+
+    out = []
+    rows = {"vector": {"text": T_NARRATION + " " + T_DIALOG, "vector": vectors["jakob"]},
+            "design": {"text": T_NARRATION + " " + T_DIALOG, "instruct": BRIEFS["m_40"]}}
+    for packet, context in ((4, 8), (4, 24), (8, 8)):
+        for length in range(packet, packet + context + 1, packet):  # warm every decode shape used below
+            decode(torch.randint(0, 2048, (length, 16), device="cuda"))
+        for case, row in rows.items():
+            frames: list = []
+            chunks: list = []
+            arrivals: list[float] = []
+            state = {"sent": 0}
+
+            def emit(final: bool = False, frames=frames, chunks=chunks, arrivals=arrivals, state=state, packet=packet, context=context):
+                start, end = state["sent"], len(frames)
+                ctx = min(context, start)
+                block = frames[start - ctx : end]
+                keep = end - start
+                if final and keep < packet:  # pad the tail to the warmed shape
+                    block = block + [frames[-1]] * (packet - keep)
+                wav, _ = decode(torch.stack(block))
+                chunks.append(wav[ctx * samples_per_frame : (ctx + keep) * samples_per_frame])
+                arrivals.append(time.perf_counter())
+                state["sent"] = end
+
+            def on_frame(_step, codes, frames=frames, state=state, packet=packet, emit=emit):
+                frames.append(codes[0].clone())
+                if len(frames) - state["sent"] >= packet:
+                    emit()
+
+            result = lab.generate(wrapper, [row], seed=args.seed, control=lab.Control(on_frame=on_frame))
+            if state["sent"] < len(frames):
+                emit(final=True)
+            finished = time.perf_counter()
+            streamed = np.concatenate(chunks)
+            full, sr = decode(result["codes"][0])
+            n = min(len(streamed), len(full))
+            error = streamed[:n] - full[:n]
+            played = np.cumsum([0] + [len(c) for c in chunks[:-1]]) / sr
+            lateness = [arrival - (arrivals[0] + offset) for arrival, offset in zip(arrivals, played, strict=True)]
+            entry = {"engine": tag, "case": case, "packet_frames": packet, "context_frames": context, "frames": len(frames),
+                     "audio_s": round(len(streamed) / sr, 2), "ttfa_ms": round(1000 * (arrivals[0] - result["started"]), 1),
+                     "total_s": round(finished - result["started"], 2),
+                     "realtime_factor": round((finished - result["started"]) / (len(streamed) / sr), 3),
+                     "max_lateness_ms": round(1000 * max(lateness), 1), "underruns": sum(value > 0 for value in lateness),
+                     "stream_vs_full_max_abs": round(float(np.abs(error).max()), 4),
+                     "stream_vs_full_snr_db": round(float(10 * np.log10((full[:n] ** 2).mean() / max((error ** 2).mean(), 1e-12))), 1),
+                     "codes_match": bool(torch.equal(torch.stack(frames), result["codes"][0]))}
+            out.append(entry)
+            print(json.dumps(entry), flush=True)
+            if (packet, context) == (4, 8):
+                run.add("H18", f"{tag}_streamed_p{packet}c{context}", case, streamed, sr, text=row["text"], instruct=row.get("instruct"))
+                run.add("H18", f"{tag}_oneshot", case, full, sr, text=row["text"], instruct=row.get("instruct"))
+    run.save()
+    (run.dir / f"h18-streamdemo-{tag}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+
+
 def evaluate(args) -> None:
     lab.setup()
     import torch
@@ -184,13 +266,15 @@ def evaluate(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["cfg", "preview", "stream", "evaluate"])
+    parser.add_argument("command", choices=["cfg", "preview", "stream", "streamdemo", "evaluate"])
     parser.add_argument("--engine", default="hybrid")
     parser.add_argument("--name", default=NAME)
     parser.add_argument("--seed", type=int, default=2311)
     parser.add_argument("--preview-frames", type=int, default=25)
+    parser.add_argument("--predictor", default="upstream", choices=["upstream", "fast", "graph", "full-graph"],
+                        help="CodePredictor implementation (production graph modes are reused unchanged)")
     args = parser.parse_args()
-    {"cfg": cfg, "preview": preview, "stream": stream, "evaluate": evaluate}[args.command](args)
+    {"cfg": cfg, "preview": preview, "stream": stream, "streamdemo": streamdemo, "evaluate": evaluate}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -27,10 +27,17 @@ def build_mcp_server() -> FastMCP:
     mcp = FastMCP(
         name="voicebox",
         instructions=(
-            "Voicebox is a local voice I/O layer. Use `voicebox.speak` to "
-            "play text in a voice profile, `voicebox.transcribe` for "
-            "audio→text, and the `list_*` tools to discover profiles and "
-            "captures."
+            "Voicebox is a local voice production server: design new voices from a description, keep them as "
+            "reusable voices, speak faithfully or with a delivery direction, transform and combine voices "
+            "(older/younger, blends, relatives, new sampled speakers, 'same person, but ...'), clone a voice "
+            "from a file, and check takes automatically. Start with `voicebox.capabilities` (engines, limits, "
+            "workflow index) and `voicebox.voice_guide(purpose='workflows')` (end-to-end examples incl. the "
+            "experimental Hybrid single-engine path). Typical flow: `voicebox.design_voices` or "
+            "`voicebox.lab_takes` -> `voicebox.generation_status(wait_seconds=60)` -> `voicebox.voice_analysis` "
+            "and `voicebox.transcribe(generation_id=...)` -> `voicebox.keep_voice` -> `voicebox.speak`. "
+            "Descriptions and directions are written in English; rendering is asynchronous; you cannot "
+            "hear, so report automated checks as estimates and say which takes need the user's ears. "
+            "`voicebox.transcribe` also turns audio files into text; `voicebox.list_captures` lists dictations."
         ),
     )
     register_tools(mcp)

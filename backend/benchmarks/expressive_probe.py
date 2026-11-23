@@ -36,9 +36,16 @@ INSTRUCTS = {
     "angry": "Shout angrily and very loudly, furious, sharp, tense and forceful.",
     "sad": "Speak in a sad, broken voice, slow, sobbing and close to tears.",
     "joy": "Speak with overflowing excitement and joy, laughing, energetic, bright and fast.",
+    # expressions of the reference-sample spec (docs/research/expressive-reference-spec.md)
+    "scream": "Scream at the top of your voice, extremely loud, furious and strained.",
+    "cry": "Speak while crying, sobbing, with a breaking, tearful voice.",
+    "laugh": "Speak while laughing out loud, with real laughter between the words.",
+    "anger": "Speak angrily and loudly, sharp, tense and forceful.",
+    "sadness": "Speak in a sad, quiet voice, slow and close to tears.",
 }
-TAGS = {"whisper": "[whisper]", "angry": "[shouting]", "sad": "[crying]", "joy": "[laughing]"}
-TRAIN_VOICES, TEST_VOICES = ("emma", "jakob", "old"), ("markus",)
+TAGS = {"whisper": "[whisper]", "angry": "[shouting]", "sad": "[crying]", "joy": "[laughing]", "scream": "[scream]", "cry": "[cry]",
+        "laugh": "[laugh]", "anger": "[angry]", "sadness": "[sad]"}
+TEST_VOICES = ("jakob", "markus")  # never used for extraction or training
 TRAIN_TEXTS, TEST_TEXTS = TEXTS[:8], TEXTS[8:10]
 
 
@@ -66,35 +73,81 @@ def _pairs_path(run, args) -> Path:
     return run.dir / f"pairs-{args.expression}-{args.source}.pt"
 
 
-def pairs(args) -> None:
-    """Self-generated pairs: instruction (+ guidance) vs no instruction, same voice and text."""
-    run, _scorer, vectors, wrapper = _setup(args)
+# Automated success criterion per expression: (metric, "lt" | "gt", threshold). Whisper = hardly any voiced frames.
+SUCCESS = {"whisper": ("voiced_ratio", "lt", 0.30)}
+
+
+def _voice_pool(scorer, vectors, sampled: int, seed: int) -> dict:
+    """Saved test voices plus voices sampled from the speaker space (more speakers for the same GPU time)."""
     import torch
 
+    generator = torch.Generator().manual_seed(seed)
+    pool = dict(vectors)
+    for index in range(sampled):
+        pool[f"s{index}"] = scorer.sample(generator)
+    return pool
+
+
+def pairs(args) -> None:
+    """Self-generated pairs with selection ("filtered self-distillation").
+
+    For every voice and text: one neutral take and ``--attempts`` directed takes
+    (instruction, optional guidance). A direction that the model only hits
+    sometimes (real voiceless whispering) becomes training material by keeping
+    the attempt that scores best on the expression's automated criterion and
+    marking whether it passed. Held-out: voices in TEST_VOICES and TEST_TEXTS.
+    """
+    run, scorer, vectors, wrapper = _setup(args)
+    import torch
+
+    pool = _voice_pool(scorer, vectors, args.sampled_voices, args.seed)
+    torch.save(pool, run.dir / "voice_pool.pt")
+    voices = list(pool)
+    metric, direction, threshold = SUCCESS.get(args.expression, (None, None, None))
     items = []
-    voices = [*TRAIN_VOICES, *TEST_VOICES]
-    for text_index, text in enumerate([*TRAIN_TEXTS, *TEST_TEXTS]):
-        neutral = lab.generate(wrapper, [{"text": text, "vector": vectors[v]} for v in voices], seed=args.seed + text_index)
-        cond = [{"text": text, "vector": vectors[v], "instruct": INSTRUCTS[args.expression]} for v in voices]
-        if args.guidance and args.guidance != 1.0:
-            uncond = [{"text": text, "vector": vectors[v]} for v in voices]
-            expressive = lab.generate(wrapper, cond + uncond, seed=args.seed + text_index, control=lab.Control(guidance=args.guidance))
-            expressive["codes"] = expressive["codes"][: len(voices)]
-        else:
-            expressive = lab.generate(wrapper, cond, seed=args.seed + text_index)
+    texts = [*TRAIN_TEXTS[: args.texts], *TEST_TEXTS]
+    for text_index, text in enumerate(texts):
+        neutral = lab.generate(wrapper, [{"text": text, "vector": pool[v]} for v in voices], seed=args.seed + text_index)
+        best: dict[str, dict] = {}
+        for attempt in range(args.attempts):
+            cond = [{"text": text, "vector": pool[v], "instruct": INSTRUCTS[args.expression]} for v in voices]
+            seed = args.seed + 1000 * (attempt + 1) + text_index
+            if args.guidance and args.guidance != 1.0:
+                result = lab.generate(wrapper, cond + [{"text": text, "vector": pool[v]} for v in voices], seed=seed,
+                                      control=lab.Control(guidance=args.guidance))
+                codes = result["codes"][: len(voices)]
+            else:
+                codes = lab.generate(wrapper, cond, seed=seed)["codes"]
+            wavs, sr = lab.decode(wrapper, codes)
+            for voice, code, wav in zip(voices, codes, wavs, strict=True):
+                stats = lab.prosody(wav, sr)
+                value = stats.get(metric) if metric else 0.0
+                rank = value if direction == "lt" else -(value or 0.0)
+                if voice not in best or rank < best[voice]["rank"]:
+                    best[voice] = {"rank": rank, "value": value, "codes": code.cpu(), "wav": wav, "attempt": attempt}
         wavs_n, sr = lab.decode(wrapper, neutral["codes"])
-        wavs_e, _ = lab.decode(wrapper, expressive["codes"])
-        for voice, cn, ce, wn, we in zip(voices, neutral["codes"], expressive["codes"], wavs_n, wavs_e, strict=True):
+        passed = 0
+        for voice, cn, wn in zip(voices, neutral["codes"], wavs_n, strict=True):
+            chosen = best[voice]
+            value = chosen["value"]
+            ok = metric is None or (value is not None and (value < threshold if direction == "lt" else value > threshold))
+            passed += bool(ok)
             split = "test" if voice in TEST_VOICES or text in TEST_TEXTS else "train"
-            items.append({"voice": voice, "text": text, "split": split, "expression": args.expression,
-                          "neutral": cn.cpu(), "expressive": ce.cpu(), "vector": vectors[voice]})
-            if text_index in (0, 8):
-                run.add("pairs", f"{args.expression}_neutral", voice, wn, sr, text=text, take=text_index, identity_ref=voice)
-                run.add("pairs", f"{args.expression}_g{args.guidance}", voice, we, sr, text=text, instruct=INSTRUCTS[args.expression],
-                        take=text_index, identity_ref=voice)
+            items.append({"voice": voice, "text": text, "split": split, "expression": args.expression, "selected": bool(ok),
+                          "score": value, "neutral": cn.cpu(), "expressive": chosen["codes"], "vector": pool[voice]})
+            if text_index < 2 and voice in ("emma", "jakob", "markus", "old", "s0", "s1"):
+                run.add("pairs", f"{args.expression}_neutral", voice, wn, sr, text=text, take=text_index)
+                run.add("pairs", f"{args.expression}_best_of_{args.attempts}", voice, chosen["wav"], sr, text=text,
+                        instruct=INSTRUCTS[args.expression], take=text_index, selected=bool(ok), score=value)
         torch.save(items, _pairs_path(run, args))
         run.save()
-        print(f"pairs {args.expression}: text {text_index + 1}/{len(TRAIN_TEXTS) + len(TEST_TEXTS)}", flush=True)
+        print(f"pairs {args.expression}: text {text_index + 1}/{len(texts)} - {passed}/{len(voices)} voices passed "
+              f"({metric} {direction} {threshold}); scores {[round(best[v]['value'] or 0, 2) for v in voices]}", flush=True)
+    by_voice = {v: f"{sum(i['selected'] for i in items if i['voice'] == v)}/{sum(1 for i in items if i['voice'] == v)}" for v in voices}
+    print("passed per voice:", json.dumps(by_voice), flush=True)
+    (run.dir / f"pairs-{args.expression}-{args.source}.json").write_text(json.dumps(
+        {"expression": args.expression, "criterion": [metric, direction, threshold], "attempts": args.attempts, "guidance": args.guidance,
+         "passed_per_voice": by_voice, "pairs": len(items), "selected": sum(i["selected"] for i in items)}, indent=1), encoding="utf-8")
 
 
 def ingest(args) -> None:
@@ -140,7 +193,8 @@ def _load_pairs(run, args):
     import torch
 
     items = torch.load(_pairs_path(run, args))
-    return [i for i in items if i["split"] == "train"], [i for i in items if i["split"] == "test"]
+    usable = [i for i in items if i.get("selected", True)]
+    return [i for i in usable if i["split"] == "train"], [i for i in usable if i["split"] == "test"]
 
 
 def _row(item, tag: str | None = None, instruct: str | None = None) -> dict:
@@ -161,10 +215,14 @@ def _render(run, wrapper, experiment, variant, rows, labels, seed, context=None,
     print(f"{experiment}/{variant}: {result['wall_s']:.1f}s", flush=True)
 
 
-def _test_rows(vectors, instruct=None, tag=None):
-    voices = ("markus", "emma")
-    rows = [{"text": (f"{tag} {text}" if tag else text), "vector": vectors[v], "instruct": instruct} for v in voices for text in TEST_TEXTS]
-    labels = [(v, i) for v in voices for i in range(len(TEST_TEXTS))]
+def _test_rows(vectors, instruct=None, tag=None, repeats: int = 2):
+    """Held-out voices x held-out texts x ``repeats`` (rows of one batch sample independently)."""
+    rows, labels = [], []
+    for voice in TEST_VOICES:
+        for index, text in enumerate(TEST_TEXTS):
+            for repeat in range(repeats):
+                rows.append({"text": (f"{tag} {text}" if tag else text), "vector": vectors[voice], "instruct": instruct})
+                labels.append((voice, index * repeats + repeat))
     return rows, labels
 
 
@@ -272,11 +330,11 @@ def lora(args) -> None:
     e = args.expression
     rows, labels = _test_rows(vectors)
     rows_t, _ = _test_rows(vectors, tag=tag)
-    asr = {take: TEST_TEXTS[take] for take in range(len(TEST_TEXTS))}
+    asr = {take: TEST_TEXTS[take // 2] for take in range(2 * len(TEST_TEXTS))}
     _render(run, wrapper, "H36", f"{e}_lora_tagged", rows_t, labels, args.seed, asr_text=asr)
     _render(run, wrapper, "H36", f"{e}_lora_plain", rows, labels, args.seed)
-    mixed = [{"text": f"{TEST_TEXTS[0]} {tag} {TEST_TEXTS[1]}", "vector": vectors[v]} for v in ("markus", "emma")]
-    _render(run, wrapper, "H36", f"{e}_lora_switch", mixed, [("markus", 0), ("emma", 0)], args.seed,
+    mixed = [{"text": f"{TEST_TEXTS[0]} {tag} {TEST_TEXTS[1]}", "vector": vectors[v]} for v in TEST_VOICES]
+    _render(run, wrapper, "H36", f"{e}_lora_switch", mixed, [(v, 0) for v in TEST_VOICES], args.seed,
             asr_text={0: f"{TEST_TEXTS[0]} {TEST_TEXTS[1]}"})
     adapter.set_enabled(False)
     _render(run, wrapper, "H36", f"{e}_base_tagged", rows_t, labels, args.seed, asr_text=asr)
@@ -315,7 +373,10 @@ def main() -> None:
     parser.add_argument("--engine", default="hybrid")
     parser.add_argument("--expression", default="whisper")
     parser.add_argument("--source", default="self", help="'self' (generated pairs) or 'reference' (ingested clips)")
-    parser.add_argument("--guidance", type=float, default=2.0)
+    parser.add_argument("--guidance", type=float, default=1.0)
+    parser.add_argument("--attempts", type=int, default=3)
+    parser.add_argument("--texts", type=int, default=6)
+    parser.add_argument("--sampled-voices", type=int, default=8)
     parser.add_argument("--folder", help="ingest: folder with clips and manifest.csv")
     parser.add_argument("--seed", type=int, default=2311)
     parser.add_argument("--steps", type=int, default=320)
