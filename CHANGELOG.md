@@ -64,6 +64,14 @@ without guessing from GPU vendor or server version.
 - **Agents can design and direct voices.** New MCP tools design voices, keep a
   take as a voice, report a generation's status, provide model-specific
   writing guidance, and speak with a delivery direction.
+- **Agents can find out what Voicebox can do.** The MCP server now introduces
+  itself as a voice production server: `voicebox.capabilities` lists engines
+  with their purpose and maturity, a built-in playbook
+  (`voicebox.voice_guide(purpose="workflows")`) shows complete examples for
+  designing, keeping, directing, transforming and verifying voices — including
+  the experimental Hybrid engine — and voice recipes are typed and documented
+  in the tool itself. New tools list earlier takes, clone a voice from a local
+  audio file, wait for a take to finish and transcribe a take by its id.
 - **Existing preset voices are visible and selectable.** Studio groups Qwen
   CustomVoice and Kokoro presets with reference clones, routes Create requests
   through the profile's compatible engine, and shows installed versus loaded

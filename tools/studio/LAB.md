@@ -80,6 +80,9 @@ Arms with a `method` from the Voice Lab catalog feed that method's evidence.
    `<run>/refs/` from the running server; real-person clones get `publishable: false`).
 4. The experiment appears in Studio → Research → Listening Lab, sorted by priority.
 
+Session-23 experiments (`s23-*`) are built by `backend.benchmarks.research_experiments_s23` with the same builder. Ids of
+arms, takes and trials may only contain `[A-Za-z0-9._-]`; an invalid id makes the whole experiment "not found".
+
 ## Voice Lab methods
 
 | Method | Engine | Maturity | What it does |

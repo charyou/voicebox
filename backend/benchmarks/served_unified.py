@@ -28,7 +28,8 @@ from backend.benchmarks.voice_design_http import _request, _wait
 
 REPO = Path(__file__).resolve().parents[2]
 RESULTS = REPO / "backend" / "tests" / "results" / "expressive"
-QWEN_MODELS = ("qwen-tts-1.7B", "qwen-custom-voice-1.7B", "qwen-voice-design-1.7B", "qwen-hybrid-1.7B", "whisper-small")
+QWEN_MODELS = ("qwen-tts-1.7B", "qwen-custom-voice-1.7B", "qwen-voice-design-1.7B", "qwen-hybrid-1.7B", "qwen-tts-0.6B",
+               "qwen-custom-voice-0.6B", "whisper-small")
 TEXTS = [
     "Am Rand der alten Stadt steht ein kleines Observatorium. Jede Nacht notiert dort jemand geduldig, welche Sterne heller werden.",
     "Heute Morgen habe ich den Zug verpasst und musste eine halbe Stunde im Regen auf den nächsten warten.",

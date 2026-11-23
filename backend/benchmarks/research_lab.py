@@ -552,9 +552,14 @@ def evaluate_run(run: Run, scorer: Scorer | None = None, asr: Asr | None = None,
         vector = scorer.embed((wav, sr))
         vectors[row["id"]] = vector
         row["gender_score"] = scorer.gender_score(vector)
-        row.update(prosody(wav, sr))
-        row["asr"] = asr.transcribe(wav, sr, row.get("asr_language", language))
-        row["wer"] = wer(row["text"], row["asr"])
+        expected_s = len(row["text"]) / 4.0 + 10.0  # the frame cap's own bound (4 chars/s + 10 s)
+        if row["duration_s"] >= expected_s - 0.5:
+            # ran into the frame cap: a runaway, not speech worth scoring (and minutes of pyin/ASR)
+            row.update({"runaway": True, "asr": "", "wer": 1.0})
+        else:
+            row.update(prosody(wav, sr))
+            row["asr"] = asr.transcribe(wav, sr, row.get("asr_language", language))
+            row["wer"] = wer(row["text"], row["asr"])
         row["chars_per_s"] = round(len(row["text"]) / max(row["duration_s"], 0.1), 2)
         reference = (reference_vectors or {}).get(row.get("identity_ref") or row["voice"])
         if reference is not None:

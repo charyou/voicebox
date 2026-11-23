@@ -6,6 +6,68 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 23 — 2026-11-23 — One engine, sampling control, expressivity, text→vector, 0.6B, discoverable MCP
+
+Branch `research/unified-hybrid-expressive` (from tag `baseline/pre-research-2026-11-23`).
+Research only for inference: no production inference path changed.
+
+### Changes
+
+- **Research harness:** `research_lab.py` (checkpoint loading, in-memory weight
+  recipes, one row format for design / vector / ICL rows, sampling hooks for
+  classifier-free guidance, exact prefix continuation and per-frame taps,
+  fixed-centre speaker metrics, in-process Whisper, one-writer run recorder) and
+  `research_train.py` (teacher forcing with correctly aligned CodePredictor
+  labels, hand-rolled LoRA, speaker-slot offsets, activation steering).
+- **Probes with results** (LEARNINGS L-2026-11-27…32): `unified_probe` (Hybrid vs
+  specialists incl. ICL), `served_unified` (the same session on the real
+  server), `control_probe` (guidance, 2-second previews, streaming, streaming
+  demo), `codec_cold_probe` (MIOpen find modes), `expressive_probe` (filtered
+  whisper pairs, steering, slot offset, tag LoRA, ingest for reference clips),
+  `text_to_vector_probe` (description → speaker vector), `distill_probe`
+  (0.6B facts and design distillation), `mcp_playbook_e2e`.
+- **Found:** the fine-tuning loss of qwen-tts 0.1.1 shifts the CodePredictor
+  labels by one codebook; first training runs were re-run with aligned labels.
+- **MCP:** server instructions describe the production capabilities; new tools
+  `capabilities`, `list_takes`, `clone_voice`; `generation_status(wait_seconds)`
+  with `audio_path`, `transcribe(generation_id)`, `list_profiles(kind)`; typed
+  take and recipe schemas with examples and return shapes in the descriptions;
+  `voice_guide(purpose="workflows")`. New engine guides `voicebox_workflows.md`
+  (agent playbook) and `qwen3_tts_hybrid.md`; whisper guidance in the delivery
+  guide updated to the measured rate.
+- **Reproducibility:** ADR-0008 (research variants are in-memory recipes over
+  pinned checkpoints); `research_artifacts.py` writes
+  `docs/research/model-artifacts.json` (checkpoint revisions and SHA-256, Hybrid
+  recipe, learned artefacts with producing commands).
+- **For the owner:** `docs/research/expressive-reference-spec.md` (which
+  reference clips to generate); six `s23-*` listening experiments via
+  `research_experiments_s23.py`.
+- Docs: LEARNINGS, harvest `docs/harvest/2026-11-23-session-23.md`, HANDSOFF,
+  ARCHITECTURE, COMPATIBILITY-LEDGER, CHANGELOG `[Unreleased]`, AGENTS/CLAUDE
+  doc map (`docs/research/`), `backend/mcp_server/README.md`, `tools/studio/LAB.md`.
+
+### Verification
+
+Full backend suite 326 passed / 7 skipped / 2 pre-existing environment failures;
+focused MCP/guide tests green after the last additions; Ruff clean on new
+modules and `mcp_server/tools.py`. Live: restarted server exposes 14 tools and
+the new instructions; the playbook examples ran end to end through an MCP client
+(22 calls, all takes completed, test data removed); six listening experiments
+are listed by the Lab store with playable audio. Not done: owner listening, the
+30-request production runs, served A/B of the MIOpen setting, Studio
+typecheck (no Studio code changed), PyInstaller build.
+
+### Files changed
+
+- `backend/benchmarks/{research_lab.py,research_train.py,unified_probe.py,served_unified.py,control_probe.py,codec_cold_probe.py,expressive_probe.py,text_to_vector_probe.py,distill_probe.py,mcp_playbook_e2e.py,research_artifacts.py,research_experiments_s23.py}`
+- `backend/mcp_server/{tools.py,server.py,README.md}`,
+  `backend/engine_guides/{voicebox_workflows.md,qwen3_tts_hybrid.md,qwen3_tts_custom_voice_delivery.md}`,
+  `backend/tests/test_agent_voice_tools.py`
+- `docs/adr/0008-research-model-variants.md`, `docs/research/{expressive-reference-spec.md,model-artifacts.json}`,
+  `docs/harvest/2026-11-23-session-23.md`
+- `LEARNINGS.md`, `HANDSOFF.md`, `ARCHITECTURE.md`, `COMPATIBILITY-LEDGER.md`, `CHANGELOG.md`, `Changelog_Fork.MD`,
+  `AGENTS.md`/`CLAUDE.md`, `tools/studio/LAB.md`, `start-studio-quick.bat` (owner's launcher, committed on the base branch)
+
 ## Session 22 — 2026-11-15 — Voice Lab (Designer Beta) and Listening Lab
 
 ### Changes
@@ -127,43 +189,18 @@ failures. Not done: owner listening; performance qualification.
 
 ## Session 20 — 2026-11-13 — VoiceDesign, design-then-clone, Studio assistant
 
-### Changes
+Verified backup script (`scripts/backup-workspace.ps1`); Qwen VoiceDesign engine on
+the shared Qwen core with `/profiles/from-generation` and `origin` provenance;
+VoiceDesign on ROCm measured upstream B1 161.6 → graph B4 20.2 ms/frame over 100
+takes; Base + VoiceDesign co-residency; Studio Design workspace; Studio assistant
+(Sign in with ChatGPT, local fallback); ADR-0001…0004, `ARCHITECTURE.md`, `LEARNINGS.md`.
 
-- Added `scripts/backup-workspace.ps1`: verified ZIP backup (source incl.
-  uncommitted files, git bundle, unique ignored data, AppData user data,
-  SQLite online-backup snapshots with secret-column redaction, manifest,
-  SHA-256 re-verification). First archive: 1.2 GB, VERIFIED.
-- Added the Qwen VoiceDesign engine on the shared Qwen PyTorch core
-  (`PyTorchTTSBackend` hooks), designed-profile engine validation, no-chunk
-  rule, VoiceDesign tensor batches via `/generate/qwen-batch`, and
-  `POST /profiles/from-generation` with `profiles.origin` provenance.
-- Measured VoiceDesign on ROCm: upstream B1 161.6 ms/frame → graph B4
-  20.2 ms/frame over 100 takes (8×); `fast` anti-scales with batches; graph
-  omission class reproduces at ~1/100 (see `LEARNINGS.md`).
-- Kept Qwen Base and VoiceDesign co-resident when ≥6 GiB VRAM is available.
-- Studio: new Design workspace (brief + trait chips, 2–4 takes per round,
-  keep with Whisper verification, instant "Speak" with the saved voice),
-  design drafts and designed-voice provenance in Voices.
-- Studio assistant in the companion: Sign in with ChatGPT (OAuth PKCE
-  loopback, DPAPI token store, Responses API) preferred, local Qwen3 fallback;
-  real sign-in still requires the owner.
-- Docs: `ARCHITECTURE.md`, `LEARNINGS.md`, `docs/adr/0001–0004`, CLAUDE/AGENTS
-  voice-design contract and documentation map.
-
-### Files changed
-
-- `scripts/backup-workspace.ps1`
-- `backend/backends/{__init__.py,pytorch_backend.py,qwen_voice_design_backend.py}`,
-  `backend/{models.py,build_binary.py}`, `backend/database/{models.py,migrations.py}`,
-  `backend/routes/{generations.py,profiles.py,studio.py}`,
-  `backend/services/{generation.py,profiles.py}`,
-  `backend/benchmarks/voice_design_http.py`,
-  `backend/tests/{test_voice_design.py,test_studio_assist.py,test_studio_api.py}`
-- `app/src/studio/{App.tsx,DesignPage.tsx,voiceDesign.ts,api.ts,pages.tsx,types.ts,voices.ts,studio.css}`,
-  `app/tests/studio-contracts.test.mjs`
-- `tools/studio/{assist.py,app.py,HANDOFF.md}`
-- `ARCHITECTURE.md`, `LEARNINGS.md`, `docs/adr/*`, `CLAUDE.md`, `AGENTS.md`,
-  `COMPATIBILITY-LEDGER.md`, `HANDSOFF.md`, `Changelog_Fork.MD`
+Files: `scripts/backup-workspace.ps1`; `backend/backends/{__init__.py,pytorch_backend.py,qwen_voice_design_backend.py}`,
+`backend/{models.py,build_binary.py}`, `backend/database/{models.py,migrations.py}`,
+`backend/routes/{generations.py,profiles.py,studio.py}`, `backend/services/{generation.py,profiles.py}`,
+`backend/benchmarks/voice_design_http.py`, tests `test_voice_design.py`, `test_studio_assist.py`, `test_studio_api.py`;
+`app/src/studio/{App.tsx,DesignPage.tsx,voiceDesign.ts,api.ts,pages.tsx,types.ts,voices.ts,studio.css}`,
+`app/tests/studio-contracts.test.mjs`; `tools/studio/{assist.py,app.py,HANDOFF.md}`; docs and ADRs.
 
 ## Session 19 — 2026-09-27 — Studio preset voices and Qwen model status
 

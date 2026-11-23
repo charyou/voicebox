@@ -41,8 +41,9 @@ Use it through `voicebox.lab_takes` with `engine: "qwen_hybrid"` (see the
 - "Same voice, but much older" on a recipe voice: identity 0.76 (VoiceDesign
   anchor 0.37) while the delivery becomes slower.
 - Speed and memory equal to one 1.7B Qwen model (about 4.0 GB loaded). A design
-  -> direct -> design -> direct -> "older" session needs one resident model
-  instead of two.
+  -> direct -> design -> direct -> "older" session on the server: 99 s and
+  4.3 GB with the Hybrid, 237 s and 8.5 GB with VoiceDesign + CustomVoice (one
+  run each).
 - Whispering: real voiceless whispering appears in a minority of takes.
 
 ## When not to use it

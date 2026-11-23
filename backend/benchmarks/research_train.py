@@ -7,7 +7,8 @@ tree with a JSON manifest (source checkpoints, recipe, data, seed).
 
 * :func:`prefill` / :func:`teacher_force` rebuild exactly the Talker input that
   ``generate`` uses and score given codec codes (codebook-0 CE + CodePredictor CE,
-  the official fine-tuning loss ``L0 + 0.3·Lsub``).
+  the official fine-tuning objective ``L0 + 0.3·Lsub`` - with correctly aligned
+  CodePredictor labels; the library's own loss in 0.1.1 is shifted by one codebook).
 * :class:`LoRA` — hand-rolled low-rank adapters on Talker linear layers.
 * :class:`SlotOffset` — a trainable offset in the *speaker slot* ("delivery
   offset"): 2,048 numbers per expression, composable with any voice vector.
@@ -66,7 +67,7 @@ def frame_embeddings(wrapper, codes):
 
 
 def teacher_force(wrapper, row: dict, codes, *, pre: dict | None = None, slot_offset=None, hidden_layers: bool = False,
-                  sub: bool = True, eos: bool = True) -> dict[str, Any]:
+                  sub: bool = True, eos: bool = True, window: tuple[int, int] | None = None) -> dict[str, Any]:
     """Score ``codes`` ``(T, 16)`` for ``row``. Differentiable w.r.t. adapters and ``slot_offset``.
 
     ``eos=False`` for truncated takes (previews): the end-of-speech label is not trained.
@@ -110,14 +111,22 @@ def teacher_force(wrapper, row: dict, codes, *, pre: dict | None = None, slot_of
               "frame_nll": torch.nn.functional.cross_entropy(logits[:-1], targets[:-1], reduction="none").detach()}
     if sub:
         hidden = captured["last"][0, prefix - 1 : prefix - 1 + steps]
-        _, sub_loss = talker.forward_sub_talker_finetune(codes, hidden)
-        result["loss_sub"] = sub_loss.float()
+        # qwen-tts 0.1.1 returns a loss whose labels are shifted by one codebook (the generic causal-LM loss
+        # shifts logits that ``forward_finetune`` has already aligned): 12.5 nats on the model's own sample
+        # where the aligned cross-entropy is 3.6. Use the logits and align the labels here.
+        sub_logits, _library_loss = talker.forward_sub_talker_finetune(codes, hidden)
+        result["loss_sub"] = torch.nn.functional.cross_entropy(sub_logits.float().reshape(-1, sub_logits.shape[-1]),
+                                                               codes[:, 1:].reshape(-1))
         result["loss"] = loss0 + SUB_WEIGHT * result["loss_sub"]
     else:
         result["loss"] = loss0
     if hidden_layers:
         # per layer: mean activation over the generated-frame positions (residual stream after the layer)
-        result["layer_means"] = torch.stack([h[0, prefix:].float().mean(0) for h in out.hidden_states[0][1:]]).detach()
+        # ``window`` (first, last frame) keeps the end of the utterance out of the mean: takes of different
+        # length otherwise put "how close to the end" into an expressive-minus-neutral difference.
+        first, last = window if window else (0, steps)
+        result["layer_means"] = torch.stack([h[0, prefix + first : prefix + min(last, steps)].float().mean(0)
+                                             for h in out.hidden_states[0][1:]]).detach()
     return result
 
 

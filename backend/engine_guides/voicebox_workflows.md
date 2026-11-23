@@ -117,9 +117,11 @@ that is the engine's normal, not a failure (`voice_analysis.identity`).
 
 ## 4. One engine for design and direction (`qwen_hybrid`, experimental)
 
-The Hybrid engine is CustomVoice merged 30 % toward VoiceDesign. It avoids
-model switches (each switch costs 10-30 s) and keeps one 4 GB model resident
-instead of two.
+The Hybrid engine is CustomVoice merged 30 % toward VoiceDesign. It keeps one
+4 GB model resident instead of two and avoids model loads (about 10 s each).
+A design -> direct -> design -> direct -> "older" session took 99 s on the
+Hybrid and 237 s on VoiceDesign + CustomVoice on the reference machine
+(2026-11-23, one run each).
 
 ```json
 voicebox.lab_takes {"engine": "qwen_hybrid", "language": "de", "brief": "Radio host, design + direct in one engine",

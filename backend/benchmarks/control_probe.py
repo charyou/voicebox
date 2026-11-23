@@ -220,7 +220,7 @@ def streamdemo(args) -> None:
                      "audio_s": round(len(streamed) / sr, 2), "ttfa_ms": round(1000 * (arrivals[0] - result["started"]), 1),
                      "total_s": round(finished - result["started"], 2),
                      "realtime_factor": round((finished - result["started"]) / (len(streamed) / sr), 3),
-                     "max_lateness_ms": round(1000 * max(lateness), 1), "underruns": sum(value > 0 for value in lateness),
+                     "max_lateness_ms": round(1000 * float(max(lateness)), 1), "underruns": int(sum(value > 0 for value in lateness)),
                      "stream_vs_full_max_abs": round(float(np.abs(error).max()), 4),
                      "stream_vs_full_snr_db": round(float(10 * np.log10((full[:n] ** 2).mean() / max((error ** 2).mean(), 1e-12))), 1),
                      "codes_match": bool(torch.equal(torch.stack(frames), result["codes"][0]))}

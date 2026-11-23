@@ -1,0 +1,156 @@
+{
+ "schema_version": 1,
+ "note": "Weights are not in git. This manifest pins them; see backend/benchmarks/research_artifacts.py.",
+ "checkpoints": {
+  "base": {
+   "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+   "revision": "fd4b254389122332181a7c3db7f27e918eec64e3",
+   "files": {
+    "model.safetensors": {
+     "bytes": 3857413744,
+     "sha256": "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c"
+    },
+    "speech_tokenizer/model.safetensors": {
+     "bytes": 682293092,
+     "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    }
+   }
+  },
+  "custom_voice": {
+   "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+   "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe",
+   "files": {
+    "model.safetensors": {
+     "bytes": 3833402552,
+     "sha256": "38b1d5971bdbd982b561cccec982669a53b0537c3cf5e9bd4778ed07bb2f5137"
+    },
+    "speech_tokenizer/model.safetensors": {
+     "bytes": 682293092,
+     "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    }
+   }
+  },
+  "voice_design": {
+   "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+   "revision": "5ecdb67327fd37bb2e042aab12ff7391903235d3",
+   "files": {
+    "model.safetensors": {
+     "bytes": 3833402552,
+     "sha256": "391e8db219f292c515297cdceeb43e4eae67cdde35fa57e79a6a8a532fca0522"
+    },
+    "speech_tokenizer/model.safetensors": {
+     "bytes": 682293092,
+     "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    }
+   }
+  },
+  "base_06b": {
+   "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+   "revision": "5d83992436eae1d760afd27aff78a71d676296fc",
+   "files": {
+    "model.safetensors": {
+     "bytes": 1829344272,
+     "sha256": "180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6"
+    },
+    "speech_tokenizer/model.safetensors": {
+     "bytes": 682293092,
+     "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    }
+   }
+  },
+  "custom_voice_06b": {
+   "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+   "revision": "85e237c12c027371202489a0ec509ded67b5e4b5",
+   "files": {
+    "model.safetensors": {
+     "bytes": 1811626576,
+     "sha256": "bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb"
+    },
+    "speech_tokenizer/model.safetensors": {
+     "bytes": 682293092,
+     "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    }
+   }
+  }
+ },
+ "hybrid": {
+  "engine": "qwen_hybrid",
+  "code": "backend/backends/qwen_hybrid_backend.py (merge_toward)",
+  "formula": "w = (1 - t) * w_custom_voice + t * w_voice_design, in place after loading CustomVoice (bf16, on device)",
+  "t": 0.3,
+  "t_override_env": "VOICEBOX_HYBRID_MIX",
+  "kept_from_custom_voice": [
+   "talker.model.codec_embedding.weight"
+  ],
+  "toward": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+  "expected_merged_tensors": 403,
+  "stored_on_disk": false,
+  "reproduce": "load CustomVoice, call merge_toward(model, VoiceDesign *.safetensors, t); research_lab.load('cv', hybrid_t=0.3)"
+ },
+ "learned_artefacts": [
+  {
+   "path": "backend/tests/results/expressive/x23-expressive-20261123/pairs-whisper-self.pt",
+   "what": "(expressive, neutral) code pairs",
+   "bytes": 2215597,
+   "sha256": "2e4be529c0148b50d27d574af0bcf9a739efad64ae86373dd0bff0e4d8a6aad8",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.expressive_probe pairs --expression <e>",
+   "base": "qwen_hybrid t=0.3"
+  },
+  {
+   "path": "backend/tests/results/expressive/x23-expressive-20261123/steer-whisper-self-window.pt",
+   "what": "per-layer steering directions (H32)",
+   "bytes": 231669,
+   "sha256": "dfa6aa6ab391a39358c26dcddbd7e89c3a1677dd44d827693178b5c4033e1219",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.expressive_probe steer --expression <e>",
+   "base": "qwen_hybrid t=0.3"
+  },
+  {
+   "path": "backend/tests/results/expressive/x23-expressive-20261123/steer-whisper-self.pt",
+   "what": "per-layer steering directions (H32)",
+   "bytes": 231158,
+   "sha256": "4e6ee70f55f77234974129801f6912e89050a5a38e86442dfc6539ea23b5198b",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.expressive_probe steer --expression <e>",
+   "base": "qwen_hybrid t=0.3"
+  },
+  {
+   "path": "backend/tests/results/expressive/x23-expressive-20261123/offset-whisper-self-fixed.pt",
+   "what": "speaker-slot delivery offset + encoder axis (H34)",
+   "bytes": 18933,
+   "sha256": "58bd05b5dad2502485576bc50016b69141ae4004dfe207ed015f54714b3b3e71",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.expressive_probe offset --expression <e>",
+   "base": "qwen_hybrid t=0.3"
+  },
+  {
+   "path": "backend/tests/results/expressive/x23-expressive-20261123/lora-whisper-self-fixed.pt",
+   "what": "inline-tag LoRA factors on the Hybrid Talker (H36)",
+   "bytes": 34926231,
+   "sha256": "f41ee9b48b1c0968c12558a6f1551abce734315e2b9a60f7b7c61e2c42524d2e",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.expressive_probe lora --expression <e>",
+   "base": "qwen_hybrid t=0.3"
+  },
+  {
+   "path": "backend/tests/results/expressive/v23-text-to-vector-20261123/dataset-vd.pt",
+   "what": "VoiceDesign short takes: brief, codes, speaker vector (H23/H35)",
+   "bytes": 18256553,
+   "sha256": "3c2f910ee68084d3b52d680a8ffb1dad760ffab52b090dd3641602ee555c9b06",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.text_to_vector_probe dataset --briefs 480",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/v23-text-to-vector-20261123/predictor-vd.pt",
+   "what": "ridge predictor brief -> speaker vector (H23)",
+   "bytes": 4797414,
+   "sha256": "e60050a1e0e975195b391c77c95134ca6aa977ef9445a2a4640a967c05ea882b",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.text_to_vector_probe fit",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/d23-distill-06b-20261123/lora-design-06b-fixed.pt",
+   "what": "voice-design LoRA for the 0.6B CustomVoice Talker (H35)",
+   "bytes": 80860467,
+   "sha256": "ee6c55b3611068dc87f3ad3c81096ee85b61ff944818bb1bfe272acee85a2d53",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.distill_probe train --steps 1500 --suffix fixed",
+   "base": null
+  }
+ ]
+}

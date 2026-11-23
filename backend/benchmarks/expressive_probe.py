@@ -227,35 +227,63 @@ def _test_rows(vectors, instruct=None, tag=None, repeats: int = 2):
 
 
 def steer(args) -> None:
+    """Extract per-layer directions (once) and render steered takes on the held-out voices.
+
+    ``--plan wide``   first attempt: the mean difference on 5-11 layers at once (overshoots: takes
+                      run into the frame cap - a layer's difference already contains the earlier layers).
+    ``--plan single`` one layer at a time, weights in units of that layer's own difference.
+    ``--plan window`` directions from frames 4-60 only and a decaying weight (takes of different length
+                      otherwise put "not yet at the end" into the difference, which suppresses end-of-speech).
+    """
     run, _scorer, vectors, wrapper = _setup(args)
     import torch
 
-    train, _test = _load_pairs(run, args)
-    sums = {"expressive": 0, "neutral": 0}
-    with torch.inference_mode():
-        for item in train:
-            pre = rt.prefill(wrapper, _row(item))
-            for key in sums:
-                sums[key] = sums[key] + rt.teacher_force(wrapper, _row(item), item[key], pre=pre, hidden_layers=True, sub=False)["layer_means"]
-    directions = (sums["expressive"] - sums["neutral"]) / len(train)  # (layers, D)
-    norms = directions.norm(dim=1)
-    torch.save({"directions": directions.cpu(), "expression": args.expression, "pairs": len(train), "engine": args.engine},
-               run.dir / f"steer-{args.expression}-{args.source}.pt")
-    print("direction norm per layer:", [round(float(n), 2) for n in norms], flush=True)
+    window = (4, 60) if args.plan == "window" else None
+    path = run.dir / (f"steer-{args.expression}-{args.source}" + ("-window" if window else "") + ".pt")
+    if path.exists():
+        directions = torch.load(path)["directions"].to("cuda")
+    else:
+        train, _test = _load_pairs(run, args)
+        sums = {"expressive": 0, "neutral": 0}
+        with torch.inference_mode():
+            for item in train:
+                pre = rt.prefill(wrapper, _row(item))
+                for key in sums:
+                    sums[key] = sums[key] + rt.teacher_force(wrapper, _row(item), item[key], pre=pre, hidden_layers=True, sub=False,
+                                                             window=window)["layer_means"]
+        directions = (sums["expressive"] - sums["neutral"]) / len(train)  # (layers, D)
+        torch.save({"directions": directions.cpu(), "neutral_mean_norm": (sums["neutral"] / len(train)).norm(dim=1).cpu(),
+                    "expression": args.expression, "pairs": len(train), "engine": args.engine}, path)
+        print("direction norm per layer:", [round(float(n), 2) for n in directions.norm(dim=1)], flush=True)
+        print("neutral activation norm per layer:", [round(float(n), 1) for n in (sums["neutral"] / len(train)).norm(dim=1)], flush=True)
     e = args.expression
     rows, labels = _test_rows(vectors)
-    _render(run, wrapper, "H32", f"{e}_none", rows, labels, args.seed)
     rows_i, _ = _test_rows(vectors, instruct=INSTRUCTS[e])
-    _render(run, wrapper, "H32", f"{e}_instruct", rows_i, labels, args.seed)
-    for first, last in ((16, 26), (21, 25), (8, 26)):
+    if args.plan == "wide":
+        _render(run, wrapper, "H32", f"{e}_none", rows, labels, args.seed)
+        _render(run, wrapper, "H32", f"{e}_instruct", rows_i, labels, args.seed)
+        for first, last in ((16, 26), (21, 25), (8, 26)):
+            for alpha in (1.0, 2.0, 4.0):
+                chosen = {i: directions[i] for i in range(first, last + 1)}
+                _render(run, wrapper, "H32", f"{e}_steer_L{first}-{last}_a{alpha}", rows, labels, args.seed,
+                        context=rt.steering(wrapper, chosen, alpha=alpha / len(chosen) * 4))
+        return
+    if args.plan == "window":
+        # third attempt: directions from frames 4-60 only (no end-of-utterance component) and a decaying weight
+        for layer in (12, 16, 20):
+            for alpha in (1.0, 2.0):
+                _render(run, wrapper, "H32", f"{e}_steerW_L{layer}_a{alpha}", rows, labels, args.seed,
+                        context=rt.steering(wrapper, {layer: directions[layer]}, alpha=alpha, decay=0.99))
+        _render(run, wrapper, "H32", f"{e}_instruct+steerW_L16_a1.0", rows_i, labels, args.seed,
+                context=rt.steering(wrapper, {16: directions[16]}, alpha=1.0, decay=0.99))
+        return
+    for layer in (8, 12, 16, 20, 24):
         for alpha in (1.0, 2.0, 4.0):
-            chosen = {i: directions[i] for i in range(first, last + 1)}
-            scale = alpha / len(chosen) * 4  # mean shifts overlap across layers; keep total push comparable
-            _render(run, wrapper, "H32", f"{e}_steer_L{first}-{last}_a{alpha}", rows, labels, args.seed,
-                    context=rt.steering(wrapper, chosen, alpha=scale))
-    chosen = {i: directions[i] for i in range(16, 27)}
-    _render(run, wrapper, "H32", f"{e}_instruct+steer_L16-26_a2", rows_i, labels, args.seed,
-            context=rt.steering(wrapper, chosen, alpha=2.0 / len(chosen) * 4))
+            _render(run, wrapper, "H32", f"{e}_steer1_L{layer}_a{alpha}", rows, labels, args.seed,
+                    context=rt.steering(wrapper, {layer: directions[layer]}, alpha=alpha))
+    for layer, alpha in ((12, 2.0), (16, 1.0), (16, 2.0)):
+        _render(run, wrapper, "H32", f"{e}_instruct+steer1_L{layer}_a{alpha}", rows_i, labels, args.seed,
+                context=rt.steering(wrapper, {layer: directions[layer]}, alpha=alpha))
 
 
 def offset(args) -> None:
@@ -290,12 +318,13 @@ def offset(args) -> None:
               "cos_offset_encoder_axis": round(float(torch.nn.functional.cosine_similarity(learned, encoder_axis, dim=0)), 3),
               "speaker_norm": round(float(vectors["emma"].norm()), 2), "history": history}
     print(json.dumps(report), flush=True)
-    torch.save({"offset": learned, "encoder_axis": encoder_axis, **report}, run.dir / f"offset-{args.expression}-{args.source}.pt")
+    sfx = f"-{args.suffix}" if args.suffix else ""
+    torch.save({"offset": learned, "encoder_axis": encoder_axis, **report}, run.dir / f"offset-{args.expression}-{args.source}{sfx}.pt")
     e = args.expression
     rows, labels = _test_rows(vectors)
-    for scale in (1.0, 1.5, 2.5):
-        _render(run, wrapper, "H34", f"{e}_offset_x{scale}", rows, labels, args.seed, context=rt.slot_offset_generation(wrapper, learned, scale))
-    for scale in (1.0, 2.0, 4.0):
+    for scale in (0.5, 1.0, 1.5) if sfx else (1.0, 1.5, 2.5):
+        _render(run, wrapper, "H34", f"{e}_offset{sfx}_x{scale}", rows, labels, args.seed, context=rt.slot_offset_generation(wrapper, learned, scale))
+    for scale in () if sfx else (1.0, 2.0, 4.0):  # the encoder axis involves no training: rendered once
         _render(run, wrapper, "H34", f"{e}_encoderaxis_x{scale}", rows, labels, args.seed,
                 context=rt.slot_offset_generation(wrapper, encoder_axis, scale))
 
@@ -325,9 +354,10 @@ def lora(args) -> None:
     report = {"expression": args.expression, "tag": tag, "rank": args.rank, "layers": [args.first_layer, 27], "parameters": adapter.count(),
               "nll_before": before, "nll_after": after, "history": history, "steps": args.steps, "lr": args.lr}
     print(json.dumps(report), flush=True)
+    sfx = f"-{args.suffix}" if args.suffix else ""
     torch.save({**adapter.state(), **report, "base": f"{args.engine} (CustomVoice→VoiceDesign t=0.3)"},
-               run.dir / f"lora-{args.expression}-{args.source}.pt")
-    e = args.expression
+               run.dir / f"lora-{args.expression}-{args.source}{sfx}.pt")
+    e = f"{args.expression}{sfx}"
     rows, labels = _test_rows(vectors)
     rows_t, _ = _test_rows(vectors, tag=tag)
     asr = {take: TEST_TEXTS[take // 2] for take in range(2 * len(TEST_TEXTS))}
@@ -383,6 +413,8 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=0.02)
     parser.add_argument("--rank", type=int, default=16)
     parser.add_argument("--first-layer", type=int, default=14)
+    parser.add_argument("--suffix", default="", help="tag for re-runs (variant names and artefact files)")
+    parser.add_argument("--plan", default="single", choices=["wide", "single", "window"], help="steer: which variant set to render")
     args = parser.parse_args()
     {"pairs": pairs, "ingest": ingest, "steer": steer, "offset": offset, "lora": lora, "evaluate": evaluate}[args.command](args)
 

@@ -506,6 +506,322 @@ Primary metric: server-measured inference ms per generated acoustic frame
   History). Telling users "restart Studio" is necessary but not sufficient.
 - **Status:** fixed and browser-verified (stale banner on :7860, recovery on :7861).
 
+## L-2026-11-27 · One merged model covers design, direction, anchored redesign and ICL cloning (H25, H19)
+
+- **Finding (standalone harness, eager CodePredictor, German, same text/seed per
+  cell, automated metrics, not listened):** the served Hybrid (CustomVoice→
+  VoiceDesign t = 0.3) was rendered against the specialised checkpoints on one
+  workflow matrix.
+
+  | Workflow | Specialist | Hybrid t = 0.3 |
+  |---|---|---|
+  | Design from text (6 briefs × 2) | VoiceDesign: gender 12/12, WER median 0 (max 0.04) | gender 12/12, WER median 0 (max 0.09) |
+  | Directed saved voice, neutral (4 voices) | CustomVoice: identity 0.74 | 0.72 |
+  | … joy / angry | 0.73 / 0.73 | 0.65 / 0.68 |
+  | … sad / whisper | 0.58 / 0.69 | 0.52 / 0.39 (male voices 0.14–0.48) |
+  | "Same voice, but much older" (vector + description, 2 voices) | VoiceDesign anchor: identity 0.37, −32 dB, 16.4 s | identity 0.76, −24 dB, 13.0 s (neutral 10.5 s) |
+  | ICL cloning from the reference (4 voices) | Base: identity 0.73, rank-1 3/4 | 0.80, rank-1 4/4 (CustomVoice 0.78, 4/4) |
+  | Built-in speakers | CustomVoice: WER ≤ 0.05 | WER 0 |
+
+  Identity = centred cosine against the **fixed** 243-take probe centre
+  (`research_lab.Scorer`; earlier probes centred per run, so absolute values
+  differ from L-2026-11-23/25). Speed is the same for every engine (131–148
+  ms/step at B4 eager, ≈ 36–46 ms/frame aggregate); each model holds 4.0 GB
+  after load (peak 5.7–7.0 GB at B4).
+- **Surprises:** (1) CustomVoice and the Hybrid do **ICL cloning** at least as
+  faithfully as Base by the encoder metric — the ICL ability survives both
+  fine-tunes, so a reference-faithful path does not need the Base Talker.
+  (2) The Hybrid keeps identity far better than the VoiceDesign anchor for
+  "same voice, but older". (3) An instruction barely acts on top of an ICL
+  prompt in any engine (joy/whisper: no pitch or level change) — the reference
+  dominates delivery. (4) VoiceDesign ignores "whispering" in a brief
+  (voiced ratio 0.80–0.86, as normal speech). (5) A three-way merge
+  (Base + 0.4·ΔCV + 0.3·ΔVD) brought no advantage: design 11/12, lower identity
+  under directions.
+- **Weak spot:** strong directions (sad, whisper) cost the Hybrid more identity
+  than CustomVoice on male voices.
+- **Evidence:** `backend/benchmarks/unified_probe.py`, run `u23-unified-20261123`
+  (`summary.json`, `engines.json`, listening page), 2026-11-23, RX 9070 XT, ROCm
+  7.14, Torch 2.12, qwen-tts 0.1.1, bf16/SDPA. n = 2–12 per cell.
+- **Implication:** "one resident 1.7B model for every Qwen workflow" is
+  technically plausible (4 GB instead of 8–12 GB, no model switches). It is not
+  qualified: listening experiments `s23-hybrid-one-engine` and
+  `s23-faithful-without-base`, then a 30-request varied run for Hybrid ICL.
+- **Served path (2026-11-23, Studio-managed ROCm server, HTTP `/generate/qwen-batch`,
+  one Voice-Lab-style session per engine set: design 4 → direct 4 → design 4 →
+  direct 4 → "older" 2; ≈ 125 s of audio; `served_unified.py`, one run each):**
+
+  | Engine set | session wall | rounds 3–5 | peak VRAM | server ms/frame (design / direct) |
+  |---|---:|---:|---:|---|
+  | Hybrid, upstream | 99 s | 55 s | 4.3 GB | 50–59 / 46–52 |
+  | VoiceDesign + CustomVoice, upstream | 237 s | 134 s | 8.5 GB | 121–133 / 99–100 |
+  | Hybrid, graph (anchored row upstream) | 69 s | 44 s | 4.7 GB | 24–25 / 21–23 |
+  | VoiceDesign graph + CustomVoice upstream (today's defaults) | 172 s | 110 s | 8.7 GB | 22–24 / 114–120 |
+
+  The Hybrid ran in graph mode for design *and* recipe rows without fallback
+  in this session (not a qualification: graph has a known ≈ 1 % omission class).
+  Model loads cost ≈ 8–12 s each; they explain only a small part of the gap.
+  **Open, reproduced but unattributed:** on the server, VoiceDesign and
+  CustomVoice *upstream* B4 batches cost 229–314 ms per step where the Hybrid
+  costs 148 (standalone all three: ≈ 135–145). Same batch path in code, no
+  runtime events, graph mode unaffected. Until attributed, read the session
+  ratio as "this workload on this server", not as a property of the merge.
+- **Status:** technically tested · measured on ROCm (probe and one served session per set) · not subjectively qualified · experimental.
+
+## L-2026-11-28 · Two-second previews with exact continuation; real streaming is within reach; MIOpen search stalls decodes
+
+- **Previews (H21):** eight design candidates of 25 frames (2 s) render as one
+  batch in 3.5 s eager / **1.9 s with the graph CodePredictor** (Hybrid). A
+  chosen preview is finished by *replaying its codes as a forced prefix*
+  (`research_lab.Control(prefix=…)`; the CodePredictor is skipped during the
+  prefix): the finished take starts with bit-identical codes
+  (`prefix_exact: true`), so seed determinism across batch shapes — the open
+  question of H21 — is not needed. Finishing two chosen takes: 7.8 s (graph);
+  eight full takes from scratch: 10.7 s. Preview vs finished take (n = 8):
+  gender side agrees 8/8, centred identity 0.70–0.86 (median ≈ 0.80).
+- **Streaming (H18), scalar Hybrid stream, standalone:**
+
+  | CodePredictor | first frame | 4-frame packet ready + decode = first audio | steady ms/frame | real-time factor |
+  |---|---:|---:|---:|---:|
+  | upstream (eager) | 135 ms | ≈ 550 ms | 127–135 | 1.6–1.7 (too slow) |
+  | graph (production mode, unchanged) | 58 ms | ≈ 240 ms | 50–52 | 0.62–0.65 |
+  | full-graph (scalar research mode) | 60 ms | ≈ 205 ms | 36–39 | 0.45–0.49 |
+
+  RTF = wall / audio (< 1 is faster than real time). The first 4-frame packet
+  decoded alone differs from the one-shot decode by ≤ 0.014 peak (causal codec).
+  The first request after capture pays ≈ 5 s (graph capture).
+- **Streaming end to end in the harness (`streamdemo`):** 18 s takes handed out
+  in 4-frame packets *while the Talker is still generating* (decode inline
+  between steps, fixed warmed shapes): first audio after 223–229 ms, real-time
+  factor 0.68, **0 underruns** against a real-time playback clock, codes
+  identical to the one-shot result (graph CodePredictor; 2 cases × 3 packet
+  settings, one run each). 8-frame packets: 430–437 ms to first audio.
+  full-graph re-captured for every new prefill shape (≈ 5 s before the first
+  packet of each request) — the CodePredictor-only graph is the robust choice.
+  **Caveat:** decoding packets with a truncated left context is *not*
+  sample-equivalent to the one-shot decode (SNR 14 dB with 8 frames of context,
+  18–19 dB with 24): the codec decoder contains a transformer over the whole
+  past. Whether that is audible is a listening question
+  (`s23-streaming-seams`); an exact stream needs a stateful decoder or a longer
+  context.
+- **Codec cold starts (runtime/environment):** the first decode of a process
+  costs ≈ 12.5 s regardless of settings; after that every *new tensor shape*
+  triggers a MIOpen search: with the default find mode 2.6 s (8 frames) and
+  5.0 s (8 × 25 frames), with `MIOPEN_FIND_MODE=2` (FAST) 0.07 s and 0.40 s;
+  warm decodes are unchanged (26–78 ms). One run per mode
+  (`codec_cold_probe.py`, `codec-cold-findmode-*.json`).
+- **Guidance (H30/H31), classifier-free guidance on codebook-0 logits:**
+  speaker guidance (twin row with the population-mean speaker) does **not**
+  raise identity (0.74/0.71/0.74/0.72 for s = 1/1.5/2/3 on CustomVoice; Hybrid
+  alike) — the identity ceiling is not a sampling effect: **refuted**.
+  Instruction guidance amplifies "sad" monotonically on the Hybrid (duration
+  7.1 → 8.9 → 10.2 s, level −29 → −34 → −36 dB for s = 1/2/3) at an identity
+  cost (0.73 → 0.60); whisper, joy and anger show no consistent gain. It
+  doubles the batch. n = 2 voices: **weak**.
+- **Evidence:** `control_probe.py` (`cfg`, `preview`, `stream`, `streamdemo`),
+  run `c23-control-20261123` (`h21-timing-*.json`, `h18-stream-*.json`).
+- **Implication:** an "eight voices in two seconds, finish the one you like"
+  loop and a real streaming route are implementation work, not research; both
+  need fixed decode shapes warmed at load and are candidates for
+  `MIOPEN_FIND_MODE=2` in the server (to be A/B-tested on the served path
+  before changing it).
+- **Status:** measured on ROCm (standalone probe, n = 3 per streaming cell) · not on the served path · not listened.
+
+## L-2026-11-29 · Real whispering is latent but rare; steering and a speaker-space axis make it available without changing weights
+
+- **Finding 1 — the ability exists, the instruction rarely reaches it.** On the
+  Hybrid, "Whisper softly and secretively, very quiet and breathy." produces
+  *real voiceless* whispering (voiced-frame ratio < 0.3; neutral speech ≈ 0.75)
+  in only **14 of 96** best-of-3 selections (12 voices × 8 texts, i.e. roughly
+  1 take in 20), for almost every voice at least once. Most takes are merely
+  quieter. CustomVoice gives a breathy half-whisper (voiced 0.40–0.43 on two of
+  four voices); VoiceDesign ignores "whispering" in a brief. The codec therefore
+  *can* represent whispering — the gap is in conditioning, not in the decoder.
+- **Finding 2 — filtered self-distillation.** Keeping the rare hits (selected by
+  the automated voicing criterion) gave 12 training pairs (expressive, neutral;
+  same voice and text) from 10 voices. Ways to use them, all leaving the merged
+  weights untouched, tested on **held-out voices** (Jakob, Markus — both male,
+  never used for extraction) and held-out texts, 8 takes each, no instruction:
+
+  | Method | real + intelligible whisper (voiced < 0.3, WER ≤ 0.15) | notes |
+  |---|---:|---|
+  | none | 0 / 8 | voiced 0.79 |
+  | instruction only | 0 / 8 | voiced 0.75; identity drops 0.70 → 0.37 without whispering |
+  | **Activation steering, one layer** (H32): mean Talker activation difference of frames 4–60, weight 1 with decay 0.99 per frame — layer 12 / 16 / 20 | **6 / 8 · 5 / 8 · 6 / 8** | all takes voiceless or nearly (0.00–0.28); durations 5.7–13 s (neutral 5.2–7 s), one 25 s outlier at layer 20; weight 2 breaks (0–1 / 8) |
+  | … same, direction from *all* frames, no decay (first attempt), layer 12 | 5 / 8 | about twice as long, 3 takes with word errors |
+  | **Speaker-space axis** (H34a/H17): speaker vector + mean(enc(whisper take) − enc(neutral take)) | **4 / 8** | Jakob 4/4 with WER ≤ 0.06 at normal pace; Markus 0/4; ×2 and ×4 are worse (non-monotonic) |
+  | Learned slot offset (H34): 2,048 trainable numbers in the speaker slot, backprop through the frozen model | 0 / 8 (×1.5: 1 / 8) | overfits 12 pairs: train NLL 2.14 → 1.90, held-out 2.02 → 2.07 |
+  | Inline-tag LoRA (H36): rank 16, layers 14–27, 8.7 M parameters, 300 steps, lr 1e-4 | 0 / 8 | speech intact (WER 0, identity 0.64–0.76) but no whisper; train 2.0 → 0.9, held-out 2.03 → 2.74; the tag is no longer read aloud |
+
+  The instruction itself hardly changes the likelihood of real whisper codes
+  (held-out NLL 2.02 without, 2.00 with the instruction).
+- **Finding 3 — the library's fine-tuning loss is misaligned (qwen-tts 0.1.1).**
+  `forward_sub_talker_finetune` returns a CodePredictor loss whose labels are
+  shifted by one codebook (`forward_finetune` aligns logits and labels, then the
+  generic causal-LM loss shifts again): 12.5 nats on the model's own sample
+  where the aligned cross-entropy is 3.6. The first offset/LoRA/distillation
+  runs of this session trained on it — the LoRA "destroyed speech" (WER 1.0) and
+  a 0.6B student collapsed while their losses fell. `research_train.teacher_force`
+  now aligns the labels itself; the corrupted runs are kept under
+  `shifted-loss-runs/`. Upstream's repository has a later "fix finetuning bug"
+  commit (2026-03-17, not verified to be this one).
+- **Pitfalls:** (1) Steering with the mean difference on several layers at once,
+  or with weight ≥ 2, runs takes into the frame cap: a deeper layer's difference
+  already contains the shallower ones, and takes of different length put "not
+  at the end yet" into the difference, which suppresses end-of-speech — extract
+  from a fixed early frame window and let the weight decay. (2) Encoder identity
+  is meaningless for voiceless speech; judge identity by ear. (3) A forward
+  hook that *returns* a value replaces the module output. (4) A falling
+  training loss with collapsing free-running output is a reason to check the
+  loss against a hand-computed value before blaming the data.
+- **Evidence:** `expressive_probe.py` (`pairs`, `steer --plan wide|single|window`,
+  `offset`, `lora`), run `x23-expressive-20261123` (`summary.json`,
+  `pairs-whisper-self.json`, `h32-wide-steering-overshoot.json`), 2026-11-23,
+  standalone, eager, seed 2311.
+- **Implication:** the cheapest, most composable carriers of a new delivery are
+  a **steering direction** and a **speaker-space axis** (already the shape of
+  recipe `moves`); both need only a handful of pairs of the same voice and text
+  and no training. Gradient-trained structures need far more than 12 pairs.
+  This is the pipeline prepared for the owner's reference clips (scream, cry,
+  laugh; `docs/research/expressive-reference-spec.md`), where pairs come from
+  real audio instead of rare self-hits.
+- **Status:** measured on ROCm (probe, n = 8 per method, automated criterion) · not listened (`s23-whisper-unlocked`) · experimental.
+
+## L-2026-11-30 · Speaker vectors can be predicted from a description without rendering VoiceDesign audio (H23)
+
+- **Finding:** a ridge regression from a brief to the speaker vector, trained on
+  VoiceDesign's own short takes, proposes a vector that renders (Hybrid, no
+  description at render time) as a voice with the described gender and pitch
+  region. The vector does not carry pace; adding the brief as text restores it.
+- **Data:** 480 generated English briefs (gender × age × pitch × timbre × pace ×
+  mood, German speech) × 2 VoiceDesign takes of 49 frames (≈ 4 s), rendered as
+  B16 batches at 135 ms/step (16 takes in 6.6 s). Stored per take: codes,
+  encoder vector, and three brief representations taken from the model itself.
+- **Fit (384 train / 96 held-out briefs, target = mean of the two takes in a
+  32-component PCA space; centred cosine):**
+
+  | Quantity | Value |
+  |---|---:|
+  | two VoiceDesign takes of the *same* brief (how one-to-many design is) | 0.45 |
+  | two takes of different briefs | 0.03 |
+  | prediction → a real take: attribute one-hot | 0.66 |
+  | … mean-pooled text embedding of the brief (no Talker pass) | 0.65 |
+  | … Talker state at the last prefill position | 0.68 |
+  | gender side of the predicted vector | 95-96 of 96 for the best settings (≥ 0.96 for every feature set) |
+  | retrieval of the right brief among 96, top-1 / top-5: one-hot | 0.04 / 0.22 |
+  | … Talker last prefill state | 0.15 / 0.43 (chance 0.01 / 0.05) |
+
+  The prediction is a conditional *mean*: closer to any real take than a second
+  sample is, but less individual. The model's own prefill state carries more
+  brief-specific information than the attributes that generated the brief.
+- **Rendered check (16 held-out briefs, Hybrid, same text and seed):**
+
+  | Variant | gender | WER max | similarity to the teacher's takes of that brief | F0 male low / mid / high | chars/s slow / mid / fast |
+  |---|---|---:|---:|---|---|
+  | predicted vector, no description | 16/16 | 0.03 | 0.63 | 87 / 124 / 171 Hz | 15.1 / 14.4 / 14.5 |
+  | predicted vector + brief as text | 16/16 | 0.06 | 0.60 | 108 / 124 / 154 Hz | 12.4 / 12.8 / 15.6 |
+  | prediction + sampled residual (variety) | 15/16 | 0.00 | 0.44 | 83 / 149 / 170 Hz | 15.3 / 13.6 / 15.8 |
+  | Hybrid design from the brief (no vector) | 16/16 | 0.00 | 0.46 | 94 / 106 / 147 Hz | 13.6 / 13.8 / 15.9 |
+
+- **Evidence:** `text_to_vector_probe.py`, run `v23-text-to-vector-20261123`
+  (`fit-vd.json`, `summary.json`, `predictor-vd.pt`), 2026-11-23, standalone.
+- **Limits:** briefs come from one template family (in-distribution test);
+  free-form and German-described briefs are untested; the "last state" feature
+  needs a prefill pass of VoiceDesign (tens of ms), the pooled text embedding
+  needs only the embedding table; timbre/mood words are not measured; nothing
+  listened. A mean predictor cannot produce a strikingly individual voice —
+  variety needs the residual sampler or a generative head.
+- **Implication:** "describe → instant vector proposals → 2-second previews on
+  the vector engine" is feasible without loading VoiceDesign for rendering, and
+  proposals are reproducible, blendable recipe vectors with delivery control.
+  The 960 short takes are also direct distillation targets (L-2026-11-32).
+- **Status:** measured on ROCm (probe, n = 16 rendered / 96 fitted) · not listened · experimental.
+
+## L-2026-11-31 · A fresh agent could not discover Voicebox's production capabilities over MCP; descriptions and a playbook fix most of it
+
+- **Finding:** an agent with no project knowledge, restricted to the MCP surface
+  (server instructions, tool names/descriptions/schemas, informational calls),
+  planned nine production tasks. **Before:** it concluded "a TTS/STT utility"
+  from the server instructions; confidence 3/5 for design-and-keep, 1/5 for
+  "same person, but older", blends and relatives (the recipe format was
+  unguessable: `takes` was an untyped `dict`), 2/5 for the Hybrid (visible only
+  as an enum value, no guide, no maturity); it found no way to wait for or
+  verify a take, and no cloning from a file. **After** (new instructions,
+  `voicebox.capabilities`, a `workflows` playbook guide and a Hybrid guide,
+  typed take/recipe schemas with examples, `generation_status(wait_seconds)`,
+  `transcribe(generation_id)`, `clone_voice`): it could plan every task after
+  three calls (capabilities, playbook, profiles); confidence 4 for design,
+  blends/relatives, Hybrid (with its experimental maturity) and verification,
+  5 for cloning, and it reported podcast/previews/streaming as *explicitly*
+  Studio-only instead of guessing.
+- **Root cause worth remembering:** FastMCP publishes only the `description=`
+  string and the parameter schema. The tools' Python **docstrings — where the
+  take keys and recipe examples were documented — are invisible to agents.**
+- **Caveat of the retest:** the client cached the old schemas of the eleven
+  existing tools across the server restart (only the two new tools were
+  loaded fresh), so the "after" run still saw stale `speak`/`design_voices`
+  descriptions; the guides and instructions carried the improvement. The typed
+  schemas are covered by tests instead (`test_agent_voice_tools.py`).
+- **Second round from the retest:** `voicebox.list_takes` (no way to find an
+  earlier take's id), "Returns {…}" in descriptions, reconciled whisper
+  guidance between the delivery guide and the playbook, feature flags separated
+  from the MCP surface in `capabilities`.
+- **Evidence:** two sub-agent runs 2026-11-23 (planning level, no rendering);
+  live check of the restarted server with a FastMCP client (13 tools, new
+  instructions, guides `voicebox-workflows` 9.3 k chars and `qwen3-tts-hybrid`).
+- **Implication:** every new agent-reachable capability needs (1) a line in the
+  server instructions or `capabilities`, (2) typed parameters with one example
+  in the description, (3) a playbook section. Not available to agents yet:
+  podcast production, previews/streaming, listening experiments.
+- **End to end:** `mcp_playbook_e2e.py` runs the playbook's examples through a
+  real MCP client against the live server: capabilities → design 2 takes →
+  wait → analysis → transcribe by take id (WER 0) → Hybrid design → Hybrid
+  direction on that take → "older" recipe → list_takes → keep_voice; 22 tool
+  calls, 96 s including two model loads, everything completed, test data
+  removed afterwards.
+- **Status:** implemented · technically tested (focused tests) · verified live (planning by a fresh agent; scripted end-to-end render through MCP). A fresh agent rendering end to end on its own is still open.
+
+## L-2026-11-32 · The 0.6B model saves memory, not time; it can learn voice design from the 1.7B teacher
+
+- **Runtime facts (standalone, eager CodePredictor, built-in speaker, 3 runs per
+  cell):** 0.6B CustomVoice holds **2.05 GB** after load (1.7B: 4.06 GB) but
+  runs at **the same speed**: 132 vs 130 ms/step at B1 and 134 vs 136 ms/step
+  at B4. Both Talkers have 28 layers (hidden 1,024 vs 2,048); the eager loop is
+  bound by kernel launches and host waits, not by layer width
+  (L-2026-11-17). A smaller model becomes a *speed* lever only after the launch
+  overhead is removed (graph modes; untested on 0.6B).
+- **Out of the box (not documented upstream):** the 0.6B CustomVoice without a
+  speaker row and with an English description already yields the described
+  gender in 26/32 held-out briefs with intelligible speech (WER median 0) —
+  "0.6B has no instruction control" is not the whole story.
+- **Distillation pilot (H35):** the 12 Hz codec is shared across sizes, so codes
+  rendered by the 1.7B VoiceDesign teacher are direct targets. LoRA (rank 32,
+  all 28 Talker layers, 20.2 M parameters, lr 2e-4, 1,500 steps ≈ 7 min) on 896
+  short teacher takes (448 briefs × 2, 49 frames each ≈ 1 h of audio), no
+  speaker slot, no end-of-speech label:
+
+  | 32 held-out briefs | before | after |
+  |---|---:|---:|
+  | described gender | 26/32 | **31/32** |
+  | WER median | 0.0 | 0.0 |
+  | similarity to the teacher's takes of the same brief | 0.31 | **0.41** (teacher take-to-take: 0.45) |
+  | … to the teacher's takes of other briefs | 0.15 | 0.19 |
+  | teacher-forced held-out loss | 2.49 | 2.43 |
+
+  Pitch and pace attributes do not order cleanly yet (male low/mid/high 95 /
+  113 / 102 Hz). A first run with the library's misaligned CodePredictor loss
+  (L-2026-11-29) collapsed completely (WER 1.0) while its loss fell 4.72 → 3.66.
+- **Evidence:** `distill_probe.py` (`facts`, `train --suffix fixed`, `evaluate`),
+  run `d23-distill-06b-20261123` (`facts.json`, `train-fixed.json`,
+  `summary.json`; corrupted first run under `shifted-loss-runs/`), 2026-11-23.
+- **Implication:** a design-capable 0.6B engine (2 GB) is a data and training
+  question, not an architecture question: the next step is 10–20× the data with
+  full-length takes (end-of-speech), German-only briefs for specialisation, and
+  a listening comparison against the Hybrid. Direction and speaker-vector use
+  on 0.6B need the 0.6B Base encoder (1,024-d vectors; not compatible with the
+  1.7B space).
+- **Status:** measured on ROCm (probe, n = 32) · not listened · experimental.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

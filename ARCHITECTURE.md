@@ -46,9 +46,9 @@ multi-entry build (a known coupling, ADR-0001 step 5).
 | Profiles | `services/profiles.py`, `routes/profiles.py` | `cloned` / `preset` / `designed`; `origin` JSON provenance; `POST /profiles/from-generation`. |
 | Capabilities | `GET /studio/capabilities` (`routes/studio.py`) | Route/build level incl. `voice_design`, `profile_from_generation`, `expressive_clone`; model install state via `/models/status`. |
 | Engine guides | `backend/engine_guides/*.md`, `services/engine_guides.py`, `GET /engines/guides[/{id}]` | Versioned model knowledge (VoiceDesign descriptions, CustomVoice delivery, cloning references) for the Studio assistant and MCP agents (ADR-0006). |
-| MCP | `backend/mcp_server/tools.py` at `/mcp` | `speak` (incl. `instruct`), `voice_guide`, `design_voices`, `lab_takes`, `voice_analysis`, `speaker_space`, `keep_voice`, `generation_status`, `transcribe`, `list_profiles`, `list_captures`; thin wrappers over the same routes/services as Studio. |
+| MCP | `backend/mcp_server/tools.py` at `/mcp` | `capabilities`, `voice_guide` (incl. the `workflows` playbook), `design_voices`, `lab_takes` (typed voice recipes), `generation_status` (`wait_seconds`), `voice_analysis`, `transcribe` (also by `generation_id`), `list_takes`, `keep_voice`, `clone_voice`, `speak` (incl. `instruct`), `speaker_space`, `list_profiles`, `list_captures`; thin wrappers over the same routes/services as Studio. Server instructions, typed schemas and descriptions are the agent contract and are tested for discoverability (`backend/mcp_server/README.md`). |
 | Studio-only server routes | `routes/studio.py`, `services/podcast_jobs.py` | Podcast job snapshots, export/remix, MP3, open-folder — slated for the companion (ADR-0001 step 2). |
-| Benchmarks | `backend/benchmarks/` | Phase-0/1 harnesses; `voice_design_http` drives the real serving path over HTTP. |
+| Benchmarks | `backend/benchmarks/` | Phase-0/1 harnesses; `voice_design_http` and `served_unified` drive the real serving path over HTTP. Research harness `research_lab.py` / `research_train.py` (in-memory weight recipes, sampling hooks, teacher forcing, LoRA, slot offsets, steering) and its probes are never imported by the server; model artefacts are pinned in `docs/research/model-artifacts.json` (ADR-0008). |
 
 ## Voice identity model
 

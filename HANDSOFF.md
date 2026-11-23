@@ -1,6 +1,141 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 22 (2026-11-15): Voice Lab (Designer Beta) + Listening Lab
+## Current state — Session 23 (2026-11-23): one engine, sampling control, expressivity, text→vector, 0.6B, MCP
+
+**Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed), cut from
+tag `baseline/pre-research-2026-11-23` on `feature/voicedesign-studio` (the owner's untracked
+`start-studio-quick.bat` was committed there first). Research code lives in
+`backend/benchmarks/`; **no production inference path was changed.** Production-side changes
+are limited to the MCP surface (`backend/mcp_server/`), two new engine guides and one updated
+guide. Decision: [ADR-0008](docs/adr/0008-research-model-variants.md). Evidence:
+`LEARNINGS.md` L-2026-11-27…32. Harvest with ranked directions:
+`docs/harvest/2026-11-23-session-23.md`.
+
+Everything below is an automated measurement unless it says "listened". **Nothing of this
+session has been listened to yet.**
+
+| Item | Result | Label |
+|---|---|---|
+| Hybrid as the only engine (H25) | design on par with VoiceDesign (gender 12/12, WER 0), direction 0.72 vs 0.74 identity, "same voice, but older" 0.76 vs 0.37, same speed, 4 GB | measured (probe) · not listened |
+| ICL cloning without Base (H19) | CustomVoice 0.78 / Hybrid 0.80 identity vs Base 0.73 on four voices | measured (probe, n = 4) · not listened |
+| Served session Hybrid vs VoiceDesign + CustomVoice | 99 s vs 237 s (graph: 69 s vs 172 s), 4.3 vs 8.5 GB | measured on the served path, one run per set |
+| 2-second previews (H21) | 8 candidates in 1.9 s (graph), exact continuation by prefix replay | measured (probe) |
+| Streaming (H18) | first audio ≈ 225 ms, real-time factor 0.68, 0 underruns in the harness (graph CodePredictor) | measured (probe) · seams not listened |
+| Codec cold starts | first decode ≈ 12.5 s; new shapes up to 5 s, ≤ 0.4 s with `MIOPEN_FIND_MODE=2` | measured (standalone, one run per mode) |
+| Guidance (H30/H31) | speaker guidance refuted; instruction guidance weak | measured (n = 2–4) |
+| Whisper for cloned voices | instruction 0/8 → steering 6/8, speaker-space axis 4/8 on held-out male voices; LoRA/offset from 12 pairs: nothing | measured (probe, automated criterion) · not listened |
+| qwen-tts 0.1.1 fine-tuning loss | CodePredictor labels shifted by one codebook; `research_train.teacher_force` aligns them | verified |
+| Description → speaker vector (H23) | predicted vectors render with described gender 16/16 and pitch order; pace needs the brief | measured (probe) · not listened |
+| 0.6B | same eager speed as 1.7B, half the memory; design distilled from the 1.7B teacher: gender 26/32 → 31/32 | measured (probe) · not listened |
+| MCP discoverability | fresh agent: "a TTS/STT utility", recipes unguessable → after the change it planned every task in three calls; playbook examples run end to end through MCP | implemented · tested · verified live |
+| Reference-sample order for the owner | `docs/research/expressive-reference-spec.md` (94 clips, ≈ 9.8 min) | written |
+
+### Working context
+
+- **Listening experiments are waiting in Studio → Research → Listening Lab** (built by
+  `backend.benchmarks.research_experiments_s23`): `s23-hybrid-one-engine` (21 trials),
+  `s23-faithful-without-base` (12), `s23-whisper-unlocked` (16), `s23-vector-from-description` (16),
+  `s23-design-in-06b` (10), `s23-streaming-seams` (2). The 2026-11-15 experiments are still unanswered too.
+- **The backend was restarted twice** through the companion to load the new MCP surface
+  (`POST /studio-control/restart`). MCP clients must reconnect to see the new tool schemas; one
+  client kept stale descriptions of existing tools across a restart.
+- **Downloaded this session (official Qwen repos, via the app's model download):**
+  `qwen-tts-0.6B` and `qwen-custom-voice-0.6B` (2.4 GB each) into `data/models`.
+- **Research harness:** `backend/benchmarks/research_lab.py` (loading, in-memory weight recipes,
+  `Control` for guidance / prefix replay / frame taps, `Scorer` with a *fixed* centre, in-process
+  Whisper, `Run`) and `research_train.py` (teacher forcing, LoRA, slot offset, steering). Probes:
+  `unified_probe`, `control_probe`, `expressive_probe`, `text_to_vector_probe`, `distill_probe`,
+  `served_unified`, `codec_cold_probe`, `mcp_playbook_e2e`. Runs under
+  `backend/tests/results/expressive/{u23,c23,x23,v23,d23}-*` (ignored), logs in `…/logs/`.
+- **Model artefacts** are pinned in `docs/research/model-artifacts.json`
+  (`python -m backend.benchmarks.research_artifacts snapshot|verify`). The Hybrid is not a file:
+  CustomVoice + `merge_toward(VoiceDesign, t = 0.3)` at load; both checkpoints are pinned by
+  revision and SHA-256.
+- **Identity numbers of this session use a fixed population centre** (243-take probe space); they
+  are not comparable digit for digit with L-2026-11-23/25, which centred per run.
+- **Test data:** the served runs and the MCP end-to-end script delete their drafts, takes and the
+  kept test voice. One aborted served run left a draft that was removed by hand; the library
+  should contain no `H25 …` or `MCP playbook check …` entries.
+- Unchanged from Session 22: services, ports, test profiles, assistant sign-in (see below).
+
+### Corrected assumptions
+
+- "Three engines for three jobs": the fine-tuned checkpoints still clone by ICL, and one merged
+  model renders every Qwen workflow in the probe.
+- "The 0.6B model is the fast one": on this stack it is the *small* one; eager speed is equal.
+- "0.6B has no instruction control": it follows the gender of a description without a speaker row.
+- "Whisper does not work on clones": it exists in roughly 1 take of 20 and can be steered.
+- "A falling loss means training works": the library loss was misaligned; check a loss against a
+  hand-computed value on the model's own sample first.
+- "Streaming needs new kernels": the production graph CodePredictor is already fast enough.
+- H21 needed seed determinism across batch shapes: prefix replay makes that unnecessary.
+
+### Commands run
+
+```powershell
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.unified_probe render --engine vd|cv|base|hybrid|tri
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.unified_probe evaluate
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.control_probe cfg|preview|stream|streamdemo --engine hybrid [--predictor graph|full-graph]
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.codec_cold_probe            # also with MIOPEN_FIND_MODE=2 and 3
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe pairs --expression whisper --attempts 3 --texts 6 --sampled-voices 8
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe steer --expression whisper --plan wide|single|window
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe offset|lora --expression whisper --suffix fixed
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.text_to_vector_probe dataset --briefs 480   # then fit, render, evaluate
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.distill_probe facts                         # then train --steps 1500 --suffix fixed, evaluate
+backend\venv\Scripts\python.exe -m backend.benchmarks.served_unified --sets hybrid split hybrid-graph split-graph
+backend\venv\Scripts\python.exe -m backend.benchmarks.mcp_playbook_e2e
+backend\venv\Scripts\python.exe -m backend.benchmarks.research_experiments_s23
+backend\venv\Scripts\python.exe -m backend.benchmarks.research_artifacts snapshot
+backend\venv\Scripts\python.exe -m pytest backend\tests -q --ignore=backend\tests\test_all_models_e2e.py --ignore=backend\tests\test_profile_duplicate_names.py --ignore=backend\tests\results
+backend\venv\Scripts\python.exe -m ruff check backend\benchmarks backend\mcp_server\tools.py
+```
+
+Results: full backend suite 326 passed / 7 skipped / 2 pre-existing environment failures
+(`test_amd_gpu_detect::test_no_amd_via_wmi`, `test_progress::test_hf_progress_tracker`) before the
+last MCP additions; the focused MCP/guide tests were re-run after them (green). Ruff clean on all
+new modules and `mcp_server/tools.py`.
+
+### Not run / open
+
+- Owner listening of the six `s23-*` experiments (and the seven older ones).
+- The 30-request varied production run (three length buckets) for Hybrid design, Hybrid direct and
+  Hybrid ICL; nothing here is a production performance claim.
+- Hybrid ICL exists only in the harness; the served Hybrid engine has no ICL row type.
+- Served A/B of `MIOPEN_FIND_MODE=2` and of a decode warm-up at model load.
+- Preview and streaming routes (measured mechanisms, no served route, no Studio UI).
+- A fresh agent rendering end to end on its own (planning was tested with a fresh agent; rendering
+  through MCP was scripted).
+- Studio typecheck/contract tests were not run: no Studio code changed.
+- PyInstaller build with the new guides/tools; the stdio MCP shim with the new tools.
+- Other open-weight teachers (Ming-3.0-tts, CosyVoice 3, Chatterbox Turbo, Maya1) were surveyed,
+  not downloaded or tested.
+
+### Risks
+
+- All quality statements are encoder/ASR/voicing estimates. The encoder is the same family that
+  conditions the model (optimistic for identity) and is meaningless for voiceless speech.
+- The served speed gap between VoiceDesign/CustomVoice (upstream) and the Hybrid is reproduced but
+  unattributed (L-2026-11-27); it may hide a defect in the served upstream batch path of the
+  specialised engines.
+- Steering has a narrow working range (weight 1, one layer); weight 2 produces runaways. The frame
+  cap bounds them.
+- The research harness patches qwen-tts 0.1.1 internals (ledger 2026-11-23); a package upgrade
+  needs a re-check, including the loss alignment.
+- The MCP surface grew (14 tools); descriptions are long. Clients that truncate descriptions lose
+  the recipe examples — the playbook guide carries them too.
+
+**Exact next action:** generate the reference clips ordered in
+`docs/research/expressive-reference-spec.md` (at least the minimal set: block A with texts A1, A2,
+A4 for both voices) and drop them with `manifest.csv` into
+`data/research/expressive-reference/batch-01/`; then run
+`expressive_probe ingest --folder …` (codec gate + pairs) followed by `steer --plan window` and the
+speaker-space axis per expression. In parallel, without waiting for the clips: listen to
+`s23-hybrid-one-engine` and `s23-whisper-unlocked` in the Listening Lab — their verdicts decide
+whether the Hybrid becomes the Lab's default engine and whether steering/axes get a product path.
+
+---
+
+## Previous state — Session 22 (2026-11-15): Voice Lab (Designer Beta) + Listening Lab
 
 ### Update after first owner contact (same day, evening)
 
