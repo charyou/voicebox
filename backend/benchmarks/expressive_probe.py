@@ -1,0 +1,330 @@
+"""Expressivity research on the merged engine (session 23).
+
+Three ways to add or strengthen a delivery *without* touching checkpoint files,
+all trained/extracted from (expressive, neutral) code pairs of the same voice
+and text. Today the pairs are self-generated (instruction + guidance); the same
+commands accept reference audio from another system (``ingest``).
+
+* ``pairs``    render (neutral, expressive) pairs for several voices and texts.
+* ``ingest``   turn a folder of reference clips + manifest.csv into pairs.
+* ``steer``    H32 activation steering: per-layer mean difference of Talker
+               activations (teacher-forced), added during generation.
+* ``offset``   H34 delivery offset: a trainable vector added to the speaker slot
+               (2,048 numbers), optimised by backprop through the frozen model.
+* ``lora``     H36 inline tag: low-rank adapters so "[tag] text" triggers the
+               delivery without an instruction.
+* ``evaluate`` ASR, identity and voicing/level/pitch metrics for every take.
+
+    backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.expressive_probe pairs --expression whisper --guidance 2
+    backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.expressive_probe steer --expression whisper
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+from pathlib import Path
+
+from backend.benchmarks import research_lab as lab, research_train as rt
+from backend.benchmarks.text_to_vector_probe import TEXTS
+from backend.benchmarks.unified_probe import load_engine
+
+NAME = "x23-expressive-20261123"
+INSTRUCTS = {
+    "whisper": "Whisper softly and secretively, very quiet and breathy.",
+    "angry": "Shout angrily and very loudly, furious, sharp, tense and forceful.",
+    "sad": "Speak in a sad, broken voice, slow, sobbing and close to tears.",
+    "joy": "Speak with overflowing excitement and joy, laughing, energetic, bright and fast.",
+}
+TAGS = {"whisper": "[whisper]", "angry": "[shouting]", "sad": "[crying]", "joy": "[laughing]"}
+TRAIN_VOICES, TEST_VOICES = ("emma", "jakob", "old"), ("markus",)
+TRAIN_TEXTS, TEST_TEXTS = TEXTS[:8], TEXTS[8:10]
+
+
+def _setup(args, load: bool = True):
+    lab.setup()
+    import torch
+
+    run = lab.Run(args.name, seed=args.seed)
+    scorer = lab.Scorer()
+    path = run.dir / "reference_vectors.pt"
+    if path.exists():
+        vectors = torch.load(path)
+    else:
+        vectors = {key: scorer.embed(ref.audio) for key, ref in lab.references().items()}
+        torch.save(vectors, path)
+    wrapper = None
+    if load:
+        wrapper = load_engine(args.engine)
+        wrapper.model.requires_grad_(False)
+        lab.generate(wrapper, [{"text": "Kurzer Aufwärmsatz.", "instruct": "A calm man."}], cap=48)
+    return run, scorer, vectors, wrapper
+
+
+def _pairs_path(run, args) -> Path:
+    return run.dir / f"pairs-{args.expression}-{args.source}.pt"
+
+
+def pairs(args) -> None:
+    """Self-generated pairs: instruction (+ guidance) vs no instruction, same voice and text."""
+    run, _scorer, vectors, wrapper = _setup(args)
+    import torch
+
+    items = []
+    voices = [*TRAIN_VOICES, *TEST_VOICES]
+    for text_index, text in enumerate([*TRAIN_TEXTS, *TEST_TEXTS]):
+        neutral = lab.generate(wrapper, [{"text": text, "vector": vectors[v]} for v in voices], seed=args.seed + text_index)
+        cond = [{"text": text, "vector": vectors[v], "instruct": INSTRUCTS[args.expression]} for v in voices]
+        if args.guidance and args.guidance != 1.0:
+            uncond = [{"text": text, "vector": vectors[v]} for v in voices]
+            expressive = lab.generate(wrapper, cond + uncond, seed=args.seed + text_index, control=lab.Control(guidance=args.guidance))
+            expressive["codes"] = expressive["codes"][: len(voices)]
+        else:
+            expressive = lab.generate(wrapper, cond, seed=args.seed + text_index)
+        wavs_n, sr = lab.decode(wrapper, neutral["codes"])
+        wavs_e, _ = lab.decode(wrapper, expressive["codes"])
+        for voice, cn, ce, wn, we in zip(voices, neutral["codes"], expressive["codes"], wavs_n, wavs_e, strict=True):
+            split = "test" if voice in TEST_VOICES or text in TEST_TEXTS else "train"
+            items.append({"voice": voice, "text": text, "split": split, "expression": args.expression,
+                          "neutral": cn.cpu(), "expressive": ce.cpu(), "vector": vectors[voice]})
+            if text_index in (0, 8):
+                run.add("pairs", f"{args.expression}_neutral", voice, wn, sr, text=text, take=text_index, identity_ref=voice)
+                run.add("pairs", f"{args.expression}_g{args.guidance}", voice, we, sr, text=text, instruct=INSTRUCTS[args.expression],
+                        take=text_index, identity_ref=voice)
+        torch.save(items, _pairs_path(run, args))
+        run.save()
+        print(f"pairs {args.expression}: text {text_index + 1}/{len(TRAIN_TEXTS) + len(TEST_TEXTS)}", flush=True)
+
+
+def ingest(args) -> None:
+    """Reference clips → pairs. manifest.csv columns: file, voice, language, text, expression, intensity, pair_id.
+
+    Rows sharing ``pair_id`` and ``voice`` form a pair when one of them has
+    ``expression == neutral``. The speaker vector is taken from the neutral clip.
+    """
+    run, scorer, _vectors, wrapper = _setup(args)
+    import torch
+
+    folder = Path(args.folder)
+    with (folder / "manifest.csv").open(encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    groups: dict[tuple[str, str], dict[str, dict]] = {}
+    for row in rows:
+        groups.setdefault((row["voice"], row["pair_id"]), {})[row["expression"]] = row
+    items, report = [], []
+    for (voice, pair_id), group in groups.items():
+        neutral = group.get("neutral")
+        for expression, row in group.items():
+            codes = lab.encode_reference(wrapper, folder / row["file"]).cpu()
+            wavs, sr = lab.decode(wrapper, [codes.to("cuda")])
+            source_vector = scorer.embed(folder / row["file"])
+            round_trip = scorer.similarity(scorer.embed((wavs[0], sr)), source_vector)
+            report.append({"file": row["file"], "voice": voice, "expression": expression, "frames": int(codes.shape[0]),
+                           "codec_roundtrip_identity": round_trip, **lab.prosody(wavs[0], sr)})
+            run.add("ingest", f"roundtrip_{expression}", voice, wavs[0], sr, text=row["text"], take=len(report))
+            if expression == "neutral" or neutral is None:
+                continue
+            items.append({"voice": voice, "text": row["text"], "language": row.get("language", "german"), "split": row.get("split", "train"),
+                          "expression": expression, "intensity": row.get("intensity"), "pair_id": pair_id,
+                          "neutral": lab.encode_reference(wrapper, folder / neutral["file"]).cpu(), "expressive": codes,
+                          "neutral_text": neutral["text"], "vector": scorer.embed(folder / neutral["file"])})
+    for expression in sorted({item["expression"] for item in items}):
+        torch.save([i for i in items if i["expression"] == expression], run.dir / f"pairs-{expression}-reference.pt")
+    (run.dir / "ingest-report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+    run.save()
+    print(f"ingested {len(rows)} clips → {len(items)} pairs", flush=True)
+
+
+def _load_pairs(run, args):
+    import torch
+
+    items = torch.load(_pairs_path(run, args))
+    return [i for i in items if i["split"] == "train"], [i for i in items if i["split"] == "test"]
+
+
+def _row(item, tag: str | None = None, instruct: str | None = None) -> dict:
+    text = f"{tag} {item['text']}" if tag else item["text"]
+    return {"text": text, "vector": item["vector"], "instruct": instruct, "language": item.get("language", "german")}
+
+
+def _render(run, wrapper, experiment, variant, rows, labels, seed, context=None, **extra):
+    import contextlib
+
+    with context if context is not None else contextlib.nullcontext():
+        result = lab.generate(wrapper, rows, seed=seed)
+    wavs, sr = lab.decode(wrapper, result["codes"])
+    for row, wav, (voice, take) in zip(rows, wavs, labels, strict=True):
+        run.add(experiment, variant, voice, wav, sr, text=row["text"], instruct=row.get("instruct"), take=take, identity_ref=voice,
+                asr_text=extra.get("asr_text", {}).get(take), ms_per_step=round(result["ms_per_step"], 1))
+    run.save()
+    print(f"{experiment}/{variant}: {result['wall_s']:.1f}s", flush=True)
+
+
+def _test_rows(vectors, instruct=None, tag=None):
+    voices = ("markus", "emma")
+    rows = [{"text": (f"{tag} {text}" if tag else text), "vector": vectors[v], "instruct": instruct} for v in voices for text in TEST_TEXTS]
+    labels = [(v, i) for v in voices for i in range(len(TEST_TEXTS))]
+    return rows, labels
+
+
+def steer(args) -> None:
+    run, _scorer, vectors, wrapper = _setup(args)
+    import torch
+
+    train, _test = _load_pairs(run, args)
+    sums = {"expressive": 0, "neutral": 0}
+    with torch.inference_mode():
+        for item in train:
+            pre = rt.prefill(wrapper, _row(item))
+            for key in sums:
+                sums[key] = sums[key] + rt.teacher_force(wrapper, _row(item), item[key], pre=pre, hidden_layers=True, sub=False)["layer_means"]
+    directions = (sums["expressive"] - sums["neutral"]) / len(train)  # (layers, D)
+    norms = directions.norm(dim=1)
+    torch.save({"directions": directions.cpu(), "expression": args.expression, "pairs": len(train), "engine": args.engine},
+               run.dir / f"steer-{args.expression}-{args.source}.pt")
+    print("direction norm per layer:", [round(float(n), 2) for n in norms], flush=True)
+    e = args.expression
+    rows, labels = _test_rows(vectors)
+    _render(run, wrapper, "H32", f"{e}_none", rows, labels, args.seed)
+    rows_i, _ = _test_rows(vectors, instruct=INSTRUCTS[e])
+    _render(run, wrapper, "H32", f"{e}_instruct", rows_i, labels, args.seed)
+    for first, last in ((16, 26), (21, 25), (8, 26)):
+        for alpha in (1.0, 2.0, 4.0):
+            chosen = {i: directions[i] for i in range(first, last + 1)}
+            scale = alpha / len(chosen) * 4  # mean shifts overlap across layers; keep total push comparable
+            _render(run, wrapper, "H32", f"{e}_steer_L{first}-{last}_a{alpha}", rows, labels, args.seed,
+                    context=rt.steering(wrapper, chosen, alpha=scale))
+    chosen = {i: directions[i] for i in range(16, 27)}
+    _render(run, wrapper, "H32", f"{e}_instruct+steer_L16-26_a2", rows_i, labels, args.seed,
+            context=rt.steering(wrapper, chosen, alpha=2.0 / len(chosen) * 4))
+
+
+def offset(args) -> None:
+    run, scorer, vectors, wrapper = _setup(args)
+    import torch
+
+    train, test = _load_pairs(run, args)
+    delta = torch.nn.Parameter(torch.zeros(vectors["emma"].numel(), device="cuda"))
+    prefills = {id(item): rt.prefill(wrapper, _row(item)) for item in [*train, *test]}
+
+    def nll(items, slot=None, instruct=None):
+        with torch.inference_mode():
+            values = [float(rt.teacher_force(wrapper, _row(i, instruct=instruct), i["expressive"],
+                                             pre=None if instruct else prefills[id(i)], slot_offset=slot)["loss"]) for i in items]
+        return round(sum(values) / len(values), 4)
+
+    before = {"train": nll(train), "test": nll(test), "test_with_instruct": nll(test, instruct=INSTRUCTS[args.expression])}
+    history = rt.train([delta], train, lambda item: rt.teacher_force(wrapper, _row(item), item["expressive"], pre=prefills[id(item)],
+                                                                     slot_offset=delta)["loss"] + 1e-4 * delta.pow(2).sum(),
+                       steps=args.steps, lr=args.lr, accumulate=4, seed=args.seed)
+    after = {"train": nll(train, delta.detach()), "test": nll(test, delta.detach())}
+    learned = delta.detach().float().cpu()
+    # H34a: the same idea without gradients - difference of encoder vectors (expressive take minus neutral take).
+    with torch.inference_mode():
+        enc = []
+        for item in train:
+            wavs, sr = lab.decode(wrapper, [item["expressive"].to("cuda"), item["neutral"].to("cuda")])
+            enc.append(scorer.embed((wavs[0], sr)) - scorer.embed((wavs[1], sr)))
+    encoder_axis = torch.stack(enc).mean(0)
+    report = {"expression": args.expression, "nll_before": before, "nll_after": after, "offset_norm": round(float(learned.norm()), 3),
+              "encoder_axis_norm": round(float(encoder_axis.norm()), 3),
+              "cos_offset_encoder_axis": round(float(torch.nn.functional.cosine_similarity(learned, encoder_axis, dim=0)), 3),
+              "speaker_norm": round(float(vectors["emma"].norm()), 2), "history": history}
+    print(json.dumps(report), flush=True)
+    torch.save({"offset": learned, "encoder_axis": encoder_axis, **report}, run.dir / f"offset-{args.expression}-{args.source}.pt")
+    e = args.expression
+    rows, labels = _test_rows(vectors)
+    for scale in (1.0, 1.5, 2.5):
+        _render(run, wrapper, "H34", f"{e}_offset_x{scale}", rows, labels, args.seed, context=rt.slot_offset_generation(wrapper, learned, scale))
+    for scale in (1.0, 2.0, 4.0):
+        _render(run, wrapper, "H34", f"{e}_encoderaxis_x{scale}", rows, labels, args.seed,
+                context=rt.slot_offset_generation(wrapper, encoder_axis, scale))
+
+
+def lora(args) -> None:
+    run, _scorer, vectors, wrapper = _setup(args)
+    import torch
+
+    train, test = _load_pairs(run, args)
+    tag = TAGS[args.expression]
+    adapter = rt.LoRA(wrapper, rank=args.rank, alpha=2 * args.rank, layers=range(args.first_layer, 28))
+    examples = [(_row(i, tag=tag), i["expressive"]) for i in train] + [(_row(i), i["neutral"]) for i in train]
+    prefills = [rt.prefill(wrapper, row) for row, _ in examples]
+
+    def held_out():
+        with torch.inference_mode():
+            tagged = [float(rt.teacher_force(wrapper, _row(i, tag=tag), i["expressive"])["loss"]) for i in test]
+            plain = [float(rt.teacher_force(wrapper, _row(i), i["neutral"])["loss"]) for i in test]
+        return {"tagged_expressive": round(sum(tagged) / len(tagged), 4), "plain_neutral": round(sum(plain) / len(plain), 4)}
+
+    before = held_out()
+    index = {id(example): n for n, example in enumerate(examples)}
+    history = rt.train(adapter.parameters(), examples,
+                       lambda ex: rt.teacher_force(wrapper, ex[0], ex[1], pre=prefills[index[id(ex)]])["loss"],
+                       steps=args.steps, lr=args.lr, accumulate=4, seed=args.seed)
+    after = held_out()
+    report = {"expression": args.expression, "tag": tag, "rank": args.rank, "layers": [args.first_layer, 27], "parameters": adapter.count(),
+              "nll_before": before, "nll_after": after, "history": history, "steps": args.steps, "lr": args.lr}
+    print(json.dumps(report), flush=True)
+    torch.save({**adapter.state(), **report, "base": f"{args.engine} (CustomVoice→VoiceDesign t=0.3)"},
+               run.dir / f"lora-{args.expression}-{args.source}.pt")
+    e = args.expression
+    rows, labels = _test_rows(vectors)
+    rows_t, _ = _test_rows(vectors, tag=tag)
+    asr = {take: TEST_TEXTS[take] for take in range(len(TEST_TEXTS))}
+    _render(run, wrapper, "H36", f"{e}_lora_tagged", rows_t, labels, args.seed, asr_text=asr)
+    _render(run, wrapper, "H36", f"{e}_lora_plain", rows, labels, args.seed)
+    mixed = [{"text": f"{TEST_TEXTS[0]} {tag} {TEST_TEXTS[1]}", "vector": vectors[v]} for v in ("markus", "emma")]
+    _render(run, wrapper, "H36", f"{e}_lora_switch", mixed, [("markus", 0), ("emma", 0)], args.seed,
+            asr_text={0: f"{TEST_TEXTS[0]} {TEST_TEXTS[1]}"})
+    adapter.set_enabled(False)
+    _render(run, wrapper, "H36", f"{e}_base_tagged", rows_t, labels, args.seed, asr_text=asr)
+    adapter.remove()
+
+
+def evaluate(args) -> None:
+    lab.setup()
+    import torch
+
+    run = lab.Run(args.name)
+    for row in run.records:  # tags are not spoken: score ASR against the untagged text
+        if row.get("asr_text"):
+            row["text_shown"], row["text"] = row["text"], row["asr_text"]
+            row["asr_text"] = None
+    lab.evaluate_run(run, lab.Scorer(), lab.Asr(), torch.load(run.dir / "reference_vectors.pt"))
+    groups: dict[str, list[dict]] = {}
+    for row in run.records:
+        groups.setdefault(f"{row['experiment']}|{row['variant']}", []).append(row)
+    summary = {}
+    for key, rows in sorted(groups.items()):
+        summary[key] = {"n": len(rows), "voiced": lab.median(r.get("voiced_ratio") for r in rows), "flat": lab.median(r.get("flatness") for r in rows),
+                        "rms_db": lab.median(r.get("rms_db_mean") for r in rows), "rms_p95": lab.median(r.get("rms_db_p95") for r in rows),
+                        "f0": lab.median(r.get("f0_median") for r in rows), "f0_iqr": lab.median(r.get("f0_iqr") for r in rows),
+                        "cps": lab.median(r.get("chars_per_s") for r in rows), "identity": lab.median(r.get("identity") for r in rows),
+                        "wer_median": lab.median(r["wer"] for r in rows), "wer_max": max(r["wer"] for r in rows)}
+        print(key, json.dumps(summary[key]), flush=True)
+    (run.dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    run.page("Expressivity: steering (H32), delivery offsets (H34), inline-tag LoRA (H36)")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["pairs", "ingest", "steer", "offset", "lora", "evaluate"])
+    parser.add_argument("--name", default=NAME)
+    parser.add_argument("--engine", default="hybrid")
+    parser.add_argument("--expression", default="whisper")
+    parser.add_argument("--source", default="self", help="'self' (generated pairs) or 'reference' (ingested clips)")
+    parser.add_argument("--guidance", type=float, default=2.0)
+    parser.add_argument("--folder", help="ingest: folder with clips and manifest.csv")
+    parser.add_argument("--seed", type=int, default=2311)
+    parser.add_argument("--steps", type=int, default=320)
+    parser.add_argument("--lr", type=float, default=0.02)
+    parser.add_argument("--rank", type=int, default=16)
+    parser.add_argument("--first-layer", type=int, default=14)
+    args = parser.parse_args()
+    {"pairs": pairs, "ingest": ingest, "steer": steer, "offset": offset, "lora": lora, "evaluate": evaluate}[args.command](args)
+
+
+if __name__ == "__main__":
+    main()
