@@ -145,3 +145,151 @@ def build(args) -> None:
     manifest["takes"].append(reference)
     write_experiment(folder, manifest)
     print(f"experiments: {PIECES_ID} ({len(pieces['trials'])} trials), {LINES_ID} ({len(trials)} trials)", flush=True)
+
+
+# ── round 2: retakes after the owner's listening (2026-11-24) ─────────────────
+
+RETAKES_ID = "ns25b-showcase-retakes"
+RETAKE_LINES = {
+    # line: (question, methods offered - at most this many takes each)
+    "L08": ("Schreien: Ist es ein echter Schrei, stabil und ohne Artefakte - und noch Merz?",
+            {"revoice_markus_b2": 2, "stack_screamhead": 1, "stack_shout_hard": 1}),
+    "L10": ("Weinen: Hörst du echtes Schluchzen oder eine brechende Stimme, technisch sauber - und noch Merz?",
+            {"revoice_jakob_b2": 2, "vec_sob16_r2": 1, "stackcry_sob16": 1, "stackcry": 1}),
+}
+LABELS = {
+    "revoice_markus_b2": "Markus schreit die Zeile, umgestimmt mit 2 Codebooks", "revoice_markus_b3": "… umgestimmt mit 3 Codebooks",
+    "stack_screamjakob": "Jakobs Schrei (umgestimmt) als Beispiel im Kontext", "stack_screamhead": "Markus: „Raus hier, sofort!“ (umgestimmt) als Beispiel",
+    "stack_shout2": "zwei eigene Schrei-Takes als Beispiel", "stack_shout_hard": "eigener Schrei-Take als Beispiel, schärfere Regie",
+    "stack_shout": "Runde 1 (eigener Schrei-Take als Beispiel)",
+    "vec_sob16_r2": "gehörtes Rezept: Schluchz-Präfix voll + traurige Regie (Vektor)", "vec_sob4": "Schluchz-Präfix mit 4 Codebooks",
+    "revoice_jakob_b2": "Jakob weint die Zeile, umgestimmt mit 2 Codebooks", "revoice_jakob_b3": "… umgestimmt mit 3 Codebooks",
+    "stackcry_sob16": "Jakobs Weinen (umgestimmt) als Beispiel + Schluchz-Präfix", "stackcry": "Jakobs Weinen (umgestimmt) als Beispiel, ohne Präfix",
+    "stackown_sob16": "eigener Wein-Take als Beispiel + Schluchz-Präfix",
+}
+
+
+def retakes(args) -> None:
+    """Candidates for the two lines the owner wants redone, the new laugh against the old one, and the new cut."""
+    run_dir = lab.RESULTS / args.name
+    records = json.loads((run_dir / "records.json").read_text(encoding="utf-8"))
+    by_id = {r["id"]: r for r in records}
+    selection = json.loads((run_dir / "selection.json").read_text(encoding="utf-8"))
+    mix = json.loads((run_dir / args.final / "mix.json").read_text(encoding="utf-8"))
+    first_path = run_dir / "selection-v1.json"
+    first = json.loads(first_path.read_text(encoding="utf-8")) if first_path.exists() else {}
+    folder = lab.RESULTS / RETAKES_ID
+    (folder / "wav").mkdir(parents=True, exist_ok=True)
+    arms = [{"id": "retake", "label": "Neue Takes (Runde 2)", "role": "candidate", "method": "hybrid",
+             "description": "Neue Verfahren und mehr Kandidaten nach deinem Feedback."},
+            {"id": "round1", "label": "Runde 1", "role": "baseline", "description": "Der Take aus dem ersten Schnitt."},
+            {"id": "piece", "label": "Das Stück", "role": "candidate", "description": "Fertige Schnitte."},
+            {"id": "reference", "label": "Referenz", "role": "reference", "description": "Die Ausgangsreferenz des Profils."}]
+    takes, trials, offered = {}, [], {}
+
+    def take(record_id: str, arm: str, label: str) -> str:
+        record = by_id[record_id]
+        takes.setdefault(record_id, {"id": record_id, "arm": arm, "label": label, "audio": {"file": record["wav"], "run": args.name},
+                                     "text": record["text"], "instruct": record.get("instruct"),
+                                     "metrics": {key: record.get(key) for key in ("wer", "identity", "identity_after", "f0_median", "duration_s",
+                                                                                  "max_gap_s", "speech_delay_s", "onset_event", "voiced_ratio")
+                                                 if record.get(key) is not None}})
+        return record_id
+
+    for line_id, (question, methods) in RETAKE_LINES.items():
+        offered[line_id] = []
+        for method, count in methods.items():
+            pool = sorted((r for r in records if r["experiment"] == "ours" and r.get("line") == line_id and r["method"] == method and r.get("gate")),
+                          key=lambda r: r["score"])
+            for record in pool[:count]:
+                take(record["id"], "retake", f"{line_id} · {LABELS.get(method, method)} · Take {record['take']}")
+                offered[line_id].append(record["id"])
+        before = first.get("ours", {}).get(line_id, {}).get("id")
+        if line_id == "L08" and before in by_id:  # the first cut's scream stays in the comparison ("louder, pleading")
+            take(before, "round1", f"{line_id} · Runde 1 ({by_id[before]['method']})")
+            offered[line_id].append(before)
+        for number, record_id in enumerate(offered[line_id], start=1):
+            trials.append({"id": f"cand-{line_id}-{number}", "kind": "rate", "take": record_id, "reference": "reference-merz",
+                           "criteria": ["expressiveness", "naturalness", "identity"], "question": question})
+    old = first.get("ours", {}).get("L15", {}).get("id")
+    new = selection["ours"]["L15"]["id"]
+    if old and old != new and old in by_id:
+        trials.append({"id": "ab-L15", "kind": "ab", "a": take(new, "retake", "L15 · neu: nach Identität der ersten Wörter gewählt"),
+                       "b": take(old, "round1", "L15 · Runde 1"), "criterion": "preference",
+                       "question": "Lachen: In welcher Fassung klingen die ersten Wörter nach dem Lachen („Neun Sekunden!“) nach Merz?"})
+    manifest = {
+        "schema_version": 1, "kind": "probe-run", "status": "needs-listening", "source": {"kind": "probe-run", "run": args.name},
+        "id": RETAKES_ID, "title": "„Achtzehn Sekunden“ Runde 2 - Schrei, Weinen, Lachen: welche Takes gehören ins Stück?", "hypothesis": "North Star",
+        "priority": 41,
+        "question": "Welche der neuen Takes für Schreien und Weinen sind echt, stabil und noch Merz - und hilft ein leiser Underscore dem Stück?",
+        "why": "Dein Feedback: der Wein-Take war defekt, das Schreien nur „flehend lauter“, die ersten Wörter nach dem Lachen nicht Merz. "
+               "Ob ein Schrei trägt oder bricht, hört kein Messwert - deshalb mehrere Kandidaten zur Auswahl.",
+        "baseline": "Die Takes des ersten Schnitts.",
+        "novelty": "Schauspiel per Vorführung (eine andere Stimme spielt die Zeile, die Performance wird auf die Zielstimme umgestimmt), "
+                   "gehörte Takes anderer Stimmen als Beispiel im Kontext, das gehörte Wein-Rezept mit mehr Kandidaten, Defekt-Prüfungen in der Auswahl.",
+        "listen_for": ["Bricht der Take irgendwo (Knacken, Rauschen, verschluckte Wörter)?", "Ist das Ereignis echt (Schrei, Schluchzen)?",
+                       "Noch dieselbe Stimme wie die Referenz?", "Bewerte ruhig streng: der beste Take je Zeile wandert danach ins Stück."],
+        "promising_if": "Je Zeile mindestens ein Take mit Natürlichkeit ≥ 4 und Ausdruck ≥ 4.",
+        "decision": "Die Bewertungen werden mit `showcase_northstar feedback` in overrides.json übernommen; danach neuer Schnitt und neues Video.",
+        "automated": {"summary": "Alle angebotenen Takes bestehen das automatische Tor (Text vollständig, Sprache beginnt nach dem Ereignis, kein Loch, "
+                                 "Identität beim Schreien ≥ 0,45). Angeboten: " + "; ".join(f"{k} {len(v)}" for k, v in offered.items())},
+        "publishable": False, "arms": arms, "takes": list(takes.values()), "trials": trials,
+    }
+    level_match(manifest, folder)
+    shutil.copyfile(run_dir / "refs" / "merz.wav", folder / "wav" / "reference-merz.wav")
+    manifest["takes"].append({"id": "reference-merz", "arm": "reference", "label": "Referenz · Friedrich Merz 20 s (lokal)",
+                              "audio": {"file": "wav/reference-merz.wav"}})
+    pieces = set()
+    for key, label in (("ours_full", "Vollversion, neuer Schnitt"), ("ours_full-score", "Vollversion, neuer Schnitt mit Underscore"),
+                       ("stock_full", "Vollversion Stock, neuer Schnitt")):
+        if key in mix:  # finished pieces keep their own levels: copied next to the experiment, not level-matched
+            take_id = key.replace("_", "-")
+            shutil.copyfile(run_dir / mix[key]["file"], folder / "wav" / f"{take_id}.wav")
+            manifest["takes"].append({"id": take_id, "arm": "piece", "label": label, "audio": {"file": f"wav/{take_id}.wav"},
+                                      "metrics": {"duration_s": mix[key]["duration_s"]}})
+            pieces.add(take_id)
+    if {"ours-full", "ours-full-score"} <= pieces:
+        manifest["trials"].append({"id": "ab-score", "kind": "ab", "a": "ours-full-score", "b": "ours-full", "criterion": "preference",
+                                   "question": "Derselbe Schnitt mit und ohne leisen Underscore (ab der Wein-Zeile): Was trägt das Stück besser?"})
+    if {"ours-full", "stock-full"} <= pieces:
+        manifest["trials"].append({"id": "ab-piece", "kind": "ab", "a": "ours-full", "b": "stock-full", "criterion": "preference",
+                                   "question": "Neuer Schnitt gegen Stock (vorläufig, bis deine Auswahl eingearbeitet ist): Welches Stück ist stärker?"})
+    write_experiment(folder, manifest)
+    print(f"experiment: {RETAKES_ID} ({len(manifest['trials'])} trials, offered {offered})", flush=True)
+
+
+def feedback(args) -> None:
+    """The owner's ratings of the retakes -> ``overrides.json`` (best take per line; naturalness counts most)."""
+    run_dir = lab.RESULTS / args.name
+    manifest = json.loads((lab.RESULTS / RETAKES_ID / "experiment.json").read_text(encoding="utf-8"))
+    path = lab.REPO / "data" / "studio-lab" / "feedback" / f"{RETAKES_ID}.jsonl"
+    if not path.exists():
+        print("no feedback yet", flush=True)
+        return
+    latest: dict[tuple[str, str], object] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        event = json.loads(line)
+        if event.get("kind") in ("rating", "choice") and event.get("trial_id"):
+            latest[(event["trial_id"], event.get("criterion") or "")] = event.get("value")
+    overrides_path = run_dir / "overrides.json"
+    overrides = json.loads(overrides_path.read_text(encoding="utf-8")) if overrides_path.exists() else {}
+    best: dict[str, tuple[float, str]] = {}
+    for trial in manifest["trials"]:
+        if not trial["id"].startswith("cand-"):
+            continue
+        line_id = trial["id"].split("-")[1]
+        values = {c: latest.get((trial["id"], c)) for c in ("naturalness", "expressiveness", "identity")}
+        if not isinstance(values["naturalness"], (int, float)) or values["naturalness"] < 3:
+            continue
+        total = 1.5 * values["naturalness"] + sum(v if isinstance(v, (int, float)) else 3 for v in (values["expressiveness"], values["identity"]))
+        if line_id not in best or total > best[line_id][0]:
+            best[line_id] = (total, trial["take"])
+    for line_id, (total, take_id) in best.items():
+        overrides.setdefault("ours", {})[line_id] = take_id
+        print(f"{line_id}: {take_id} (score {total})", flush=True)
+    choice = latest.get(("ab-L15", "preference"))
+    if isinstance(choice, str) and choice.startswith("ours-L15"):
+        overrides.setdefault("ours", {})["L15"] = choice
+        print(f"L15: {choice}", flush=True)
+    overrides_path.write_text(json.dumps(overrides, indent=1), encoding="utf-8")
+    print(f"overrides: {overrides}", flush=True)

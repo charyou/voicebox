@@ -1,0 +1,84 @@
+"""Studio audiogram export (tools/studio/audiogram.py): cue sheet + audio -> frames.
+
+The tool is Studio-owned and must work without the TTS server or an engine; these tests use a synthetic signal
+and temporary folders only. Encoding (ffmpeg) is not exercised here.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def audiogram():
+    spec = importlib.util.spec_from_file_location("audiogram_under_test", ROOT / "tools" / "studio" / "audiogram.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def piece(tmp_path_factory):
+    """Four seconds: a tone, a pause, a louder tone."""
+    sr = 24000
+    t = np.arange(4 * sr) / sr
+    audio = np.zeros(4 * sr, dtype=np.float32)
+    audio[: int(1.5 * sr)] = 0.2 * np.sin(2 * np.pi * 180 * t[: int(1.5 * sr)])
+    audio[2 * sr :] = 0.5 * np.sin(2 * np.pi * 320 * t[2 * sr :])
+    path = tmp_path_factory.mktemp("audiogram") / "piece.wav"
+    sf.write(str(path), audio, sr)
+    spec = {"title": "Test", "disclosure": "synthetic",
+            "speakers": {"a": {"label": "Anna", "style": "line"}, "b": {"label": "Die Stimme", "style": "orb"}},
+            "cues": [{"start": 0.0, "end": 1.5, "speaker": "a", "text": "Eins zwei drei."},
+                     {"start": 2.0, "end": 4.0, "speaker": "b", "text": "Vier fünf sechs sieben.", "mood": "shout", "text_start": 2.4, "event": "lacht"}],
+            "counters": [{"label": "ZEIT", "start": 0.5}]}
+    return path, spec
+
+
+def test_word_times_follow_the_cue_and_stay_ordered(audiogram, piece):
+    path, spec = piece
+    gram = audiogram.Audiogram(path, spec, "square")
+    first, second = gram.cues
+    words = first["_words"]
+    assert [word for word, _a, _b in words] == ["Eins", "zwei", "drei."]
+    assert all(a <= b for _w, a, b in words)
+    assert all(words[i][2] <= words[i + 1][1] + 1e-6 for i in range(len(words) - 1))
+    assert words[0][1] >= first["start"]
+    assert words[-1][2] <= first["end"] + 1e-6
+    assert second["_words"][0][1] >= second["text_start"]  # speech begins after the non-verbal event
+
+
+def test_chunks_split_long_lines_at_sentence_ends(audiogram):
+    timed = [(word, i * 0.1, i * 0.1 + 0.1) for i, word in enumerate(["Das", "ist", "ein", "Satz.", "Und", "noch", "ein", "deutlich", "längerer", "zweiter", "Satz", "hier."])]
+    parts = audiogram.chunks(timed, 20)
+    assert len(parts) >= 2
+    assert [word for part in parts for word, _a, _b in part] == [word for word, _a, _b in timed]
+    assert parts[0][-1][0].endswith(".")
+
+
+@pytest.mark.parametrize("fmt", ["short", "landscape", "square"])
+def test_frames_have_the_format_size_and_react_to_the_audio(audiogram, piece, fmt):
+    path, spec = piece
+    gram = audiogram.Audiogram(path, spec, fmt)
+    silent, loud = np.asarray(gram.frame(1.75)), np.asarray(gram.frame(3.0))
+    assert loud.shape == (audiogram.FORMATS[fmt][1], audiogram.FORMATS[fmt][0], 3)
+    assert loud.astype(np.int64).sum() > silent.astype(np.int64).sum()  # the stage lights up while a voice speaks
+
+
+def test_a_take_without_a_spec_is_one_cue(audiogram, piece):
+    path, _spec = piece
+    gram = audiogram.Audiogram(path, {"speakers": {"voice": {"label": "Emma"}}, "cues": []}, "square")
+    gram.cues[0]["text"] = "Ein einzelner Satz."
+    gram.set_texts()
+    assert len(gram.cues) == 1
+    assert len(gram.cues[0]["_words"]) == 3
+    assert np.asarray(gram.frame(0.5)).shape == (1080, 1080, 3)

@@ -200,3 +200,71 @@ model loaded. No timing of this run is a performance claim.
   VoiceDesign take is a new speaker and the figure would change voice between
   lines.
 - One seed, one script, one piece.
+
+## Round 2 — after the owner's listening (2026-11-24, night)
+
+Everything above describes the first cut (`final/`, `selection-v1.json`); it is kept unchanged. The owner answered
+`ns25-showcase-lines` completely (verdict "promising") and commented on two pieces of retake material. Findings:
+`LEARNINGS.md` L-2026-11-47.
+
+### What was heard, what caused it, what was done
+
+| Heard | Cause | Kind | Remedy |
+|---|---|---|---|
+| L10 crying: "technically broken, not sobbing, artefact" | 4.8 s of noise between the forced sob and the sentence; the rule's reward for slow crying had picked exactly this take | one bad take + a wrong rule | defect checks in the rule (speech must start after a forced event; no long hole; no doubled pitch); the slowness reward removed for crying |
+| L10 alternative: "not a great sob, we had more convincing crying" | the two-codebook sob keeps the speaker and weakens the crying | the method | back to the heard recipe (full replay + sad direction) with more candidates, and **acting by demonstration**: Jakob cries the line itself by that recipe, the performance is re-voiced as the clone |
+| L08 shouting: "louder, rather pleading — not really screaming" (identity 4) | the stacked reference was the clone's own, moderate shouting take | settings | a scream the owner had rated 5 (Markus) as the example: its clean first sentence re-voiced and stacked behind the original reference; and Markus screaming the line itself, re-voiced |
+| the re-voiced scream clip: "very convincing scream, but unstable, artefacts from the second sentence on" | whole-utterance re-voicing of a real scream loses words (23 %) | the method, for that clip | only the clean head is used as a reference; for the line itself many candidates, filtered by complete text |
+| L15 laugh: "super", but "the first words after it are not him" | the laughing voice carries over for about two seconds (identity 0.39, then 0.71) | take-level | 12 more candidates, picked by the identity of the first two seconds after the laugh (0.56 on the new take) |
+| stock L15: "terrible and broken" | the written "Hahaha!" derails Base on this voice | a stock technique that backfires | the stock line is spoken without the written laugh (stock keeps its own best practice, not a broken take) |
+| whispering 5 / 5 / 5, old narrator, giggle, calm lines | — | — | unchanged |
+
+### The second cut
+
+`final-v2/`: the same script, montage and levels; in our version only L08, L10 and L15 changed, in the stock
+version L10 and L15 (more candidates, plain text). Both versions now have 376 candidates. Picks are again automatic
+and **provisional** for L08 and L10: whether a scream breaks or a sob is real is exactly what no measure here hears.
+
+| Line | first cut | second cut (provisional) |
+|---|---|---|
+| L08 | own shouting take as example; F0 246 Hz, identity 0.64 | head of the heard scream as example; F0 362 Hz, spectral centroid +36 %, identity 0.67 (stock: 235 Hz, 0.76) |
+| L10 | in-context + two-codebook sob (defective) | Jakob's crying performance of the line, re-voiced with two codebooks; identity after the sob 0.64, text complete |
+| L15 | first two seconds after the laugh 0.39 | 0.56 |
+
+Text of every line of the new cuts: complete (ASR on the finished files). Length: ours 2:03, stock 1:38, short cut
+0:59 / 0:50.
+
+**Listening Lab `ns25b-showcase-retakes` (13 trials):** five scream candidates and five crying candidates to rate
+against the reference (acting by demonstration, the heard recipes, examples in context, and the first cut's
+scream), the new laugh against the old one, the cut with and without an underscore, and the new cut against stock.
+`python -m backend.benchmarks.showcase_northstar feedback` turns the ratings into `overrides.json` (best take per
+line, naturalness counts most; nothing below naturalness 3), then `select`, `mix --final final-v2`, and the video
+command below produce the final piece.
+
+### Sound design and music
+
+- The room tone and the two signals of the first cut stay. Nothing was added to the comparison files.
+- An **optional underscore** exists as a separate variant (`*_full-score.wav`, both versions): a synthesized pad
+  (`showcase_northstar_score.py`; four slow chords from D minor to C major, −37 dB) from the breakdown to the good
+  night, gone before the announcement. It was not heard by anyone; it is one A/B trial in the Lab. If it does not
+  help, it is simply not used.
+- Gemini's "Musik erstellen" was tried once in the owner's browser (2026-11-24): the request returned a text
+  prompt for another service instead of audio. No music was generated or downloaded.
+
+### Video
+
+`tools/studio/audiogram.py` is a reusable export tool (not showcase-specific): audio + cue sheet → MP4 for
+short-form, landscape or square. Each voice in the machine is a ring of light shaped by its live spectrum; the
+ring's character follows the line's register (thin and dashed for a whisper, hot and jagged for a shout,
+trembling and sagging for crying); the engineer in the room is a row of bars; captions light up word by word;
+forced events are labelled ("[lacht]"); the cast waits on a shelf; "ALTER DER STIMME" counts the clone's age; the
+disclosure "Alle Stimmen KI-generiert" is on screen for the whole video. Schema and usage:
+`tools/studio/README.md`. Videos: `video-v2/` in the run folder.
+
+```powershell
+$py = "backend\venv\Scripts\python.exe"
+& $py -m backend.benchmarks.showcase_northstar_video --final final-v2 --mix ours_short --format short
+& $py -m backend.benchmarks.showcase_northstar_video --final final-v2 --mix ours_full --format landscape
+```
+
+The video is a presentation of the unchanged mix; it adds nothing to the audio.

@@ -51,6 +51,7 @@ CAST = {
 WHISPER = "Whisper softly and secretively, very quiet and breathy."
 SAD = "Speak in a sad, broken voice, slow, sobbing and close to tears."
 SHOUT = "Scream at the top of your voice, extremely loud, furious and strained."
+SHOUT2 = "Scream in rage at the top of your lungs: extremely loud, furious, strained, every word shouted, the voice cracking."
 LAUGHING = "Start with a short laugh, then speak while laughing, amused and delighted."
 JOY = "Speak with growing excitement and joy, energetic, bright and fast."
 D = {
@@ -72,6 +73,10 @@ D = {
 
 # Asset-building texts (never part of the piece)
 SHOUT_REF_TEXT = "Raus hier, sofort! Ich habe Ihnen tausendmal gesagt, dass Sie das lassen sollen!"
+SHOUT2_REF_TEXT = "Das ist doch völlig inakzeptabel! Ich lasse mir das nicht länger bieten, hören Sie?!"
+# takes of other voices the owner rated 5 in session 24: donors of a delivery (re-voiced with two codebooks)
+CRY_DONORS = [("x24-laughter-20261124", f"laugh-cry-sob-prefix+sad-{voice}-0") for voice in ("jakob", "old", "markus")]
+SCREAM_DONORS = [("x24-census-20261124", f"census-hybrid-shout-c-{take}") for take in ("markus-0", "old-0", "jakob-0")]
 SOB_REF_TEXT = "Ich kann einfach nicht mehr, es ist alles zu viel. Ich habe so lange gewartet, und jetzt ist alles vorbei."
 MINE_TEXTS = [
     "Das glaubst du mir nie, was heute passiert ist, er ist einfach ins Wasser gefallen!",
@@ -82,16 +87,20 @@ MINE_TEXTS = [
 
 
 def variant(name: str, base: str = "vec", instruct: str | None = None, prefix: str | None = None, books: int = 16,
-      ref: str | None = None, steer: bool = False, prior: float = 0.0, cut: int | None = None) -> dict:
+      ref: str | None = None, steer: bool = False, prior: float = 0.0, cut: int | None = None, k: int | None = None,
+      donor: str | None = None) -> dict:
     """One rendering method of a line.
 
     ``base``: ``vec`` (speaker vector), ``icl`` (original reference in context), ``exref`` (asset ``ref`` in context
     instead of the original), ``stack`` (original reference followed by asset ``ref``). ``prefix``: event asset replayed
     with ``books`` codebooks (``cut`` limits its frames). ``steer``: whisper direction on Talker layer 20.
-    ``prior``: bonus in the selection score for methods with listening evidence.
+    ``prior``: bonus in the selection score for methods with listening evidence. ``k``: candidates (default ``--k``).
+    ``base="revoice"``: acting by demonstration - voice ``donor`` performs the line with the direction, and the
+    performance is replayed with ``books`` codebooks on the row of the line's own voice (the donor's words and
+    delivery, the row's speaker).
     """
     return {"name": name, "base": base, "instruct": instruct, "prefix": prefix, "books": books, "ref": ref, "steer": steer,
-            "prior": prior, "cut": cut}
+            "prior": prior, "cut": cut, "k": k, "donor": donor}
 
 
 def line_spec(line: str, who: str, mode: str, text: str, gap_ms: int, variants: list[dict], stock_text: str | None = None,
@@ -122,14 +131,34 @@ LINES = [
     line_spec("L07", "jule", "soft", "Du bist ein Stimmklon. Du bist ungefähr eine Minute alt.", 700,
       [variant("vec_gentle", "vec", D["gentle"], prior=0.05), variant("icl", "icl")], short=True),
     line_spec("L08", "merz", "shout", "Eine Minute?! Ich habe ein Land zu regieren! Ich habe Termine! Holen Sie mich sofort hier raus!", 350,
-      [variant("stack_shout", "stack", SHOUT, ref="shout_merz", prior=0.05), variant("vec_shout", "vec", SHOUT), variant("icl_shout", "icl", SHOUT)],
+      [variant("stack_shout", "stack", SHOUT, ref="shout_merz", prior=0.05), variant("vec_shout", "vec", SHOUT), variant("icl_shout", "icl", SHOUT),
+       # round 2 - heard: "louder, pleading, not really screaming": a heard scream of another voice as the example
+       variant("stack_screamdonor", "stack", SHOUT, ref="shout_merz_rv", k=8),
+       variant("stack_shout2", "stack", SHOUT2, ref="shout2_merz", k=8),
+       variant("stack_shout_hard", "stack", SHOUT2, ref="shout_merz", k=8),
+       # heard: the re-voiced scream reference itself is unstable from its second sentence on - cleaner examples
+       variant("stack_screamhead", "stack", SHOUT, ref="shout_merz_rv_head", k=8),
+       variant("stack_screamjakob", "stack", SHOUT, ref="shout_merz_rv_jakob", k=8),
+       # heard: "the scream itself is very convincing" (the re-voiced clip) - so the donor screams this line itself
+       variant("revoice_markus_b2", "revoice", SHOUT, donor="markus", books=2, k=12),
+       variant("revoice_markus_b3", "revoice", SHOUT, donor="markus", books=3, k=12)],
       short=True),
     line_spec("L09", "jule", "soft", "Das bist nicht du. Das ist der andere. Der echte.", 800,
       [variant("vec_calm", "vec", D["calm"], prior=0.05), variant("icl", "icl")], short=True),
     line_spec("L10", "merz", "sob", "Dann habe ich ja nie irgendetwas gesagt. Kein einziges Wort war von mir. Ich bin nur ein Echo.", 900,
       [variant("stack_sob2", "stack", SAD, prefix="sob", books=2, ref="sob_merz", prior=0.05),
        variant("vec_sob2", "vec", SAD, prefix="sob", books=2), variant("vec_sob16", "vec", SAD, prefix="sob", books=16),
-       variant("icl_sob2", "icl", SAD, prefix="sob", books=2)], short=True, slow=True),
+       variant("icl_sob2", "icl", SAD, prefix="sob", books=2),
+       # round 2 - heard: the chosen take was defective, the two-codebook sob "not as good as the crying we had":
+       # back to the recipe that was heard (full replay on a vector row) and crying by example
+       variant("vec_sob16_r2", "vec", SAD, prefix="sob", books=16, k=8, prior=0.1),
+       variant("vec_sob4", "vec", SAD, prefix="sob", books=4, k=8),
+       variant("stackcry_sob16", "stack", SAD, prefix="sob", books=16, ref="cry_merz_rv", k=8),
+       variant("stackcry", "stack", SAD, ref="cry_merz_rv", k=8),
+       variant("stackown_sob16", "stack", SAD, prefix="sob", books=16, ref="cry16_merz", k=8),
+       # acting by demonstration: Jakob cries this line by the heard recipe, the performance is re-voiced as the clone
+       variant("revoice_jakob_b2", "revoice", SAD, prefix="sob", donor="jakob", books=2, k=12),
+       variant("revoice_jakob_b3", "revoice", SAD, prefix="sob", donor="jakob", books=3, k=12)], short=True),
     line_spec("L11", "alter", "soft", "Na, na. Nicht weinen, Junge. Wir sind doch auch noch da.", 650,
       [variant("vec_grandpa", "vec", D["grandpa"], prior=0.05), variant("icl", "icl"), variant("vec_warm", "vec", D["warm"]),
        variant("icl_grandpa", "icl", D["grandpa"])]),
@@ -150,8 +179,11 @@ LINES = [
       [variant("icl_ownlaugh", "icl", D["relieved"], prefix="laugh_merz", prior=0.05),
        variant("vec_ownlaugh", "vec", D["relieved"], prefix="laugh_merz"),
        variant("icl_donorlaugh2", "icl", D["relieved"], prefix="laugh_donor", books=2),
-       variant("vec_donorlaugh2", "vec", D["relieved"], prefix="laugh_donor", books=2)],
-      stock_text="Hahaha! Neun Sekunden! Und er lacht. Also gut. Dann fange ich eben jetzt an."),
+       variant("vec_donorlaugh2", "vec", D["relieved"], prefix="laugh_donor", books=2),
+       # round 2 - heard: "super", but the first words after the laugh are not him: more candidates, picked by the
+       # identity of the two seconds after the laugh
+       variant("icl_ownlaugh_r2", "icl", D["relieved"], prefix="laugh_merz", k=12, prior=0.05)]),
+    # stock round 2: the written "Hahaha!" take was heard as "terrible and broken" - a careful stock production drops it
     line_spec("L16", "merz", "soft", "Mein erster eigener Satz: Ich bin gern hier.", 700,
       [variant("icl_solemn", "icl", D["solemn"], prior=0.1), variant("vec_solemn", "vec", D["solemn"])], slow=True),
     line_spec("L17", "jule", "soft", "Wisst ihr was? Ich lass euch heute Nacht einfach an. Gute Nacht.", 900,
@@ -281,6 +313,58 @@ def assets(args) -> None:
     expressive_ref("sob_merz", SOB_REF_TEXT, SAD, lambda n: lab.Control(prefix=[sob] * n, prefix_books=2),
                    lambda m: (m["wer"] > 0.1, not m.get("onset_event"), -m["identity"]))
 
+    # 3b) round 2: heard-good crying and screaming takes of other voices, re-voiced as the clone (two codebooks)
+    def donor_ref(key, donors, score, head: tuple[str, float, float] | None = None):
+        """``head = (text, from_s, to_s)``: keep only the first sentence of the re-voiced clip, cut at the quietest
+        frame in that span (heard 2026-11-24: the re-voiced scream is expressive but breaks from its second sentence
+        on - whole utterances do not survive re-voicing intact)."""
+        if key in store["refs"] and not (head and int(store["refs"][key]["codes"].shape[0]) < 20):  # a first cut was too short
+            return
+        found = []
+        for run_name, record_id in donors:
+            records = json.loads((lab.RESULTS / run_name / "records.json").read_text(encoding="utf-8"))
+            record = next(r for r in records if r["id"] == record_id)
+            codes = lab.encode_reference(wrapper, lab.RESULTS / run_name / record["wav"]).long().to("cuda")
+            result = lab.generate(wrapper, [{"text": record["text"], "vector": merz}], seed=args.seed,
+                                  control=lab.Control(prefix=[codes], prefix_books=2), cap=int(codes.shape[0]))
+            converted = result["codes"][0][: int(codes.shape[0])]
+            wav = lab.decode(wrapper, [converted])[0][0]
+            sr = 24000
+            text = record["text"]
+            if head:
+                import numpy as np
+
+                hop = len(wav) / int(converted.shape[0])
+                low, high = int(head[1] * lab.FRAME_HZ), int(head[2] * lab.FRAME_HZ)
+                level = [float(np.mean(np.square(wav[int(i * hop) : int((i + 1) * hop)]))) for i in range(low, high)]
+                at = low + int(np.argmin(level))
+                converted, text = converted[:at], head[0]
+                wav = lab.decode(wrapper, [converted])[0][0]
+            info = {**lab.prosody(wav, sr), "wer": lab.wer(text, asr.transcribe(wav, sr)),
+                    "identity": scorer.similarity(scorer.embed((wav, sr)), merz), "donor": record_id, "frames": int(converted.shape[0])}
+            found.append((score(info), info, converted, wav, text))
+        found.sort(key=lambda item: item[0])
+        _, info, code, wav, text = found[0]
+        sf.write(str(run.dir / "refs" / f"{key}.wav"), wav, 24000)
+        store["refs"][key] = {"codes": code.long().cpu(), "text": text, "source": f"{info['donor']} (rated 5 by the owner), re-voiced with two codebooks"}
+        note(asset=key, **{k: info.get(k) for k in ("donor", "wer", "identity", "f0_median", "rms_db_mean", "voiced_ratio")},
+             all=[(item[1]["donor"], item[1]["wer"], item[1].get("f0_median"), item[1]["identity"]) for item in found])
+
+    donor_ref("cry_merz_rv", CRY_DONORS, lambda m: (m["wer"] > 0.3, m["wer"] - m["identity"]))
+    donor_ref("shout_merz_rv", SCREAM_DONORS, lambda m: (m["wer"] > 0.3, -(m.get("f0_median") or 0) / 300 + m["wer"]))
+    donor_ref("shout_merz_rv_head", SCREAM_DONORS[:1], lambda m: 0, head=("Raus hier, sofort!", 1.8, 2.6))
+    donor_ref("shout_merz_rv_jakob", SCREAM_DONORS[2:], lambda m: 0)
+    # a second own shouting take: two examples in the stacked context instead of one
+    expressive_ref("shout_b_merz", SHOUT2_REF_TEXT, SHOUT2, None, lambda m: (m["wer"] > 0.1, m["identity"] < 0.4, -(m.get("f0_median") or 0)))
+    if "shout2_merz" not in store["refs"] and "shout_b_merz" in store["refs"]:
+        a, b = store["refs"]["shout_merz"], store["refs"]["shout_b_merz"]
+        store["refs"]["shout2_merz"] = {"codes": torch.cat([a["codes"], b["codes"]]), "text": a["text"] + " " + b["text"],
+                                        "source": "two own shouting takes (vector + direction) in a row"}
+    # the clone's own crying take by the heard recipe (full replay of the sob, vector row, sad direction)
+    expressive_ref("cry16_merz", SOB_REF_TEXT, SAD, lambda n: lab.Control(prefix=[sob] * n, prefix_books=16),
+                   lambda m: (m["wer"] > 0.1, not m.get("onset_event"), (m.get("speech_start_s") or 9) > 2.0,
+                              abs((m.get("f0_median") or 0) - 230.0)))
+
     # 4) whispering references in the row's own voice: whispering takes of other voices, re-voiced with two codebooks (B1)
     pairs = [p for p in torch.load(lab.RESULTS / WHISPER_RUN / "pairs-whisper-self.pt") if p["selected"]]
     for who in ("jule", "merz"):
@@ -337,10 +421,16 @@ def render_ours(args, run, store) -> None:
         person = cast[line["who"]]
         for v_index, variant in enumerate(line["variants"]):
             tag = f"{line['id']}-{variant['name']}"
-            if tag in done and not args.redo:
+            if args.only and variant["name"] not in args.only:
+                continue
+            if tag in done and not (args.redo or args.only):
                 continue
             if (variant["prefix"] and variant["prefix"] not in events) or (variant["ref"] and variant["ref"] not in refs):
                 print(f"skip {tag}: asset missing", flush=True)
+                continue
+            k = variant.get("k") or args.k
+            if variant["base"] == "revoice":
+                _revoice(args, run, wrapper, line, variant, tag, k, index, person, events)
                 continue
             row = {"text": line["text"], "vector": person["vector"], "instruct": variant["instruct"]}
             ref_code = None
@@ -359,16 +449,16 @@ def render_ours(args, run, store) -> None:
                 prefix = events[variant["prefix"]]["codes"].to("cuda")
                 if variant["cut"]:
                     prefix = prefix[: variant["cut"]]
-                control = lab.Control(prefix=[prefix] * args.k, prefix_books=variant["books"])
+                control = lab.Control(prefix=[prefix] * k, prefix_books=variant["books"])
             context = rt.steering(wrapper, {20: whisper_direction[20]}, alpha=1.0, decay=0.99) if variant["steer"] else None
             seed = args.seed + 1009 * index + 101 * v_index
-            rows = [dict(row) for _ in range(args.k)]
+            rows = [dict(row) for _ in range(k)]
             if context is not None:
                 with context:
                     result = lab.generate(wrapper, rows, seed=seed, control=control, non_streaming=ref_code is None)
             else:
                 result = lab.generate(wrapper, rows, seed=seed, control=control, non_streaming=ref_code is None)
-            wavs, sr = lab.decode(wrapper, result["codes"], [ref_code] * args.k if ref_code is not None else None)
+            wavs, sr = lab.decode(wrapper, result["codes"], [ref_code] * k if ref_code is not None else None)
             for take, (wav, codes) in enumerate(zip(wavs, result["codes"], strict=True)):
                 record = run.add("ours", tag, line["who"], wav, sr, text=line["text"], instruct=variant["instruct"], take=take,
                                  line=line["id"], mode=line["mode"], method=variant["name"], base=variant["base"], prefix=variant["prefix"],
@@ -379,6 +469,43 @@ def render_ours(args, run, store) -> None:
                 torch.save(codes.to(torch.int16).cpu(), run.dir / "wav" / f"{record['id']}.codes.pt")
             run.save()
             print(f"ours/{tag}: {result['wall_s']:.1f}s, frames {result['frames']}", flush=True)
+
+
+DONOR_VECTORS = {"markus": ("x24-laughter-20261124", "markus"), "jakob": ("x24-laughter-20261124", "jakob"),
+                 "old": ("x24-laughter-20261124", "old")}
+
+
+def _revoice(args, run, wrapper, line, variant, tag, k, index, person, events) -> None:
+    """Acting by demonstration: the donor voice performs the line, the performance is replayed on the row's voice."""
+    import soundfile as sf
+    import torch
+
+    run_name, key = DONOR_VECTORS[variant["donor"]]
+    donor_vector = torch.load(lab.RESULTS / run_name / "reference_vectors.pt")[key]
+    seed = args.seed + 1009 * index + 7  # the same donor performances for every codebook count of this line
+    control = lab.Control(prefix=[events[variant["prefix"]]["codes"].to("cuda")] * k) if variant["prefix"] else None  # the donor's own event, full replay
+    donor = lab.generate(wrapper, [{"text": line["text"], "vector": donor_vector, "instruct": variant["instruct"]} for _ in range(k)], seed=seed,
+                         control=control)
+    donor_wavs, sr = lab.decode(wrapper, donor["codes"])
+    (run.dir / "donors").mkdir(exist_ok=True)
+    for take, wav in enumerate(donor_wavs):
+        sf.write(str(run.dir / "donors" / f"{line['id']}-{variant['donor']}-{take}.wav"), wav, sr)
+    prefixes = [codes.long() for codes in donor["codes"]]
+    rows = [{"text": line["text"], "vector": person["vector"]} for _ in range(k)]
+    result = lab.generate(wrapper, rows, seed=seed + 1, control=lab.Control(prefix=prefixes, prefix_books=variant["books"]),
+                          cap=max(int(p.shape[0]) for p in prefixes))
+    codes = [c[: int(p.shape[0])] for c, p in zip(result["codes"], prefixes, strict=True)]
+    wavs, sr = lab.decode(wrapper, codes)
+    for take, (wav, code) in enumerate(zip(wavs, codes, strict=True)):
+        record = run.add("ours", tag, line["who"], wav, sr, text=line["text"], instruct=variant["instruct"], take=take, line=line["id"],
+                         mode=line["mode"], method=variant["name"], base="revoice", prefix=None, prefix_books=None, ref_asset=None,
+                         steer=False, prior=variant["prior"], seed=seed, identity_ref=line["who"],
+                         prefix_frames=int(events[variant["prefix"]]["codes"].shape[0]) if variant["prefix"] else 0, donor_event=variant["prefix"],
+                         revoiced_books=variant["books"], donor=variant["donor"], donor_wav=f"donors/{line['id']}-{variant['donor']}-{take}.wav",
+                         engine="hybrid t=0.3")
+        torch.save(code.to(torch.int16).cpu(), run.dir / "wav" / f"{record['id']}.codes.pt")
+    run.save()
+    print(f"ours/{tag}: donor {donor['wall_s']:.1f}s + re-voice {result['wall_s']:.1f}s, frames {[int(c.shape[0]) for c in codes]}", flush=True)
 
 
 def render_stock(args, run, store) -> None:
@@ -405,9 +532,13 @@ def render_stock(args, run, store) -> None:
         torch.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)
         text = line["stock_text"]
-        k = args.k * len(line["variants"])  # as many candidates per line as the other version gets over all its methods
-        wavs, sr = wrapper.generate_voice_clone(text=[text] * k, language=["German"] * k, voice_clone_prompt=[prompts[line["who"]]] * k,
-                                                max_new_tokens=qwen_frame_budget([text]))
+        k = sum(v.get("k") or args.k for v in line["variants"])  # as many candidates as the other version gets over all its methods
+        wavs = []
+        for start in range(0, k, 16):
+            n = min(16, k - start)
+            part, sr = wrapper.generate_voice_clone(text=[text] * n, language=["German"] * n, voice_clone_prompt=[prompts[line["who"]]] * n,
+                                                    max_new_tokens=qwen_frame_budget([text]))
+            wavs.extend(part)
         for take, wav in enumerate(wavs):
             run.add("stock", tag, line["who"], wav, sr, text=text, take=take, line=line["id"], mode=line["mode"],
                     method="base_icl", base="icl", prior=0.0, seed=seed, identity_ref=line["who"], script_text=line["text"],
@@ -435,11 +566,19 @@ def evaluate(args) -> None:
     run = lab.Run(args.name)
     store = torch.load(run.dir / "assets.pt")
     vectors = {who: item["vector"] for who, item in store["cast"].items()}
-    lab.evaluate_run(run, reference_vectors=vectors)
+    scorer = lab.Scorer()
+    lab.evaluate_run(run, scorer=scorer, reference_vectors=vectors)
     for row in run.records:
-        if "onset_event" not in row:
+        if "onset_event" not in row or "max_gap_s" not in row:
             wav, sr = run.audio(row)
             row.update(_onset(wav, sr))
+            row.update(_defects(wav, sr, row.get("prefix_frames") or 0))
+            if row.get("prefix_frames"):  # is the speech after the event still the speaker? (heard: "the first words are not him")
+                start = int(row["prefix_frames"] / lab.FRAME_HZ * sr)
+                for name, seconds in (("identity_after", 6.0), ("identity_first", 2.0)):
+                    piece = wav[start : start + int(seconds * sr)]
+                    if len(piece) > sr:
+                        row[name] = scorer.similarity(scorer.embed((piece, sr)), vectors[row["voice"]])
         if row.get("asr") is not None:
             # a laugh or sob may be transcribed ("Haha"), and the stock text spells its laugh: neither is a word error
             script = row.get("script_text") or row["text"]
@@ -448,6 +587,29 @@ def evaluate(args) -> None:
             row["wer"] = min(lab.wer(row["text"], spoken), lab.wer(script, spoken), lab.wer(script, _without_interjections(spoken, script)))
     run.save()
     select(args)
+
+
+def _defects(wav, sr: int, prefix_frames: int) -> dict:
+    """Defects the first round's rule could not see (the owner heard one): speech that does not start after the event,
+    and a hole in the middle of a take. Levels per 80 ms frame relative to the loud parts of the take."""
+    import numpy as np
+
+    y = np.asarray(wav, dtype=np.float32)
+    hop = int(sr * 0.08)
+    n = len(y) // hop
+    if n < 8:
+        return {"speech_delay_s": 0.0, "max_gap_s": 0.0}
+    level = 20 * np.log10(np.sqrt(np.mean(y[: n * hop].reshape(n, hop) ** 2, axis=1)) + 1e-9)
+    level -= np.percentile(level, 95)
+    loud = level > -15
+    start = next((k for k in range(prefix_frames, n - 6) if loud[k : k + 6].sum() >= 5), n)
+    quiet = level < -30
+    gap = longest = 0
+    last = max(k for k in range(n) if level[k] > -25) if (level > -25).any() else n
+    for k in range(min(start, n), last):
+        gap = gap + 1 if quiet[k] else 0
+        longest = max(longest, gap)
+    return {"speech_delay_s": round((start - prefix_frames) * 0.08, 2), "max_gap_s": round(longest * 0.08, 2)}
 
 
 NUMBERS = {"1": "eine", "3": "drei", "9": "neun", "18": "achtzehn", "20": "zwanzig"}
@@ -472,19 +634,27 @@ def _without_interjections(hypothesis: str, reference: str) -> str:
     return " ".join(keep)
 
 
-def _score(row: dict, neutral_f0: float | None) -> tuple[bool, float]:
+def _score(row: dict, neutral: dict) -> tuple[bool, float]:
     """(passes the gate, score - lower is better). The same rule for both versions.
 
-    Gate: complete text, no runaway, not another voice (voiced modes). Score: what the line needs - a voiceless
-    whisper at a usable level and pace, a raised voice that is still the speaker, the forced event audible, a slow
-    pace where the script asks for it - plus the encoder identity, which is a neutral-speech measure and only a
-    tie-breaker for strong deliveries.
+    Gate: complete text, no runaway, not another voice (voiced modes), speech starts after a forced event, no hole
+    in the take, no doubled pitch under crying. Score: what the line needs - a voiceless whisper at a usable level
+    and pace, a raised and strained voice that is still the speaker, the forced event audible and the speech after it
+    still the speaker - plus the encoder identity, a neutral-speech measure that is only a tie-breaker for strong
+    deliveries. Round 2 (after listening): the reward for slow crying is gone - it had picked a take with four
+    seconds of noise between the sob and the sentence.
     """
     mode, wer = row["mode"], row.get("wer", 1.0)
     cps = row.get("chars_per_s", 12.0)
     identity = row.get("identity") or 0.0
+    f0, neutral_f0 = row.get("f0_median") or 0.0, neutral.get("f0")
     limit = 0.34 if mode == "whisper" else (0.0 if len(row["text"]) < 20 else 0.12)
-    ok = not row.get("runaway") and wer <= limit and cps >= 3.5 and (mode == "whisper" or identity >= 0.2)
+    ok = not row.get("runaway") and wer <= limit and cps >= 3.5 and (mode in ("whisper", "sob") or identity >= 0.2)
+    # a pause is not a defect (the laugh take heard as "super" pauses 1.5 s, a solemn line wants one): only a long hole
+    # fails. The delay rule is for forced events only - a line that opens with "Moment." or "Äh." starts late by design.
+    ok = ok and (row.get("max_gap_s") or 0.0) <= 2.0
+    if row.get("prefix_frames"):
+        ok = ok and (row.get("speech_delay_s") or 0.0) <= 0.9
     score = 2.0 * wer - row.get("prior", 0.0)
     if mode == "whisper":
         voiced = row.get("voiced_ratio")
@@ -494,19 +664,29 @@ def _score(row: dict, neutral_f0: float | None) -> tuple[bool, float]:
         else:  # no whisper: do not chase low voicing into degraded takes, prefer the take that is the speaker
             score += 1.0 - identity
     elif mode == "shout":
-        f0 = row.get("f0_median") or 0.0
-        strength = min(f0 / neutral_f0, 1.6) if neutral_f0 else min(f0 / 150.0, 1.6)
-        score += -2.0 * strength - identity  # a shout has to be a shout first; among shouts the speaker decides
+        strength = min(f0 / neutral_f0, 1.7) if neutral_f0 else min(f0 / 150.0, 1.7)
+        if neutral.get("centroid") and row.get("centroid_hz"):  # vocal effort: a strained voice is brighter, not only higher
+            strength += min(row["centroid_hz"] / neutral["centroid"], 1.35)
+        ok = ok and identity >= 0.45  # heard: the clone has to stay recognisable while shouting
+        score += -1.5 * strength - 1.5 * identity  # beyond a clear shout, more pitch buys nothing; the speaker does
     elif mode in ("sob", "laugh"):
         if row.get("prefix") and not row.get("onset_event"):
             score += 0.5  # the forced event is not audible as an onset
-        score += -0.6 * identity
+        after = row.get("identity_first" if mode == "laugh" else "identity_after")
+        score += -0.6 * (after if after is not None else identity)
+        if mode == "sob":
+            if neutral_f0:
+                ok = ok and f0 <= 2.3 * neutral_f0  # a doubled pitch is not this speaker crying
+            # heard: the two-codebook sob is "not as good as the crying we had" (full replay + sad direction), and a
+            # take without any forced sob is unproven - both rank behind the heard recipe and its descendants
+            books = row.get("prefix_books") if row.get("prefix") else (16 if row.get("donor_event") else None)
+            score += 0.6 if books is not None and books < 16 else (0.3 if books is None else 0.0)
     elif mode == "sniff":
         score += -0.4 * identity + 0.01 * ((row.get("rms_db_mean") or -25.0) + 25.0) + 0.05 * max(0.0, 6.0 - cps)
     else:
         score += -identity + 0.05 * max(0.0, 6.0 - cps)
     if BY_ID[row["line"]].get("slow"):
-        score += 0.04 * cps  # slower is closer to what the script asks for (and to the crying takes heard in session 24)
+        score += 0.04 * cps  # slower is closer to what the script asks for
     return ok, round(score, 3)
 
 
@@ -519,17 +699,16 @@ def select(args) -> None:
         rows = [r for r in run.records if r["experiment"] == version and "wer" in r]
         if not rows:
             continue
-        neutral: dict[str, float] = {}
+        neutral: dict[str, dict] = {}
         for who in CAST:
-            values = [r["f0_median"] for r in rows if r["voice"] == who and r["mode"] == "neutral" and r.get("f0_median")]
-            if values:
-                neutral[who] = lab.median(values)
+            calm = [r for r in rows if r["voice"] == who and r["mode"] == "neutral"]
+            neutral[who] = {"f0": lab.median([r.get("f0_median") for r in calm]), "centroid": lab.median([r.get("centroid_hz") for r in calm])}
         picks = {}
         for line in LINES:
             candidates = [r for r in rows if r["line"] == line["id"]]
             if not candidates:
                 continue
-            scored = sorted(((*_score(r, neutral.get(r["voice"])), r) for r in candidates), key=lambda item: (not item[0], item[1]))
+            scored = sorted(((*_score(r, neutral.get(r["voice"], {})), r) for r in candidates), key=lambda item: (not item[0], item[1]))
             for ok, score, r in scored:
                 r["gate"], r["score"] = ok, score
             forced = (overrides.get(version) or {}).get(line["id"])
@@ -624,7 +803,7 @@ def _sfx(sr: int, rng):
     return {"click": click, "beep": beep, "bed": bed}
 
 
-def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps: dict[str, int] | None = None):
+def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps: dict[str, int] | None = None, score: bool = False):
     """Montage of the picked takes: trim, level per mode, gaps, stereo positions, optional room bed and signals."""
     import numpy as np
 
@@ -678,6 +857,13 @@ def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps
         for start, signal in events:
             stop = min(start + len(signal), total)
             out[start:stop] += signal[: stop - start, None]
+    if score:  # optional underscore from the breakdown to the good night; never under the closing announcement
+        from backend.benchmarks.showcase_northstar_score import pad
+
+        at = {c["line"]: c for c in cues}
+        if "L10" in at and "L20" in at:
+            resolve = at.get("L16", at["L20"])["start_s"]
+            out += pad(total, sr, at["L10"]["start_s"] - 0.6, resolve, at["L20"]["end_s"] + 1.2)
     # soft-knee limiter instead of a global rescale: both versions keep the same absolute speech levels
     knee, ceiling = 0.7, 0.98
     over = np.abs(out) > knee
@@ -690,7 +876,7 @@ def mix(args) -> None:
 
     run = lab.Run(args.name)
     selection = json.loads((run.dir / "selection.json").read_text(encoding="utf-8"))
-    final = run.dir / "final"
+    final = run.dir / args.final
     final.mkdir(exist_ok=True)
     full = [line["id"] for line in LINES if line["id"] not in CUT_FROM_FULL]
     short = [line["id"] for line in LINES if line["short"] and line["id"] not in SHORT_SKIP]
@@ -702,11 +888,12 @@ def mix(args) -> None:
             print(f"{version}: lines without a take: {missing}", flush=True)
             continue
         full_gaps = {"L04": 450, "L10": 750, "L17": 750, "L18": 700, "L21": 1900}
-        for name, ids, design, gaps in (("full", full, True, full_gaps), ("full-dry", full, False, full_gaps), ("short", short, True, short_gaps)):
-            audio, sr, cues = _assemble(run, picks, ids, sound_design=design, gaps=gaps)
+        for name, ids, design, gaps in (("full", full, True, full_gaps), ("full-dry", full, False, full_gaps), ("short", short, True, short_gaps),
+                                        ("full-score", full, True, full_gaps)):
+            audio, sr, cues = _assemble(run, picks, ids, sound_design=design, gaps=gaps, score=name.endswith("-score"))
             path = final / f"achtzehn-sekunden_{version}_{name}.wav"
             sf.write(str(path), audio, sr, subtype="PCM_16")
-            report[f"{version}_{name}"] = {"file": f"final/{path.name}", "duration_s": round(len(audio) / sr, 2), "cues": cues}
+            report[f"{version}_{name}"] = {"file": f"{args.final}/{path.name}", "duration_s": round(len(audio) / sr, 2), "cues": cues}
             print(f"{path.name}: {len(audio) / sr:.1f} s", flush=True)
     (final / "mix.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
 
@@ -765,7 +952,9 @@ def report(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["assets", "render", "evaluate", "select", "mix", "lab", "report"])
+    parser.add_argument("command", choices=["assets", "render", "evaluate", "select", "mix", "lab", "report", "feedback"])
+    parser.add_argument("--final", default="final", help="mix/lab: folder of the cut inside the run folder (round 2: final-v2)")
+    parser.add_argument("--round", type=int, default=1, help="lab: 2 builds the retakes experiment")
     parser.add_argument("--name", default=NAME)
     parser.add_argument("--version", default="ours", choices=["ours", "stock"])
     parser.add_argument("--seed", type=int, default=2511)
@@ -773,12 +962,13 @@ def main() -> None:
     parser.add_argument("--attempts", type=int, default=3, help="assets: batches of 16 while mining the clone's own laugh")
     parser.add_argument("--lines", nargs="*", help="render: only these lines")
     parser.add_argument("--redo", action="store_true")
+    parser.add_argument("--only", nargs="*", help="render (ours): only these methods, again")
     parser.add_argument("--table", type=int, default=0, help="select: print the best N candidates per line")
     args = parser.parse_args()
-    if args.command == "lab":
-        from backend.benchmarks.showcase_northstar_lab import build
+    if args.command in ("lab", "feedback"):
+        from backend.benchmarks import showcase_northstar_lab as lab_builder
 
-        build(args)
+        {"lab": lab_builder.retakes if args.round == 2 else lab_builder.build, "feedback": lab_builder.feedback}[args.command](args)
         return
     {"assets": assets, "render": render, "evaluate": evaluate, "select": select, "mix": mix, "report": report}[args.command](args)
 

@@ -1529,6 +1529,56 @@ one listener, not as a measurement.
   (`records.json`, `selection.json`, `comparison.json`, `assets.json`), seed 2511.
 - **Status:** implemented · technically tested · measured on ROCm (automated, candidate pool) · not listened · experimental.
 
+## L-2026-11-47 · The showcase heard: where the controls hold, what the selection rule missed, and acting by demonstration keeps the words on the model's own takes
+
+Owner verdicts of 2026-11-24 (night) on `ns25-showcase-lines` (16 trials, complete; verdict "promising") and two
+spoken notes on the retake material. One listener, one take per cell.
+
+- **Heard, clear:** all nine line comparisons went to our version. Whispering by a re-voiced reference stacked
+  behind the original reference: identity 5, expressiveness 5, naturalness 5 on the real-speaker clone, and "clearly
+  better" than steering. The clone's own laugh as a prefix: 5 / 5 / 4, "super". Jule's whisper "very good". The
+  stacked shouting reference was preferred to the vector take (identity 4, expressiveness 5, naturalness 4) —
+  "louder, rather pleading, not really screaming".
+- **Heard, defects:**
+  1. The chosen crying take (in-context clone + two-codebook sob) was "technically broken, not sobbing, an
+     artefact" (naturalness 1). Frame analysis: 4.8 s of low-level noise between the forced sob and the sentence.
+     The round-1 rule had *rewarded* it — "slower is closer to crying" preferred the 10.3 s take. A forced event
+     needs the check "speech starts within 0.9 s after the prefix"; 16 of 96 prefix takes fail it.
+  2. The alternative with the two-codebook sob on the vector row: "not a great sob; we had clearly more convincing
+     crying" — the open question of `s24d` is answered for this voice: two codebooks keep the speaker and weaken
+     the crying. The heard recipe stays full replay + sad direction.
+  3. "The first words after the laugh are not him, then clearly him": the encoder identity of the first two
+     seconds after the prefix is 0.39 on that take against 0.71 over six seconds — a measure that reproduces the
+     remark and is now the laugh criterion.
+  4. The stock take with a written "Hahaha!" was "terrible and broken"; the stock version now speaks that line
+     without it (L-2026-11-46: identity median 0.21 with the written laugh).
+  5. A two-codebook re-voicing of a heard scream (as a reference clip): "much more expressive, the scream itself
+     is very convincing, but unstable and with artefacts from the second sentence on" — matching its 23 % word
+     errors.
+- **Acting by demonstration on the model's own takes (M1, clean case):** another voice performs the *line itself*
+  with the heard recipe (Markus screams it, Jakob cries it with the full sob prefix); the performance is replayed
+  on the clone's row with two or three codebooks.
+
+  | | text complete (WER 0) | identity to the clone, median (encoder) |
+  |---|---:|---:|
+  | scream, 2 codebooks | 9 / 12 | 0.38 |
+  | scream, 3 codebooks | 10 / 12 | 0.21 |
+  | crying, 2 codebooks | 11 / 12 | 0.45 (after the sob: 0.48; best take 0.64) |
+  | crying, 3 codebooks | 12 / 12 | 0.11 |
+
+  42 of 48 performances keep every word — against WER +0.1 … +0.4 for re-voiced real recordings (L-2026-11-44).
+  The speaker switches between two and three codebooks, earlier than the "between two and four" of the real-clip
+  ladder. For crying, this is the only method that gives the clone a non-trivial identity (0.48 against −0.1 … 0.2
+  for every full-replay sob). **Unheard:** whether the performance survives as crying and screaming is in
+  `ns25b-showcase-retakes`.
+- **Selection rules that did harm:** rewarding slowness (defect 1); a speech-delay gate on lines that open with
+  "Moment." or "Äh." (they start late by design — the gate is for forced events only); a pause penalty (the laugh
+  heard as "super" pauses 1.5 s, a solemn line wants one). A rule derived from one defect must be checked against
+  the takes that were heard as good before it is applied to everything.
+- **Evidence:** Lab feedback (`listening_digest --only ns25`), `showcase_northstar.py` (`_defects`, `_revoice`,
+  `_score`), run `ns25-showcase-20261124` (`records.json`, `selection-v1.json`, `selection.json`).
+- **Status:** heard items subjectively qualified (n = 1) · acting by demonstration measured (ASR, encoder), not listened · experimental.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

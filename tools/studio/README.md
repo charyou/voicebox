@@ -133,3 +133,29 @@ surface are documented in
 
 A context-free prompt for the next implementation session is available in
 [`tools/studio/NEXT-SESSION-PROMPT.md`](NEXT-SESSION-PROMPT.md).
+
+## Audiogram: a finished audio file as a captioned video
+
+`tools/studio/audiogram.py` is a standalone export tool (numpy, Pillow and the
+`ffmpeg` binary; no engine, no server). It turns an audio file plus a cue
+sheet into an MP4 for short-form (1080x1920), landscape or square video: one
+stage on which the active speaker is a ring of light shaped by the live
+spectrum (or a row of bars for a speaker marked as a person in the room),
+captions in short chunks that light up word by word, the cast on a shelf with
+the active speaker lit, and an optional always-visible disclosure line.
+
+```powershell
+python tools\studio\audiogram.py --audio piece.wav --spec piece.audiogram.json --out piece.mp4 --format short
+python tools\studio\audiogram.py --audio take.wav --text "One sentence." --speaker "Emma" --out take.mp4
+python tools\studio\audiogram.py --audio piece.wav --spec piece.audiogram.json --still 12.5 --out frame.png
+```
+
+The spec is the whole interface (`title`, `subtitle`, `disclosure`,
+`speakers` with `label` / `color` / `style`, `cues` with `start` / `end` /
+`speaker` / `text` and optionally `mood`, `text_start`, `event`, and
+`counters`); the module docstring has the schema. Word times are estimated
+from the energy inside each cue, so a cue sheet with line times is enough.
+Any producer of cue sheets can use it - the first one is the showcase montage
+(`backend/benchmarks/showcase_northstar_video.py`); Podcast jobs already hold
+the same information (speaker, text, order, pauses) and are the natural next
+adapter. Rendering takes about 0.08 s per frame at 1080x1920.

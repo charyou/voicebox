@@ -31,18 +31,39 @@ production inference path, checkpoint or Studio code changed.
 - **Docs:** production sheet `docs/research/showcase-achtzehn-sekunden.md`;
   `LEARNINGS.md` L-2026-11-46; handoff.
 
+- **Round 2 after the owner's listening** (L-2026-11-47): defect checks and
+  listening-derived criteria in the selection rule; new methods for the two
+  lines heard as weak — acting by demonstration (`base="revoice"`: a donor
+  voice performs the line, the performance is replayed with two or three
+  codebooks on the clone's row), heard takes of other voices as stacked
+  examples, the heard crying recipe with more candidates; stock drops the
+  written laugh that broke its take; second cut in `final-v2/` (first cut
+  kept), Lab experiment `ns25b-showcase-retakes`, `feedback` command that
+  turns the ratings into `overrides.json`.
+- **`tools/studio/audiogram.py`** (new, reusable): audio + cue sheet →
+  captioned, audio-reactive MP4 in short, landscape and square formats;
+  rings whose character follows the line's register, bars for a person in
+  the room, word-by-word captions from energy-based word times, cast shelf,
+  counter, always-visible disclosure. `showcase_northstar_video.py` is the
+  first cue-sheet producer; `tools/studio/README.md` documents the spec.
+- **`showcase_northstar_score.py`:** an optional synthesized underscore as a
+  separate mix variant (never in the comparison files).
+
 ### Verification
 
 Both versions rendered on ROCm (236 candidates each), evaluated (ASR,
 prosody, identity, onset rule), selected and mixed; text of every line of the
 finished cuts checked by ASR; levels of all finished files within 0.7 dB, no
 clipping; experiments read back through the Studio companion including audio.
-Ruff clean on the new modules. Not done: any listening; backend suite and
-Studio checks (no product code changed).
+Ruff clean on the new modules. Round 2: 376 candidates per version, second
+cut checked by ASR, 6 audiogram tests, stills of all three formats inspected,
+short and full videos rendered. Not done: listening to round 2; backend
+suite and Studio typecheck (no product code changed).
 
 ### Files changed
 
-- `backend/benchmarks/{showcase_northstar.py,showcase_northstar_lab.py}`
+- `backend/benchmarks/showcase_northstar{,_lab,_video,_score}.py`
+- `tools/studio/audiogram.py`, `tools/studio/README.md`, `backend/tests/test_studio_audiogram.py`
 - `docs/research/showcase-achtzehn-sekunden.md`, `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`
 
 ## Session 24 — 2026-11-24 — Listening evidence merged; crying robust; the codebook split and events anywhere; age and accent at the listener's limit

@@ -7,6 +7,34 @@
 checkpoint and no Studio code was changed.** Production sheet (idea, script, cast, methods per line, effort,
 measures, limits): `docs/research/showcase-achtzehn-sekunden.md`. Findings: `LEARNINGS.md` L-2026-11-46.
 
+**Update, same night — round 2 after the owner's listening.** The owner answered `ns25-showcase-lines` (16 trials,
+verdict "promising") and commented on retake material; details and causes: `LEARNINGS.md` L-2026-11-47, production
+sheet section "Round 2". The table and notes below describe the first cut and are kept for the record.
+
+| Round 2 | Result | Label |
+|---|---|---|
+| Heard | all nine line comparisons to our version; whisper by re-voiced reference 5 / 5 / 5 on the clone; own laugh "super" | heard, clear |
+| Heard defects | crying take broken (4.8 s of noise after the forced sob — the rule had rewarded slowness); two-codebook sob weaker than "the crying we had"; shout "pleading, not screaming"; first words after the laugh "not him"; stock "Hahaha!" take broken; a re-voiced scream clip "convincing but unstable" | heard |
+| Selection rule | defect checks (speech starts after a forced event, no long hole, no doubled pitch), identity of the first two seconds after a laugh, vocal effort for shouts; three over-reaching checks withdrawn after testing them against takes heard as good | implemented |
+| Acting by demonstration | another voice performs the line by a heard recipe, the performance is re-voiced as the clone: 42 of 48 keep every word; crying identity 0.48 against ≤ 0.2 for every full-replay sob | measured · not listened |
+| Second cut `final-v2/` | only L08, L10, L15 changed (stock: L10, L15); 376 candidates per version; text complete; **L08 and L10 are provisional** until the owner has chosen | implemented · not listened |
+| Audiogram tool | `tools/studio/audiogram.py` + 6 tests: audio + cue sheet → captioned, audio-reactive MP4 (short, landscape, square); README section | implemented · tested · stills inspected |
+| Underscore | optional synthesized pad as a separate mix variant; Gemini music returned no audio | implemented · not listened |
+
+- **Waiting in the Listening Lab:** `ns25b-showcase-retakes` (13 trials: five scream and five crying candidates to rate
+  against the reference, new laugh vs old, cut with vs without underscore, new cut vs stock).
+- **After the owner rated:** `python -m backend.benchmarks.showcase_northstar feedback` (ratings → `overrides.json`), then
+  `select`, `mix --final final-v2`, `lab --round 2 --final final-v2`, and
+  `python -m backend.benchmarks.showcase_northstar_video --final final-v2 --mix ours_short --format short` (and
+  `--mix ours_full --format landscape`).
+- **Files:** first cut `final/` + `selection-v1.json` (unchanged), second cut `final-v2/`, videos `video-v2/`, donor
+  performances `donors/`.
+- **Incident:** a failed write emptied the still uncommitted `tools/studio/audiogram.py` once (an invalid `newline`
+  argument truncates the file before raising); it was rewritten from the session's context and staged. New files are
+  staged early since then.
+- Tests run in round 2: `backend/tests/test_studio_audiogram.py` (6 passed); Ruff clean on the five showcase modules,
+  the tool and the test. Not run: backend suite, Studio typecheck (no product code changed).
+
 **Nothing of this session has been listened to.** All takes were chosen by one automatic rule.
 
 | Item | Result | Label |
@@ -65,11 +93,14 @@ Ruff clean on both modules. The Lab experiments were read back through the compa
   are for local listening; passing files on is the owner's decision.
 - Drive G: is nearly full (11 GB free at the start of the session; the run folders are about 180 MB).
 
-**Exact next action:** listen to `ns25-showcase` (two blind comparisons, about six minutes), then to
-`ns25-showcase-lines`. Where an alternative wins or a line fails, put its take id into `overrides.json` and
-re-run `select`, `mix`, `lab`. The verdict on the piece decides the two open product questions of session 24
-together: event building blocks and delivery by example as experimental Voice Lab methods, and Hybrid
-in-context cloning in the served engine.
+**Exact next action:** listen to `ns25b-showcase-retakes` (13 trials, about ten minutes) and rate the scream and
+crying candidates strictly. Then run `showcase_northstar feedback`, `select`, `mix --final final-v2`,
+`lab --round 2 --final final-v2` and re-render the two videos: that is the final piece. If no crying candidate
+reaches naturalness 4, the next step is not another grid but more donor performances (other voices, other seeds)
+through the acting-by-demonstration path, which is the only method that kept both the words and a measurable part
+of the clone's identity. The verdicts also settle the open product questions of session 24 (event building blocks,
+delivery by example, Hybrid in-context cloning in the served engine) and whether acting by demonstration (M1)
+becomes the next research focus.
 
 ---
 
