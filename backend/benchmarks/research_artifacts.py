@@ -46,8 +46,29 @@ ARTEFACTS = {
     "x24-laughter-20261124/steer-laugh-onset.pt": ("onset steering directions from two laughs (H39, no effect)", PROBE + "laugh_probe render"),
     "x24-capabilities-20261124/acts-vd-dataset.pt": ("layer-mean Talker activations of the 960 labelled design takes (H37/H41)",
                                                      PROBE + "capability_probe acts"),
+    "x24-real-speakers-20261124/clips.pt": ("speaker vectors + Whisper features of 4,445 labelled Common Voice clips (H45)",
+                                             PROBE + "real_speaker_probe vectors"),
+    "x24-real-speakers-20261124/real-age.pt": ("age regressor and old-minus-young directions from real speakers (H45)",
+                                                PROBE + "real_speaker_probe decode"),
+    "x24-real-speakers-20261124/accent-meter.pt": ("Austrian/Swiss accent meter and phonetic age estimate on Whisper features (H47)",
+                                                    PROBE + "real_speaker_probe decode"),
+    "x24-real-speakers-20261124/acts-real.pt": ("layer-mean Talker activations of 296 real clips (accent steering, no effect)",
+                                                 PROBE + "real_speaker_probe acts"),
     "d23-distill-06b-20261123/lora-design-06b-fixed.pt": ("voice-design LoRA for the 0.6B CustomVoice Talker (H35)",
                                                         PROBE + "distill_probe train --steps 1500 --suffix fixed"),
+}
+
+
+# Evaluation-only downloads (user-level Hugging Face cache, never loaded by a generation path).
+EVALUATION_DOWNLOADS = {
+    "audio_event_classifier": {"repo": "MIT/ast-finetuned-audioset-10-10-0.4593", "revision": "f826b80d28226b62986cc218e5cec390b1096902",
+                               "use": "event_screen.py: AudioSet probabilities as a screen (not a verdict)", "licence": "BSD-3-Clause"},
+    "common_voice_german": {"repo": "fsicoli/common_voice_22_0 (dataset; community mirror of Mozilla Common Voice 22.0)",
+                            "revision": "ae911de250fe9375d08e2daa2105b671d659d446",
+                            "files": ["transcript/de/{test,dev,other}.tsv", "audio/de/test/de_test_0.tar", "audio/de/dev/de_dev_0.tar",
+                                      "audio/de/other/de_other_0.tar"],
+                            "use": "real_speaker_probe.py: self-reported age and accent of real speakers", "licence": "CC0-1.0",
+                            "note": "clips stay local; reference clips of contributors are for local research listening only"},
 }
 
 
@@ -105,7 +126,8 @@ def learned() -> list[dict]:
 def snapshot(_args) -> None:
     previous = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else {}
     manifest = {"schema_version": 1, "note": "Weights are not in git. This manifest pins them; see backend/benchmarks/research_artifacts.py.",
-                "checkpoints": checkpoints(previous.get("checkpoints", {})), "hybrid": hybrid_recipe(), "learned_artefacts": learned()}
+                "checkpoints": checkpoints(previous.get("checkpoints", {})), "hybrid": hybrid_recipe(), "learned_artefacts": learned(),
+                "evaluation_downloads": EVALUATION_DOWNLOADS}
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
     MANIFEST.write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {MANIFEST.relative_to(REPO)} ({len(manifest['learned_artefacts'])} learned artefacts)")

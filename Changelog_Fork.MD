@@ -6,7 +6,7 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
-## Session 24 — 2026-11-24 — Listening evidence merged, laughter prefixes, capability census, age score, reference order v2
+## Session 24 — 2026-11-24 — Listening evidence merged; crying and own-voice laughs heard to work; real-speaker age and accent; reference order v3
 
 Branch `research/unified-hybrid-expressive`. Research only for inference: no
 production inference path changed.
@@ -37,6 +37,19 @@ production inference path changed.
   `docs/research/expressive-reference-spec.md` rewritten as an Eleven v4 pilot
   of 32 clips with verified v4 facts (L-2026-11-38) and the manifest template
   `expressive-reference-pilot.csv`; the take he asked to keep saved as a voice.
+- **Afternoon, after the owner answered `s24-age-dial` and `s24b-own-laugh-and-sob`**
+  (L-2026-11-39…42, harvest section 7): crying rated 5/5 on four voices with a
+  sob prefix plus sad direction; own-voice laugh prefixes 4/4; the age dial
+  needs the direction (4 of 4) and the label score fails on the female voice.
+  `event_screen.py` (AudioSet classifier, evaluation only): usable for
+  whispering and breathy laughs, not for giggles or the sobbing the owner heard.
+  `real_speaker_probe.py` (Common Voice German, 1,676 speakers): accent is not
+  in the speaker vector but in pronunciation; an age regressor from real
+  speakers agrees with 7 of 9 owner verdicts and doses age in years; in-context
+  clones of accented speakers carry the accent by the meter; accent steering
+  shows nothing. `laugh_probe cry`: robustness takes for crying. Four new
+  listening experiments (`s24c-*`, 61 trials). Reference order reduced to 16
+  clips (version 3).
 - **Reproducibility:** checkpoints and session-23 artefacts verified unchanged;
   laugh/sob prefixes, the onset direction and the activation dataset registered
   in `docs/research/model-artifacts.json`.
@@ -47,11 +60,18 @@ production inference path changed.
   passed; Ruff clean on the new modules. Broad backend suite: 327 passed, 7 skipped,
   2 failed (the two known environment-bound tests: `test_amd_gpu_detect::test_no_amd_via_wmi`,
   `test_progress::test_hf_progress_tracker`).
+- Afternoon: Ruff clean on the new and touched benchmark modules;
+  `research_artifacts verify` VERIFIED before and after registering four new
+  artefacts and the two evaluation downloads. No Studio or backend product code
+  changed in the afternoon.
+- The machine froze and was restarted at 15:55 while two GPU processes ran at
+  once (IOMMU error in the system log at 15:43, Kernel-Power 41); unattributed.
+  Later GPU jobs ran one at a time; result files and checkpoints were intact.
 - Not run: served-path measurements, PyInstaller build, any performance claim.
 
 ### Files changed
 
-- `backend/benchmarks/{listening_digest,capability_probe,capability_census,laugh_probe,research_experiments_s24,research_artifacts}.py`
+- `backend/benchmarks/{listening_digest,capability_probe,capability_census,laugh_probe,event_screen,real_speaker_probe,research_experiments_s24,research_artifacts}.py`
 - `tools/studio/lab_store.py`, `tools/studio/LAB.md`, `app/src/studio/ListeningLab.tsx`,
   `backend/tests/test_studio_lab_store.py`
 - `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`, `docs/harvest/2026-11-24-session-24.md`,

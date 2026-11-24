@@ -267,6 +267,43 @@ def own(args) -> None:
     take("cry-sob-prefix", list(VOICES), [CRY_TEXT], prefix_for=lambda _voice: sob)
 
 
+CRY_TEXTS = [  # robustness: a second sad text, an apology, and a sentence without any sad content
+    "Sie hat mir nie gesagt, dass sie geht. Ich stand am Bahnhof und habe einfach nur gewartet.",
+    "Es tut mir so leid. Ich wollte das alles nicht, wirklich nicht.",
+    "Der Bus fährt um halb neun, und das Paket liegt beim Nachbarn im ersten Stock.",
+]
+
+
+def cry(args) -> None:
+    """Does the sob prefix + sad direction hold on other texts and seeds? (The owner heard it on one text and seed.)"""
+    lab.setup()
+    import torch
+
+    run = lab.Run(args.name, seed=args.seed)
+    vectors = torch.load(run.dir / "reference_vectors.pt")
+    sob = torch.load(run.dir / "prefix-sob.pt")["codes"].long()
+    wrapper = lab.load("cv", hybrid_t=0.3)
+    wrapper.model.requires_grad_(False)
+    lab.generate(wrapper, [{"text": "Kurzer Aufwärmsatz.", "instruct": "A calm man."}], cap=48)
+    done = {r["variant"] for r in run.records}
+    for seed_index in range(args.seeds):
+        for variant, prefix in ((f"cry2-sad-instruct-s{seed_index}", False), (f"cry2-sob-prefix+sad-s{seed_index}", True)):
+            if variant in done:
+                continue
+            rows = [{"text": text, "vector": vectors[voice], "instruct": SAD} for voice in VOICES for text in CRY_TEXTS]
+            control = lab.Control(prefix=[sob.to("cuda") for _ in rows]) if prefix else None
+            result = lab.generate(wrapper, rows, seed=args.seed + 104729 * (seed_index + 1), control=control)
+            wavs, sr = lab.decode(wrapper, result["codes"])
+            index = 0
+            for voice in VOICES:
+                for text_index in range(len(CRY_TEXTS)):
+                    run.add("cry", variant, voice, wavs[index], sr, text=rows[index]["text"], instruct=SAD, take=text_index,
+                            identity_ref=voice, seed_index=seed_index, sob_prefix=prefix)
+                    index += 1
+            run.save()
+            print(f"cry/{variant}: {result['wall_s']:.1f}s frames {result['frames']}", flush=True)
+
+
 def evaluate(args) -> None:
     lab.setup()
     run = lab.Run(args.name)
@@ -295,7 +332,7 @@ def evaluate(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["render", "own", "evaluate", "summary"])
+    parser.add_argument("command", choices=["render", "own", "cry", "evaluate", "summary"])
     parser.add_argument("--name", default=NAME)
     parser.add_argument("--seed", type=int, default=2411)
     parser.add_argument("--seeds", type=int, default=3)
@@ -306,7 +343,7 @@ def main() -> None:
     parser.add_argument("--attempts", type=int, default=4, help="own: batches of 16 per voice while mining")
     parser.add_argument("--tag", default="", help="suffix for a repeat series of steering variants, e.g. R")
     args = parser.parse_args()
-    {"render": render, "own": own, "evaluate": evaluate, "summary": evaluate}[args.command](args)
+    {"render": render, "own": own, "cry": cry, "evaluate": evaluate, "summary": evaluate}[args.command](args)
 
 
 if __name__ == "__main__":

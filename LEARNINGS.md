@@ -1021,6 +1021,9 @@ Primary metric: server-measured inference ms per generated acoustic frame
   mined; for a blocked nose and singing there is no automated criterion yet.
 - **Status:** measured on ROCm (probe, n = 8 per cell) · subjectively qualified by one listener on 2 pre-selected takes per cell · experimental.
 
+- **Corrected 2026-11-24 (same day):** crying *is* reachable — not by instruction but with a sob prefix plus the sad
+  direction (rated 5/5 on four voices), see L-2026-11-39.
+
 ## L-2026-11-37 · An "apparent old age" score that agrees with listening; a dosed vector move ages every test voice by that score
 
 - **Score:** P("about eighty") from a logistic regression on the speaker
@@ -1066,6 +1069,11 @@ Primary metric: server-measured inference ms per generated acoustic frame
   `x24-capabilities-20261124` (`agecheck.json`, `summary-steer.json`), seed 2411.
 - **Status:** score checked against 12 owner judgements (in-sample) · dosed move measured on ROCm (n = 2 takes per voice and variant) · not listened (`s24-age-dial`) · experimental.
 
+- **Listened and re-measured 2026-11-24:** the move was heard as older in 3 of 4 voices and failed on the female voice;
+  with the direction 4 of 4 (L-2026-11-39). The score does not measure real age: correlation −0.01 with the age of
+  1,157 real speakers (L-2026-11-41). Use the real-speaker regressor for dosing; keep this score only as a marker of the
+  *performed* old voice.
+
 ## L-2026-11-38 · Eleven v4 as a reference system: facts that shape the order (checked 2026-11-24)
 
 - Verified against the official documentation, help centre, pricing and policy
@@ -1079,6 +1087,218 @@ Primary metric: server-measured inference ms per generated acoustic frame
   2026-10-09) restricts using output to train or improve models unless the
   governing terms allow it — the owner's clearance has to cover exactly that.
 - **Status:** external facts, checked once · re-check before a second batch.
+
+## L-2026-11-39 · Second listening round: crying is reachable with a sob prefix plus direction; own-voice laughs keep the person; the age dial needs the instruction
+
+Owner verdicts of 2026-11-24 on `s24-age-dial` (53 events) and
+`s24b-own-laugh-and-sob` (complete). One listener, one take per cell.
+
+- **Crying (H42) — corrects L-2026-11-36 ("crying is not reachable").** The
+  0.9 s onset the owner had called "more like crying or sobbing" (a laughter
+  steering take), replayed as a code prefix and followed by the direction
+  "sad, broken voice, slow, sobbing and close to tears" on a sad text:
+
+  | Voice | A/B against the direction alone | Rated: expressiveness / naturalness / identity | Owner note |
+  |---|---|---|---|
+  | Emma | direction alone preferred | 5 / 5 / 4 | "B shows real sobbing at the start, fluttering voice later. A is also VERY convincing"; sobbing audible mid-take (second 11) |
+  | Jakob | prefix + direction | 5 / 5 / 4 | "clear sobbing, extremely good. B [direction alone] is almost neutral" |
+  | old man | prefix + direction | 5 / 5 / 4 | "extremely strong"; direction alone "really sad, no breaking voice" |
+  | Markus | prefix + direction | 5 / 5 / cannot judge | "direction alone: sad, not sobbing, not convincing" |
+
+  The prefix **without** the direction is not a building block (Emma 3/3:
+  "afterwards she sounds normal, the transition is unnatural"; Jakob 4/4 "the
+  voice catches itself"). The direction alone reaches crying on one voice of
+  four. Male pitch rises strongly with the prefix (Jakob 112 → 241 Hz) and the
+  encoder identity is 0.02–0.61 — the owner still rated "plausibly the same
+  person" (4) three times. That was one text and one seed.
+  **Robustness run (not listened):** three
+  new texts (sad, apology, matter-of-fact) × 2 seeds × 4 voices = 24 takes per
+  arm: text complete (median WER 0, maximum 0.18), the prefix is reproduced in
+  23 of 24 takes (onset rule), encoder identity 0.16–0.19 against 0.41 for the
+  direction alone. Whether these are crying is for `s24c-crying-robust`.
+- **Own-voice laugh prefixes (H38b): 4/4** real laughs with a natural
+  transition (expressiveness 5, naturalness 5), identity 5 / 5 / 4 / 5; on Emma
+  her own laugh beats Jakob's giggle for identity (was 2). A laugh must come
+  from the voice itself; then the prefix keeps the person.
+- **"Crying" census takes picked by the onset screen** were heard as an
+  inward laugh with an intake of breath, a short breath, or a desperate voice
+  without sobbing — expressive (5) but not crying. The onset screen finds
+  *events*, not their kind.
+- **Age dial (H43):**
+
+  | Comparison | Result |
+  |---|---|
+  | vector moved to score 0.9 vs unchanged | older in 3 of 4 voices; **Emma: the unchanged take was chosen as older** although the score said 0.53 |
+  | identity / naturalness of the moved take | 4 / 5 (Jakob), 4 / 5 (Markus), 2 / 5 (old man), cannot judge / 4 (Emma) |
+  | moved + "very old" direction vs moved | **4 of 4** more credible as very old; naturalness 5, 5, 4, 5; identity 5 (Emma), 3, 3, cannot judge ("sounds 50–60 years older; conceivably the same person") |
+  | direction alone vs unchanged | 1 of 2 (Markus older, Jakob same) |
+
+  Owner: the older version is "less expressive … less variance or emotion"
+  (Jakob's F0 spread falls from 54 to 16 Hz). The score trained on VoiceDesign
+  labels failed on the female voice; see L-2026-11-41 for a score from real
+  speakers that gets this case right.
+- **Attribute steering (H41):** five of six comparisons "both bad" or "cannot
+  judge" for one reason — the steered take "starts normal and becomes quiet
+  from about second 1.5". Where the level held, the percept was there: "tired"
+  on Jakob won clearly ("almost falls asleep while talking"), on Emma "as if she
+  fell asleep, a bit too extreme", "raspy" on Emma "is rougher". Owner verdict
+  on the experiment: "promising, but there are apparently still bugs". The
+  level loss is not removed by level-matching (it happens inside the take).
+- **Evidence:** Lab store feedback (`listening_digest --only s24`), runs
+  `x24-capabilities-20261124`, `x24-laughter-20261124`.
+- **Status:** subjectively qualified (n = 1, one take per cell) · crying and own laughs: robustness not yet listened · experimental.
+
+## L-2026-11-40 · An AudioSet classifier as an independent ear: usable for whispering and breathy laughs, deaf to giggles and to the sobbing the owner heard
+
+- **Setup:** AST fine-tuned on AudioSet (527 classes; revision pinned in
+  `docs/research/model-artifacts.json`), evaluation only. 1,995 research takes
+  scored in 1 s windows (every 0.5 s in the first three seconds), event groups =
+  maximum over related classes (`event_screen.py`).
+- **Window length decides.** Against the 19 takes the owner confirmed as real
+  laughs, the laugh score of the first second separates them from 40 neutral
+  takes with AUC 0.96 (16 of 19 above the neutral maximum); a 2 s window gives
+  0.74, tiling a short window to ten seconds is worse. A 0.6–0.9 s event
+  drowns in the sentence that follows.
+- **Probabilities are tiny; only the comparison with neutral takes means
+  something.** Confirmed laughs score 0.008–0.47 (median 0.04); neutral takes
+  ≤ 0.02. A threshold of 0.5 would find nothing.
+- **By event kind** (peak over the take; neutral maximum in brackets):
+
+  | Heard by the owner | Classifier |
+  |---|---|
+  | breathy laugh prefix: 8/8 real laughs | 0.18 median, 8/8 above neutral (0.02) |
+  | Jakob's giggle prefix: 8/8 real laughs | 0.01 median, **0/8** above neutral |
+  | own-voice laughs: 4/4 | 4 of 8 takes above neutral |
+  | whispering (4 takes) | 0.32, 0.40, 0.68 and one miss at 0.004 (0.004) |
+  | shouting (4 takes) | 0.010–0.117 (0.024): ranked, margins small |
+  | **crying, rated 5/5 on four voices** (sob prefix + direction) | cry score 0.01, **below the neutral maximum** (0.06); 24 robustness takes: median 0.009, maximum 0.036 |
+  | "Sigh", "Gasp" | fire on neutral speech (95th percentile 0.67 / 0.58): unusable |
+
+- **Consequence:** it is a screen for sustained voice qualities (whispering,
+  possibly singing: one unlistened VoiceDesign take scores 0.70) and for one
+  laugh type. It cannot stand in for listening on crying, and it does not
+  replace the hand-made onset rule (which finds events but not their kind,
+  L-2026-11-39). Its strongest finds across the archive are mostly runaway and
+  degenerate takes; six plausible ones are queued for listening
+  (`s24c-classifier-finds`).
+- **Throughput note:** variable batch sizes made the scan 15× slower on this
+  runtime (≈ 2.4 s per take against 0.15 s with a fixed batch of 16 and
+  half-precision autocast).
+- **Evidence:** `event_screen.py` (`scan`, `validate`, `finds`), run
+  `x24-events-20261124` (`scan.json`, `validate.json`, `finds.json`; `scan-2s.json`
+  keeps the 2 s scores).
+- **Status:** technically tested against 35 owner verdicts (n = 1 listener) · finds not listened · experimental.
+
+## L-2026-11-41 · Real speakers: age is partly in the speaker vector, accent is not; VoiceDesign's "very old" is unrelated to real ageing
+
+Common Voice German 22.0 (CC0; three archives, 2.1 GB, community mirror at a
+pinned revision — see `docs/research/model-artifacts.json`): 4,445 clips of
+1,676 speakers with a self-reported age, accent or region. Speaker vectors from
+the Qwen Base encoder; phonetic features = mean Whisper-small encoder states.
+Five-fold cross-validation over speakers, 64 principal components.
+
+| Question | Speaker vector | Whisper layer 6 |
+|---|---:|---:|
+| Age in years, correlation / mean error (baseline 12.1 y; 1,157 speakers) | 0.53 / 10.2 y | 0.65 / 9.1 y |
+| Men 60+ vs ≤ 35 (77 vs 635) | 0.88 | 0.95 |
+| Men in their forties vs twenties (159 vs 312) | 0.76 | 0.82 |
+| Women 60+ vs ≤ 35 (**18** vs 125) | 0.71 | 0.75 |
+| Austrian vs German accent (150 vs 1,080 speakers) | **0.63** | **0.91** |
+| Swiss vs German accent (85 vs 1,080) | **0.58** | **0.89** |
+
+- **Accent is not a property of the speaker vector** (near chance) but of the
+  pronunciation (0.9). A saved voice — a vector — cannot carry a dialect; a
+  design brief that names one has nowhere to put it either (L-2026-11-34).
+- **Age is in both**, more in the pronunciation. Decades are separable on
+  average, not per speaker (error ≈ 10 years).
+- **The session-24 "old age" score does not measure real age:** its logit has
+  correlation −0.01 with the age of real speakers (mean P ≈ 0.05 in every
+  decade, including 75), and its direction is orthogonal to the real
+  old-minus-young direction (cosine 0.06 men, 0.09 women). VoiceDesign's
+  "about eighty" is a *performed* old voice. It agreed with the owner on
+  twelve synthetic takes (L-2026-11-37) and failed on Emma (L-2026-11-39).
+- **A regressor trained on the real speakers agrees with the owner's
+  age-dial verdicts without having seen them** (`RealAge`, predicted years of
+  the rendered takes):
+
+  | Take (two per voice) | Emma | Jakob | old man | Markus | Heard |
+  |---|---:|---:|---:|---:|---|
+  | unchanged | 28.1 | 36.6 | 39.0 | 38.3 | |
+  | "very old" direction only | 22.8 | 35.4 | 38.8 | 37.3 | Jakob same ✓, Markus older ✗ |
+  | VoiceDesign-label vector move (0.9) | 26.6 | 43.2 | 41.5 | 47.7 | men older ✓✓✓, **Emma not older ✓** |
+  | the same + direction | 21.1 | 53.0 | 54.0 | 56.1 | men clearly older ✓✓✓; Emma chosen as older ✗ |
+
+  Seven of nine comparisons agree; both misses involve the weakest part of the
+  regressor (women: 18 older speakers) or a margin of one year.
+- **Dosed move in years** (vector moved along the real old-minus-young
+  direction of its gender until the regressor predicts a target age; Hybrid,
+  4 voices × 2 texts, seed 2411):
+
+  | Target | predicted years, vector / phonetic (median) | per voice (Emma / Jakob / Markus / old man) | encoder identity | F0 spread |
+  |---|---:|---|---:|---:|
+  | unchanged | 32.5 / 37.7 | 27 / 32 / 37 / 39 | 0.67 | 53 Hz |
+  | 25 | 29.1 / 32.4 | 21 / 31 / 27 / 35 | 0.62 | 51 |
+  | 45 | 37.9 / 38.4 | 37 / 38 / 38 / 37 | 0.66 | 62 |
+  | 65 | 41.8 / 45.7 | 38 / 48 / 42 / 39 | 0.62 | 46 |
+  | 80 | 50.7 / 51.6 | 46 / 56 / 55 / 49 | 0.53 | 36 |
+  | 80 + "very old" direction | 44.3 / 49.8 | 44 / 49 / 46 / 39 | 0.31 | 20 |
+
+  The rendered age rises monotonically with the target in all four voices and
+  in two independent feature sets, but compressed (about 40 % of the requested
+  shift) — the same compression as in L-2026-11-37, so a closed loop is still
+  needed for an exact target. Identity and liveliness (F0 spread) fall less
+  than with the VoiceDesign-label move (identity 0.41 there). The direction on
+  top adds no years but the performed-old markers (the label score rises from
+  0.02 to 0.35, F0 spread 20 Hz): two different things are called "old".
+- **Caveats:** self-reported labels; lay recordings (age may correlate with
+  equipment); the regressor is applied to clean synthetic speech, where only
+  differences between takes of one experiment mean something.
+- **Evidence:** `real_speaker_probe.py` (`vectors`, `decode`, `render --parts age`,
+  `evaluate`), run `x24-real-speakers-20261124` (`decode.json`, `summary.json`,
+  `real-age.pt`).
+- **Status:** measured on ROCm · the agreement with nine owner verdicts is out-of-sample for the regressor · age steps not listened (`s24c-real-age-steps`) · experimental.
+
+## L-2026-11-42 · Dialect: in-context clones carry a reference's accent by the meter, vector clones do not; steering from real clips shows nothing
+
+- **Clones from accented real speakers** (Hybrid; a new standard-German
+  sentence; 25 reference speakers, 2 texts): accent meter = logistic regression
+  on Whisper layer-6 features, Austrian or Swiss against German-labelled
+  speakers.
+
+  | Reference class | meter on in-context clone | meter on vector-only clone | WER |
+  |---|---:|---:|---:|
+  | Austrian (2 speakers) | P(AT) 0.98 | 0.67 | 0.03 / 0.0 |
+  | Viennese (2) | P(AT) 0.91 | 0.07 | 0.0 |
+  | Swiss (2) | P(CH) 0.99 | 0.31 | 0.0 |
+  | German control (2) | P(AT) 0.01, P(CH) 0.10 | 0.02, 0.45 | 0.0 |
+
+  Encoder identity to the reference: 0.82 in context, 0.76 vector only. The
+  text is still read correctly, so what transfers is pronunciation colour, not
+  dialect words. **Bias to keep in mind:** the Austrian and Swiss references
+  were picked as the clearest by this same meter, and an in-context clone also
+  copies the room and microphone of its reference, which the meter may have
+  learned. The numbers say "worth listening to", not "works"
+  (`s24c-accent-clones`).
+- **Accent steering:** class-mean activation differences Austrian − German and
+  Swiss − German from 296 teacher-forced real clips (mean NLL 1.60), layers 12
+  and 20, 0.3 and 0.6 whisper units, three saved voices: the meter does not
+  move toward the target (Austrian: 0.31–0.57 against 0.67 unsteered; Swiss:
+  0.05–0.29 against 0.26); WER stays 0, level shifts by ±7 dB. No effect at this
+  data size — consistent with laughter (L-2026-11-35): a mean difference of
+  heterogeneous clips is not a steering direction.
+- **A less biased hint:** Bavarian-labelled speakers counted as *German* when
+  the meter was trained. Their in-context clones still score Austrian-like
+  (Upper Bavarian 0.98, two "Bayrisch" speakers 0.46 and 0.45) while their
+  vector-only clones do not (0.53, 0.01, 0.11) — the direction one would expect
+  from the dialect continuum, on references the meter had learned as negatives.
+- **Labels:** the keyword rule first filed "Niedersächsisch" under Saxon
+  (fixed); true Saxon (2 speakers), Bavarian (8) and one speaker who describes
+  himself as "erkältet, nasal" were rendered in a second pass. The corpus
+  splits used contain no larger dialect groups than Austrian (147 speakers) and
+  Swiss (84).
+- **Evidence:** `real_speaker_probe.py` (`acts`, `render --parts clone steer`,
+  `evaluate`), run `x24-real-speakers-20261124`.
+- **Status:** measured on ROCm (meter in-sample for the references) · not listened · experimental.
 
 ## How to maintain this document
 

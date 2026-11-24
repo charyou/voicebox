@@ -217,6 +217,38 @@
    "base": null
   },
   {
+   "path": "backend/tests/results/expressive/x24-real-speakers-20261124/clips.pt",
+   "what": "speaker vectors + Whisper features of 4,445 labelled Common Voice clips (H45)",
+   "bytes": 32900815,
+   "sha256": "1d7267bd90ca8e16e33a5f7976006560e5b038d9fbe298d5a5c2e833b23fd2d8",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.real_speaker_probe vectors",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-real-speakers-20261124/real-age.pt",
+   "what": "age regressor and old-minus-young directions from real speakers (H45)",
+   "bytes": 569243,
+   "sha256": "2f7b138bf23bad12469f49ad463471610b83216c71dc6e8438332a8de006b6a7",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.real_speaker_probe decode",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-real-speakers-20261124/accent-meter.pt",
+   "what": "Austrian/Swiss accent meter and phonetic age estimate on Whisper features (H47)",
+   "bytes": 204242,
+   "sha256": "7c81276fc0af88c58844e638e421969da75ba91cee0a330052372445bc89eda4",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.real_speaker_probe decode",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-real-speakers-20261124/acts-real.pt",
+   "what": "layer-mean Talker activations of 296 real clips (accent steering, no effect)",
+   "bytes": 34023671,
+   "sha256": "bcf32bcf223e1f218ae4a0dcc08bbee1572e819d58daf4f93f6f0323e6957b9f",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.real_speaker_probe acts",
+   "base": null
+  },
+  {
    "path": "backend/tests/results/expressive/d23-distill-06b-20261123/lora-design-06b-fixed.pt",
    "what": "voice-design LoRA for the 0.6B CustomVoice Talker (H35)",
    "bytes": 80860467,
@@ -224,5 +256,26 @@
    "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.distill_probe train --steps 1500 --suffix fixed",
    "base": null
   }
- ]
+ ],
+ "evaluation_downloads": {
+  "audio_event_classifier": {
+   "repo": "MIT/ast-finetuned-audioset-10-10-0.4593",
+   "revision": "f826b80d28226b62986cc218e5cec390b1096902",
+   "use": "event_screen.py: AudioSet probabilities as a screen (not a verdict)",
+   "licence": "BSD-3-Clause"
+  },
+  "common_voice_german": {
+   "repo": "fsicoli/common_voice_22_0 (dataset; community mirror of Mozilla Common Voice 22.0)",
+   "revision": "ae911de250fe9375d08e2daa2105b671d659d446",
+   "files": [
+    "transcript/de/{test,dev,other}.tsv",
+    "audio/de/test/de_test_0.tar",
+    "audio/de/dev/de_dev_0.tar",
+    "audio/de/other/de_other_0.tar"
+   ],
+   "use": "real_speaker_probe.py: self-reported age and accent of real speakers",
+   "licence": "CC0-1.0",
+   "note": "clips stay local; reference clips of contributors are for local research listening only"
+  }
+ }
 }

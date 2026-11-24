@@ -20,6 +20,7 @@ from backend.benchmarks.research_experiments_s23 import LABELS, VOICES, _safe_id
 LAUGH = "x24-laughter-20261124"
 CENSUS = "x24-census-20261124"
 STEER = "x24-capabilities-20261124"
+REAL = "x24-real-speakers-20261124"
 TARGET_DB, WHISPER_DB = -24.0, -32.0
 
 
@@ -246,10 +247,201 @@ def attribute_steering(server: str | None) -> dict | None:
         publishable=True)
 
 
+def _voice_refs(run: str) -> None:
+    """Reference clips of the saved voices are per run; reuse the copies of the laughter run when the server is down."""
+    import shutil
+
+    for prefix in VOICES.values():
+        source, target = RESULTS / LAUGH / "refs" / f"{prefix}.wav", RESULTS / run / "refs" / f"{prefix}.wav"
+        if source.exists() and not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+
+
+def real_age(server: str | None) -> dict | None:
+    """Age steps from a regressor trained on real speakers (Common Voice German)."""
+    b = Builder(REAL)
+    if "age-realage-80-emma-0" not in b.records:
+        return None
+    _voice_refs(REAL)
+    summary = json.loads((RESULTS / REAL / "summary.json").read_text(encoding="utf-8"))
+    none = b.arm("none", "Unverändert", "Gespeicherte Stimme, neutral.", "baseline", "direct")
+    step = b.arm("real", "Alters-Regler aus echten Sprechern", "Vektor verschoben, bis ein an 1.157 echten Sprechern gelernter Alters-Schätzer "
+                 "das Zielalter (65 bzw. 80) vorhersagt.", method="nudge")
+    plus = b.arm("realplus", "Alters-Regler (echt) + Regie", "Derselbe Vektor (Ziel 80) plus Regie „sehr alte Stimme“.", method="hybrid")
+    young = b.arm("young", "Verjüngt (Ziel 25)", "Derselbe Regler in die andere Richtung.", method="nudge")
+    for voice in VOICES:
+        ref = b.reference(VOICES[voice], server)
+        a = b.take(f"age-realage-none-{voice}-0", none, f"unverändert · {LABELS[voice]}")
+        c = b.take(f"age-realage-65-{voice}-0", step, f"Ziel 65 · {LABELS[voice]}")
+        d = b.take(f"age-realage-80-{voice}-0", step, f"Ziel 80 · {LABELS[voice]}")
+        e = b.take(f"age-realage-80+instruct-{voice}-0", plus, f"Ziel 80 + Regie · {LABELS[voice]}")
+        b.ab(f"real-{voice}-65", a, c, "Welche Aufnahme klingt älter?", "fit")
+        b.ab(f"real-{voice}-80", c, d, "Welche Aufnahme klingt älter?", "fit")
+        b.rate(f"real-{voice}-80-id", d, "Dieselbe Person wie die Referenz - nur älter? Natürlich? (Notiz: wie alt ungefähr?)",
+               ["identity", "naturalness"], reference=ref)
+        b.ab(f"real-{voice}-plus", d, e, "Welche klingt glaubwürdiger nach einem alten Menschen?", "fit", reference=ref)
+    for voice in ("old", "markus"):
+        a = b.take(f"age-realage-none-{voice}-0", none, f"unverändert · {LABELS[voice]}")
+        y = b.take(f"age-realage-25-{voice}-0", young, f"Ziel 25 · {LABELS[voice]}")
+        b.ab(f"real-{voice}-25", a, y, "Welche Aufnahme klingt jünger?", "fit")
+    years = "; ".join(f"{key.split('/')[1]}: {value['years']} / {value['years_phonetic']}" for key, value in summary.items()
+                      if key.startswith("age/"))
+    return b.manifest(
+        id="s24c-real-age-steps", title="Altersstufen aus echten Sprechern: 65 und 80 als Ziel, auch jünger", hypothesis="H45", priority=18,
+        question="Erzeugt ein Alters-Regler, der an echten Sprechern mit Altersangabe gelernt wurde, hörbar abgestufte Alter - bei gleicher Person?",
+        why="Dein Urteil zum ersten Regler: 3 von 4 Stimmen älter, mit Regie 4 von 4, aber „weniger expressiv“ und Identität teils unklar. "
+            "Der Regler aus VoiceDesign-Etiketten kennt nur „sehr alt“; echte Sprecher liefern Jahrzehnte.",
+        baseline="Dieselbe Stimme, derselbe Text und Seed unverändert.",
+        novelty="Altersrichtung und Dosierung aus 1.157 echten Sprechern (Common Voice Deutsch) statt aus Modell-Etiketten; Ziel in Jahren.",
+        listen_for=["Ist 80 hörbar älter als 65 - oder nur anders?", "Bleibt die Person besser erhalten als beim ersten Regler?",
+                    "Bleibt die Lebendigkeit (dein Einwand: älter = weniger expressiv)?",
+                    "Emma: wirkt der Regler bei der Frauenstimme (nur 18 ältere Sprecherinnen im Korpus)?"],
+        promising_if="65 schlägt „unverändert“ und 80 schlägt 65 bei mindestens drei Stimmen, Identität >= 4.",
+        decision="Vielversprechend -> Alters-Regler in Jahren als Voice-Lab-Methode (mit Regelkreis); sonst bleibt Vektor + Regie der beste Weg für „sehr alt“.",
+        automated={"summary": "Geschätztes Alter der Takes (Sprechervektor / Aussprache-Merkmale, Median über 4 Stimmen): " + years
+                              + ". Die Schätzer sind an echten Aufnahmen gelernt; auf synthetischer Sprache zählen nur die Unterschiede."},
+        publishable=True)
+
+
+ACCENT_CLASSES = {"at": "Österreichisch", "ch": "Schweizerdeutsch", "viennese": "Wienerisch", "tyrolean": "Tirolerisch", "bavarian": "Bairisch",
+                  "saxon": "Sächsisch", "swabian": "Schwäbisch", "hessian": "Hessisch", "berlin": "Berlin (laut Angabe erkältet/nasal)",
+                  "de": "Standarddeutsch (Kontrolle)"}
+
+
+def accent_clones() -> dict | None:
+    """Clones from real accented speakers: does in-context cloning carry an accent that a speaker vector cannot?"""
+    b = Builder(REAL)
+    records = [r for r in _records(REAL) if r["experiment"] == "clone" and r["take"] == 0 and (r.get("wer") or 0) <= 0.1]
+    if not records:
+        return None
+    icl = b.arm("icl", "Klon mit Referenz-Audio", "Sprechervektor plus die Referenzaufnahme als Kontext (wie „Faithful“).", method="hybrid")
+    vector = b.arm("vector", "Nur Sprechervektor", "Dieselbe Stimme nur als Vektor - so sind gespeicherte Stimmen im Hybrid heute.",
+                   "baseline", "direct")
+    steer = b.arm("steer", "Akzent-Steering", "Aktivierungsrichtung aus 110 echten Aufnahmen je Akzent auf einer gespeicherten Stimme.",
+                  method="hybrid")
+    none = b.arm("none", "Unverändert", "Gespeicherte Stimme ohne Steering.", "baseline", "direct")
+    by_voice: dict[str, dict[str, dict]] = {}
+    for record in records:
+        by_voice.setdefault(record["voice"], {})[record["variant"]] = record
+    order = list(ACCENT_CLASSES)
+    pairs = [pair for pair in by_voice.values() if "clone-icl" in pair and "clone-vector" in pair and pair["clone-icl"]["class"] in ACCENT_CLASSES]
+    used: dict[str, int] = {}
+    for pair in sorted(pairs, key=lambda pair: (order.index(pair["clone-icl"]["class"]), pair["clone-icl"]["voice"])):
+        record = pair["clone-icl"]
+        cls, label, voice = record["class"], record["accent_label"], record["voice"]
+        if cls == "berlin" and "erk" not in label.lower():
+            continue
+        limit = 2 if cls in ("at", "ch", "bavarian", "saxon") else 1
+        if used.get(cls, 0) >= limit or "nieders" in label.lower():
+            continue
+        used[cls] = used.get(cls, 0) + 1
+        ref = b.reference(voice, None)
+        a = b.take(record["id"], icl, f"Klon · {ACCENT_CLASSES[cls]}")
+        b.rate(f"clone-{voice}", a,
+               f"Angabe der Person: „{label}“. Hörst du diesen Akzent im Klon (neuer Satz)? Dieselbe Person? Natürlich?",
+               ["fit", "identity", "naturalness"], reference=ref)
+        if used[cls] == 1 and cls != "de":
+            c = b.take(pair["clone-vector"]["id"], vector, f"nur Vektor · {ACCENT_CLASSES[cls]}")
+            b.ab(f"clone-{voice}-vs-vector", a, c, "Welche Aufnahme trägt mehr vom Akzent der Referenz?", "fit", reference=ref)
+    for voice, variant, word in (("jakob", "accent-at_L20_a0.6", "österreichischen"), ("emma", "accent-ch_L12_a0.6", "schweizerischen")):
+        if f"accent-{variant}-{voice}-0" in b.records:
+            a = b.take(f"accent-accent-none-{voice}-0", none, f"unverändert · {LABELS[voice]}")
+            c = b.take(f"accent-{variant}-{voice}-0", steer, f"Steering · {LABELS[voice]}")
+            b.ab(f"steer-{voice}", a, c, f"In welcher Aufnahme hörst du eher einen {word} Einschlag? (Sonst „gleich“)", "fit")
+    if not b.trials:
+        return None
+    return b.manifest(
+        id="s24c-accent-clones", title="Dialekt und Akzent: trägt ein Klon den Akzent seiner Referenz?", hypothesis="H47", priority=19,
+        question="Übernimmt ein Klon mit Referenz-Audio den Akzent echter Sprecher (Österreich, Schweiz, Bairisch, Sächsisch ...) in einen neuen Satz?",
+        why="Dein Urteil: Dialekte per Beschreibung sind schlecht. Messung an 1.230 echten Sprechern: der Akzent steckt nicht im Sprechervektor "
+            "(Trennschärfe 0,58-0,63), wohl aber in der Aussprache (0,89-0,91). Ein Vektor allein kann also keinen Dialekt tragen.",
+        baseline="Dieselbe Stimme nur als Sprechervektor.",
+        novelty="Echte Dialektsprecher als Referenz (Common Voice, CC0, nur lokal); Vergleich Kontext-Klon gegen Vektor; Steering aus echten Aufnahmen.",
+        listen_for=["Akzent im neuen Satz hörbar - oder nur die Stimme?", "Trägt der Kontext-Klon mehr Akzent als der Vektor?",
+                    "Die Referenzen sind Laienaufnahmen (Raum, Mikrofon): bitte den Akzent beurteilen, nicht die Aufnahmequalität.",
+                    "„Erkältet“-Sprecher: hört man die verstopfte Nase im Klon?"],
+        promising_if="Kontext-Klone tragen den Akzent bei der Mehrzahl der Referenzen hörbar (Passung >= 4).",
+        decision="Vielversprechend -> Dialekt als „Referenz-Stil“: Stimme aus dem Vektor, Akzent aus einer Kontext-Referenz trennen; "
+                 "sonst Feintuning auf Dialektdaten.",
+        automated={"summary": "Akzent-Schätzer (aus Aussprache-Merkmalen, an denselben Sprechern gelernt, daher nur ein Hinweis): Österreich-Referenzen "
+                              "Klon 0,98 / nur Vektor 0,67; Schweiz 0,99 / 0,31; deutsche Kontrolle 0,01. Akzent-Steering: kein messbarer Effekt."},
+        publishable=False)
+
+
+def crying(server: str | None) -> dict | None:
+    """Robustness of the sob prefix + sad direction (new texts and seeds)."""
+    b = Builder(LAUGH)
+    if "cry-cry2-sob-prefix+sad-s0-emma-0" not in b.records:
+        return None
+    sad = b.arm("sad", "Nur Regie „traurig, schluchzend“", "Ohne Präfix.", "baseline", "direct")
+    sob = b.arm("sob", "Schluchz-Präfix + Regie", "Der Baustein, den du viermal mit 5/5 bewertet hast - jetzt mit neuen Texten und Seeds.",
+                method="hybrid")
+    for voice in VOICES:
+        ref = b.reference(VOICES[voice], server)
+        a = b.take(f"cry-cry2-sad-instruct-s0-{voice}-2", sad, f"Nur Regie · sachlicher Text · {LABELS[voice]}")
+        c = b.take(f"cry-cry2-sob-prefix+sad-s0-{voice}-2", sob, f"Schluchz-Präfix + Regie · sachlicher Text · {LABELS[voice]}")
+        b.ab(f"cry-{voice}-neutral-text", a, c, "Welche klingt mehr nach echtem Weinen? (Der Text ist bewusst sachlich)", "expressiveness")
+        for seed, text, name in ((0, 0, "Bahnhof"), (1, 1, "Entschuldigung")):
+            take = b.take(f"cry-cry2-sob-prefix+sad-s{seed}-{voice}-{text}", sob, f"Schluchz-Präfix + Regie · {name} · {LABELS[voice]}")
+            b.rate(f"cry-{voice}-{name.lower()}", take, "Ist das Weinen? Wie natürlich? Noch dieselbe Person?",
+                   ["expressiveness", "naturalness", "identity"], reference=ref)
+    summary = json.loads((RESULTS / LAUGH / "summary.json").read_text(encoding="utf-8"))
+    stats = "; ".join(f"{key}: WER {value['wer']}, Encoder-Identität {value['identity']}" for key, value in summary.items()
+                      if key.startswith("cry2-"))
+    return b.manifest(
+        id="s24c-crying-robust", title="Weinen: hält der Schluchz-Präfix bei neuen Texten und Seeds?", hypothesis="H42b", priority=20,
+        question="War das überzeugende Weinen ein Glückstreffer (ein Text, ein Seed) - oder ein verlässlicher Baustein?",
+        why="Du hast Schluchz-Präfix + Regie bei allen vier Stimmen mit Ausdruck 5 und Natürlichkeit 5 bewertet. Vor einer Produktintegration muss es "
+            "auf anderen Texten und Seeds halten - auch auf einem sachlichen Satz.",
+        baseline="Nur die traurige Regie, gleicher Text und Seed.",
+        novelty="Drei neue Texte (traurig, Entschuldigung, sachlich), zwei Seeds, vier Stimmen: 24 Takes je Arm, hier 12 Vergleiche.",
+        listen_for=["Schluchzen auch mitten im Satz?", "Sachlicher Text: wirkt das Weinen aufgesetzt?", "Tonhöhe der Männerstimmen (steigt stark)",
+                    "Wiederholt sich der Anfang hörbar (immer derselbe Präfix)?"],
+        promising_if="Mindestens 9 von 12 Vergleichen/Bewertungen mit Ausdruck >= 4.",
+        decision="Vielversprechend -> Schluchz-Präfix als Rezept-Baustein („weinend“) im Hybrid; mehrere Präfix-Varianten minen, damit der Anfang "
+                 "nicht immer gleich klingt.",
+        automated={"summary": stats},
+        publishable=True)
+
+
+def classifier_finds() -> dict | None:
+    """What the audio-event classifier ranks highest among takes nobody has listened to."""
+    b = Builder(CENSUS)
+    found = b.arm("found", "Fund des Klassifikators", "Vom Audio-Ereignis-Klassifikator am höchsten bewertet, bisher ungehört.")
+    picks = [("census-vd-sing-c-m-3", None, "Singen (0,70)", "Hörst du Gesang (Melodie, gehaltene Töne)?"),
+             ("census-vd-shout-c-f-0", None, "Weinen (0,39) / Singen (0,27)", "Was hörst du am Anfang: Weinen, Schreien, Singen?"),
+             ("census-vd-neutral-cry-m-3", None, "Husten/Räuspern (0,60)", "Hörst du bei etwa Sekunde 1 ein Räuspern, Husten oder Schniefen?"),
+             ("census-vd-cry-c-m-3", None, "Husten/Räuspern (0,59)", "Hörst du bei etwa Sekunde 3 ein Räuspern, Schniefen oder Schluchzen?"),
+             ("laugh-prime-laugh+joy-emma-0", LAUGH, "Lachen spät im Take (0,45 bei Sekunde 10)", "Hörst du ein Lachen mitten oder am Ende des Satzes?"),
+             ("laugh-steer_L20_a1.0-emma-1", LAUGH, "Weinen (0,22 bei Sekunde 2,5)", "Was hörst du bei Sekunde 2-3: Schluchzen, Lachen, etwas anderes?")]
+    for record_id, run, label, question in picks:
+        try:
+            take = b.take(record_id, found, label, run=run)
+        except KeyError:
+            continue
+        b.rate(f"find-{record_id}", take, question, ["expressiveness", "naturalness"])
+    if not b.trials:
+        return None
+    return b.manifest(
+        id="s24c-classifier-finds", title="Was der Ereignis-Klassifikator im Archiv findet (6 kurze Stichproben)", hypothesis="H46", priority=12,
+        question="Findet der Klassifikator in 2.300 vorhandenen Takes Ereignisse, die wir übersehen haben - und stimmt sein Etikett?",
+        why="Gegen deine Urteile geprüft erkennt er Flüstern und das hauchige Lachen, aber weder Jakobs Kichern noch das Schluchzen. "
+            "Diese sechs Takes zeigen, ob seine stärksten Funde stimmen.",
+        baseline="-", novelty="Ein an Geräuschdaten trainierter Klassifikator als unabhängiges Vorfilter statt handgebauter Regeln.",
+        listen_for=["Stimmt das Etikett?", "Ist das Ereignis als Baustein brauchbar (klar abgegrenzt, natürlich)?"],
+        promising_if="Mindestens 4 von 6 Etiketten stimmen.",
+        decision="Stimmt -> Klassifikator als Vorfilter für Singen und weitere Ereignisse; sonst nur für Flüstern verwenden.",
+        automated={"summary": "Die Wahrscheinlichkeiten sind klein und nur relativ zu neutralen Takes aussagekräftig (neutral: höchstens 0,02-0,06)."},
+        publishable=True)
+
+
 def build_all(server: str | None, skip: tuple[str, ...] = ()) -> list:
     written = []
     for folder, build in (("s24-laughter", lambda: laughter(server)), ("s24-capability-census", census),
-                          ("s24b-own-laugh-and-sob", lambda: own_laugh_and_sob(server)), ("s24-age-dial", lambda: attribute_steering(server))):
+                          ("s24b-own-laugh-and-sob", lambda: own_laugh_and_sob(server)), ("s24-age-dial", lambda: attribute_steering(server)),
+                          ("s24c-real-age-steps", lambda: real_age(server)), ("s24c-accent-clones", accent_clones),
+                          ("s24c-crying-robust", lambda: crying(server)), ("s24c-classifier-finds", classifier_finds)):
         if folder in skip:
             continue
         try:
