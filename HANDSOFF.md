@@ -1,125 +1,116 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 24 (2026-11-24): listening merged, crying and own laughs heard to work, real-speaker age and accent, reference order v3
+## Current state — Session 24 (2026-11-24): crying robust, the codebook split, events anywhere, age and accent at the listener's limit
 
 **Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). Research code in
-`backend/benchmarks/`; **no production inference path was changed.** Product-side changes: Listening Lab
-events record the displayed A/B sides; Voice Lab session experiments keep their identity reference
-(`tools/studio/lab_store.py`, needs a Studio restart to load). Evidence: `LEARNINGS.md` L-2026-11-33…42.
-Harvest with reconciliation, hypothesis register and capability map: `docs/harvest/2026-11-24-session-24.md`
-(section 7 = the afternoon round).
+`backend/benchmarks/`; **no production inference path was changed.** Product-side changes of this session:
+Listening Lab events record the displayed A/B sides; Voice Lab session experiments keep their identity
+reference (`tools/studio/lab_store.py`). Evidence: `LEARNINGS.md` L-2026-11-33…44. Harvest with reconciliation,
+hypothesis register and capability map: `docs/harvest/2026-11-24-session-24.md` (sections 7 and 8 = afternoon
+and evening).
 
-"Heard" below means: judged by the owner in the Listening Lab — one listener, 1–2 takes per cell.
+"Heard" = judged by the owner in the Listening Lab: one listener, 1–2 takes per cell. The owner states that
+age, dialect and identity are at the limit of what he can judge — tendencies there, not measurements.
 
 | Item | Result | Label |
 |---|---|---|
-| Session-23 metrics vs the owner's ears (651 events) | held: Hybrid ICL, whisper steering/axis, streaming; **withdrawn:** Hybrid "older" advantage, Hybrid design "on par", 0.6B distillation; exceeded: description → vector | heard |
-| What VoiceDesign realises of a brief | gender, pitch, "about eighty", a few moods, pace; seven of eight timbre words and ages 20–68 at chance | measured (960 takes) |
-| Laugh at the start of a take | code prefix 8/8 real laughs; **own-voice prefix 4/4, identity 5/5/4/5** (a male giggle on the female voice lost the person) | heard |
-| **Crying** | sob prefix + sad direction: **expressiveness 5 and naturalness 5 on all four voices**, identity 4/4/4/–; prefix alone not usable; direction alone 1 of 4 | heard (one text, one seed) |
-| Crying on new texts and seeds | 24 takes per arm, text complete, prefix reproduced 23/24 | measured · not heard |
-| Census by instruction | whisper: VoiceDesign 5/16, Hybrid 1/16; shouting works on the Hybrid; blocked nose and sing-song in VoiceDesign; slurred hinted | measured + heard |
-| Age dial (VoiceDesign-label score) | vector move older in 3 of 4 voices (not Emma), **with direction 4 of 4**; "less lively"; identity 2–5 | heard |
-| Attribute steering | percept present ("tired" on Jakob), but takes become quiet from second 1.5 | heard: "promising, but bugs" |
-| Audio-event classifier as a screen | whispering and breathy laughs yes (AUC 0.96, 1 s windows); giggles and the 5/5 sobbing no | tested against 35 verdicts |
-| Real speakers (Common Voice German, 1,676 speakers) | accent **not** in the speaker vector (0.58–0.63) but in pronunciation (0.89–0.91); age in both; VoiceDesign's "very old" is uncorrelated with real age | measured |
-| Age regressor from real speakers | agrees with 7 of 9 owner verdicts it never saw; dosed move: rendered age monotonic in all four voices, ≈ 40 % of the requested shift | measured · not heard |
-| Accented references | in-context clones carry the accent by the meter (Austrian 0.98 vs 0.67 vector-only, Swiss 0.99 vs 0.31); accent steering: no effect | measured (meter partly in-sample) · not heard |
-| Eleven v4 order | **version 3: 16 clips (≈ 1.9 min)**; crying removed from the pilot pending the robustness verdict | written |
-| Feedback integrity | complete and traceable; sides stored per event; Voice Lab identity trials fixed | verified + fixed |
+| **Crying** (sob prefix + sad direction) | 4 voices, 4 texts, 3 seeds: 12 of 12 with expressiveness ≥ 4 in the robustness round ("definitely build on it") | heard, clear |
+| Crying on the female voice | the male prefix turns her male (identity 1 twice; gender axis: 5 of 6 takes flipped) | heard + measured |
+| **Two-codebook replay** | the speaker sits in residual codebooks 2–7; replaying only the first two keeps the event and the voice: female 6 of 6, identity as in ordinary takes | measured · crying quality not heard |
+| Events inside a sentence | own-voice laugh or sob inserted at a pause: text complete in 14 of 16, laugh score raised in 8 of 8 | measured · not heard |
+| Laugh at the start | own-voice prefix 4/4, identity 5/5/4/5 | heard |
+| Age | one step older heard in 3 of 4; 65 vs 80 not orderable by ear; "very old" = vector move + direction | heard: tendency / inconclusive |
+| Age regressor from real speakers | matches the owner's three free age guesses and 7 of 9 earlier verdicts | measured, not verifiable further by ear |
+| Accent | clones of dialect speakers carry it (11 of 13, scale not specific); in-context beats vector only for the two strongest accents | heard: tendency |
+| Own voice with an accent | plain in-context reference gives the reference's voice; re-voiced reference: no clear effect | measured: refuted / inconclusive |
+| Audio-event classifier | whispering and breathy laughs; deaf to giggles and sobs | tested against verdicts |
+| What VoiceDesign realises of a brief | gender, pitch, "about eighty", some moods; not timbre words or fine age | measured |
+| Eleven v4 order | **version 4: nothing to generate now**; one conditional block of 14 clips | written |
 
 ### Working context
 
-- **Waiting in Studio → Research → Listening Lab (61 trials, all level-matched):**
-  `s24c-crying-robust` (12), `s24c-real-age-steps` (18), `s24c-accent-clones` (25; real contributors' clips,
-  `publishable: false`), `s24c-classifier-finds` (6). Rebuild without touching answered experiments:
-  `python -m backend.benchmarks.research_experiments_s24 --server "" --skip s24-laughter s24-capability-census s24b-own-laugh-and-sob s24-age-dial`
-  (add the `s24c-*` names once they are answered).
-- **Studio was not running** when the session ended (MCP connection refused after the reboot); start it with
-  `python tools\studio\app.py` — this also loads the lab-store fix.
-- **Downloads (evaluation only, user-level Hugging Face cache, pinned in `docs/research/model-artifacts.json`):**
-  AST AudioSet classifier (346 MB); Common Voice German 22.0, three archives (2.1 GB) from the community mirror
-  `fsicoli/common_voice_22_0` (Mozilla's own distribution needs an account). The clips stay in the cache; 4,445
-  speaker vectors and Whisper features are in `x24-real-speakers-20261124/clips.pt`.
-- **Read all feedback in one file:** `backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --out digest.md`.
-- **Saved for the owner:** profile `96eccfd5` "Seebär – alter Erzähler (Lab H13)".
-- **Runs** (ignored): `x24-capabilities-20261124`, `x24-laughter-20261124` (prefixes `prefix-*.pt`, crying
-  robustness `cry2-*`), `x24-census-20261124`, `x24-events-20261124` (classifier scan), `x24-real-speakers-20261124`;
-  logs `backend/tests/results/expressive/logs/x24-*`.
-- **Checkpoints and earlier artefacts verified unchanged** (`research_artifacts verify`: VERIFIED, also after the
-  crash below); 21 learned artefacts registered.
-- **Disk:** drive G: has 4.6 GB free. Research audio is written there.
+- **Waiting in Studio → Research → Listening Lab:** `s24d-events-and-accent` (15 trials: is the two-codebook
+  crying still crying and still Emma; laugh and sob inside a sentence; four accent takes where "same" is an
+  expected answer). `s24c-classifier-finds` (6) is unanswered and optional.
+- Rebuild without touching answered experiments: `python -m backend.benchmarks.research_experiments_s24 --server ""
+  --skip s24-laughter s24-capability-census s24b-own-laugh-and-sob s24-age-dial s24c-real-age-steps
+  s24c-accent-clones s24c-crying-robust s24c-classifier-finds`.
+- **New harness capability:** `research_lab.Control(prefix=…, prefix_books=k)` — `k` codebooks of a prefix are
+  replayed, the rest is sampled for the row's speaker; `prefix_books` may be per frame (replayed take frames at
+  16, an inserted event at 2). Default 16 = exact replay as before.
+- **Downloads** (evaluation only, user-level Hugging Face cache, pinned in `docs/research/model-artifacts.json`):
+  AST AudioSet classifier; Common Voice German 22.0 (three archives, community mirror).
+- **Runs** (ignored): `x24-transfer-20261124` (ladder, events, insertion, accent replication), `x24-laughter-20261124`
+  (prefixes, `cry2-*`), `x24-real-speakers-20261124`, `x24-events-20261124`, `x24-capabilities-20261124`,
+  `x24-census-20261124`.
+- **Checkpoints and artefacts verified unchanged** (`research_artifacts verify`: VERIFIED).
+- Read all feedback: `backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --out digest.md`.
 
 ### Corrected assumptions
 
-- Crying does not need external positives: one accidental sob onset of our own model, replayed with a sad
-  direction, was rated 5/5 (L-2026-11-39).
-- The age score that matched twelve verdicts measures VoiceDesign's *performed* old voice, not age (L-2026-11-41).
-- A dialect cannot be stored in a saved voice: the speaker vector does not hold accent (L-2026-11-41).
-- A general audio classifier does not hear short events inside speech the way the owner does (L-2026-11-40).
-- An identity score that stays high under "make it older" means nothing changed (L-2026-11-33).
-- Timbre adjectives and fine age steps in a brief leave no measurable trace (L-2026-11-34).
-- For short non-verbal events, exact replay beats steering (L-2026-11-35).
+- "A foreign prefix only drags the delivery": it can replace the speaker, because codebooks 2–7 of the prefix
+  carry the donor's voice (L-2026-11-44).
+- "An event must be mined from the voice itself": a donor's event works when only two codebooks are replayed
+  (measured).
+- "A vector cannot carry an accent": it carries less of a strong accent; by ear the gap to an in-context clone is
+  small (L-2026-11-43).
+- "The accent meter shows that in-context clones carry much more accent": by ear mostly ties — the meter also
+  hears room and microphone.
+- "More age steps can be validated by listening": not with this listener; ten estimated years are not orderable.
+- "Crying needs external positives" / "the age score measures age" / "a classifier hears what the owner hears":
+  see L-2026-11-39…41.
 
-### Commands run
+### Commands run (evening)
 
 ```powershell
-backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only s24 --out <file>
-backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.capability_probe acts|decode|steer|agecheck|age|evaluate
-backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.laugh_probe render|own|cry --seeds 2|evaluate
-backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.capability_census render --engine vd|hybrid   # then evaluate
-backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.event_screen scan     # then validate, finds
-backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.real_speaker_probe vectors   # then decode, acts, render, evaluate
-backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.real_speaker_probe render --parts clone --label-contains sächsisch bayerisch bayrisch erkältet
+backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only s24c --out <file>
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.transfer_probe convert        # ladder 1/2/4/8/16
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.transfer_probe events --event-voices emma jakob old markus
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.transfer_probe insert         # then accent, accent2
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.transfer_probe evaluate
 backend\venv\Scripts\python.exe -m backend.benchmarks.research_experiments_s24 --server "" --skip <answered>
-backend\venv\Scripts\python.exe -m backend.benchmarks.research_artifacts verify             # then snapshot
-backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_lab_store.py -q
-cd app; npm run typecheck; npm run test:studio-contracts
+backend\venv\Scripts\python.exe -m backend.benchmarks.research_artifacts verify
 ```
 
-Results: see the table; lab-store tests 11 passed; Studio typecheck clean, 44 contract tests passed (morning; no
-Studio code changed since); Ruff clean on the new and touched modules; broad backend suite in `Changelog_Fork.MD`.
+Earlier commands of the session: `Changelog_Fork.MD` (Session 24). Ruff clean on the new and touched modules.
+No Studio or backend product code changed since the morning (lab-store tests 11 passed, Studio typecheck and
+44 contract tests passed then).
 
 ### Not run / open
 
-- Listening of the four `s24c-*` experiments.
-- Closed-loop age dose (H44); level-preserving steering (H49); events inside a sentence (H50); voice and accent
-  from different sources (H48); CustomVoice in the census; level-matched repeat of description → vector.
-- The repeat series of laughter steering: prepared, not run (it would mine mixed onsets).
+- Listening of `s24d-events-and-accent`.
+- Several event variants per voice (H53), intelligible re-voicing of whole utterances (H54), steering without
+  level loss (H49); closed-loop age dose (H44) is parked.
+- Event placement uses the quietest frame near a comma; a wrong place costs words (2 of 16).
 - Still open from session 23: Hybrid ICL on the served path + the 30-request varied run, preview and streaming
   routes, served A/B of `MIOPEN_FIND_MODE=2`, the unattributed served speed gap (L-2026-11-27).
 - No PyInstaller build, no served-path measurement, no performance claim in this session.
 
 ### Risks
 
-- **The machine froze and was restarted at 15:55** while two GPU processes ran at once (classifier scan + Hybrid
-  render); the system log shows an IOMMU error at 15:43 and an unexpected shutdown (Kernel-Power 41). One
-  observation, unattributed. All later GPU jobs ran one at a time without incident; result files were intact.
-- Everything "heard" rests on one listener and 1–2 takes per cell; screening shows the best takes, not the average.
-- The crying result is one text and one seed until `s24c-crying-robust` is answered; the sob prefix raises male
-  pitch for the whole take and every take starts with the same 0.9 s.
-- The accent meter was trained on the speakers whose clips serve as references, and in-context clones copy room
-  and microphone; only listening can confirm the accent transfer.
-- Age regressor: 18 women over sixty in the corpus; self-reported labels; applied to synthetic speech.
-- Reference clips of Common Voice contributors are real people's voices: local research listening only, never
-  published, never saved as product voices.
-- Public Eleven terms restrict training on output unless the governing terms allow it (clearance on file with
-  the batch).
+- The machine froze and was restarted at 15:55 while two GPU processes ran at once (IOMMU error in the system
+  log); unattributed. All later GPU jobs ran one at a time. One research process hung at exit after an exception
+  and had to be stopped.
+- The gender axis stands in for "is this still the same person" on three agreeing cases only.
+- Whether two-codebook crying is still crying is unheard; the onset rule only says an event is there.
+- Accent and age conclusions are tendencies of one listener at his limit; the accent meter is noisy on
+  synthetic speech (0.05–0.7 without any reference).
+- Reference clips of Common Voice contributors are real people's voices: local research listening only.
+- Drive G: is nearly full.
 
 ### Decisions needed from the owner
 
-1. **Eleven v4, version 3** (`docs/research/expressive-reference-spec.md`, 16 clips): generate now, or wait for
-   your verdict on `s24c-crying-robust` (if crying holds, the 16 removed crying clips stay removed).
+1. After `s24d`: whether event building blocks (start and inside a sentence, any voice, two-codebook replay)
+   should become a **product feature** — a production integration, so it needs your go-ahead.
 2. Whether the **Hybrid ICL** path should be built into the served engine (listening gate passed in session 23).
-3. Whether event prefixes (laugh, sob) should become a **product feature** (recipe field + per-voice mining) once
-   the robustness verdict is in — a production integration, so it needs your go-ahead.
+3. Eleven v4: nothing is ordered. The conditional block (14 clips) is only worth generating if the inserted
+   laughs do not give you "laughing while speaking".
 
-**Exact next action:** listen to `s24c-crying-robust`, then `s24c-real-age-steps` and `s24c-accent-clones`.
-If crying holds (≥ 9 of 12 with expressiveness ≥ 4): mine three to five sob and laugh prefixes per saved voice
-(`laugh_probe own`, onset rule + listening), add forcing at a text position (H50), and propose the recipe field.
-If the age steps are heard as graded: implement the closed loop (render → `RealAge` → re-dose). If the accented
-clones are heard to carry the accent: render H48 (vector of a saved voice + in-context reference of an accented
-speaker) as the first "dialect for my own voice" experiment.
+**Exact next action:** listen to `s24d-events-and-accent`. If the two-codebook crying is still crying and Emma
+stays Emma: (1) make two codebooks the default for foreign donors, (2) harvest three to five sob and laugh
+variants per event (H53) so takes do not start identically, (3) propose the recipe field (`event`, `position`)
+and the placement rule for the Hybrid row path. If the mid-sentence events break the sentence: place them only at
+sentence boundaries (two rows joined) instead of inside one row.
 
 ---
 

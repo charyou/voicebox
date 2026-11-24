@@ -6,7 +6,7 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
-## Session 24 — 2026-11-24 — Listening evidence merged; crying and own-voice laughs heard to work; real-speaker age and accent; reference order v3
+## Session 24 — 2026-11-24 — Listening evidence merged; crying robust; the codebook split and events anywhere; age and accent at the listener's limit
 
 Branch `research/unified-hybrid-expressive`. Research only for inference: no
 production inference path changed.
@@ -50,6 +50,17 @@ production inference path changed.
   shows nothing. `laugh_probe cry`: robustness takes for crying. Four new
   listening experiments (`s24c-*`, 61 trials). Reference order reduced to 16
   clips (version 3).
+- **Evening, after the owner answered three `s24c-*` experiments and asked for a
+  cautious reading** (L-2026-11-43/44, harvest section 8): crying holds on new
+  texts and seeds (12/12) but the male prefix turns the female voice male; age
+  steps beyond one notch and the gap between clone types are not decidable by
+  this listener. `research_lab.Control(prefix_books=k)` replays only the first
+  `k` codebooks of a prefix (per frame if wanted); `transfer_probe.py` shows the
+  speaker sits in residual codebooks 2–7, two replayed codebooks keep event and
+  voice (female 6/6 by the gender axis), events can be inserted inside a
+  sentence, and "own voice with an accent" stays inconclusive. One follow-up
+  listening experiment (`s24d-events-and-accent`, 15 trials). Reference order
+  version 4: nothing to generate now.
 - **Reproducibility:** checkpoints and session-23 artefacts verified unchanged;
   laugh/sob prefixes, the onset direction and the activation dataset registered
   in `docs/research/model-artifacts.json`.
@@ -67,11 +78,14 @@ production inference path changed.
 - The machine froze and was restarted at 15:55 while two GPU processes ran at
   once (IOMMU error in the system log at 15:43, Kernel-Power 41); unattributed.
   Later GPU jobs ran one at a time; result files and checkpoints were intact.
+- Evening: Ruff clean on `research_lab.py`, `transfer_probe.py` and the
+  experiment builder; `research_artifacts verify` VERIFIED. `Control`'s default
+  (16 codebooks) is the unchanged exact replay.
 - Not run: served-path measurements, PyInstaller build, any performance claim.
 
 ### Files changed
 
-- `backend/benchmarks/{listening_digest,capability_probe,capability_census,laugh_probe,event_screen,real_speaker_probe,research_experiments_s24,research_artifacts}.py`
+- `backend/benchmarks/{listening_digest,capability_probe,capability_census,laugh_probe,event_screen,real_speaker_probe,transfer_probe,research_lab,research_experiments_s24,research_artifacts}.py`
 - `tools/studio/lab_store.py`, `tools/studio/LAB.md`, `app/src/studio/ListeningLab.tsx`,
   `backend/tests/test_studio_lab_store.py`
 - `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`, `docs/harvest/2026-11-24-session-24.md`,

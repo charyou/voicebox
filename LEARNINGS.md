@@ -1258,6 +1258,9 @@ Five-fold cross-validation over speakers, 64 principal components.
   `real-age.pt`).
 - **Status:** measured on ROCm · the agreement with nine owner verdicts is out-of-sample for the regressor · age steps not listened (`s24c-real-age-steps`) · experimental.
 
+- **Listened 2026-11-24 (evening):** one step older is heard (3 of 4), 65 against 80 is not orderable by ear; the owner's
+  free age guesses match the regressor in three cases. See L-2026-11-43.
+
 ## L-2026-11-42 · Dialect: in-context clones carry a reference's accent by the meter, vector clones do not; steering from real clips shows nothing
 
 - **Clones from accented real speakers** (Hybrid; a new standard-German
@@ -1299,6 +1302,145 @@ Five-fold cross-validation over speakers, 64 principal components.
 - **Evidence:** `real_speaker_probe.py` (`acts`, `render --parts clone steer`,
   `evaluate`), run `x24-real-speakers-20261124`.
 - **Status:** measured on ROCm (meter in-sample for the references) · not listened · experimental.
+
+- **Listened 2026-11-24 (evening):** by ear the gap between in-context and vector clones is small (2 : 1 with 5 ties);
+  the meter's gap is partly room and microphone. See L-2026-11-43.
+
+## L-2026-11-43 · Third listening round: crying holds on new texts but a foreign-gender prefix flips the voice; age steps beyond one notch and clone-type accent differences are at the limit of this listener
+
+Owner verdicts of 2026-11-24 (evening) on `s24c-crying-robust` (complete),
+`s24c-real-age-steps` (complete) and `s24c-accent-clones` (complete);
+`s24c-classifier-finds` was not answered. The owner states that age, dialect
+and speaker identity are now at the edge of what he can judge ("only a
+tendency", verdict on the age experiment: "inconclusive … a very hard task for
+me, I certainly answered imprecisely"). Read every count below as a tendency of
+one listener, not as a measurement.
+
+- **Crying (H42b) — holds.** Sob prefix + sad direction on three new texts and
+  two seeds: 4 of 4 comparisons against the direction alone on a matter-of-fact
+  sentence, and 8 of 8 ratings with expressiveness and naturalness ≥ 4 (seven
+  of them 5/5). Owner: "sounds very convincing so far, definitely build on it".
+  This is the clearest result of the round; it needs no hedging.
+- **…but the prefix can replace the speaker.** Both rated takes of the female
+  voice: identity 1, "is male now". The speaker-vector gender axis says the
+  same without being asked: −1.39 and −1.58 on these two takes, +0.13 on the
+  first-round take the owner had accepted (identity 4); five of the six female
+  takes of the robustness run are below zero. The axis is therefore used as the
+  automated check for this failure from here on (three agreeing cases — a
+  check, not a proof). Male voices: identity 4 / 4 / 4 / 4, the old man twice
+  "cannot judge". The prefix came from a male take.
+- **Age steps (H45) — one notch is heard, a gradation is not.**
+
+  | Comparison (one take each) | Heard | Regressor, vector / phonetic |
+  |---|---|---|
+  | unchanged → target 65 | older in 3 of 4 (not the female voice) | vector 2 of 4 agree, phonetic 4 of 4 |
+  | target 65 → target 80 | **0 of 4** chose 80 (three chose 65, one "hardly any difference") | both say 80 is older in 4 of 4 (+5 to +12 years) |
+  | target 80 → the same + "very old" direction | 3 of 4 the direction, one cannot judge | the *performed-old* score rises (0.02 → 0.43–0.50 in three voices) |
+  | unchanged → target 25 | one clearly younger ("16 to 20"), one same | vector −11 / −10 years |
+
+  The owner's free age guesses match the vector regressor where he gave them:
+  target-80 take of the female voice "45–50" (regressor 49), of Jakob "55+"
+  (54), the female reference "about 30" (24). So the regressor is not
+  contradicted — but ten estimated years between two takes are below what this
+  listener can order, and what he hears as "credibly old" is the performed
+  style of the direction (slow, low, narrow pitch range), not the real-speaker
+  direction. One of eight target-80 takes was defective (garbled first three
+  seconds; WER 0.25 flags it), one more had an artefact that WER does not see.
+  **Consequence:** further age refinement cannot be validated by this listener;
+  the closed-loop dose (H44) is parked. Usable today: "older" (vector move,
+  identity 4, naturalness 4–5) and "very old" (move + direction).
+- **Accent clones (H47) — accents are carried; the advantage of the in-context
+  clone is only clear where the accent is strong.** Thirteen in-context clones
+  of real speakers: "do you hear this accent" ≥ 4 in 11, identity 5 in 13,
+  naturalness 5 in 12. The scale is not specific, though: the standard-German
+  control also got 4, and the owner notes that several references barely have
+  an accent. Nine comparisons in-context vs vector-only: in-context 2, same 5,
+  vector 1, cannot judge 1. The two wins are the two strongest accents
+  (Austrian: vector "accent less clear, but present"; Swiss: vector "hardly any
+  accent"); the vector clones are described as cleaner recordings. The meter of
+  L-2026-11-42 had shown a large gap (0.98 vs 0.67, 0.99 vs 0.31): by ear the
+  gap is much smaller, which fits the caveat that the meter also hears the
+  room and microphone an in-context clone copies. "A vector cannot carry an
+  accent" was too strong — it carries less of a strong accent.
+- **Accent steering:** one of two heard as more Austrian (with the pitch nearly
+  doubled, i.e. another voice), one "same". No evidence of a usable effect.
+- **Evidence:** Lab store feedback (`listening_digest --only s24c`), runs
+  `x24-laughter-20261124` (`cry2-*`), `x24-real-speakers-20261124`.
+- **Status:** crying: subjectively qualified on 4 voices, 4 texts, 3 seeds · age and accent: tendencies at the listener's limit, explicitly inconclusive beyond the first step · experimental.
+
+## L-2026-11-44 · The speaker sits in residual codebooks 2–7: replaying only the first two keeps an event and the row's own voice; events can be placed inside a sentence
+
+- **Question:** the sob prefix (cut from a male take) turned the female voice
+  male (L-2026-11-43). A frame has 16 codebooks; the Talker samples codebook 0
+  and the CodePredictor adds 15 residual codebooks from the Talker state, which
+  knows the row's speaker. Which codebooks carry *who*, which carry *what*?
+- **Method:** `research_lab.Control(prefix_books=k)` replays only the first `k`
+  codebooks of a prefix (forced inside the CodePredictor, since later
+  codebooks are sampled given earlier ones) and lets the model sample the rest
+  for the row's own speaker vector. Default 16 is the unchanged exact replay.
+- **Ladder on ten real clips** (re-voiced as two saved voices; Hybrid, seed 2411):
+
+  | Replayed codebooks | identity to the saved voice (Emma / Jakob) | identity to the source speaker | WER vs transcript |
+  |---|---:|---:|---:|
+  | 1 | 0.65 / 0.56 | −0.06 / −0.01 | 0.36 / 0.52 |
+  | 2 | 0.48 / 0.33 | 0.13 / 0.16 | 0.37 / 0.26 |
+  | 4 | 0.17 / 0.02 | 0.67 / 0.71 | 0.32 / 0.15 |
+  | 8 | −0.06 / −0.07 | 0.89 | 0.18 / 0.11 |
+  | 16 (decode of the clip) | — | 0.95 | 0.15 |
+
+  With one codebook the output is the saved voice (its own unreferenced takes
+  score 0.69 / 0.53) and nothing of the source speaker; all ten are female for
+  Emma although eight sources are male. Identity switches between two and four
+  codebooks. Whole utterances lose intelligibility when re-voiced (WER +0.1 to
+  +0.4 over the 0.15 of these lay recordings): this is **not** a usable voice
+  converter for speech. The accent meter stays high on re-voiced Austrian and
+  Swiss clips (0.69–0.99 at one or two codebooks; German control 0.02–0.04)
+  although the speaker is replaced — the first hint that the meter does not
+  only hear the speaker, with the room and microphone still a possible carrier.
+- **Events (the use it is good for).** Sob prefix + sad direction, 3 texts ×
+  2 seeds per voice; giggle prefix on the female voice, 2 texts × 2 seeds:
+
+  | Replayed | female voice: female by the axis | identity (encoder) | event at the start (onset rule) | WER (median; maximum) |
+  |---|---:|---:|---:|---:|
+  | sob, 16 | **0 / 6** (−0.5, −1.0) | 0.34–0.47 | 6 / 6 | 0; 0 |
+  | sob, 4 | 6 / 6 (+0.8, +0.15) | 0.58–0.72 | 6 / 6 | 0; 0 |
+  | **sob, 2** | **6 / 6** (+0.9, +1.2) | **0.69–0.77** | **6 / 6** | 0; 0.07 |
+  | sob, 1 | 6 / 6 | 0.71–0.79 | **0 / 6** | 0; 0.08 |
+  | giggle, 16 | 3 / 4 | 0.47–0.64 | 4 / 4 | 0.04–0.18; 0.35 |
+  | **giggle, 2** | 4 / 4 | 0.71–0.80 | 4 / 4 | 0–0.07; 0.08 |
+  | giggle, 1 | 4 / 4 | 0.64–0.77 | 0 / 4 | 0; 0 |
+
+  Codebook 0 alone loses the event; two codebooks keep it and keep the voice
+  (identity as in the voice's ordinary takes). On the three male voices two
+  codebooks reproduce the onset in 18 of 18 takes and lower the pitch jump
+  (Jakob 157 / 122 Hz against 182 / 227 Hz at full replay). Whether the
+  two-codebook takes are still *crying* is a listening question
+  (`s24d-events-and-accent`); the onset rule only says an event is there.
+- **Events inside a sentence (H50):** the first frames of a take are replayed
+  exactly, the event follows at the quietest frame near a comma or sentence
+  break (per-frame `prefix_books`: 16 for the replayed frames, 16 for an
+  own-voice laugh, 2 for the sob), the rest is generated freely. 16 takes
+  (4 voices × laugh/sob × 2 seeds): the text is completed in 14 (WER 0–0.05);
+  the two failures are the laugh on Jakob, placed mid-clause, where two words
+  were lost or repeated. The laugh score of the classifier in the insertion
+  window is above the same window of the take without insertion in 8 of 8
+  (0.016–0.34 against 0.002–0.006), above the neutral maximum in 5 of 8.
+  Encoder identity equals the plain take. Sobs cannot be scored (L-2026-11-40).
+- **"My voice with that accent" (H48):** (a) saved voice + in-context reference
+  of an accented speaker gives the *reference's* voice (identity to the saved
+  voice ≈ 0, to the source 0.66–0.80): the reference overrides the vector.
+  (b) With the reference re-voiced first (two codebooks), the saved voice
+  stays (0.60 / 0.38 against 0.69 / 0.62 unreferenced). Replication with six
+  accented and six standard references, 3 texts × 2 seeds (36 takes per group
+  and voice): meter median 0.70 / 0.77 with accented references, 0.47 / 0.32
+  with standard ones (AUC 0.70 / 0.68) — but 0.71 / 0.48 with **no reference at
+  all**. A group difference of this size next to that baseline is not
+  evidence of an accent. Inconclusive; four takes are in the listening
+  experiment with "same" as an expected answer.
+- **Evidence:** `research_lab.py` (`Control.prefix_books`), `transfer_probe.py`
+  (`convert`, `events`, `insert`, `accent`, `accent2`, `evaluate`), run
+  `x24-transfer-20261124` (`summary.json`).
+- **Status:** measured on ROCm (identity, gender axis, onset rule, WER, classifier) · not listened · experimental.
 
 ## How to maintain this document
 

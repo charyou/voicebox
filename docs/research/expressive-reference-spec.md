@@ -1,31 +1,60 @@
-# Referenz-Samples aus Eleven v4 — Auftrag an den Owner (Version 3, kleiner Pilot)
+# Referenz-Samples aus Eleven v4 — Stand der Anforderungen (Version 4: derzeit nichts zu generieren)
 
-Stand 2026-11-24, Nachmittag (Session 24, nach deinen Hörurteilen zu
-`s24-age-dial` und `s24b-own-laugh-and-sob`). Ersetzt Version 2 vom selben
-Vormittag (32 Clips, Weinen als Kern) und die 94-Clip-Bestellung vom 2026-11-23
-(beide in der Git-Historie). Clip-Liste zum Abhaken und als Manifest-Vorlage:
-[`expressive-reference-pilot.csv`](expressive-reference-pilot.csv). Hintergrund:
-`LEARNINGS.md` L-2026-11-33…42, Harvest `docs/harvest/2026-11-24-session-24.md`.
+Stand 2026-11-24, Abend (Session 24, nach deinen Hörurteilen zu den drei
+`s24c`-Experimenten). Ersetzt Version 3 vom Nachmittag (16 Clips), Version 2
+(32 Clips) und die 94-Clip-Bestellung vom 2026-11-23 (alle in der Git-Historie).
+Hintergrund: `LEARNINGS.md` L-2026-11-33…44, Harvest
+`docs/harvest/2026-11-24-session-24.md` (Abschnitt 8).
 
-**Ziel:** nicht Eleven nachbauen, sondern unserem Hybrid Fähigkeiten zugänglich
-machen, für die uns **positive Beispiele fehlen**. Budget: höchstens 8 Minuten
-Audio geplant, davon jetzt **≈ 1,8 Minuten (Pilot, 16 Clips, 1 666 Zeichen inkl.
-Tags)**. Alles Weitere (höchstens 4 Minuten) wird erst nach der Auswertung
-freigegeben; mindestens 2 Minuten bleiben Reserve für Wiederholungen.
+**Kurz:** Wir müssen im Moment **nichts extern generieren**. Vom Budget (bis zu
+8 Minuten geplant, 10 mit Wiederholungen) ist nichts verbraucht. Es bleibt ein
+einziger bedingter Block von 14 Clips (≈ 1,5 Minuten, 1 414 Zeichen inkl. Tags),
+der nur dann sinnvoll ist, wenn dir die lokal eingesetzten Lacher mitten im Satz
+(`s24d-events-and-accent`) nicht als „lachend sprechen" genügen.
 
-## Was sich geändert hat — und warum der Pilot kleiner wurde
+## Prüfung jeder früheren Anforderung
 
-| Thema | Stand (gehört von dir, n = 1) | Konsequenz für die Bestellung |
+| Anforderung | Lokaler Stand | Urteil |
 |---|---|---|
-| **Weinen** | lokal erreicht: Schluchz-Präfix + traurige Regie, Ausdruck 5 und Natürlichkeit 5 bei allen vier Stimmen („extrem überzeugend") — bisher ein Text, ein Seed | **16 Wein-Clips gestrichen.** Es bleibt 1 Clip je Stimme als **Hörvergleich** (wie weint das Referenzsystem?), nicht zum Extrahieren. Fällt der Robustheitstest `s24c-crying-robust` negativ aus, kommen die Wein-Paare aus Version 2 zurück (Block W) |
-| Lachen am Satzanfang | lokal erreicht: Präfix aus der eigenen Stimme 4/4, Person bleibt (Identität 5/5/4/5) | nicht bestellen |
-| **Lachend sprechen** (Lachen in den Wörtern) | kein lokales Beispiel | **Kern des Piloten: 6 Clips** + 6 neutrale Gegenstücke |
-| Flüstern | lokal erschlossen (Steering 4/4, VoiceDesign-Beschreibung 2/2) | 2 Clips als **Positivkontrolle** der Ingest-Strecke |
-| Schreien | funktioniert im Hybrid (2/2) | gestrichen |
-| Alter | „sehr alt" lokal erreicht (Vektor + Regie 4/4); Altersstufen in Jahren aus echten Sprechern gemessen, ungehört | nicht bestellen |
-| Dialekt | v4 dokumentiert keine deutschen Dialekte; lokal: Akzent steckt in der Aussprache, nicht im Sprechervektor; Klone echter Dialektsprecher warten auf dein Urteil (`s24c-accent-clones`) | 1 Sonde in Stufe 2, sonst echte Sprecher |
-| Schnupfen, Singen, Lallen | VoiceDesign: verstopfte Nase 1 von 2 „sehr gut", Singsang „da", Lallen angedeutet | je 1 Sonde in Stufe 2 |
-| Nonverbale Ereignisse | als Code-Präfix exakt vor jeden Satz setzbar; fremdes Geschlecht passt nicht | Stufe 2: Ereignis-Bibliothek (Seufzen, Luftholen, Räuspern, Schniefen), je Stimme |
+| **Weinen** (zuletzt noch 2 Vergleichs-Clips) | von dir gehört: 4 Stimmen, 4 Texte, 3 Seeds, 12 von 12 überzeugend („unbedingt ausbauen"); der Stimmwechsel bei Emma ist messbar behoben (zwei Codebücher), dein Urteil dazu steht aus | **entfällt** — auch der Hörvergleich; ein Referenz-Weinen würde keine Entscheidung mehr ändern |
+| Lachen am Satzanfang | eigener Lach-Präfix je Stimme 4/4, Person bleibt | entfällt |
+| **Lachend sprechen** (Lachen in den Wörtern) | neu: Lachen lässt sich an einer Pause mitten im Satz einsetzen (Text vollständig in 14 von 16 Takes, Lach-Score im Fenster 8 von 8 erhöht) — ungehört | **bedingt**: nur wenn dir das in `s24d` nicht genügt |
+| Flüstern | lokal erschlossen | entfällt; 2 Clips Positivkontrolle nur zusammen mit dem bedingten Block |
+| Schreien | funktioniert im Hybrid | entfällt |
+| Ereignis-Bibliothek (Seufzen, Luftholen, Räuspern, Schniefen) | Ereignisse aus beliebigen Spendern lassen sich mit zwei Codebüchern auf jede Stimme setzen (gemessen); Spender können eigene Takes sein | entfällt vorerst |
+| Wechsel mitten im Satz | lokal umgesetzt (siehe oben) | entfällt |
+| Alter | „älter" und „sehr alt" lokal; feinere Stufen sind für dein Ohr nicht mehr unterscheidbar — ein Referenzsystem würde daran nichts ändern | entfällt |
+| Dialekt | v4 dokumentiert keine deutschen Dialekte; lokal tragen Klone echter Dialektsprecher den Akzent (Tendenz) | entfällt |
+| Sonden Singen, Schnupfen, Lallen | VoiceDesign: verstopfte Nase 1 von 2 „sehr gut", Singsang „da", Lallen angedeutet | **optional**, je 1 Clip, reine Neugier — keine Entscheidung hängt daran |
+
+## Bedingter Block L — „lachend sprechen" (14 Clips, ≈ 1,5 min, 1 414 Zeichen inkl. Tags)
+
+Nur generieren, wenn die eingesetzten Lacher aus `s24d` nicht reichen. Liste zum
+Abhaken und als Manifest-Vorlage: [`expressive-reference-pilot.csv`](expressive-reference-pilot.csv).
+
+| ID | Text | Rolle |
+|---|---|---|
+| S0 | Der Zug nach Hamburg fährt heute um sieben Uhr vierzig von Gleis drei ab. | inhaltlich neutral (train) |
+| S1 | Im Keller stehen noch zwölf Kisten, die bis Freitag nach oben getragen werden müssen. | inhaltlich neutral, **test** (nie zum Extrahieren) |
+| KL | Das glaubst du mir nie, was heute passiert ist, er ist einfach ins Wasser gefallen! | passt zum Lachen (train) |
+
+Je Stimme 7 Clips:
+
+| Text | Fassungen (`expression`) | Prompt-Präfix (englischer Tag + deutscher Text) |
+|---|---|---|
+| S0 | `neutral`, `laugh`, `whisper` | — · `[laughing while speaking, can't stop laughing]` · `[whispers]` |
+| S1 | `neutral`, `laugh` | wie S0 |
+| KL | `neutral`, `laugh` | wie S0 |
+
+Zweck: 4 Trainings- und 2 Testpaare für eine Richtung „Lachen in den Wörtern";
+die zwei Flüster-Clips sind die Positivkontrolle der Ingest-Strecke (verhält
+sich die aus Referenzen gewonnene Flüster-Richtung wie unsere eigene?). Aus zwei
+unpassenden Beispielen ging eine Lach-Richtung lokal nicht (L-2026-11-35); beim
+Flüstern reichten 12 Paare. Erster Schritt nach dem Ablegen ist das Codec-Gate
+(Encode → Decode mit dem Qwen-12-Hz-Codec).
+
+Falls der Block trägt, wären weitere Paare (3 Texte × 2 Stimmen × [neutral +
+laugh], ≈ 1,4 min) der nächste Schritt — ebenfalls erst nach Auswertung.
 
 ## Geprüfte Fakten zu Eleven v4 (offizielle Seiten, gelesen 2026-11-24)
 
@@ -61,9 +90,9 @@ freigegeben; mindestens 2 Minuten bleiben Reserve für Wiederholungen.
   erlauben. Deine ausdrückliche Freigabe muss also genau das abdecken; bitte
   lege den Nachweis zur Charge (`batch-01/CLEARANCE.txt`, ein Satz mit Datum und
   Quelle genügt). Steering-Richtungen, Achsen und Präfixe sind ebenfalls „aus
-  Output abgeleitet". Der Wein-Clip dieser Version dient nur dem Hörvergleich.
+  Output abgeleitet".
 
-## Einstellungen (für alle Clips gleich)
+## Einstellungen (falls der bedingte Block generiert wird)
 
 - Modell `eleven_v4`, **Stability 40**, Similarity Standard; „Enhance" **aus**
   (fügt eigene Tags ein). Wert bitte im Manifest notieren, falls du abweichst.
@@ -84,65 +113,24 @@ freigegeben; mindestens 2 Minuten bleiben Reserve für Wiederholungen.
 | `neutral` | sachlich, ohne Emotion | hörbar gefärbt |
 | `laugh` | Lachen **in** den Wörtern (lachend gesprochen), Text vollständig | nur ein „haha" davor und danach normal (das können wir schon) |
 | `whisper` | stimmlos | leise gesprochen |
-| `sob` | Stimme bricht, Schluchzen hörbar, der Text wird gesprochen | nur traurig-leise |
 
 Wenn ein Ausdruck nach den zwei kostenlosen Neugenerierungen nicht gelingt:
 Clip auslassen und in `note` „nicht erreichbar" eintragen. Das ist ein Ergebnis,
 kein Fehler.
 
-## Pilot (16 Clips, ≈ 1,8 min, 1 666 Zeichen inkl. Tags)
-
-| ID | Text | Rolle |
-|---|---|---|
-| S0 | Der Zug nach Hamburg fährt heute um sieben Uhr vierzig von Gleis drei ab. | inhaltlich neutral (train) |
-| S1 | Im Keller stehen noch zwölf Kisten, die bis Freitag nach oben getragen werden müssen. | inhaltlich neutral, **test** (nie zum Extrahieren) |
-| KL | Das glaubst du mir nie, was heute passiert ist, er ist einfach ins Wasser gefallen! | passt zum Lachen (train) |
-| KC1 | Ich kann einfach nicht mehr, es ist alles zu viel. Ich habe so lange gewartet. | Hörvergleich Weinen |
-
-Je Stimme 8 Clips:
-
-| Text | Fassungen (`expression`) | Prompt-Präfix (englischer Tag + deutscher Text) |
-|---|---|---|
-| S0 | `neutral`, `laugh`, `whisper` | — · `[laughing while speaking, can't stop laughing]` · `[whispers]` |
-| S1 | `neutral`, `laugh` | wie S0 |
-| KL | `neutral`, `laugh` | wie S0 |
-| KC1 | `sob` | `[sobbing uncontrollably, gasping between words]` |
-
-Warum diese 16:
-
-1. **Codec-Gate** (Minuten nach dem Ablegen): Encode → Decode jedes Clips mit dem
-   Qwen-12-Hz-Codec.
-2. **Positivkontrolle** (`whisper`, 2 Clips): Die aus Referenz-Audio gewonnene
-   Flüster-Richtung muss sich wie unsere selbst gewonnene verhalten. Tut sie
-   das, ist ein späteres Scheitern beim Lachen ein Befund über Lachen und nicht
-   über die Strecke.
-3. **Lachend sprechen**: 4 Trainingspaare, 2 Testpaare — zeigt, ob sich „Lachen
-   in den Wörtern" als Richtung gewinnen lässt. Aus zwei unpassenden Beispielen
-   ging das lokal nicht (L-2026-11-35); beim Flüstern reichten 12 Paare.
-4. **Hörvergleich Weinen** (2 Clips): dieselbe Zeile wie unser lokaler Test —
-   damit hörst du direkt, wo unser Weinen gegenüber dem Referenzsystem steht.
-
-## Stufe 2 (≤ 4,0 min, erst nach dem Piloten; Reihenfolge = Priorität)
-
-| Block | Clips | ≈ min | Frage | Bedingung |
-|---|---:|---:|---|---|
-| L Mehr „lachend sprechen" (3 weitere Texte × 2 Stimmen × [neutral + laugh]) | 12 | 1,4 | Reicht mehr Material für zuverlässiges Steering bzw. einen kleinen Adapter? | Codec-Gate bestanden, Richtung zeigt im Piloten Wirkung |
-| B **Ereignis-Bibliothek** (je Stimme, kurz): `[sighs deeply]` · `[gasps]` · `[clears throat]` · `[sniffs]`, jeweils gefolgt von „Also gut." | 8 | 0,4 | Lassen sich fremde nonverbale Ereignisse als Code-Präfix vor unsere Stimmen setzen (gleiches Geschlecht)? Eigene Lacher und das Schluchzen funktionieren | — |
-| E Wechsel im Satz: `Und dann ist er einfach, [laughs] einfach ins Wasser gefallen.` · `Ich wollte dir nur kurz etwas sagen. [whispers] Aber bitte erzähl es niemandem weiter.` (× 2 Stimmen) | 4 | 0,3 | Vorlage für Ereignisse mitten im Satz (H50) | — |
-| D Sonden, je 1 Clip, eine Stimme: `[sings softly, lullaby melody]` Schlaflied · `[heavy cold, completely blocked nose, sniffling]` · `[slurred, drunk, heavy tongue]` · `[strong Bavarian accent]` mit bairisch geschriebenem Satz | 4 | 0,6 | Wie klingt das beim Referenzsystem — lohnt eine eigene Charge? | — |
-| W **Weinen** (die 16 Clips aus Version 2: S0/S1 `cry`, KC1–KC3 `neutral`/`tearful`/`sob`) | 16 | 1,9 | Richtung „weinend" aus Referenzen | **nur wenn `s24c-crying-robust` negativ ausfällt** |
-
 ## Was wir bewusst **nicht** bestellen
 
-- Wein-, Flüster- und Schrei-Raster, Lachen am Satzanfang, Englisch-Transfer.
-- Alters- und Dialektserien: Dafür sind echte Sprecher mit Alters- und
-  Herkunftsangabe die passendere Quelle (Common Voice Deutsch, lokal ausgewertet:
-  L-2026-11-41/42).
+- Weinen (auch als Vergleich), Flüster- und Schrei-Raster, Lachen am Satzanfang,
+  Ereignis-Bibliothek, Englisch-Transfer.
+- Alters- und Dialektserien: echte Sprecher mit Alters- und Herkunftsangabe sind
+  die passendere Quelle (Common Voice Deutsch, lokal ausgewertet: L-2026-11-41…43),
+  und die verbleibenden Unterschiede liegen an der Grenze dessen, was sich per
+  Ohr noch prüfen lässt.
 - Speech-to-Speech (Voice Changer): ein anderes Modell und eine andere Frage.
 
 ## manifest.csv
 
-UTF-8, eine Zeile pro Clip; Vorlage mit allen 16 Zeilen: `expressive-reference-pilot.csv`.
+UTF-8, eine Zeile pro Clip; Vorlage mit allen 14 Zeilen: `expressive-reference-pilot.csv`.
 
 ```csv
 file,voice,language,text,expression,intensity,pair_id,split,prompt,note
@@ -153,7 +141,7 @@ f1_S0_laugh.wav,f1,german,"Der Zug nach Hamburg …",laugh,3,S0,train,"[laughing
 - `text`: nur die gesprochenen Wörter. `prompt`: exakt die Eingabe inkl. Tags.
 - Zeilen mit gleicher `voice` + `pair_id` bilden mit ihrer `neutral`-Zeile ein
   Paar; je Paar darf jeder `expression`-Wert nur einmal vorkommen.
-- `split`: `test` nur für S1; `benchmark` = nur zum Anhören (KC1).
+- `split`: `test` nur für S1.
 
 ## Danach
 
