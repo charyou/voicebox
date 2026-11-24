@@ -33,6 +33,9 @@ production: `docs/research/showcase-achtzehn-sekunden.md`. The block below this 
   `ns25c-showcase-final` (4 trials: split scream line vs in one piece, stammer, quieter underscore) and
   `s24d-events-and-accent` unanswered. All `ns25*` experiments are `publishable: false` (a real person's clone).
 - **Heard-verdict takes** for a regression set and for the likelihood test: harvest section 6.
+- **Verified backup after the harvest commit** (`scripts/backup-workspace.ps1 -IncludeBenchmarkAudio`, status VERIFIED,
+  6.3 GB): `voicebox-backup_2026-11-25_004901_research-unified-hybrid-expressive_d6c34223f.zip` in the owner's backup
+  folder. It contains the git bundle, user data, the Lab store and every take, cut and video of the showcase.
 - Read all feedback of the production: `backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only ns25`.
 
 ### Commands run in the harvest
