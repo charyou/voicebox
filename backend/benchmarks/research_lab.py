@@ -164,14 +164,18 @@ class Control:
       forced on both rows; residual codes of the cond row are copied to its twin.
     * ``prefix``: per-row code tensors ``(n_i, 16)`` that are replayed exactly
       (the CodePredictor is skipped while every row is still inside its prefix).
+      ``prefix_books`` < 16 replays only the first codebooks of the prefix and lets
+      the CodePredictor sample the remaining residual codebooks for the row's own
+      speaker (1 = codebook 0 only): the content of the prefix in another voice.
     * ``tap``: records a timestamp per finished frame (for streaming latency).
     * ``on_frame(step, codes)``: called with every finished frame ``(B, 16)`` while
       generation is still running (incremental decoding / streaming).
     """
 
     def __init__(self, guidance: float | None = None, prefix: list | None = None, tap: bool = False,
-                 temperature: float = 0.9, top_k: int = 50, on_frame=None):
+                 temperature: float = 0.9, top_k: int = 50, on_frame=None, prefix_books: int = 16):
         self.guidance, self.prefix, self.tap = guidance, prefix, tap
+        self.prefix_books = prefix_books
         self.temperature, self.top_k, self.on_frame = temperature, top_k, on_frame
         self.reset()
 
@@ -209,7 +213,7 @@ class Control:
     def forced_residuals(self, step: int, batch: int, device):
         import torch
 
-        if self.prefix is None or len(self.prefix) != batch:
+        if self.prefix is None or len(self.prefix) != batch or self.prefix_books < 16:
             return None
         if not all(codes is not None and step < codes.shape[0] for codes in self.prefix):
             return None
@@ -219,11 +223,22 @@ class Control:
         if self.guidance is not None:
             half = sequences.shape[0] // 2
             sequences[half:] = sequences[:half]
-        if self.prefix is not None:
+        if self.prefix is not None and self.prefix_books > 1:
+            keep = self.prefix_books - 1  # residual codebooks taken from the prefix; the rest stays as sampled
             for row, codes in enumerate(self.prefix):
                 if codes is not None and step < codes.shape[0]:
-                    sequences[row] = codes[step, 1:].to(sequences.device)
+                    sequences[row, :keep] = codes[step, 1 : 1 + keep].to(sequences.device)
         return sequences
+
+    def residual_logits(self, step: int, position: int, scores):
+        """Inside the CodePredictor: force residual codebook ``position + 1`` of rows still inside their prefix."""
+        if self.prefix is None or not 1 < self.prefix_books < 16 or position >= self.prefix_books - 1:
+            return scores
+        for row, codes in enumerate(self.prefix):
+            if codes is not None and step < codes.shape[0] and row < scores.shape[0]:
+                scores[row] = float("-inf")
+                scores[row, int(codes[step, position + 1])] = 0.0
+        return scores
 
 
 @contextlib.contextmanager
@@ -256,6 +271,19 @@ def controlled(wrapper, control: Control | None):
             result = SimpleNamespace(sequences=forced)
         else:
             control.predictor_calls += 1
+            if control.prefix is not None and 1 < control.prefix_books < 16:
+                # partial replay: the forced residual codebooks must be forced *while* the predictor runs,
+                # because every later codebook is sampled given the earlier ones
+                class Residual(LogitsProcessor):  # the signature must be exactly (input_ids, scores)
+                    def __init__(self, frame: int):
+                        self.frame, self.position = frame, 0
+
+                    def __call__(self, input_ids, scores):
+                        scores = control.residual_logits(self.frame, self.position, scores)
+                        self.position += 1
+                        return scores
+
+                kwargs = {**kwargs, "logits_processor": LogitsProcessorList([Residual(step)])}
             result = original_predictor_generate(*args, **kwargs)
             result.sequences = control.residuals(step, result.sequences)
         if control.tap:
