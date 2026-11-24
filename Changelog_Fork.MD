@@ -6,6 +6,45 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 25 — 2026-11-24 — Audio North-Star showcase "Achtzehn Sekunden" with a stock comparison
+
+Branch `research/unified-hybrid-expressive`. Research harness only: no
+production inference path, checkpoint or Studio code changed.
+
+### Changes
+
+- **`showcase_northstar.py`:** one production script for a 21-line radio play
+  in two versions. *Ours:* Hybrid with in-context cloning, directed vectors,
+  own-voice laugh prefixes, the two-codebook sob, whispering by a re-voiced
+  reference, and a new stacked reference (original reference followed by an
+  expressive take of the same voice). *Stock:* unmodified Base 1.7B through
+  the official `generate_voice_clone` API, same references, text cues only,
+  the same number of candidates per line. Commands: `assets`, `render`,
+  `evaluate`, `select` (one automatic rule for both versions,
+  `overrides.json` for replacements after listening), `mix` (trim, level per
+  register, gaps, stereo positions, synthesized room tone and signals, soft
+  limiter; full cut, short cut, voices-only), `report`, `lab`.
+- **`showcase_northstar_lab.py`:** two Listening Lab experiments —
+  `ns25-showcase` (pieces, blind against stock) and `ns25-showcase-lines`
+  (level-matched lines, identity of the clone under four strong registers,
+  method alternatives).
+- **Docs:** production sheet `docs/research/showcase-achtzehn-sekunden.md`;
+  `LEARNINGS.md` L-2026-11-46; handoff.
+
+### Verification
+
+Both versions rendered on ROCm (236 candidates each), evaluated (ASR,
+prosody, identity, onset rule), selected and mixed; text of every line of the
+finished cuts checked by ASR; levels of all finished files within 0.7 dB, no
+clipping; experiments read back through the Studio companion including audio.
+Ruff clean on the new modules. Not done: any listening; backend suite and
+Studio checks (no product code changed).
+
+### Files changed
+
+- `backend/benchmarks/{showcase_northstar.py,showcase_northstar_lab.py}`
+- `docs/research/showcase-achtzehn-sekunden.md`, `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`
+
 ## Session 24 — 2026-11-24 — Listening evidence merged; crying robust; the codebook split and events anywhere; age and accent at the listener's limit
 
 Branch `research/unified-hybrid-expressive`. Research only for inference: no
@@ -163,53 +202,16 @@ typecheck (no Studio code changed), PyInstaller build.
 
 ## Session 22 — 2026-11-15 — Voice Lab (Designer Beta) and Listening Lab
 
-### Changes
-
-- **Voice recipes + speaker space (server, ADR-0007):** batch rows accept a
-  `speaker` recipe (blend takes/voices/presets, sample from a learned space,
-  age/gender axis moves); resolved on the CPU encoder and stored with vector
-  and trace in the new `generations.conditioning` column. Learned space from
-  the installation's own voices (`/voices/space[/rebuild]`), take analysis
-  (gender flip warning, identity vs sources), similarity. VoiceDesign renders
-  recipe rows as identity-anchored redesign.
-- **Experimental `qwen_hybrid` engine:** CustomVoice merged toward VoiceDesign
-  at load (t = 0.3) — designs from a brief and directs vectors in one model.
-- **MCP:** `lab_takes`, `voice_analysis`, `speaker_space` (verified live).
-- **Studio Lab store (companion):** sessions, experiments, append-only
-  feedback, method evidence, report export (`data/studio-lab`, `/studio-control/lab/*`).
-- **Voice Lab (new workspace, beta):** AI casting from an idea, take families
-  with lineage, wish → ChatGPT director plan (offline keyword planner and a
-  manual method palette as fallback), methods with maturity + evidence,
-  reactions recorded as research evidence, shortlist → blind comparison,
-  automated check, keep as a regular voice.
-- **Listening Lab (Research):** experiment briefing (question, why, baseline,
-  novelty, listen for, decision), blind A/B / rating / identity trials with
-  keyboard flow, results, verdicts, notes, flags, method evidence, report zip;
-  speed harness kept as a tab. Seven probe experiments (50 trials) written for
-  `hypE`, `hypD`, `hypA-hq-en` by `backend/benchmarks/research_experiments.py`.
-- Docs: ADR-0007, `tools/studio/LAB.md`, LEARNINGS L-2026-11-24, ledger,
-  architecture, handoffs; backup script classifies `data/studio-lab`.
-
-- **Evening (owner feedback):** stale-companion detection (`/lab/version`),
-  browser draft mirror + recovery from History (owner's 3 sessions restored),
-  session switcher, intent-based entries (description · discover in that
-  direction · evolve a saved voice), Lab flags EN vs 中文 / VoiceDesign vs
-  Hybrid with pair votes, Relatives (`sample.around`), intent-grouped palette,
-  German compound gender labels. Experiments: H4 brief language (served),
-  sibling calibration, H20 vector feedback (weak). Harvest
-  `docs/harvest/2026-11-15-session-22.md`, LEARNINGS L-2026-11-25/26.
-
-### Verification
-
-Backend: 18 new speaker-space/recipe/hybrid tests, 9 Lab-store tests, related
-suites (voice design, expressive voice, Studio API, agent tools, residency,
-MCP, prompt cache, runtime hygiene, Studio helpers) green; Ruff clean on new
-modules. Studio: 39 contract tests, typecheck, Vite build. Live on ROCm: space
-fit (218 vectors), CustomVoice recipe takes, anchored VoiceDesign, Hybrid
-design + direct, ChatGPT casting and director plan in the browser, shortlist,
-reload/resume, blind comparison, feedback persistence, report export, mobile
-width without horizontal scroll. Full backend suite: 319 passed, 7 skipped, 2 pre-existing environment
-failures. Not done: owner listening; performance qualification.
+- Voice recipes on batch rows with stored conditioning, a learned speaker
+  space (`/voices/space`, analysis, similarity), identity-anchored VoiceDesign,
+  the experimental `qwen_hybrid` engine (CustomVoice→VoiceDesign, t = 0.3).
+- Studio Lab store in the companion; Voice Lab workspace (casting, take
+  families, director plan, methods with maturity, shortlist, blind
+  comparison); Listening Lab (briefing, blind A/B, ratings, verdicts, report).
+- MCP `lab_takes`, `voice_analysis`, `speaker_space`; ADR-0007,
+  `tools/studio/LAB.md`, LEARNINGS L-2026-11-24…26; evening fixes after the
+  owner's first contact (stale-companion detection, session recovery, Lab
+  flags, Relatives).
 
 ### Files changed
 

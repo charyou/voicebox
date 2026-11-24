@@ -1,6 +1,79 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 24 (2026-11-24): crying robust, the codebook split, events anywhere, age and accent at the listener's limit
+## Current state — Session 25 (2026-11-24, night): the audio North-Star showcase "Achtzehn Sekunden", ours against stock Base
+
+**Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). Research code only
+(`backend/benchmarks/showcase_northstar.py`, `showcase_northstar_lab.py`); **no production inference path, no
+checkpoint and no Studio code was changed.** Production sheet (idea, script, cast, methods per line, effort,
+measures, limits): `docs/research/showcase-achtzehn-sekunden.md`. Findings: `LEARNINGS.md` L-2026-11-46.
+
+**Nothing of this session has been listened to.** All takes were chosen by one automatic rule.
+
+| Item | Result | Label |
+|---|---|---|
+| Radio play, 21 lines, five figures; the Merz clone in five registers (composed, shouting, sobbing, laughing, whispering) | two finished versions, full (2:03 ours, 1:41 stock) and short cut (1:00 / 0:50), plus voices-only mixes | implemented · not listened |
+| Stock comparison | unmodified Base 1.7B, official `generate_voice_clone` in full in-context mode, same references, text cues only, 236 candidates per version, same selection rule, same montage | implemented |
+| Text | complete in every line of both cuts (ASR on the finished files) | measured |
+| Whispering | ours voiced share 0.00 on all three whisper lines in the cut; stock 0.68–0.85; pool: re-voiced reference 15 of 16, stock 0 of 64 | measured with a listening-checked criterion |
+| Laughing, sobbing | forced events audible as onsets 45 of 48; stock 2 of 48; laughter classifier 0.47 / 0.18 against 0.02 / 0.006 | measured · crying quality unheard |
+| Shouting | no measured advantage (F0 246 Hz ours, 249 Hz stock) | measured |
+| Clone identity over the candidate pool (composed lines) | Hybrid in context 0.80, Hybrid vector 0.72, Base in context 0.50 | measured (encoder, neutral speech only) |
+| New technique | stacked reference: original reference followed by an expressive take of the same voice | measured (n = 4 per cell) · unheard |
+
+### Working context
+
+- **Waiting in Studio → Research → Listening Lab** (both `publishable: false`, a real person's clone):
+  `ns25-showcase` (4 trials: full piece and short cut blind against stock, one rating each) and
+  `ns25-showcase-lines` (16 trials: nine lines ours against stock, "is it still him" for the four strong
+  registers with the reference, three method alternatives). `s24d-events-and-accent` is still unanswered.
+- **Run folder** (ignored): `backend/tests/results/expressive/ns25-showcase-20261124/` — finished files in
+  `final/`, every candidate in `wav/` with `records.json`, picks in `selection.json`, assets in `assets.json`.
+- **Replacing a take after listening:** write `overrides.json` into the run folder
+  (`{"ours": {"L08": "<record id>"}}`), then `select`, `mix`, `lab`, `report`.
+- The selection rule was revised twice after looking at the numbers and before any mix; both times for both
+  versions (production sheet, "Effort").
+- L03 is rendered but not in the cuts (length).
+- Checkpoints and artefacts were not touched; `research_artifacts verify` was not re-run this session.
+
+### Commands run
+
+```powershell
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.showcase_northstar assets
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.showcase_northstar render --version ours    # then --lines L11
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.showcase_northstar render --version stock   # then --lines L11 --redo
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.showcase_northstar evaluate                 # then select, mix, lab, report
+backend\venv\Scripts\python.exe -m ruff check backend\benchmarks\showcase_northstar.py backend\benchmarks\showcase_northstar_lab.py
+```
+
+Ruff clean on both modules. The Lab experiments were read back through the companion
+(`/studio-control/lab/experiments/ns25-showcase`, audio route 200 for pieces, line takes and the reference).
+
+### Not run / open
+
+- Listening. No backend suite, no Studio typecheck or contract tests (no product code changed), no served-path
+  measurement, no performance claim.
+- A mood-matched second stock reference per figure was not built (every VoiceDesign take is a new speaker).
+- MP3 copies for sharing were not made.
+
+### Risks
+
+- The automatic rule cannot hear artefacts, a wrong emotion, or whether the clone is still recognisable while
+  whispering (encoder identity is meaningless there). Individual lines of our version may be worse by ear than
+  their numbers; the line experiment and `overrides.json` exist for that.
+- The two-codebook sob in the piece is unheard as crying (the open `s24d` question).
+- The pieces contain the cloned voice of a real person in a fictional scene. They carry a spoken disclosure and
+  are for local listening; passing files on is the owner's decision.
+- Drive G: is nearly full (11 GB free at the start of the session; the run folders are about 180 MB).
+
+**Exact next action:** listen to `ns25-showcase` (two blind comparisons, about six minutes), then to
+`ns25-showcase-lines`. Where an alternative wins or a line fails, put its take id into `overrides.json` and
+re-run `select`, `mix`, `lab`. The verdict on the piece decides the two open product questions of session 24
+together: event building blocks and delivery by example as experimental Voice Lab methods, and Hybrid
+in-context cloning in the served engine.
+
+---
+
+## Previous state — Session 24 (2026-11-24): crying robust, the codebook split, events anywhere, age and accent at the listener's limit
 
 **Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). Research code in
 `backend/benchmarks/`; **no production inference path was changed.** Product-side changes of this session:

@@ -1469,6 +1469,66 @@ one listener, not as a measurement.
 - **Evidence:** `transfer_probe.py example`, run `x24-transfer-20261124`.
 - **Status:** measured on ROCm with a listening-checked criterion · not listened · experimental.
 
+## L-2026-11-46 · First integrated production ("Achtzehn Sekunden"): the controls compose in one piece; against stock Base the measured gap is in whispering, events and pace — not in shouting
+
+- **Setup:** one 21-line German radio play rendered twice — Hybrid with the
+  session 23/24 controls, and unmodified Base 1.7B through the official
+  `generate_voice_clone` API (full in-context mode, same reference clips, text
+  cues only). 236 candidates per version (the same number per line), one
+  automatic selection rule for both, identical montage. Production sheet with
+  script, methods, effort and limits: `docs/research/showcase-achtzehn-sekunden.md`.
+  **Nothing was listened to**; every number is an automated measure on the
+  candidate pool (n = 4–32 per cell, one seed, one script).
+- **Whispering** (voiced share < 0.3 and text complete), a designed voice /
+  the real-speaker clone, 8 candidates per method over two lines each:
+
+  | Method | designed voice | clone |
+  |---|---:|---:|
+  | re-voiced whispering reference in context (B1) | 7 / 8 | 8 / 8 |
+  | original reference + re-voiced whispering reference stacked, + instruction | 8 / 8 | 5 / 8 (7 voiceless, 2 with word errors) |
+  | steering, layer 20 | 8 / 8, but 10–12 dB quieter and slower (7.8 characters/s) | 8 / 8 |
+  | instruction only | 2 / 8 | 1 / 8 |
+  | stock Base in context | 0 / 32 | 0 / 32 |
+
+  Eleven of fourteen whispering donors stay voiceless after two-codebook
+  re-voicing, for both targets. This replicates L-2026-11-45 on two new
+  voices, four new texts and a real-speaker clone.
+- **Events:** a forced prefix is audible as an onset in 45 of 48 takes (three
+  voices, four lines), with the text complete in 43; stock shows an
+  onset pattern in 2 of 48 takes of the same lines (written "Hahaha"). The
+  laughter classifier gives 0.47 / 0.18 for our two breathy laughs in the cut
+  and 0.02 / 0.006 for the stock takes. The clone's own laugh was found in
+  the first 16 takes with the laughing direction (3 onset events). The sob at
+  full replay replaces the clone (identity −0.10, gender axis −2.0), at two
+  codebooks it does not (0.62–0.75) — L-2026-11-44 on a fifth voice.
+- **A stacked reference** (original reference followed by an expressive take
+  of the same voice) is a third way to direct an in-context clone: shouting
+  candidates F0 231 Hz / identity 0.69, between the in-context clone with the
+  instruction (198 Hz / 0.74) and the vector with the instruction
+  (243 Hz / 0.52). n = 4 each; unheard.
+- **Shouting is not a measured differentiator.** Base raises its voice from
+  "?!" with this reference: median F0 236 Hz over 12 candidates, 249 Hz in the
+  chosen take against 246 Hz in ours (neutral ≈ 150 Hz).
+- **The stock clone is less stable than its best take suggests:** encoder
+  identity of the clone over the four composed and solemn lines — Hybrid in context 0.80
+  (n = 16), Hybrid vector 0.72 (n = 16), Base in context 0.50 (n = 32); under
+  exclamations 4 of 12 Base candidates fall below 0.1, and with a written
+  "Hahaha!" the median is 0.21. The selection hides this (chosen stock takes:
+  0.70–0.91), at the price of needing the candidates.
+- **Pace:** the in-context clone inherits the reference's pace (19–26
+  characters/s for this fast interview clip). A direction slowed the Hybrid's
+  in-context take on one line (11 against 19 characters/s); a slow, solemn
+  line needed the vector path (9 against 20).
+- **A strong role direction can replace a designed voice:** "kind old
+  grandfather" on the vector row gave identity −0.02 … 0.23 (4 takes), a plain
+  "warm and kind" 0.41 … 0.51. Check identity when a direction names a persona.
+- **Method:** selecting "the least voiced take" or "the highest pitch" picks
+  degraded takes when no candidate has the property; the rule needs a
+  fallback to the take that is most the speaker, and an identity floor.
+- **Evidence:** `showcase_northstar.py`, run `ns25-showcase-20261124`
+  (`records.json`, `selection.json`, `comparison.json`, `assets.json`), seed 2511.
+- **Status:** implemented · technically tested · measured on ROCm (automated, candidate pool) · not listened · experimental.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what
