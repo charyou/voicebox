@@ -167,6 +167,9 @@ class Control:
       ``prefix_books`` < 16 replays only the first codebooks of the prefix and lets
       the CodePredictor sample the remaining residual codebooks for the row's own
       speaker (1 = codebook 0 only): the content of the prefix in another voice.
+      It may also be a list with one tensor ``(n_i,)`` per row giving the number of
+      replayed codebooks per frame - e.g. 16 for the frames of an earlier take and
+      2 for an event inserted after them (an event in the middle of a sentence).
     * ``tap``: records a timestamp per finished frame (for streaming latency).
     * ``on_frame(step, codes)``: called with every finished frame ``(B, 16)`` while
       generation is still running (incremental decoding / streaming).
@@ -213,9 +216,11 @@ class Control:
     def forced_residuals(self, step: int, batch: int, device):
         import torch
 
-        if self.prefix is None or len(self.prefix) != batch or self.prefix_books < 16:
+        if self.prefix is None or len(self.prefix) != batch:
             return None
         if not all(codes is not None and step < codes.shape[0] for codes in self.prefix):
+            return None
+        if any(self.books(row, step) < 16 for row in range(batch)):
             return None
         return torch.stack([codes[step, 1:] for codes in self.prefix]).to(device)
 
@@ -223,19 +228,33 @@ class Control:
         if self.guidance is not None:
             half = sequences.shape[0] // 2
             sequences[half:] = sequences[:half]
-        if self.prefix is not None and self.prefix_books > 1:
-            keep = self.prefix_books - 1  # residual codebooks taken from the prefix; the rest stays as sampled
+        if self.prefix is not None:
             for row, codes in enumerate(self.prefix):
                 if codes is not None and step < codes.shape[0]:
-                    sequences[row, :keep] = codes[step, 1 : 1 + keep].to(sequences.device)
+                    keep = self.books(row, step) - 1  # residual codebooks taken from the prefix; the rest stays as sampled
+                    if keep > 0:
+                        sequences[row, :keep] = codes[step, 1 : 1 + keep].to(sequences.device)
         return sequences
+
+    def books(self, row: int, step: int) -> int:
+        """How many codebooks of the prefix are replayed for this row at this frame."""
+        if isinstance(self.prefix_books, int):
+            return self.prefix_books
+        return int(self.prefix_books[row][step])
+
+    def partial(self, step: int) -> bool:
+        """True when a row inside its prefix replays some, but not all, residual codebooks at this frame."""
+        if self.prefix is None:
+            return False
+        return any(codes is not None and step < codes.shape[0] and 1 < self.books(row, step) < 16
+                   for row, codes in enumerate(self.prefix))
 
     def residual_logits(self, step: int, position: int, scores):
         """Inside the CodePredictor: force residual codebook ``position + 1`` of rows still inside their prefix."""
-        if self.prefix is None or not 1 < self.prefix_books < 16 or position >= self.prefix_books - 1:
+        if self.prefix is None:
             return scores
         for row, codes in enumerate(self.prefix):
-            if codes is not None and step < codes.shape[0] and row < scores.shape[0]:
+            if codes is not None and step < codes.shape[0] and row < scores.shape[0] and position < self.books(row, step) - 1:
                 scores[row] = float("-inf")
                 scores[row, int(codes[step, position + 1])] = 0.0
         return scores
@@ -271,7 +290,7 @@ def controlled(wrapper, control: Control | None):
             result = SimpleNamespace(sequences=forced)
         else:
             control.predictor_calls += 1
-            if control.prefix is not None and 1 < control.prefix_books < 16:
+            if control.partial(step):
                 # partial replay: the forced residual codebooks must be forced *while* the predictor runs,
                 # because every later codebook is sampled given the earlier ones
                 class Residual(LogitsProcessor):  # the signature must be exactly (input_ids, scores)

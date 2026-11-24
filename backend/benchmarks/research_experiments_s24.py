@@ -21,6 +21,7 @@ LAUGH = "x24-laughter-20261124"
 CENSUS = "x24-census-20261124"
 STEER = "x24-capabilities-20261124"
 REAL = "x24-real-speakers-20261124"
+TRANSFER = "x24-transfer-20261124"
 TARGET_DB, WHISPER_DB = -24.0, -32.0
 
 
@@ -436,12 +437,83 @@ def classifier_finds() -> dict | None:
         publishable=True)
 
 
+def events_everywhere(server: str | None) -> dict | None:
+    """Follow-up to the third round: partial replay keeps the voice; events inside a sentence; own voice with an accent."""
+    b = Builder(TRANSFER)
+    if "events-sob-b2-s0-emma-0" not in b.records:
+        return None
+    _voice_refs(TRANSFER)
+    full = b.arm("full", "Schluchz-Präfix vollständig", "Bisher: alle 16 Codebücher des (männlichen) Präfixes werden wiedergegeben.", "baseline", "hybrid")
+    two = b.arm("two", "Schluchz-Präfix, nur 2 Codebücher", "Neu: nur die ersten zwei Codebücher stammen aus dem Präfix, der Rest wird für die "
+                "eigene Stimme erzeugt.", method="hybrid")
+    mid = b.arm("mid", "Ereignis mitten im Satz", "Der Satz beginnt normal; an einer Pause wird das Ereignis eingesetzt, danach geht der Satz weiter.",
+                method="hybrid")
+    plain = b.arm("plain", "Ohne Referenz", "Gespeicherte Stimme, derselbe Text und Seed.", "baseline", "direct")
+    accent = b.arm("accent", "Mit Akzent-Referenz in eigener Stimme", "Eine Dialekt-Aufnahme wird in die eigene Stimme umgesprochen und dient als Kontext.",
+                   method="hybrid")
+    # 1) crying that keeps the person
+    ref = b.reference(VOICES["emma"], server)
+    for seed, text, name in ((0, 0, "Bahnhof"), (1, 1, "Entschuldigung")):
+        take = b.take(f"events-sob-b2-s{seed}-emma-{text}", two, f"2 Codebücher · {name} · Emma")
+        b.rate(f"cry2b-emma-{name.lower()}", take, "Ist das Weinen? Natürlich? Ist das noch Emma (weiblich, dieselbe Person)?",
+               ["expressiveness", "naturalness", "identity"], reference=ref)
+    a = b.take("events-sob-b16-s0-emma-0", full, "vollständig · Bahnhof · Emma")
+    b.ab("cry2b-emma-who", a, "events-sob-b2-s0-emma-0", "Welche Aufnahme klingt mehr nach Emma (Referenz)?", "identity", reference=ref)
+    a = b.take("events-sob-b16-s0-jakob-0", full, "vollständig · Bahnhof · Jakob")
+    c = b.take("events-sob-b2-s0-jakob-0", two, "2 Codebücher · Bahnhof · Jakob")
+    b.ab("cry2b-jakob-cry", a, c, "Welche klingt mehr nach echtem Weinen?", "expressiveness")
+    a = b.take("cry-cry2-sob-prefix+sad-s0-markus-0", full, "vollständig · Bahnhof · Markus", run=LAUGH)
+    c = b.take("events-sob-b2-s0-markus-0", two, "2 Codebücher · Bahnhof · Markus")
+    b.ab("cry2b-markus-cry", a, c, "Welche klingt mehr nach echtem Weinen?", "expressiveness")
+    # 2) events inside a sentence
+    for voice, seed in (("emma", 0), ("jakob", 0), ("old", 1), ("markus", 1)):
+        take = b.take(f"insert-insert-laugh-s{seed}-{voice}-0", mid, f"Lachen im Satz · {LABELS[voice]}")
+        b.rate(f"mid-laugh-{voice}", take, "Hörst du ein Lachen mitten im Satz (nach „Das glaubst du mir nie“)? Natürlicher Übergang?",
+               ["expressiveness", "naturalness"])
+    for voice, seed in (("emma", 1), ("jakob", 0)):
+        take = b.take(f"insert-insert-sob-s{seed}-{voice}-0", mid, f"Schluchzen im Satz · {LABELS[voice]}")
+        b.rate(f"mid-sob-{voice}", take, "Hörst du ein Schluchzen mitten im Text (nach dem ersten Satz)? Natürlicher Übergang?",
+               ["expressiveness", "naturalness"])
+    # 3) own voice with an accent (the measurement is weak; four takes with the highest meter scores)
+    records = _records(TRANSFER)
+    for voice, source, word in (("emma", "ch-4e04de", "Schweizer"), ("emma", "at-bc519f", "österreichischen"),
+                                ("jakob", "bavarian-7e1568", "bairischen"), ("jakob", "ch-ff0100", "Schweizer")):
+        hit = next((r for r in records if r["experiment"] == "accent2" and r["variant"] == "conv2" and r["voice"] == voice
+                    and r.get("source") == source and r["take"] % 100 == 0), None)
+        if hit is None:
+            continue
+        a = b.take(f"accent2-none-{voice}-0", plain, f"ohne Referenz · {LABELS[voice]}")
+        c = b.take(hit["id"], accent, f"mit Akzent-Referenz · {LABELS[voice]}")
+        b.ab(f"own-accent-{voice}-{source}", a, c, f"In welcher Aufnahme hörst du eher einen {word} Einschlag? (Sonst „gleich“)", "fit",
+             reference=b.reference(VOICES[voice], server))
+    return b.manifest(
+        id="s24d-events-and-accent", title="Weinen ohne Stimmwechsel, Ereignisse mitten im Satz, eigene Stimme mit Akzent", hypothesis="H52 / H50 / H48",
+        priority=21,
+        question="Bleibt Emma beim Weinen Emma, wenn nur zwei Codebücher des Präfixes übernommen werden - und funktionieren Lachen und Schluchzen mitten im Satz?",
+        why="Dein Urteil: Weinen überzeugt (12/12), aber Emma wird „männlich“. Messung: bei voller Wiedergabe kippt sie in 6 von 6 Takes, mit zwei "
+            "Codebüchern in 0 von 6 - ob es dann noch Weinen ist, kann nur dein Ohr sagen. Lachend/weinend *im* Satz fehlte bisher ganz.",
+        baseline="Vollständiger Präfix (bisheriger Stand); gespeicherte Stimme ohne Referenz.",
+        novelty="Teil-Wiedergabe: Inhalt und Ereignis aus den ersten zwei Codebüchern, Stimme aus dem Rest. Ereignisse an einer Pause mitten im Satz. "
+                "Dialekt-Aufnahme in die eigene Stimme umgesprochen als Kontext.",
+        listen_for=["Emma: weiblich und sie selbst - und trotzdem Weinen?", "Verliert das Weinen mit zwei Codebüchern an Stärke (Jakob, Markus)?",
+                    "Ereignis im Satz: Bruch davor oder danach? Geht der Satz vollständig weiter?",
+                    "Akzent: hier ist die Messung schwach - „gleich“ ist eine völlig gültige Antwort."],
+        promising_if="Emma: Identität >= 4 bei Ausdruck >= 4. Ereignisse im Satz: Mehrzahl mit Ausdruck >= 4.",
+        decision="Vielversprechend -> Ereignis-Bausteine (Anfang und Satzmitte, jede Stimme) als Rezept-Feld vorschlagen; Eleven-Bestellung für „lachend "
+                 "sprechen“ entfällt dann. Akzent: nur weiterverfolgen, wenn du hier etwas hörst.",
+        automated={"summary": "Geschlechts-Achse Emma: vollständig -0,5/-1,0 (männlich), zwei Codebücher +0,9/+1,2; Encoder-Identität 0,34-0,47 gegen "
+                              "0,69-0,77. Ereignis im Satz: Text vollständig (WER 0 in 14 von 16), Lach-Score im Fenster bei 8 von 8 über dem Take ohne "
+                              "Einsatz. Akzent: Schätzer mit Akzent-Referenz 0,70-0,77, mit neutraler Referenz 0,32-0,47, ganz ohne Referenz 0,48-0,71 - uneindeutig."},
+        publishable=True)
+
+
 def build_all(server: str | None, skip: tuple[str, ...] = ()) -> list:
     written = []
     for folder, build in (("s24-laughter", lambda: laughter(server)), ("s24-capability-census", census),
                           ("s24b-own-laugh-and-sob", lambda: own_laugh_and_sob(server)), ("s24-age-dial", lambda: attribute_steering(server)),
                           ("s24c-real-age-steps", lambda: real_age(server)), ("s24c-accent-clones", accent_clones),
-                          ("s24c-crying-robust", lambda: crying(server)), ("s24c-classifier-finds", classifier_finds)):
+                          ("s24c-crying-robust", lambda: crying(server)), ("s24c-classifier-finds", classifier_finds),
+                          ("s24d-events-and-accent", lambda: events_everywhere(server))):
         if folder in skip:
             continue
         try:
