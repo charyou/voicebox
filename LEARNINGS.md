@@ -1442,6 +1442,33 @@ one listener, not as a measurement.
   `x24-transfer-20261124` (`summary.json`).
 - **Status:** measured on ROCm (identity, gender axis, onset rule, WER, classifier) · not listened · experimental.
 
+## L-2026-11-45 · Delivery by example in the row's own voice: a re-voiced whispering reference makes saved voices whisper (7/8) where the instruction does not (0/16)
+
+- **Probe** (Hybrid, four saved voices, two new sentences, seed 2411;
+  criterion: voicing ratio < 0.3, which agreed 16/16 with the owner's ears in
+  L-2026-11-33). Donors: two whispering takes of *other* voices from the
+  session-23 pairs.
+
+  | Row | voiceless takes | identity to the saved voice (median) |
+  |---|---:|---:|
+  | whisper instruction only | 0 / 16 | 0.29 |
+  | saved voice + donor's whispering take as in-context reference | 15 / 16 | 0.10 — the donor speaks (the female voice scores −1.4 on the gender axis) |
+  | saved voice + the same take **re-voiced as the saved voice** (two codebooks), no instruction | 8 / 16 | 0.33 |
+  | … where the re-voiced reference itself stayed voiceless (one donor, 4 voices) | **7 / 8** | female voice: 0.65, gender +0.85 |
+  | … where the re-voiced reference became voiced (the other donor) | 1 / 8 | |
+  | re-voiced reference + whisper instruction | 7 / 16 (7 / 8 and 0 / 8) | 0.25 |
+
+- **Reading:** the reference decides the delivery, the instruction adds
+  nothing here; re-voicing with two codebooks removes the donor's voice from
+  the reference while (for one donor of two) keeping the whisper. Whether a
+  donor survives re-voicing is measurable on the re-voiced clip before it is
+  used. This is a second carrier for whispering next to steering — and one that
+  uses the in-context path the engine already has.
+- **Limits:** two donors, two texts, one seed; whisper only; not listened.
+  Breath noise is partly in the residual codebooks (one donor lost it).
+- **Evidence:** `transfer_probe.py example`, run `x24-transfer-20261124`.
+- **Status:** measured on ROCm with a listening-checked criterion · not listened · experimental.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

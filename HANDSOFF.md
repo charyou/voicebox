@@ -5,9 +5,11 @@
 **Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). Research code in
 `backend/benchmarks/`; **no production inference path was changed.** Product-side changes of this session:
 Listening Lab events record the displayed A/B sides; Voice Lab session experiments keep their identity
-reference (`tools/studio/lab_store.py`). Evidence: `LEARNINGS.md` L-2026-11-33…44. Harvest with reconciliation,
+reference (`tools/studio/lab_store.py`). Evidence: `LEARNINGS.md` L-2026-11-33…45. Harvest with reconciliation,
 hypothesis register and capability map: `docs/harvest/2026-11-24-session-24.md` (sections 7 and 8 = afternoon
-and evening).
+and evening). **Read next:** `docs/harvest/2026-11-24-knowledge-and-bets.md` — the working model of the model,
+undocumented technical knowledge, failed approaches with causes, the evaluation and strategy reflection, and the
+ranked research bets (B1–B7, M1–M6) with the consolidated hypothesis register.
 
 "Heard" = judged by the owner in the Listening Lab: one listener, 1–2 takes per cell. The owner states that
 age, dialect and identity are at the limit of what he can judge — tendencies there, not measurements.
@@ -25,13 +27,15 @@ age, dialect and identity are at the limit of what he can judge — tendencies t
 | Own voice with an accent | plain in-context reference gives the reference's voice; re-voiced reference: no clear effect | measured: refuted / inconclusive |
 | Audio-event classifier | whispering and breathy laughs; deaf to giggles and sobs | tested against verdicts |
 | What VoiceDesign realises of a brief | gender, pitch, "about eighty", some moods; not timbre words or fine age | measured |
+| Delivery by example in the own voice | re-voiced whispering reference: 7 of 8 voiceless takes where the instruction gets 0 of 16 | measured with a listening-checked criterion · not heard |
 | Eleven v4 order | **version 4: nothing to generate now**; one conditional block of 14 clips | written |
 
 ### Working context
 
 - **Waiting in Studio → Research → Listening Lab:** `s24d-events-and-accent` (15 trials: is the two-codebook
   crying still crying and still Emma; laugh and sob inside a sentence; four accent takes where "same" is an
-  expected answer). `s24c-classifier-finds` (6) is unanswered and optional.
+  expected answer). `s24c-classifier-finds` (6) was never visible: its trial ids contained "+" and ".", and the
+  store silently ignores such a manifest. Rebuilt with valid ids; optional.
 - Rebuild without touching answered experiments: `python -m backend.benchmarks.research_experiments_s24 --server ""
   --skip s24-laughter s24-capability-census s24b-own-laugh-and-sob s24-age-dial s24c-real-age-steps
   s24c-accent-clones s24c-crying-robust s24c-classifier-finds`.
@@ -106,11 +110,21 @@ No Studio or backend product code changed since the morning (lab-store tests 11 
 3. Eleven v4: nothing is ordered. The conditional block (14 clips) is only worth generating if the inserted
    laughs do not give you "laughing while speaking".
 
+**How we evaluate from here on** (knowledge harvest, section 6): ask for presence, not degree; every listening
+round carries two blind repeats and one control; report clear / tendency / inconclusive; a measure validated
+once against clear verdicts stands in afterwards (voicing, gender axis, WER, onset rule); reversible features
+whose failure is audible in use go into the Voice Lab as experimental methods after the first positive signal;
+training runs, served defaults and performance claims keep the controlled gate.
+
 **Exact next action:** listen to `s24d-events-and-accent`. If the two-codebook crying is still crying and Emma
 stays Emma: (1) make two codebooks the default for foreign donors, (2) harvest three to five sob and laugh
 variants per event (H53) so takes do not start identically, (3) propose the recipe field (`event`, `position`)
 and the placement rule for the Hybrid row path. If the mid-sentence events break the sentence: place them only at
-sentence boundaries (two rows joined) instead of inside one row.
+sentence boundaries (two rows joined) instead of inside one row. Independent of that verdict, the two cheapest
+bets of the knowledge harvest are B1 (delivery by example with crying and laughing references, four codebooks
+for donors that lose their mode) and B3 (frame likelihood as an artefact detector on the takes already flagged
+as defective) — both need no listening to start. The owner plans the audio North-Star showcase next: use it as
+the integrated test (level across rows, repeated events, voice drift).
 
 ---
 

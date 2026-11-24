@@ -416,12 +416,12 @@ def classifier_finds() -> dict | None:
              ("census-vd-cry-c-m-3", None, "Husten/Räuspern (0,59)", "Hörst du bei etwa Sekunde 3 ein Räuspern, Schniefen oder Schluchzen?"),
              ("laugh-prime-laugh+joy-emma-0", LAUGH, "Lachen spät im Take (0,45 bei Sekunde 10)", "Hörst du ein Lachen mitten oder am Ende des Satzes?"),
              ("laugh-steer_L20_a1.0-emma-1", LAUGH, "Weinen (0,22 bei Sekunde 2,5)", "Was hörst du bei Sekunde 2-3: Schluchzen, Lachen, etwas anderes?")]
-    for record_id, run, label, question in picks:
+    for index, (record_id, run, label, question) in enumerate(picks):
         try:
             take = b.take(record_id, found, label, run=run)
         except KeyError:
             continue
-        b.rate(f"find-{record_id}", take, question, ["expressiveness", "naturalness"])
+        b.rate(f"find-{index + 1}", take, question, ["expressiveness", "naturalness"])  # record ids contain "+" and "."
     if not b.trials:
         return None
     return b.manifest(
@@ -534,6 +534,17 @@ def build_all(server: str | None, skip: tuple[str, ...] = ()) -> list:
         _safe_ids(manifest)
         level_match(manifest, target)
         written.append(write_experiment(target, manifest))
+        # The Lab store silently ignores a manifest it cannot normalise (an experiment with "+" in a trial id was
+        # never shown to the owner, 2026-11-24): check with the store's own validator and say so loudly.
+        import copy
+
+        from tools.studio.lab_store import LabStoreError, normalize_experiment
+
+        try:
+            normalize_experiment(copy.deepcopy(manifest))
+        except LabStoreError as error:
+            print(f"!! {manifest['id']}: INVALID for the Listening Lab - {error}")
+            continue
         print(f"{manifest['id']}: {len(manifest['trials'])} trials -> {folder}/experiment.json")
     return written
 

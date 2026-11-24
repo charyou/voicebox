@@ -10,6 +10,8 @@ re-voices it:
     events    the sob prefix (male source) and a foreign giggle on other voices, partial replay
     accent    "my voice with that accent": saved voice + in-context reference of an accented
               speaker, original or re-voiced
+    example   delivery by example in the row's own voice: a whispered take of another voice, re-voiced
+              with two codebooks, as in-context reference (whisper has a listening-checked criterion)
     insert    an event in the middle of a sentence: the first frames of a take are replayed,
               the event follows at a pause, the rest is generated freely (H50)
     evaluate  identity to target and to source, gender axis, accent meter, WER, onset rule
@@ -200,6 +202,53 @@ def accent2(args) -> None:
                 print(f"accent2/{target} seed {seed_index} text {text_index}: {result['wall_s']:.1f}s", flush=True)
 
 
+WHISPER = "Whisper softly and secretively, very quiet and breathy."
+WHISPER_PAIRS = lab.RESULTS / "x23-expressive-20261123" / "pairs-whisper-self.pt"
+
+
+def example(args) -> None:
+    """Does a re-voiced whispering reference make a saved voice whisper while it stays that voice?
+
+    Criterion: voiced ratio < 0.3 (16/16 agreement with the owner's ears, L-2026-11-33)."""
+    import torch
+
+    run, vectors, wrapper = _setup(args)
+    pairs = sorted((p for p in torch.load(WHISPER_PAIRS) if p["selected"]), key=lambda p: p["score"])
+    done = {(r["variant"], r["voice"]) for r in run.records}
+    for target in VOICES:
+        donors = [p for p in pairs if p["voice"] != target][: args.donors]
+        if ("ex-instruct", target) not in done:
+            rows = [{"text": text, "vector": vectors[target], "instruct": WHISPER} for text in NEW_TEXTS for _ in range(2)]
+            result = lab.generate(wrapper, rows, seed=args.seed)
+            wavs, sr = lab.decode(wrapper, result["codes"])
+            for take, (row, wav) in enumerate(zip(rows, wavs, strict=True)):
+                run.add("example", "ex-instruct", target, wav, sr, text=row["text"], instruct=WHISPER, take=take, target=target, identity_ref=target)
+        if ("ex-ref-b2", target) in done:
+            continue
+        # re-voice the donors as the target (two codebooks)
+        rows = [{"text": d["text"], "vector": vectors[target]} for d in donors]
+        control = lab.Control(prefix=[d["expressive"].long().to("cuda") for d in donors], prefix_books=2)
+        result = lab.generate(wrapper, rows, seed=args.seed, control=control, cap=max(int(d["expressive"].shape[0]) for d in donors))
+        converted = [c[: int(d["expressive"].shape[0])] for c, d in zip(result["codes"], donors, strict=True)]
+        wavs, sr = lab.decode(wrapper, converted)
+        for take, (d, wav) in enumerate(zip(donors, wavs, strict=True)):
+            run.add("example", "ex-conv-b2", target, wav, sr, text=d["text"], take=take, target=target, identity_ref=target, donor=d["voice"])
+        for variant, refs, instruct in (("ex-ref-orig", [d["expressive"].long().to("cuda") for d in donors], None),
+                                        ("ex-ref-b2", converted, None), ("ex-ref-b2+instruct", converted, WHISPER)):
+            rows, ref_codes = [], []
+            for d, codes in zip(donors, refs, strict=True):
+                for text in NEW_TEXTS:
+                    rows.append({"text": text, "vector": vectors[target], "ref_code": codes, "ref_text": d["text"], "instruct": instruct})
+                    ref_codes.append(codes)
+            result = lab.generate(wrapper, rows, seed=args.seed)
+            wavs, sr = lab.decode(wrapper, result["codes"], ref_codes)
+            for take, (row, wav) in enumerate(zip(rows, wavs, strict=True)):
+                run.add("example", variant, target, wav, sr, text=row["text"], instruct=instruct, take=take, target=target, identity_ref=target,
+                        donor=donors[take // len(NEW_TEXTS)]["voice"])
+        run.save()
+        print(f"example/{target}: donors {[d['voice'] for d in donors]}", flush=True)
+
+
 def pause_frame(wav, sr: int, frames: int, ratio: float) -> int:
     """The quietest frame near ``ratio`` of the take (a comma or sentence break in the text)."""
     import numpy as np
@@ -291,7 +340,8 @@ def evaluate(args) -> None:
                  "gender": lab.median([r.get("gender_score") for r in rows]), "gender_all": [r.get("gender_score") for r in rows],
                  "f0": lab.median([r.get("f0_median") for r in rows]), "onset_events": sum(bool(r.get("onset_event")) for r in rows),
                  "p_at": [r["accent_meter"]["at"] for r in rows], "p_ch": [r["accent_meter"]["ch"] for r in rows],
-                 "sources": [r.get("source") for r in rows] if rows[0].get("source") else None}
+                 "sources": [r.get("source") for r in rows] if rows[0].get("source") else None,
+                 "voiced": [r.get("voiced_ratio") for r in rows], "whisper": sum(r.get("voiced_ratio") is not None and r["voiced_ratio"] < 0.3 for r in rows)}
         if rows[0].get("insert_at_s") is not None:
             entry["window_laugh"] = [r.get("window_events", {}).get("laugh") for r in rows]
             entry["window_cry"] = [r.get("window_events", {}).get("cry") for r in rows]
@@ -321,7 +371,7 @@ def evaluate(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["convert", "events", "accent", "accent2", "insert", "evaluate"])
+    parser.add_argument("command", choices=["convert", "events", "accent", "accent2", "insert", "example", "evaluate"])
     parser.add_argument("--name", default=NAME)
     parser.add_argument("--seed", type=int, default=2411)
     parser.add_argument("--seeds", type=int, default=2)
@@ -330,11 +380,12 @@ def main() -> None:
     parser.add_argument("--event-voices", nargs="*", default=["emma", "jakob"])
     parser.add_argument("--accent-books", nargs="*", type=int, default=[1, 2])
     parser.add_argument("--skip-giggle", action="store_true")
+    parser.add_argument("--donors", type=int, default=2, help="example: whispering donor takes per target voice")
     parser.add_argument("--sources", nargs="*", help="convert: reference speakers (default: the ten of the first run)")
     parser.add_argument("--sob-books", type=int, default=2)
     parser.add_argument("--max-event-frames", type=int, default=16, help="insert: cap an own laugh at this many frames (1.3 s)")
     args = parser.parse_args()
-    {"convert": convert, "events": events, "accent": accent, "insert": insert, "accent2": accent2, "evaluate": evaluate}[args.command](args)
+    {"convert": convert, "events": events, "accent": accent, "insert": insert, "accent2": accent2, "example": example, "evaluate": evaluate}[args.command](args)
 
 
 if __name__ == "__main__":

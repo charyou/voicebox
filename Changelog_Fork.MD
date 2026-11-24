@@ -61,6 +61,14 @@ production inference path changed.
   sentence, and "own voice with an accent" stays inconclusive. One follow-up
   listening experiment (`s24d-events-and-accent`, 15 trials). Reference order
   version 4: nothing to generate now.
+- **Knowledge & hypothesis harvest** (`docs/harvest/2026-11-24-knowledge-and-bets.md`):
+  a working model of the model (control hierarchy, codebook roles), 21 items of
+  undocumented technical knowledge, failed approaches with causes, nine
+  assumptions to give up, an evaluation and strategy reflection (where the
+  owner's listening is reliable, when to experiment and when to build), ranked
+  bets B1–B7 and moonshots M1–M6, and the consolidated register. One grounding
+  probe: delivery by example in the own voice (L-2026-11-45). The classifier
+  experiment that was never visible in the Lab (invalid trial ids) was rebuilt.
 - **Reproducibility:** checkpoints and session-23 artefacts verified unchanged;
   laugh/sob prefixes, the onset direction and the activation dataset registered
   in `docs/research/model-artifacts.json`.
