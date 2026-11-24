@@ -771,7 +771,7 @@ import {
   recipeSummary,
   takeCode,
 } from '../src/studio/voiceLab.ts';
-import { abSides, nextOpenTrial, shortlistExperiment, statusLabel, trialAnswers } from '../src/studio/research.ts';
+import { abSides, nextOpenTrial, shortlistExperiment, statusLabel, trialAnswers, trialNotes } from '../src/studio/research.ts';
 
 const labCaps = { recipes: true, hybrid: false, designer: true };
 const labTake = (id, overrides = {}) => ({
@@ -976,4 +976,15 @@ test('a lost session is rebuilt from History with lineage from stored recipes', 
   assert.deepEqual(nudge.parent_ids, ['a']);
   assert.equal(nudge.identity_of, 'a');
   assert.equal(session.script, 'Servus.');
+});
+
+test('trial notes are every saved comment of the trial, standalone or carried by an answer', () => {
+  const detail = { feedback: [
+    { id: '1', at: 't1', kind: 'rating', trial_id: 'a', criterion: 'identity', value: 4, comment: 'kein Flüstern' },
+    { id: '2', at: 't2', kind: 'comment', trial_id: 'a', comment: 'metallisch ab Sekunde 8' },
+    { id: '3', at: 't3', kind: 'rating', trial_id: 'a', criterion: 'identity', value: 5 },
+    { id: '4', at: 't4', kind: 'comment', trial_id: 'b', comment: 'andere' },
+    { id: '5', at: 't5', kind: 'comment', trial_id: 'a', comment: '   ' },
+  ] };
+  assert.deepEqual(trialNotes(detail, 'a').map((event) => event.id), ['1', '2'], 'a changed answer keeps earlier notes');
 });

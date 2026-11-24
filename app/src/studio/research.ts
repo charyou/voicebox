@@ -143,6 +143,11 @@ export function trialAnswers(detail: ExperimentDetail, trialId: string): Record<
   return answers;
 }
 
+/** Saved notes for one trial, oldest first (comment events and answers that carried a note). */
+export function trialNotes(detail: ExperimentDetail, trialId: string): FeedbackEvent[] {
+  return detail.feedback.filter((event) => event.trial_id === trialId && !!event.comment?.trim());
+}
+
 export function trialComplete(detail: ExperimentDetail, trial: ExperimentTrial): boolean {
   const answers = trialAnswers(detail, trial.id);
   return trialCriteria(trial).every((criterion) => answers[criterion] !== undefined);

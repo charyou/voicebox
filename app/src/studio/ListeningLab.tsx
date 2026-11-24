@@ -12,6 +12,7 @@ import {
   FlaskConical,
   Lightbulb,
   ListChecks,
+  Lock,
   LoaderCircle,
   MessageSquareText,
   RefreshCw,
@@ -21,7 +22,7 @@ import {
   Target,
   TriangleAlert,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { labStore } from './api';
 import { Button, Notice, Pill, SectionTitle } from './components';
@@ -37,6 +38,7 @@ import {
   trialAnswers,
   trialComplete,
   trialCriteria,
+  trialNotes,
   VERDICT_OPTIONS,
 } from './research';
 import type { ExperimentDetail, ExperimentSummary, ExperimentTake, ExperimentTrial, MethodEvidence } from './research';
@@ -145,22 +147,25 @@ function ExperimentView({ experimentId, notify, onChanged }: { experimentId: str
   const [mode, setMode] = useState<Mode>('listen');
   const [briefOpen, setBriefOpen] = useState(true);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (initial = false) => {
     try {
       const next = await labStore.experiment(experimentId);
       setDetail(next);
       setError(null);
-      if (next.results.progress.answered >= next.results.progress.total && next.results.progress.total) setMode((current) => current === 'listen' ? 'results' : current);
+      if (initial && next.results.progress.answered >= next.results.progress.total && next.results.progress.total) setMode((current) => current === 'listen' ? 'results' : current);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Experiment unavailable.');
     }
   }, [experimentId]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(true); }, [load]);
 
   const record = useCallback(async (events: Parameters<typeof labStore.feedback>[1]) => {
     try {
       const stored = await labStore.feedback(experimentId, events);
+      // Show the stored events at once, then take the server aggregate (results,
+      // progress, verdict) as the one authoritative view: results were stale before.
       setDetail((current) => current ? { ...current, feedback: [...current.feedback, ...stored.events] } : current);
+      void load();
       onChanged();
       return true;
     } catch (reason) {
@@ -249,23 +254,50 @@ function TrialRunner({ detail, record, onDone }: {
   const manifest = detail.manifest;
   const [index, setIndex] = useState(() => nextOpenTrial(detail));
   const [reveal, setReveal] = useState(false);
-  const [comment, setComment] = useState('');
+  // Unsaved note drafts per trial. Answers never consume a draft: a note is saved
+  // explicitly (button / Ctrl+Enter) or automatically when leaving the trial.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
   const trial = manifest.trials[Math.min(index, manifest.trials.length - 1)];
   const answers = trialAnswers(detail, trial.id);
   const complete = trialComplete(detail, trial);
   const sides = trial.kind === 'ab' ? abSides(detail, trial) : null;
+  const comment = drafts[trial.id] || '';
+  const notes = trialNotes(detail, trial.id);
 
-  useEffect(() => { setComment(''); setReveal(false); }, [trial.id]);
+  useEffect(() => { setReveal(false); }, [trial.id]);
 
-  const go = useCallback((next: number) => setIndex(Math.max(0, Math.min(manifest.trials.length - 1, next))), [manifest.trials.length]);
+  const saveNote = useCallback(async (trialId: string, text: string, position: number) => {
+    const note = text.trim();
+    if (!note) return true;
+    setSavingNote(true);
+    const ok = await record([{ kind: 'comment', trial_id: trialId, comment: note, context: { position } }]);
+    setSavingNote(false);
+    // Clear only if the draft was not edited meanwhile; a failed save keeps it.
+    if (ok) setDrafts((current) => (current[trialId] ?? '').trim() === note ? { ...current, [trialId]: '' } : current);
+    return ok;
+  }, [record]);
+
+  // Leaving a trial (navigation, results, tab switch) saves its pending note.
+  const pending = useRef({ trialId: trial.id, text: comment, position: index, saveNote });
+  pending.current = { trialId: trial.id, text: comment, position: index, saveNote };
+  useEffect(() => () => {
+    const { trialId, text, position, saveNote: save } = pending.current;
+    if (text.trim()) void save(trialId, text, position);
+  }, []);
+
+  const go = useCallback((next: number) => {
+    const target = Math.max(0, Math.min(manifest.trials.length - 1, next));
+    if (target !== index && comment.trim()) void saveNote(trial.id, comment, index);
+    setIndex(target);
+  }, [comment, index, manifest.trials.length, saveNote, trial.id]);
 
   const answer = useCallback(async (criterion: string, value: string | number, kind: 'choice' | 'rating') => {
     setSaving(true);
-    const ok = await record([{ kind, trial_id: trial.id, criterion, value, ...(comment.trim() ? { comment: comment.trim() } : {}), context: { position: index } }]);
+    await record([{ kind, trial_id: trial.id, criterion, value, context: { position: index } }]);
     setSaving(false);
-    if (ok && comment.trim()) setComment('');
-  }, [comment, index, record, trial.id]);
+  }, [index, record, trial.id]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -302,7 +334,7 @@ function TrialRunner({ detail, record, onDone }: {
         <div className="lab-dots">
           {manifest.trials.map((item, position) => (
             <button key={item.id} type="button" title={item.question || item.id} aria-label={`Trial ${position + 1}`}
-              className={`${position === index ? 'current' : ''} ${trialComplete(detail, item) ? 'done' : ''}`} onClick={() => go(position)} />
+              className={`${position === index ? 'current' : ''} ${trialComplete(detail, item) ? 'done' : ''} ${trialNotes(detail, item.id).length ? 'noted' : ''}`} onClick={() => go(position)} />
           ))}
         </div>
       </div>
@@ -356,14 +388,23 @@ function TrialRunner({ detail, record, onDone }: {
         </>
       )}
 
+      {!!notes.length && <ul className="lab-saved-notes" aria-label="Saved notes for this trial">
+        {notes.map((event) => (
+          <li key={event.id}><Lock size={11} /><span>{event.comment}</span>
+            <time title={new Date(event.at).toLocaleString()}>{new Date(event.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time></li>
+        ))}
+      </ul>}
       <div className="lab-comment">
         <MessageSquareText size={14} />
-        <textarea rows={2} value={comment} maxLength={2000} onChange={(event) => setComment(event.target.value)}
-          placeholder="Optional note (saved with your next answer) — e.g. “B klingt metallisch ab Sekunde 8”" />
-        {comment.trim() && <Button variant="ghost" disabled={saving} onClick={async () => {
-          if (await record([{ kind: 'comment', trial_id: trial.id, comment: comment.trim() }])) setComment('');
-        }}>Save note</Button>}
+        <textarea rows={2} value={comment} maxLength={2000}
+          onChange={(event) => { const text = event.target.value; setDrafts((current) => ({ ...current, [trial.id]: text })); }}
+          onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void saveNote(trial.id, comment, index); } }}
+          placeholder={notes.length ? 'Add another note…' : 'Optional note — e.g. “B klingt metallisch ab Sekunde 8”'} />
+        <Button variant="ghost" disabled={savingNote || !comment.trim()} onClick={() => void saveNote(trial.id, comment, index)}>
+          {savingNote ? <LoaderCircle className="spin" size={13} /> : <Lock size={13} />} Save note
+        </Button>
       </div>
+      {comment.trim() && <small className="lab-note-hint">Not saved yet · Ctrl+Enter saves · saved automatically when you leave this trial</small>}
 
       <div className="lab-trial-footer">
         <Button variant="ghost" onClick={() => go(index - 1)} disabled={index === 0}><ArrowLeft size={14} /> Previous</Button>
