@@ -29,8 +29,12 @@ Files are enough: `data/studio-lab/feedback/*.jsonl`, one event per line:
 
 Kinds: `choice` (A/B), `rating` (1–5 or `cannot_judge`), `comment`, `verdict` (`promising` / `not_promising` /
 `inconclusive`), `flag` (`favorite` / `reject` / `interesting` / `problem`). The latest answer per
-trial + criterion + rater counts; earlier answers stay as history. Aggregated results (per arm wins/losses/means,
-progress, verdict) and per-method evidence come from the companion:
+trial + criterion + rater counts; earlier answers stay as history. Notes speak of "A" and "B" as displayed: since
+2026-11-24 every event of an A/B trial carries `context.shown = {"A": <take id>, "B": <take id>}`; for older events the
+sides follow from the stable hash `lab_store.side_swap(experiment_id, trial_id)`. One readable digest of all feedback
+(question, arms, takes with metrics, displayed sides, latest answers, every note):
+`backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest [--only s24-] [--out digest.md]`.
+Aggregated results (per arm wins/losses/means, progress, verdict) and per-method evidence come from the companion:
 
 ```text
 GET  http://127.0.0.1:7860/studio-control/lab/overview

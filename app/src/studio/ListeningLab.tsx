@@ -268,16 +268,25 @@ function TrialRunner({ detail, record, onDone }: {
 
   useEffect(() => { setReveal(false); }, [trial.id]);
 
+  // Notes say "A"/"B" as displayed. The blind side assignment is a stable hash, but an
+  // event should explain itself: every event of an A/B trial records which take was shown where.
+  const shownSides = useCallback((trialId: string): { shown?: { A: string; B: string } } => {
+    const item = manifest.trials.find((candidate) => candidate.id === trialId);
+    if (!item || item.kind !== 'ab') return {};
+    const [left, right] = abSides(detail, item);
+    return { shown: { A: left, B: right } };
+  }, [detail, manifest.trials]);
+
   const saveNote = useCallback(async (trialId: string, text: string, position: number) => {
     const note = text.trim();
     if (!note) return true;
     setSavingNote(true);
-    const ok = await record([{ kind: 'comment', trial_id: trialId, comment: note, context: { position } }]);
+    const ok = await record([{ kind: 'comment', trial_id: trialId, comment: note, context: { position, ...shownSides(trialId) } }]);
     setSavingNote(false);
     // Clear only if the draft was not edited meanwhile; a failed save keeps it.
     if (ok) setDrafts((current) => (current[trialId] ?? '').trim() === note ? { ...current, [trialId]: '' } : current);
     return ok;
-  }, [record]);
+  }, [record, shownSides]);
 
   // Leaving a trial (navigation, results, tab switch) saves its pending note.
   const pending = useRef({ trialId: trial.id, text: comment, position: index, saveNote });
@@ -295,9 +304,9 @@ function TrialRunner({ detail, record, onDone }: {
 
   const answer = useCallback(async (criterion: string, value: string | number, kind: 'choice' | 'rating') => {
     setSaving(true);
-    await record([{ kind, trial_id: trial.id, criterion, value, context: { position: index } }]);
+    await record([{ kind, trial_id: trial.id, criterion, value, context: { position: index, ...shownSides(trial.id) } }]);
     setSaving(false);
-  }, [index, record, trial.id]);
+  }, [index, record, shownSides, trial.id]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
