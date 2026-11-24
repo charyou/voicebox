@@ -36,7 +36,7 @@ def _note(midi: int, seconds: float, sr: int, rng) -> np.ndarray:
     return out * envelope[:, None].astype(np.float32)
 
 
-def pad(total_samples: int, sr: int, start_s: float, resolve_s: float, end_s: float, level_db: float = -37.0, seed: int = 25) -> np.ndarray:
+def pad(total_samples: int, sr: int, start_s: float, resolve_s: float, end_s: float, level_db: float = -44.0, seed: int = 25) -> np.ndarray:
     """Stereo underscore from ``start_s`` to ``end_s``; the last chord arrives at ``resolve_s``."""
     rng = np.random.default_rng(seed)
     out = np.zeros((total_samples, 2), np.float32)
@@ -65,4 +65,35 @@ def pad(total_samples: int, sr: int, start_s: float, resolve_s: float, end_s: fl
     if stop > fade:
         out[stop - fade : stop] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None] ** 2
     out[stop:] = 0.0
+    return out
+
+
+def from_file(path, total_samples: int, sr: int, start_s: float, end_s: float, level_db: float = -44.0) -> np.ndarray:
+    """An external piece of music (any format ffmpeg reads) as the underscore: placed from ``start_s`` to ``end_s``,
+    looped with a crossfade if it is shorter, faded in and out, at the same level as the synthesized pad."""
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SystemExit("ffmpeg not found on PATH")
+    raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-f", "f32le", "-ac", "2", "-ar", str(sr), "-"], check=True, capture_output=True).stdout
+    music = np.frombuffer(raw, dtype=np.float32).reshape(-1, 2)
+    need = int((end_s - start_s) * sr)
+    cross = int(3.0 * sr)
+    piece = music
+    while len(piece) < need and len(music) > 2 * cross:  # loop: the end of one pass fades into the start of the next
+        ramp = np.linspace(0, 1, cross, dtype=np.float32)[:, None]
+        piece = np.concatenate([piece[:-cross], piece[-cross:] * (1 - ramp) + music[:cross] * ramp, music[cross:]])
+    piece = piece[:need].copy()
+    rms = float(np.sqrt(np.mean(piece ** 2))) if len(piece) else 0.0
+    if rms > 0:
+        piece *= 10 ** (level_db / 20) / rms
+    fade_in, fade_out = min(int(2.5 * sr), len(piece) // 3), min(int(4.0 * sr), len(piece) // 3)
+    piece[:fade_in] *= np.linspace(0, 1, fade_in, dtype=np.float32)[:, None] ** 2
+    piece[len(piece) - fade_out :] *= np.linspace(1, 0, fade_out, dtype=np.float32)[:, None] ** 2
+    out = np.zeros((total_samples, 2), np.float32)
+    a = max(int(start_s * sr), 0)
+    b = min(a + len(piece), total_samples)
+    out[a:b] = piece[: b - a]
     return out

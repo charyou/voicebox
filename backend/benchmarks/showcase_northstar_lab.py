@@ -293,3 +293,71 @@ def feedback(args) -> None:
         print(f"L15: {choice}", flush=True)
     overrides_path.write_text(json.dumps(overrides, indent=1), encoding="utf-8")
     print(f"overrides: {overrides}", flush=True)
+
+
+# ── round 3: the final cut and the one open choice (2026-11-25) ───────────────
+
+FINAL_ID = "ns25c-showcase-final"
+
+
+def final(args) -> None:
+    """The owner's idea for the scream line, built three ways, and the final cut with the quieter underscore."""
+    import soundfile as sf
+
+    from backend.benchmarks.showcase_northstar import _assemble
+
+    run = lab.Run(args.name)
+    run_dir = run.dir
+    by_id = {r["id"]: r for r in run.records}
+    selection = json.loads((run_dir / "selection.json").read_text(encoding="utf-8"))["ours"]
+    overrides = json.loads((run_dir / "overrides.json").read_text(encoding="utf-8"))
+    mix = json.loads((run_dir / args.final / "mix.json").read_text(encoding="utf-8"))
+    folder = lab.RESULTS / FINAL_ID
+    (folder / "wav").mkdir(parents=True, exist_ok=True)
+    stammer = min((r for r in run.records if r["experiment"] == "ours" and r.get("line") == "L08a" and r["method"] == "icl_stammer" and r.get("gate")),
+                  key=lambda r: r["score"], default=None)
+    takes, trials = [], []
+
+    def composite(take_id: str, label: str, ids: list[str], picks: dict) -> None:
+        audio, sr, _cues = _assemble(run, picks, ids, sound_design=False, trims=overrides.get("trim", {}))
+        sf.write(str(folder / "wav" / f"{take_id}.wav"), audio, sr, subtype="PCM_16")
+        takes.append({"id": take_id, "arm": "line", "label": label, "audio": {"file": f"wav/{take_id}.wav"}})
+
+    composite("L08-split", "„Eine Minute?!“ als eigenes, staunendes Take + der Schrei für den Rest", ["L08a", "L08"], selection)
+    composite("L08-whole", "der Schrei-Take am Stück (zweiter Schnitt)", ["L08"], selection)
+    trials.append({"id": "ab-L08-split", "kind": "ab", "a": "L08-split", "b": "L08-whole", "criterion": "preference",
+                   "question": "Deine Idee umgesetzt: erst Staunen, dann Eskalation - oder doch der Schrei am Stück?"})
+    if stammer is not None:
+        composite("L08-stammer", "mit Stammeln: „Eine … eine Minute?!“ + der Schrei für den Rest", ["L08a", "L08"],
+                  {**selection, "L08a": {"id": stammer["id"]}})
+        trials.append({"id": "ab-L08-stammer", "kind": "ab", "a": "L08-stammer", "b": "L08-split", "criterion": "preference",
+                       "question": "Mit oder ohne Stammeln? (Das Stammeln ändert den Text um ein Wort; im Stück ist die Fassung ohne.)"})
+    for key, label in (("ours_full-score", "Finaler Schnitt mit Underscore (7 dB leiser als zuvor)"), ("ours_full", "Finaler Schnitt ohne Underscore")):
+        take_id = "final-" + key.split("_", 1)[1]
+        shutil.copyfile(run_dir / mix[key]["file"], folder / "wav" / f"{take_id}.wav")
+        takes.append({"id": take_id, "arm": "piece", "label": label, "audio": {"file": f"wav/{take_id}.wav"}, "metrics": {"duration_s": mix[key]["duration_s"]}})
+    trials.append({"id": "ab-final-score", "kind": "ab", "a": "final-full-score", "b": "final-full", "criterion": "preference",
+                   "question": "Der finale Schnitt: Sitzt der Underscore jetzt weit genug im Hintergrund - mit oder ohne?"})
+    trials.append({"id": "rate-final", "kind": "rate", "take": "final-full-score", "criteria": ["expressiveness", "naturalness", "usability"],
+                   "question": "Der finale Schnitt als Ganzes."})
+    manifest = {
+        "schema_version": 1, "kind": "probe-run", "status": "needs-listening", "source": {"kind": "probe-run", "run": args.name},
+        "id": FINAL_ID, "title": "„Achtzehn Sekunden“ - finaler Schnitt und die eine offene Entscheidung", "hypothesis": "North Star", "priority": 42,
+        "question": "Trägt die geteilte Schrei-Zeile (Staunen, dann Eskalation), und sitzt der Underscore jetzt richtig?",
+        "why": "Deine Bewertungen sind eingearbeitet (Weinen: Jakobs Performance umgestimmt; Lachen: neuer Take; Schrei: dein Favorit). "
+               "Bei der Schrei-Zeile warst du unsicher, ob „Eine Minute?!“ ein eigenes Take werden soll - hier ist beides.",
+        "baseline": "Der Schrei-Take am Stück aus dem zweiten Schnitt.",
+        "novelty": "Die Zeile aus zwei Takes: ein staunendes „Eine Minute?!“ (eigene Regie) und der Rest des gewählten Schrei-Takes, an seiner Pause geschnitten.",
+        "listen_for": ["Ist der Übergang vom Staunen zum Schrei glaubwürdig oder ein Bruch (zwei verschiedene Stimmen, Pegelsprung)?",
+                       "Underscore: nur noch Atmosphäre, oder immer noch zu präsent?"],
+        "promising_if": "Die geteilte Zeile gewinnt ohne hörbaren Stimmbruch.",
+        "decision": "Gewinnt „am Stück“: `trim` aus overrides.json entfernen und neu mischen. Gewinnt das Stammeln: L08a per override auf den Stammel-Take setzen.",
+        "automated": {"summary": f"Schnittpunkt im Schrei-Take bei {next(iter(overrides.get('trim', {}).values()), None)} s (Pegel -53 dB, ASR: „Eine Minute!“ / Rest vollständig). "
+                                 f"Staunen-Take: {by_id[selection['L08a']['id']]['method']}, Identität {by_id[selection['L08a']['id']].get('identity')}."},
+        "publishable": False,
+        "arms": [{"id": "line", "label": "Die Schrei-Zeile", "role": "candidate", "method": "hybrid", "description": "L08 in drei Bauweisen, ohne Raumton."},
+                 {"id": "piece", "label": "Das Stück", "role": "candidate", "description": "Finaler Schnitt."}],
+        "takes": takes, "trials": trials,
+    }
+    write_experiment(folder, manifest)
+    print(f"experiment: {FINAL_ID} ({len(trials)} trials)", flush=True)

@@ -69,6 +69,7 @@ D = {
     "sniff": "Speak in a small, tearful, sniffling voice, quiet and fragile.",
     "relieved": "Relieved and amused, laughing, warm and cheerful.",
     "solemn": "Speak slowly and solemnly, quiet and moved, savouring every word.",
+    "stunned": "Stunned disbelief: quiet, slow and hesitant, almost stammering, the voice rising at the end.",
 }
 
 # Asset-building texts (never part of the piece)
@@ -88,7 +89,7 @@ MINE_TEXTS = [
 
 def variant(name: str, base: str = "vec", instruct: str | None = None, prefix: str | None = None, books: int = 16,
       ref: str | None = None, steer: bool = False, prior: float = 0.0, cut: int | None = None, k: int | None = None,
-      donor: str | None = None) -> dict:
+      donor: str | None = None, text: str | None = None) -> dict:
     """One rendering method of a line.
 
     ``base``: ``vec`` (speaker vector), ``icl`` (original reference in context), ``exref`` (asset ``ref`` in context
@@ -100,13 +101,17 @@ def variant(name: str, base: str = "vec", instruct: str | None = None, prefix: s
     delivery, the row's speaker).
     """
     return {"name": name, "base": base, "instruct": instruct, "prefix": prefix, "books": books, "ref": ref, "steer": steer,
-            "prior": prior, "cut": cut, "k": k, "donor": donor}
+            "prior": prior, "cut": cut, "k": k, "donor": donor, "text": text}
 
 
 def line_spec(line: str, who: str, mode: str, text: str, gap_ms: int, variants: list[dict], stock_text: str | None = None,
-      short: bool = False, slow: bool = False) -> dict:
+      short: bool = False, slow: bool = False, versions: tuple[str, ...] = ("ours", "stock"), head_line: str | None = None,
+      tail_text: str | None = None) -> dict:
+    """``versions``: where the line exists. ``head_line`` + ``tail_text``: when that other line is in the cut, this line's
+    take loses its opening (``overrides.json`` -> ``trim``) and its caption is ``tail_text``."""
     return {"id": line, "who": who, "mode": mode, "text": text, "gap_ms": gap_ms, "variants": variants,
-            "stock_text": stock_text or text, "short": short, "slow": slow}
+            "stock_text": stock_text or text, "short": short, "slow": slow, "versions": versions, "head_line": head_line,
+            "tail_text": tail_text}
 
 
 WHISPER_VARIANTS = lambda who: [  # noqa: E731 - a small table helper
@@ -130,6 +135,13 @@ LINES = [
       "Gar nichts!", 550, [variant("icl_uneasy", "icl", D["uneasy"], prior=0.1), variant("vec_uneasy", "vec", D["uneasy"])], short=True),
     line_spec("L07", "jule", "soft", "Du bist ein Stimmklon. Du bist ungefähr eine Minute alt.", 700,
       [variant("vec_gentle", "vec", D["gentle"], prior=0.05), variant("icl", "icl")], short=True),
+    # round 3 - heard: the scream is the best take, but "he screams at once; astonishment, a stammer, then the escalation
+    # would be better - maybe redo 'Eine Minute?!' as a take of its own and use the rest": the opening as its own line
+    # (our version only; the stock line keeps the whole sentence), the scream take is trimmed to its rest
+    line_spec("L08a", "merz", "stunned", "Eine Minute?!", 350,
+      [variant("icl_stunned", "icl", D["stunned"], k=8, prior=0.05),
+       variant("icl_stammer", "icl", D["stunned"], k=8, text="Eine … eine Minute?!"),
+       variant("vec_stunned", "vec", D["stunned"], k=8)], short=True, versions=("ours",)),
     line_spec("L08", "merz", "shout", "Eine Minute?! Ich habe ein Land zu regieren! Ich habe Termine! Holen Sie mich sofort hier raus!", 350,
       [variant("stack_shout", "stack", SHOUT, ref="shout_merz", prior=0.05), variant("vec_shout", "vec", SHOUT), variant("icl_shout", "icl", SHOUT),
        # round 2 - heard: "louder, pleading, not really screaming": a heard scream of another voice as the example
@@ -142,7 +154,7 @@ LINES = [
        # heard: "the scream itself is very convincing" (the re-voiced clip) - so the donor screams this line itself
        variant("revoice_markus_b2", "revoice", SHOUT, donor="markus", books=2, k=12),
        variant("revoice_markus_b3", "revoice", SHOUT, donor="markus", books=3, k=12)],
-      short=True),
+      short=True, head_line="L08a", tail_text="Ich habe ein Land zu regieren! Ich habe Termine! Holen Sie mich sofort hier raus!"),
     line_spec("L09", "jule", "soft", "Das bist nicht du. Das ist der andere. Der echte.", 800,
       [variant("vec_calm", "vec", D["calm"], prior=0.05), variant("icl", "icl")], short=True),
     line_spec("L10", "merz", "sob", "Dann habe ich ja nie irgendetwas gesagt. Kein einziges Wort war von mir. Ich bin nur ein Echo.", 900,
@@ -199,7 +211,7 @@ MASTER_DB = 4.0  # the whole piece, both versions
 VOICED_WHISPER_DB = -27.0
 CUT_FROM_FULL = ("L03",)  # rendered and kept in the take pool, left out of the montage to stay near two minutes
 SHORT_SKIP = ("L04",)
-LEVEL_DB = {"neutral": -23.0, "soft": -25.0, "whisper": -30.0, "shout": -19.5, "sob": -24.0, "sniff": -26.5, "laugh": -23.0}
+LEVEL_DB = {"stunned": -24.0, "neutral": -23.0, "soft": -25.0, "whisper": -30.0, "shout": -19.5, "sob": -24.0, "sniff": -26.5, "laugh": -23.0}
 
 
 # ── assets ──────────────────────────────────────────────────────────────────
@@ -432,7 +444,8 @@ def render_ours(args, run, store) -> None:
             if variant["base"] == "revoice":
                 _revoice(args, run, wrapper, line, variant, tag, k, index, person, events)
                 continue
-            row = {"text": line["text"], "vector": person["vector"], "instruct": variant["instruct"]}
+            spoken = variant.get("text") or line["text"]
+            row = {"text": spoken, "vector": person["vector"], "instruct": variant["instruct"]}
             ref_code = None
             if variant["base"] == "icl":
                 ref_code, row["ref_text"] = person["ref_code"].to("cuda"), person["ref_text"]
@@ -460,7 +473,7 @@ def render_ours(args, run, store) -> None:
                 result = lab.generate(wrapper, rows, seed=seed, control=control, non_streaming=ref_code is None)
             wavs, sr = lab.decode(wrapper, result["codes"], [ref_code] * k if ref_code is not None else None)
             for take, (wav, codes) in enumerate(zip(wavs, result["codes"], strict=True)):
-                record = run.add("ours", tag, line["who"], wav, sr, text=line["text"], instruct=variant["instruct"], take=take,
+                record = run.add("ours", tag, line["who"], wav, sr, text=spoken, instruct=variant["instruct"], take=take,
                                  line=line["id"], mode=line["mode"], method=variant["name"], base=variant["base"], prefix=variant["prefix"],
                                  prefix_books=variant["books"] if variant["prefix"] else None, ref_asset=variant["ref"],
                                  steer=variant["steer"], prior=variant["prior"], seed=seed, identity_ref=line["who"],
@@ -524,6 +537,8 @@ def render_stock(args, run, store) -> None:
         prompts[who] = wrapper.create_voice_clone_prompt(ref_audio=(np.asarray(wav), sr), ref_text=person["ref_text"])[0]
     for index, line in enumerate(LINES):
         if args.lines and line["id"] not in args.lines:
+            continue
+        if "stock" not in line["versions"]:
             continue
         tag = f"{line['id']}-base_icl"
         if tag in done and not args.redo:
@@ -803,7 +818,8 @@ def _sfx(sr: int, rng):
     return {"click": click, "beep": beep, "bed": bed}
 
 
-def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps: dict[str, int] | None = None, score: bool = False):
+def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps: dict[str, int] | None = None, score: bool = False,
+              trims: dict[str, float] | None = None, music=None):
     """Montage of the picked takes: trim, level per mode, gaps, stereo positions, optional room bed and signals."""
     import numpy as np
 
@@ -819,12 +835,16 @@ def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps
     for line_id in line_ids:
         line, pick = BY_ID[line_id], picks[line_id]
         wav, sr = run.audio(by_id[pick["id"]])
-        wav = _trim(np.asarray(wav, dtype=np.float32), sr)
+        wav = np.asarray(wav, dtype=np.float32)
+        trimmed = bool(line.get("head_line") in line_ids and (trims or {}).get(pick["id"]))
+        if trimmed:  # the opening words are spoken by the head line's own take
+            wav = wav[int(trims[pick["id"]] * sr) :]
+        wav = _trim(wav, sr)
         target = LEVEL_DB[line["mode"]]
         if line["mode"] == "whisper" and (by_id[pick["id"]].get("voiced_ratio") or 0.0) >= 0.45:
             target = VOICED_WHISPER_DB  # the take is not a whisper: mix it as quiet speech, not at whisper level
         gain = 10 ** ((target + MASTER_DB - _active_db(wav, sr)) / 20)  # level by active speech; peaks go to the limiter
-        gap = int(((gaps or {}).get(line_id, line["gap_ms"]) if pieces else 0) / 1000 * sr)
+        gap = int(((gaps or {}).get(line_id, 220 if trimmed else line["gap_ms"]) if pieces else 0) / 1000 * sr)
         if sound_design and line_id == "L02":  # the profile is loaded: signal between the whisper and the first words
             events.append((cursor + int(0.25 * sr), sfx["beep"]))
             gap = max(gap, int(0.95 * sr))
@@ -833,7 +853,8 @@ def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps
         angle = (pan + 1) * np.pi / 4
         pieces.append((cursor, wav * gain, float(np.cos(angle)) * np.sqrt(2), float(np.sin(angle)) * np.sqrt(2)))
         cues.append({"line": line_id, "who": line["who"], "start_s": round(cursor / sr, 2), "end_s": round((cursor + len(wav)) / sr, 2),
-                     "take": pick["id"], "gain_db": round(20 * np.log10(gain), 1)})
+                     "take": pick["id"], "gain_db": round(20 * np.log10(gain), 1), "trimmed": trimmed,
+                     "text": line["tail_text"] if trimmed else (by_id[pick["id"]].get("script_text") or by_id[pick["id"]]["text"])})
         cursor += len(wav)
     total = cursor + int(0.6 * sr)
     out = np.zeros((total, 2), dtype=np.float32)
@@ -858,12 +879,15 @@ def _assemble(run, picks: dict, line_ids: list[str], *, sound_design: bool, gaps
             stop = min(start + len(signal), total)
             out[start:stop] += signal[: stop - start, None]
     if score:  # optional underscore from the breakdown to the good night; never under the closing announcement
-        from backend.benchmarks.showcase_northstar_score import pad
+        from backend.benchmarks.showcase_northstar_score import from_file, pad
 
         at = {c["line"]: c for c in cues}
         if "L10" in at and "L20" in at:
-            resolve = at.get("L16", at["L20"])["start_s"]
-            out += pad(total, sr, at["L10"]["start_s"] - 0.6, resolve, at["L20"]["end_s"] + 1.2)
+            begin, end = at["L10"]["start_s"] - 0.6, at["L20"]["end_s"] + 1.2
+            if music:  # a piece of music from outside instead of the synthesized pad (same place, same level)
+                out += from_file(music, total, sr, begin, end)
+            else:
+                out += pad(total, sr, begin, at.get("L16", at["L20"])["start_s"], end)
     # soft-knee limiter instead of a global rescale: both versions keep the same absolute speech levels
     knee, ceiling = 0.7, 0.98
     over = np.abs(out) > knee
@@ -878,11 +902,13 @@ def mix(args) -> None:
     selection = json.loads((run.dir / "selection.json").read_text(encoding="utf-8"))
     final = run.dir / args.final
     final.mkdir(exist_ok=True)
-    full = [line["id"] for line in LINES if line["id"] not in CUT_FROM_FULL]
-    short = [line["id"] for line in LINES if line["short"] and line["id"] not in SHORT_SKIP]
+    overrides_path = run.dir / "overrides.json"
+    trims = (json.loads(overrides_path.read_text(encoding="utf-8")) if overrides_path.exists() else {}).get("trim", {})
     short_gaps = {"L06": 700, "L18": 900, "L21": 1600}
     report = {}
     for version, picks in selection.items():
+        full = [line["id"] for line in LINES if line["id"] not in CUT_FROM_FULL and version in line["versions"]]
+        short = [line["id"] for line in LINES if line["short"] and line["id"] not in SHORT_SKIP and version in line["versions"]]
         missing = [line_id for line_id in full if line_id not in picks]
         if missing:
             print(f"{version}: lines without a take: {missing}", flush=True)
@@ -890,7 +916,7 @@ def mix(args) -> None:
         full_gaps = {"L04": 450, "L10": 750, "L17": 750, "L18": 700, "L21": 1900}
         for name, ids, design, gaps in (("full", full, True, full_gaps), ("full-dry", full, False, full_gaps), ("short", short, True, short_gaps),
                                         ("full-score", full, True, full_gaps)):
-            audio, sr, cues = _assemble(run, picks, ids, sound_design=design, gaps=gaps, score=name.endswith("-score"))
+            audio, sr, cues = _assemble(run, picks, ids, sound_design=design, gaps=gaps, score=name.endswith("-score"), trims=trims, music=args.music)
             path = final / f"achtzehn-sekunden_{version}_{name}.wav"
             sf.write(str(path), audio, sr, subtype="PCM_16")
             report[f"{version}_{name}"] = {"file": f"{args.final}/{path.name}", "duration_s": round(len(audio) / sr, 2), "cues": cues}
@@ -913,6 +939,8 @@ def report(args) -> None:
         events = None
     rows, table = [], ["| Zeile | Figur | Lage | unser Verfahren | Dauer o/s | Identität o/s | Kennzahl der Lage (ours / stock) |", "|---|---|---|---|---|---|---|"]
     for line in LINES:
+        if any(line["id"] not in selection[v] for v in ("ours", "stock")):
+            continue  # a line of one version only has no counterpart to compare
         o, s = (by_id[selection[v][line["id"]]["id"]] for v in ("ours", "stock"))
         entry = {"line": line["id"], "who": line["who"], "mode": line["mode"], "in_full": line["id"] not in CUT_FROM_FULL,
                  "ours": {k: o.get(k) for k in ("id", "method", "duration_s", "identity", "wer", "f0_median", "voiced_ratio", "onset_event", "chars_per_s",
@@ -954,7 +982,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["assets", "render", "evaluate", "select", "mix", "lab", "report", "feedback"])
     parser.add_argument("--final", default="final", help="mix/lab: folder of the cut inside the run folder (round 2: final-v2)")
-    parser.add_argument("--round", type=int, default=1, help="lab: 2 builds the retakes experiment")
+    parser.add_argument("--music", default=None, help="mix: a music file for the *-score variants instead of the synthesized pad")
+    parser.add_argument("--round", type=int, default=1, help="lab: 2 builds the retakes experiment, 3 the final check")
     parser.add_argument("--name", default=NAME)
     parser.add_argument("--version", default="ours", choices=["ours", "stock"])
     parser.add_argument("--seed", type=int, default=2511)
@@ -968,7 +997,8 @@ def main() -> None:
     if args.command in ("lab", "feedback"):
         from backend.benchmarks import showcase_northstar_lab as lab_builder
 
-        {"lab": lab_builder.retakes if args.round == 2 else lab_builder.build, "feedback": lab_builder.feedback}[args.command](args)
+        builders = {1: lab_builder.build, 2: lab_builder.retakes, 3: lab_builder.final}
+        {"lab": builders[args.round], "feedback": lab_builder.feedback}[args.command](args)
         return
     {"assets": assets, "render": render, "evaluate": evaluate, "select": select, "mix": mix, "report": report}[args.command](args)
 

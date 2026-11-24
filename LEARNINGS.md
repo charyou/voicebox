@@ -1577,7 +1577,31 @@ spoken notes on the retake material. One listener, one take per cell.
   the takes that were heard as good before it is applied to everything.
 - **Evidence:** Lab feedback (`listening_digest --only ns25`), `showcase_northstar.py` (`_defects`, `_revoice`,
   `_score`), run `ns25-showcase-20261124` (`records.json`, `selection-v1.json`, `selection.json`).
-- **Status:** heard items subjectively qualified (n = 1) · acting by demonstration measured (ASR, encoder), not listened · experimental.
+- **Listened 2026-11-24/25** (`ns25b-showcase-retakes`, 13 trials complete, verdict "promising"; ratings are
+  expressiveness / naturalness / identity against the reference clip):
+
+  | Take | Rating | Encoder identity | Note |
+  |---|---|---:|---|
+  | crying, acting by demonstration (2 codebooks), take 5 | **4 / 5 / 5** | 0.64 after the sob | chosen for the piece |
+  | crying, acting by demonstration, take 2 | 4 / 2 / 4 | 0.56 | one of two takes is not clean: the method needs candidates |
+  | crying, heard example in context + full sob prefix | 5 / 5 / 4 | 0.20 | |
+  | crying, heard recipe (vector + full sob prefix) | 5 / 5 / 3 | 0.02 | the strongest crying, the least the speaker |
+  | crying, heard example in context, no prefix | 3 / 3 / 4 | 0.33 (whole take) | an example alone does not make him cry |
+  | scream, acting by demonstration, two takes | 4 / 4 / 4 twice | 0.57, 0.47 | "could be stronger than the current take" |
+  | scream, head of a heard scream as example | **5 / 4 / 4** | 0.67 | "actually the best" — but "he screams at once" |
+  | scream, own take as example, sharper direction | 3 / 4 / 5 | 0.78 | "a laugh in the middle, weak towards the end" |
+  | scream, first cut | 3 / 4 / 5 | 0.64 | "no screaming" |
+
+  Acting by demonstration is therefore **heard to work**: clean, natural crying that is clearly the cloned
+  speaker, which no other method reached (the alternatives trade identity for expression). On the three crying
+  takes with a sob the encoder identity orders them as the ear does (0.02 → 3, 0.20 → 4, 0.64 → 5) — three takes,
+  a hint. The new laugh was preferred ("clearly better"; the old one "has artefacts"). The underscore was
+  preferred with the note "must be further in the background" (now −44 dB instead of −37 dB). Pieces: ours
+  "strong", stock "rather lame, monotonous by comparison"; first-cut pieces: full and short to ours.
+- **A dramaturgical finding, not a technical one:** the best scream was "too abrupt" in the piece. The owner's
+  remedy — the stunned opening as a take of its own, then the scream — is a montage of two takes of one line
+  (one cut at a −53 dB pause). Strong deliveries need a ramp; a line is not the smallest unit of direction.
+- **Status:** heard items subjectively qualified (n = 1, one or two takes per cell) · experimental.
 
 ## How to maintain this document
 

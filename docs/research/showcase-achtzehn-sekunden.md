@@ -268,3 +268,39 @@ $py = "backend\venv\Scripts\python.exe"
 ```
 
 The video is a presentation of the unchanged mix; it adds nothing to the audio.
+
+## Round 3 — the owner's choices, final cut (2026-11-25)
+
+The owner rated all 13 trials of `ns25b-showcase-retakes` (verdict "promising"; table in L-2026-11-47).
+`showcase_northstar feedback` wrote the choices into `overrides.json`:
+
+| Line | Chosen | Heard (expressiveness / naturalness / identity) |
+|---|---|---|
+| L10 crying | Jakob cries the line by the heard recipe, re-voiced as the clone with two codebooks (take 5) | 4 / 5 / 5 |
+| L08 scream | the head of a heard scream as example in context (take 6) | 5 / 4 / 4 — "actually the best", but "he screams at once" |
+| L15 laugh | the new take, chosen by the identity of the first words | "clearly better" |
+| underscore | with, but "further in the background" | now −44 dB (was −37 dB) |
+
+**The scream line is now two takes**, as the owner suggested: a stunned "Eine Minute?!" of its own (`L08a`, our
+version only, vector + direction, 24 candidates) and the rest of the chosen scream take, cut at its pause after
+"Eine Minute!" (1.73 s, −53 dB; `overrides.json` → `trim`). The stock line keeps the whole sentence in one take.
+Whether the split beats the scream in one piece — and whether a stammer ("Eine … eine Minute?!") is better — is
+the one open choice: Listening Lab `ns25c-showcase-final` (4 trials, including the final cut with the quieter
+underscore).
+
+Final cut: `final-v3/` (the first two cuts stay in `final/` and `final-v2/`), videos in `video-v3/`. Text complete
+in every line (ASR on the finished files); ours 2:03, stock 1:38, short cut 0:59 / 0:50. Candidates: ours 400
+(24 for the new opening), stock 376.
+
+**Music from outside:** `mix --final final-v3 --music <file>` uses any music file (whatever ffmpeg reads) for the
+`*-score` variants instead of the synthesized pad — same place, same level, looped with a crossfade if it is
+short. The comparison files without a score are never touched.
+
+```powershell
+$py = "backend\venv-rocm714\Scripts\python.exe"
+& $py -m backend.benchmarks.showcase_northstar feedback          # ratings of ns25b -> overrides.json
+& $py -m backend.benchmarks.showcase_northstar select
+& $py -m backend.benchmarks.showcase_northstar mix --final final-v3   # optional: --music path\to\underscore.mp3
+& $py -m backend.benchmarks.showcase_northstar lab --round 3 --final final-v3
+backend\venv\Scripts\python.exe -m backend.benchmarks.showcase_northstar_video --final final-v3 --mix ours_full-score --format landscape
+```

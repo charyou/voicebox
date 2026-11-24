@@ -40,6 +40,11 @@ production inference path, checkpoint or Studio code changed.
   written laugh that broke its take; second cut in `final-v2/` (first cut
   kept), Lab experiment `ns25b-showcase-retakes`, `feedback` command that
   turns the ratings into `overrides.json`.
+- **Round 3, the owner's choices** (2026-11-25): ratings of the retakes taken
+  over by `feedback`; the scream line as two takes (`L08a` stunned opening,
+  version-specific lines, `trim` in `overrides.json`, cue texts in
+  `mix.json`); quieter underscore; `mix --music` for an external music file;
+  final cut `final-v3/` and the check experiment `ns25c-showcase-final`.
 - **`tools/studio/audiogram.py`** (new, reusable): audio + cue sheet →
   captioned, audio-reactive MP4 in short, landscape and square formats;
   rings whose character follows the line's register, bars for a person in
@@ -57,8 +62,10 @@ finished cuts checked by ASR; levels of all finished files within 0.7 dB, no
 clipping; experiments read back through the Studio companion including audio.
 Ruff clean on the new modules. Round 2: 376 candidates per version, second
 cut checked by ASR, 6 audiogram tests, stills of all three formats inspected,
-short and full videos rendered. Not done: listening to round 2; backend
-suite and Studio typecheck (no product code changed).
+short and full videos rendered. Round 3: final cut checked by ASR, cut point
+of the split line verified by ASR on both parts, videos re-rendered. Not
+done: listening to the final cut; backend suite and Studio typecheck (no
+product code changed).
 
 ### Files changed
 

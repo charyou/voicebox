@@ -7,6 +7,21 @@
 checkpoint and no Studio code was changed.** Production sheet (idea, script, cast, methods per line, effort,
 measures, limits): `docs/research/showcase-achtzehn-sekunden.md`. Findings: `LEARNINGS.md` L-2026-11-46.
 
+**Round 3 (2026-11-25) — the owner rated `ns25b-showcase-retakes` (13 trials, verdict "promising"); the final cut is
+`final-v3/`, videos `video-v3/`.** Chosen by his ratings (`showcase_northstar feedback` → `overrides.json`): crying =
+acting by demonstration (heard 4 / 5 / 5, clearly the cloned speaker), scream = the head of a heard scream as example
+(5 / 4 / 4, "actually the best"), the new laugh, the underscore "further in the background" (−44 dB). On his
+suggestion the scream line is two takes: a stunned "Eine Minute?!" of its own (`L08a`, our version only) and the rest
+of the scream take, cut at its pause (`overrides.json` → `trim`). Ratings table and what they mean: L-2026-11-47;
+production sheet section "Round 3". `mix --music <file>` takes an external music file for the score variants.
+
+- **Waiting in the Listening Lab:** `ns25c-showcase-final` (4 trials: the split scream line against the take in one
+  piece, with and without a stammer, the final cut with and without the quieter underscore, one rating of the piece).
+- **If "in one piece" wins:** remove `trim` from `overrides.json`, then `select`, `mix --final final-v3`, re-render the
+  videos. **If the stammer wins:** set `"L08a"` in `overrides.json` → `ours` to the `icl_stammer` take named in the
+  experiment.
+- Not listened: the stunned opening take, the cut between the two takes, the underscore at its new level, the videos.
+
 **Update, same night — round 2 after the owner's listening.** The owner answered `ns25-showcase-lines` (16 trials,
 verdict "promising") and commented on retake material; details and causes: `LEARNINGS.md` L-2026-11-47, production
 sheet section "Round 2". The table and notes below describe the first cut and are kept for the record.
@@ -93,14 +108,14 @@ Ruff clean on both modules. The Lab experiments were read back through the compa
   are for local listening; passing files on is the owner's decision.
 - Drive G: is nearly full (11 GB free at the start of the session; the run folders are about 180 MB).
 
-**Exact next action:** listen to `ns25b-showcase-retakes` (13 trials, about ten minutes) and rate the scream and
-crying candidates strictly. Then run `showcase_northstar feedback`, `select`, `mix --final final-v2`,
-`lab --round 2 --final final-v2` and re-render the two videos: that is the final piece. If no crying candidate
-reaches naturalness 4, the next step is not another grid but more donor performances (other voices, other seeds)
-through the acting-by-demonstration path, which is the only method that kept both the words and a measurable part
-of the clone's identity. The verdicts also settle the open product questions of session 24 (event building blocks,
-delivery by example, Hybrid in-context cloning in the served engine) and whether acting by demonstration (M1)
-becomes the next research focus.
+**Exact next action:** listen to `ns25c-showcase-final` (4 trials, about five minutes). With that the showcase is
+closed, and the product questions it was meant to settle can be decided on heard evidence: (1) **acting by
+demonstration** produced the only crying that is both natural and clearly the cloned speaker — make it the next
+research focus (M1: several donor performances per line, an automatic screen for the takes that are not clean,
+then the owner's own voice as the donor); (2) event prefixes, delivery by example and stacked references as
+experimental Voice Lab methods; (3) Hybrid in-context cloning in the served engine; (4) the audiogram tool as a
+Studio export for Podcast jobs (they already hold speaker, text, order and pauses). Each of 2–4 is a product
+integration and needs the owner's go-ahead.
 
 ---
 

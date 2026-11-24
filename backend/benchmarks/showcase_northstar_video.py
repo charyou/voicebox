@@ -38,9 +38,10 @@ def spec_for(run_dir: Path, mix_key: str, final: str = "final") -> dict:
     cues = []
     for cue in mix["cues"]:
         line, record = BY_ID[cue["line"]], records[cue["take"]]
-        entry = {"start": cue["start_s"], "end": cue["end_s"], "speaker": cue["who"], "text": line["text"], "mood": line["mode"]}
+        entry = {"start": cue["start_s"], "end": cue["end_s"], "speaker": cue["who"], "text": cue.get("text") or line["text"],
+                 "mood": line["mode"]}
         prefix = record.get("prefix_frames") or 0
-        if prefix and record.get("onset_event", True):
+        if prefix and record.get("onset_event", True) and not cue.get("trimmed"):
             entry["text_start"] = round(cue["start_s"] + prefix / FRAME_HZ, 2)
             entry["event"] = EVENTS.get((line["mode"], cue["who"]), "…")
         cues.append(entry)
