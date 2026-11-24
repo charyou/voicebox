@@ -82,3 +82,16 @@ def test_a_take_without_a_spec_is_one_cue(audiogram, piece):
     assert len(gram.cues) == 1
     assert len(gram.cues[0]["_words"]) == 3
     assert np.asarray(gram.frame(0.5)).shape == (1080, 1080, 3)
+
+
+def test_subtitles_are_subrip_with_speakers_and_events(audiogram, piece):
+    path, spec = piece
+    text = audiogram.Audiogram(path, spec, "square").subtitles()
+    blocks = [block.splitlines() for block in text.strip().split("\n\n")]
+    assert [block[0] for block in blocks] == [str(n) for n in range(1, len(blocks) + 1)]
+    assert blocks[0][1].startswith("00:00:00,")
+    assert " --> " in blocks[0][1]
+    assert blocks[0][2] == "Anna: Eins zwei drei."
+    assert "Die Stimme: [lacht]" in text  # the non-verbal event before the second speaker's words
+    starts = [block[1].split(" --> ")[0] for block in blocks]
+    assert starts == sorted(starts)

@@ -10,6 +10,21 @@ before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
 
+## 2026-11-25 Audiogram export tool (from the North-Star showcase)
+
+`tools/studio/audiogram.py` is a new standalone export tool: an audio file plus a cue sheet (speakers, line
+times, texts, optional register and events) becomes a captioned, audio-reactive MP4 in short, landscape or
+square format, with a `.srt` sidecar. It imports no engine and talks to no server; it needs numpy, Pillow and
+the `ffmpeg` binary. Usage and spec: `tools/studio/README.md`; tests: `backend/tests/test_studio_audiogram.py`.
+
+It is **not wired into Studio yet**. The only cue-sheet producer is the research montage
+(`backend/benchmarks/showcase_northstar_video.py`). The intended product step - an adapter from a Podcast job
+snapshot and a companion route - is described with its first step and success criterion in
+`docs/harvest/2026-11-25-north-star-production.md` (idea F), together with the design reasons kept from the
+build: one stage instead of a speaker grid, per-cue normalisation of the audio features (a whisper has to move
+as much as a shout), the lowest fifth of a short left free, an always-visible disclosure line for cloned
+voices. Known weakness: caption chunks break by length, not by clause.
+
 ## 2026-11-15 Voice Lab (Designer Beta) and Listening Lab
 
 Decision: [ADR-0007](../../docs/adr/0007-voice-lab-and-listening-lab.md); practical reference: [LAB.md](LAB.md).

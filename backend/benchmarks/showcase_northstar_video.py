@@ -84,6 +84,7 @@ def main() -> None:
             print(target)
         return
     out = video_dir / f"{stem}.mp4"
+    out.with_suffix(".srt").write_text(gram.subtitles(), encoding="utf-8")  # the captions as a sidecar file
     gram.render(audio, out)
     print(out)
 

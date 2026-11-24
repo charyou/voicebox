@@ -45,6 +45,15 @@ production inference path, checkpoint or Studio code changed.
   version-specific lines, `trim` in `overrides.json`, cue texts in
   `mix.json`); quieter underscore; `mix --music` for an external music file;
   final cut `final-v3/` and the check experiment `ns25c-showcase-final`.
+- **Production harvest** (2026-11-25): `docs/harvest/2026-11-25-north-star-production.md`
+  (method map per register, single-take vs systematic vs interaction
+  failures, the history of the selection rule, eight product ideas as
+  handoff cards, product-environment requirements, evaluation lessons,
+  ranked next steps, hypotheses H66–H76, M7–M10); LEARNINGS L-2026-11-48.
+  Quick wins: `backend/benchmarks/take_screen.py` (the production's defect
+  and word-error checks as an engine-free module), audiogram `.srt`
+  sidecar, take seeds that follow the line's number, probe variants; the
+  H69 probe (own reference in context while re-voicing: refuted).
 - **`tools/studio/audiogram.py`** (new, reusable): audio + cue sheet →
   captioned, audio-reactive MP4 in short, landscape and square formats;
   rings whose character follows the line's register, bars for a person in
@@ -63,13 +72,15 @@ clipping; experiments read back through the Studio companion including audio.
 Ruff clean on the new modules. Round 2: 376 candidates per version, second
 cut checked by ASR, 6 audiogram tests, stills of all three formats inspected,
 short and full videos rendered. Round 3: final cut checked by ASR, cut point
-of the split line verified by ASR on both parts, videos re-rendered. Not
-done: listening to the final cut; backend suite and Studio typecheck (no
-product code changed).
+of the split line verified by ASR on both parts, videos re-rendered. Harvest:
+16 tests (take screening, audiogram), stored word-error rates of all 776
+takes reproduced by the extracted module, selection byte-identical. Not
+done: backend suite and Studio typecheck (no product code changed).
 
 ### Files changed
 
-- `backend/benchmarks/showcase_northstar{,_lab,_video,_score}.py`
+- `backend/benchmarks/showcase_northstar{,_lab,_video,_score}.py`, `backend/benchmarks/take_screen.py`,
+  `backend/tests/test_take_screen.py`, `docs/harvest/2026-11-25-north-star-production.md`
 - `tools/studio/audiogram.py`, `tools/studio/README.md`, `backend/tests/test_studio_audiogram.py`
 - `docs/research/showcase-achtzehn-sekunden.md`, `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`
 

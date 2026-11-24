@@ -1603,6 +1603,48 @@ spoken notes on the retake material. One listener, one take per cell.
   (one cut at a −53 dB pause). Strong deliveries need a ramp; a line is not the smallest unit of direction.
 - **Status:** heard items subjectively qualified (n = 1, one or two takes per cell) · experimental.
 
+## L-2026-11-48 · Harvest of the showcase production: selection beats conditioning for a re-voiced performance; what the pool says about yield, level and stock stability
+
+Facts found while harvesting the production (reflection, product ideas and priorities:
+`docs/harvest/2026-11-25-north-star-production.md`). Candidate pool of run `ns25-showcase-20261124`: 400 takes
+with our methods, 376 with stock Base, 69 minutes of audio, seed 2511.
+
+- **Probe (H69, refuted at two codebooks):** the twelve crying performances of L-2026-11-47 replayed again,
+  this time on a row that also has the clone's own reference in context (paired, same donor takes).
+
+  | Replay | vector row | + own reference in context |
+  |---|---:|---:|
+  | 2 codebooks: identity after the sob (median) / text complete | 0.476 / 11 of 12 | 0.473 / 8 of 12 |
+  | 3 codebooks | 0.135 / 12 of 12 | 0.240 (higher in 11 of 12) / 10 of 12 |
+
+  No identity gain at two codebooks and more word errors; a small gain at three that stays far below two. The
+  identity of one method ranges from 0.17 to 0.73 over the twelve takes: **the spread between samples is larger
+  than the effect of the context.** The lever for a re-voiced performance is selection among several
+  re-voicings, not more conditioning. Not listened.
+- **Yield (share of candidates passing the automatic gate), ours / stock:** calm lines 83 % / 77 %, whisper
+  97 % / 97 % (stock: by the fallback "most the speaker", none of its 64 takes whispers), laugh 68 % / 64 %,
+  shout **63 % / 24 %** — the stock clone loses the speaker under exclamation marks in three of four
+  candidates. By rendering path (ours): stacked reference 88 %, vector 81 %, in-context 73 %, re-voiced
+  performance 56 % (identity floor on shouts).
+- **Level is not controlled by any method:** the takes picked for the final cut have raw levels from −44 dB
+  (whisper) to −16 dB; the montage applies −6 … +13 dB. A production cannot be assembled without per-take
+  levelling by active speech and a target per register.
+- **Short lines:** 4 of 44 takes of lines under 20 characters had word errors (stock 1 of 20); the frame cap
+  leaves ten seconds for a three-word line.
+- **Reproducibility defect, fixed:** take seeds were derived from a line's *position* in the script; inserting
+  a line (the split scream line) would have changed every later line on a re-run. Seeds now follow the line's
+  number (`_seed_index`); all stored takes were rendered with those values. Stock lines that were re-rendered
+  with a growing candidate count are different takes each time — the stored take is the truth, not the seed.
+- **Human time:** the whole production needed about 25 minutes of listening in two answered rounds (16 + 13
+  trials). Nine identical A/B choices against stock carried no information for the methods; five defects were
+  found in free-text notes; rating ten candidates settled both hard lines.
+- **Reusable from the production:** `backend/benchmarks/take_screen.py` (speech delay after a forced event,
+  longest hole, a word-error rate that ignores numerals and transcribed or spelled laughs; 9 tests; reproduces
+  the stored values of all 776 takes) and `tools/studio/audiogram.py` (now with a `.srt` sidecar).
+- **Evidence:** `showcase_northstar.py` (`probe` variants `revoice_jakob_b{2,3}_icl`), `records.json`,
+  `comparison.json` of the run.
+- **Status:** measured on ROCm (automated, candidate pool) · probe not listened · experimental.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

@@ -461,6 +461,25 @@ class Audiogram:
                 x += length + space
 
     # output
+    def subtitles(self) -> str:
+        """The captions as SubRip text: one entry per caption chunk, the speaker named at the start of each cue,
+        non-verbal events as "[...]". A sidecar for players and platforms; the video carries its captions anyway."""
+
+        def stamp(t: float) -> str:
+            ms = round(t * 1000)
+            return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+        entries = []
+        for cue in self.cues:
+            label = self.speakers[cue["speaker"]]["label"]
+            text_start = cue.get("text_start", cue["start"])
+            if cue.get("event") and text_start > cue["start"] + 0.2:
+                entries.append((cue["start"], text_start, f"{label}: [{cue['event']}]"))
+            for index, part in enumerate(cue["_chunks"]):
+                words = " ".join(word for word, _a, _b in part)
+                entries.append((part[0][1], max(part[-1][2], part[0][1] + 0.3), f"{label}: {words}" if index == 0 else words))
+        return "".join(f"{n}\n{stamp(a)} --> {stamp(b)}\n{text}\n\n" for n, (a, b, text) in enumerate(entries, start=1))
+
     def still(self, t: float, out: Path) -> None:
         self.frame(t).save(out)
 
@@ -495,6 +514,7 @@ def main() -> None:
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--crf", type=int, default=19)
     parser.add_argument("--still", type=float, nargs="*", help="write PNG stills at these seconds instead of a video")
+    parser.add_argument("--srt", type=Path, help="also write the captions as a SubRip (.srt) file")
     parser.add_argument("--start", type=float, default=0.0)
     parser.add_argument("--end", type=float, default=None)
     args = parser.parse_args()
@@ -505,6 +525,9 @@ def main() -> None:
     if not args.spec:
         gram.cues[0]["text"] = args.text
         gram.set_texts()
+    if args.srt:
+        args.srt.write_text(gram.subtitles(), encoding="utf-8")
+        print(args.srt)
     if args.still is not None:
         for second in args.still or [gram.duration / 2]:
             target = args.out.with_name(f"{args.out.stem}-{second:07.2f}.png")

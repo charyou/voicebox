@@ -1,6 +1,88 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 25 (2026-11-24, night): the audio North-Star showcase "Achtzehn Sekunden", ours against stock Base
+## Current state — Session 25 closed (2026-11-25): North-Star showcase finished, production harvest written
+
+**Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). **No production inference path, no
+checkpoint and no Studio product code was changed in session 25.** New code is research harness
+(`backend/benchmarks/showcase_northstar*.py`, `take_screen.py`) and one standalone Studio export tool
+(`tools/studio/audiogram.py`).
+
+**Read first:** `docs/harvest/2026-11-25-north-star-production.md` — what the first complete production taught us
+(method map per register, what failed and why, the history of the selection rule), eight product ideas as handoff
+cards with first steps and success criteria, what a product environment must do differently, the evaluation
+lessons, and the ranked next steps. Numbers: `LEARNINGS.md` L-2026-11-46…48. Script, methods and commands of the
+production: `docs/research/showcase-achtzehn-sekunden.md`. The block below this one is the production log.
+
+| Item | State | Label |
+|---|---|---|
+| Showcase "Achtzehn Sekunden" | final cut `final-v3/` (ours 2:03, stock 1:38, short 0:59), videos + `.srt` in `video-v3/`; the owner closed it ("sehr stark" overall; ours "stark", stock "ziemlich lahm, monoton") | heard |
+| Method map for a clone (which method per register) | harvest 2.1 | heard per row, n = 1 |
+| Acting by demonstration (a donor voice performs the line, re-voiced with two codebooks) | crying 4 / 5 / 5, in the piece; second take not clean | heard |
+| Own reference in context while re-voicing (H69) | refuted at two codebooks; the spread between takes (0.17–0.73) is larger than the effect | measured, not listened |
+| `take_screen.py` | the production's defect and word-error checks as a tested, engine-free module | implemented · 9 tests |
+| `tools/studio/audiogram.py` | audio + cue sheet → captioned MP4 (short / landscape / square) + `.srt` | implemented · 7 tests · stills inspected, videos not watched by the agent |
+| Stable take seeds | seeds follow the line's number, not its position | fixed |
+
+### Working context
+
+- **Artefacts (git-ignored, keep):** `backend/tests/results/expressive/ns25-showcase-20261124/` — `final/`,
+  `final-v2/`, `final-v3/` (three immutable cuts), `video-v3/`, `wav/` (800 takes incl. 24 probe takes),
+  `records.json`, `selection-v1.json`, `selection.json`, `overrides.json`, `assets.pt`, `donors/`. About 800 MB.
+  **Drive G: has about 10 GB free** — the next GPU session should check before rendering.
+- **Listening Lab:** `ns25-showcase-lines`, `ns25-showcase`, `ns25b-showcase-retakes` answered;
+  `ns25c-showcase-final` (4 trials: split scream line vs in one piece, stammer, quieter underscore) and
+  `s24d-events-and-accent` unanswered. All `ns25*` experiments are `publishable: false` (a real person's clone).
+- **Heard-verdict takes** for a regression set and for the likelihood test: harvest section 6.
+- Read all feedback of the production: `backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only ns25`.
+
+### Commands run in the harvest
+
+```powershell
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.showcase_northstar render --version ours --lines L10   # probe variants only
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.showcase_northstar evaluate
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_take_screen.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run
+backend\venv\Scripts\python.exe -m ruff check backend\benchmarks\showcase_northstar.py backend\benchmarks\showcase_northstar_lab.py backend\benchmarks\showcase_northstar_video.py backend\benchmarks\showcase_northstar_score.py backend\benchmarks\take_screen.py tools\studio\audiogram.py
+```
+
+Results: 16 tests passed; Ruff clean; `selection.json` byte-identical before and after the refactoring to
+`take_screen` (the stored word-error rates of all 776 takes are reproduced).
+
+### Not run / open
+
+- Backend suite, Studio typecheck and contract tests (no product code changed); no served-path measurement; no
+  performance claim. `research_artifacts verify` re-run after the harvest: VERIFIED.
+- Still open from sessions 23/24: Hybrid in-context cloning on the served path and the 30-request varied run,
+  preview and streaming routes, the served A/B of `MIOPEN_FIND_MODE=2`, the unattributed served speed gap.
+- No PyInstaller build with the new tool.
+
+### Risks
+
+- Everything heard is one listener, one or two takes per cell, one voice, one script.
+- Acting by demonstration passed every automatic check on a take the owner rated naturalness 2: there is no screen
+  for an unclean re-voiced take yet.
+- The harness forces frames by patching `qwen-tts` 0.1.1 internals; a package upgrade needs a re-check.
+- The pieces contain a cloned real voice in a fictional scene (spoken and on-screen disclosure); passing files on is
+  the owner's decision.
+
+### Decisions needed from the owner
+
+1. **Forced frames in the served engine** (harvest idea D / priority P1): Hybrid in-context rows + prefix replay as an
+   experimental engine capability. It is the one product step that turns whisper-by-example, own laughs and acting by
+   demonstration into Studio features. A production inference path — needs your go-ahead.
+2. **Production document with candidates and a retake round** in Podcast (idea C / P2) — Studio code.
+3. Whether **acting by demonstration** becomes the research focus (R1) ahead of the bets of the knowledge harvest.
+4. Small product steps if wanted: audiogram export for Podcast jobs (Q4), a `quality` block from `take_screen` on batch
+   rows (Q5).
+
+**Exact next action (needs no decision, harness and CPU only):** build the golden-verdict regression file from the Lab
+feedback (take id → pass / fail / rank; harvest 5.3, priority Q2) with a test that runs `take_screen` and the showcase
+score against it; then, in one GPU session, Q1 (four re-voicings × four performances × three registers on the four
+saved test voices, picked by within-register identity — six to eight takes for the owner to hear) and Q3 (frame
+likelihood on the three heard-defective takes listed in harvest section 6).
+
+---
+
+## Previous state — Session 25, production log (2026-11-24/25): the audio North-Star showcase "Achtzehn Sekunden", ours against stock Base
 
 **Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). Research code only
 (`backend/benchmarks/showcase_northstar.py`, `showcase_northstar_lab.py`); **no production inference path, no
