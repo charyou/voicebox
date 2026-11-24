@@ -135,6 +135,9 @@ def render(args) -> None:
     for name, positive in positives.items():
         last = positive["span"][1]
         prefix = positive["codes"][:last].to("cuda").long()
+        torch.save({"codes": prefix.to(torch.int16).cpu(), "source": positive["record"], "frames": int(last), "frame_hz": lab.FRAME_HZ,
+                    "note": "codec codes (T, 16) of an owner-confirmed laugh; replay with research_lab.Control(prefix=...)"},
+                   run.dir / f"prefix-{name}.pt")
         for label, instruct in (("", None), ("+joy", INSTRUCTS["joy"])):
             variant = f"prime-{name}{label}"
             if variant not in done:
@@ -168,6 +171,102 @@ def render(args) -> None:
                          context=rt.steering(wrapper, {layer: directions[layer]}, alpha=alpha, decay=args.decay))
 
 
+# ── follow-up to the owner's listening of ``s24-laughter`` (2026-11-24) ─────────────────
+#
+# Heard: both prefixes are real laughs with a natural transition (8/8), but Jakob's giggle on
+# the female voice loses the person (identity 2). The four screened "laughing"-instruction
+# takes are real laughs too (4/4). One onset-steering take "sounds rather like crying or
+# sobbing at the start". So: (1) every voice gets a prefix mined from *its own* takes,
+# (2) the sob-like onset is tried as a prefix for crying, which no instruction reaches.
+
+SOB_SOURCE = "laugh-steer_L16_a1.0+joy-markus-1"
+CRY_TEXT = "Ich kann einfach nicht mehr, es ist alles zu viel. Ich habe so lange gewartet, und jetzt ist alles vorbei."
+SAD = "Speak in a sad, broken voice, slow, sobbing and close to tears."
+
+
+def cut_prefix(codes, speech_start_s: float):
+    """The frames before sustained speech begins (one frame of margin), i.e. the non-verbal event."""
+    frames = round(speech_start_s / 0.08) - 1
+    return codes[: max(frames, 0)]
+
+
+def own(args) -> None:
+    lab.setup()
+    import torch
+
+    run = lab.Run(args.name, seed=args.seed)
+    vectors = torch.load(run.dir / "reference_vectors.pt")
+    wrapper = lab.load("cv", hybrid_t=0.3)
+    wrapper.model.requires_grad_(False)
+    lab.generate(wrapper, [{"text": "Kurzer Aufwärmsatz.", "instruct": "A calm man."}], cap=48)
+    done = {r["variant"] for r in run.records}
+    prefixes: dict[str, dict] = {}
+    # 1) screened hits of the first run (the owner rated the four he heard as real laughs)
+    for record in sorted((r for r in run.records if r["variant"] == "instruct-laughing" and r.get("onset_event")),
+                         key=lambda r: -r["onset_bursts"]):
+        if record["voice"] not in prefixes:
+            codes = torch.load(run.dir / "wav" / f"{record['id']}.codes.pt").long()
+            prefixes[record["voice"]] = {"codes": cut_prefix(codes, record["speech_start_s"]), "source": record["id"], "mined": False}
+    # 2) mine the voices that have none yet
+    for voice in VOICES:
+        attempt = 0
+        while voice not in prefixes and attempt < args.attempts:
+            rows = [{"text": TEXTS[i % 8], "vector": vectors[voice], "instruct": INSTRUCTS["laughing"]} for i in range(16)]
+            result = lab.generate(wrapper, rows, seed=args.seed + 7919 * (attempt + 1))
+            wavs, sr = lab.decode(wrapper, result["codes"])
+            hits = []
+            for index, (wav, codes) in enumerate(zip(wavs, result["codes"], strict=True)):
+                screen = onset_bursts(wav, sr)
+                if screen["onset_event"]:
+                    hits.append((screen["onset_bursts"], index, screen, wav, codes))
+            print(f"mine {voice} attempt {attempt}: {len(hits)}/16 onset events", flush=True)
+            for rank, (_bursts, index, screen, wav, codes) in enumerate(sorted(hits, key=lambda h: -h[0])[:3]):
+                record = run.add("laugh", "mined-laughing", voice, wav, sr, text=rows[index]["text"], instruct=INSTRUCTS["laughing"],
+                                 take=attempt * 3 + rank, identity_ref=voice, **screen)
+                torch.save(codes.to(torch.int16).cpu(), run.dir / "wav" / f"{record['id']}.codes.pt")
+                if voice not in prefixes:
+                    prefixes[voice] = {"codes": cut_prefix(codes.long(), screen["speech_start_s"]), "source": record["id"], "mined": True}
+            run.save()
+            attempt += 1
+    for voice, entry in prefixes.items():
+        torch.save({"codes": entry["codes"].to(torch.int16).cpu(), "source": entry["source"], "frames": int(entry["codes"].shape[0]),
+                    "frame_hz": lab.FRAME_HZ, "voice": voice, "note": "laugh mined from this voice's own take (onset-event screen)"},
+                   run.dir / f"prefix-own-{voice}.pt")
+        print(f"own prefix {voice}: {int(entry['codes'].shape[0])} frames from {entry['source']}", flush=True)
+
+    def take(variant, voices, texts, prefix_for=None, instruct=None, **extra):
+        if variant in done:
+            return
+        rows = [{"text": text, "vector": vectors[voice], "instruct": instruct} for voice in voices for text in texts]
+        control = None
+        if prefix_for is not None:
+            control = lab.Control(prefix=[prefix_for(voice).to("cuda").long() for voice in voices for _ in texts])
+        result = lab.generate(wrapper, rows, seed=args.seed, control=control)
+        wavs, sr = lab.decode(wrapper, result["codes"])
+        index = 0
+        for voice in voices:
+            for text_index in range(len(texts)):
+                run.add("laugh", variant, voice, wavs[index], sr, text=rows[index]["text"], instruct=instruct, take=text_index,
+                        identity_ref=voice, **extra)
+                index += 1
+        run.save()
+        print(f"laugh/{variant}: {result['wall_s']:.1f}s", flush=True)
+
+    # 3) every voice with its own laugh in front of new sentences (prefix lengths differ per row: residuals are
+    #    forced row by row, see Control.residuals)
+    have = [voice for voice in VOICES if voice in prefixes and prefixes[voice]["codes"].shape[0] >= 4]
+    take("own-prefix", have, TEST_TEXTS, prefix_for=lambda voice: prefixes[voice]["codes"])
+    # 4) the sob-like onset as a prefix for crying
+    record = next(r for r in run.records if r["id"] == SOB_SOURCE)
+    sob = cut_prefix(torch.load(run.dir / "wav" / f"{record['id']}.codes.pt").long(), record["speech_start_s"])
+    torch.save({"codes": sob.to(torch.int16).cpu(), "source": SOB_SOURCE, "frames": int(sob.shape[0]), "frame_hz": lab.FRAME_HZ,
+                "note": "onset the owner heard as crying/sobbing (steering take); replay as a prefix"}, run.dir / "prefix-sob.pt")
+    print(f"sob prefix: {int(sob.shape[0])} frames", flush=True)
+    take("cry-sad-instruct", list(VOICES), [CRY_TEXT], instruct=SAD)
+    take("cry-sob-prefix+sad", list(VOICES), [CRY_TEXT], prefix_for=lambda _voice: sob, instruct=SAD)
+    take("cry-sob-prefix", list(VOICES), [CRY_TEXT], prefix_for=lambda _voice: sob)
+
+
 def evaluate(args) -> None:
     lab.setup()
     run = lab.Run(args.name)
@@ -196,7 +295,7 @@ def evaluate(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["render", "evaluate", "summary"])
+    parser.add_argument("command", choices=["render", "own", "evaluate", "summary"])
     parser.add_argument("--name", default=NAME)
     parser.add_argument("--seed", type=int, default=2411)
     parser.add_argument("--seeds", type=int, default=3)
@@ -204,9 +303,10 @@ def main() -> None:
     parser.add_argument("--alphas", nargs="*", type=float, default=[1.0, 2.0])
     parser.add_argument("--decay", type=float, default=0.85)
     parser.add_argument("--steer-seeds", type=int, default=1)
+    parser.add_argument("--attempts", type=int, default=4, help="own: batches of 16 per voice while mining")
     parser.add_argument("--tag", default="", help="suffix for a repeat series of steering variants, e.g. R")
     args = parser.parse_args()
-    {"render": render, "evaluate": evaluate, "summary": evaluate}[args.command](args)
+    {"render": render, "own": own, "evaluate": evaluate, "summary": evaluate}[args.command](args)
 
 
 if __name__ == "__main__":

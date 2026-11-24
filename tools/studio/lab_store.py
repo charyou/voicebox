@@ -668,6 +668,11 @@ def session_experiment(session: dict[str, Any]) -> dict[str, Any]:
     takes: list[dict[str, Any]] = []
     trials: list[dict[str, Any]] = []
     seen: set[str] = set()
+    # Rounds are stored newest first, so a refined take is visited before its parent: collect every
+    # take id up front, otherwise the identity reference is dropped and the trial asks "same person?"
+    # without anything to compare with (owner notes 2026-11-24: "Wo ist die Referenz?").
+    known = {str(take.get("generation_id")) for round_ in session.get("rounds") or [] for take in round_.get("takes") or []
+             if take.get("generation_id") and _ID_RE.match(str(take.get("generation_id")))}
     for round_ in session.get("rounds") or []:
         for take in round_.get("takes") or []:
             generation_id = take.get("generation_id")
@@ -692,11 +697,13 @@ def session_experiment(session: dict[str, Any]) -> dict[str, Any]:
             # identity_of: the take this one is meant to stay the same person as
             # (older sessions only recorded lineage in parent_ids).
             identity_of = take.get("identity_of", (take.get("parent_ids") or [None])[0])
+            if identity_of not in known or identity_of == generation_id:
+                identity_of = None  # no audible reference in this session: do not ask for identity
             if identity_of:
                 criteria.append("identity")
             trials.append({
                 "id": f"t-{generation_id}", "kind": "rate", "take": generation_id, "criteria": criteria,
-                "reference": identity_of if identity_of in seen else None,
+                "reference": identity_of,
                 "question": round_.get("wish") or session.get("idea"),
             })
     for round_ in session.get("rounds") or []:

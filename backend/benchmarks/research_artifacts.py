@@ -42,6 +42,10 @@ ARTEFACTS = {
     "x23-expressive-20261123/lora-*.pt": ("inline-tag LoRA factors on the Hybrid Talker (H36)", PROBE + "expressive_probe lora --expression <e>"),
     "v23-text-to-vector-20261123/dataset-*.pt": ("VoiceDesign short takes: brief, codes, speaker vector (H23/H35)", PROBE + "text_to_vector_probe dataset --briefs 480"),
     "v23-text-to-vector-20261123/predictor-*.pt": ("ridge predictor brief -> speaker vector (H23)", PROBE + "text_to_vector_probe fit"),
+    "x24-laughter-20261124/prefix-*.pt": ("codec-code prefixes of owner-confirmed laughs (H38)", PROBE + "laugh_probe render"),
+    "x24-laughter-20261124/steer-laugh-onset.pt": ("onset steering directions from two laughs (H39, no effect)", PROBE + "laugh_probe render"),
+    "x24-capabilities-20261124/acts-vd-dataset.pt": ("layer-mean Talker activations of the 960 labelled design takes (H37/H41)",
+                                                     PROBE + "capability_probe acts"),
     "d23-distill-06b-20261123/lora-design-06b-fixed.pt": ("voice-design LoRA for the 0.6B CustomVoice Talker (H35)",
                                                         PROBE + "distill_probe train --steps 1500 --suffix fixed"),
 }

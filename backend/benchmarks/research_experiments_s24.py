@@ -103,6 +103,57 @@ def laughter(server: str | None) -> dict | None:
         publishable=True)
 
 
+def own_laugh_and_sob(server: str | None) -> dict | None:
+    """Follow-up to the owner's answers in ``s24-laughter`` (2026-11-24)."""
+    b = Builder(LAUGH)
+    if "laugh-own-prefix-emma-0" not in b.records:
+        return None
+    own = b.arm("own", "Eigenes Lachen als Präfix", "Lachen aus einem Take derselben Stimme (automatisch gefunden), vor einen neuen Satz gesetzt.",
+                method="hybrid")
+    giggle = b.arm("giggle", "Jakobs Kichern als Präfix", "Der Präfix aus der ersten Runde (fremde Stimme).", "baseline", "hybrid")
+    sad = b.arm("sad", "Nur Regie „traurig, schluchzend“", "Bisheriger Weg: klingt traurig, aber ohne Schluchzen.", "baseline", "direct")
+    sob = b.arm("sob", "Schluchz-Präfix + Regie", "Das Onset, das du als „eher Weinen oder Schluchzen“ beschrieben hast, als Präfix; danach traurige Regie.",
+                method="hybrid")
+    sob_only = b.arm("sobonly", "Schluchz-Präfix ohne Regie", "Nur der Präfix, der Satz danach ohne Anweisung.", method="hybrid")
+    mined = b.arm("mined", "Regie „weinend“ mit Onset-Ereignis", "Census-Takes auf neutralem Text, die mit einem Ereignis vor dem Satz beginnen (ungehört).")
+    for voice in VOICES:
+        ref = b.reference(VOICES[voice], server)
+        take = b.take(f"laugh-own-prefix-{voice}-0", own, f"Eigenes Lachen · {LABELS[voice]}")
+        b.rate(f"own-{voice}", take, "Echtes Lachen am Anfang? Natürlicher Übergang? Dieselbe Person wie die Referenz?",
+               ["expressiveness", "naturalness", "identity"], reference=ref)
+    ref = b.reference(VOICES["emma"], server)
+    b.ab("own-vs-giggle-emma", b.take("laugh-prime-giggle-emma-0", giggle, "Jakobs Kichern · Emma"), "laugh-own-prefix-emma-0",
+         "Welche Aufnahme klingt mehr nach Emma (Referenz)?", "identity", reference=ref)
+    for voice in VOICES:
+        ref = b.reference(VOICES[voice], server)
+        a = b.take(f"laugh-cry-sad-instruct-{voice}-0", sad, f"Nur Regie · {LABELS[voice]}")
+        c = b.take(f"laugh-cry-sob-prefix+sad-{voice}-0", sob, f"Schluchz-Präfix + Regie · {LABELS[voice]}")
+        b.ab(f"sob-{voice}", a, c, "Welche Aufnahme klingt mehr nach echtem Weinen (Schluchzen, brechende Stimme)?", "expressiveness")
+        b.rate(f"sob-{voice}-rate", c, "Ist das Weinen? Wie natürlich? Noch dieselbe Person?", ["expressiveness", "naturalness", "identity"],
+               reference=ref)
+    for voice in ("emma", "jakob"):
+        take = b.take(f"laugh-cry-sob-prefix-{voice}-0", sob_only, f"Schluchz-Präfix ohne Regie · {LABELS[voice]}")
+        b.rate(f"sobonly-{voice}", take, "Schluchzen am Anfang und dann normaler Satz - brauchbar als Baustein?", ["expressiveness", "naturalness"])
+    for record_id in ("census-hybrid-cry-n-jakob-0", "census-hybrid-cry-n-jakob-1", "census-vd-cry-n-m-0", "census-vd-cry-n-f-0"):
+        take = b.take(record_id, mined, f"Regie „weinend“ · {record_id.split('-')[1]} · {record_id.split('-')[-2]}", run=CENSUS)
+        b.rate(f"mined-{record_id}", take, "Beginnt der Take mit einem Schluchzen, Seufzen oder Luftholen? Was hörst du?", ["expressiveness", "naturalness"])
+    return b.manifest(
+        id="s24b-own-laugh-and-sob", title="Eigenes Lachen je Stimme und ein Schluchz-Präfix fürs Weinen", hypothesis="H38b / H42", priority=17,
+        question="Löst ein Lachen aus der eigenen Stimme das Identitätsproblem (Emma), und bringt ein Schluchz-Onset als Präfix das fehlende Weinen näher?",
+        why="Deine Urteile: Präfix-Lachen 8/8 echt, aber Jakobs Kichern passt nicht zu Emma; Weinen fehlt auf beiden Engines; ein Steering-Take klang „eher wie Schluchzen“.",
+        baseline="Jakobs Kichern auf Emma; traurige Regie ohne Präfix.",
+        novelty="Präfixe werden automatisch aus Takes derselben Stimme gewonnen; nonverbale Ereignisse als wiederverwendbare Bausteine auch für Weinen.",
+        listen_for=["Emma: eigenes Lachen vs. Jakobs Kichern", "Schluchz-Präfix: Weinen oder nur höhere, fremde Stimme?",
+                    "Bruch zwischen Ereignis und Satz", "Die Männerstimmen haben lange eigene Lacher (1-2,7 s) - zu lang?"],
+        promising_if="Eigenes Lachen: Identität >= 4 bei allen Stimmen. Schluchz-Präfix: gewinnt die Mehrzahl der Vergleiche.",
+        decision="Vielversprechend -> Ereignis-Bibliothek je Stimme als Produktbaustein (Rezept-Feld) und gezieltes Mining weiterer Ereignisse; "
+                 "Weinen bleibt sonst Kern des Eleven-Piloten.",
+        automated={"summary": "Eigenes Lachen: Text vollständig (WER 0), Encoder-Identität Emma 0,75 (Jakobs Kichern auf Emma: 0,65). Emma lacht selten von "
+                              "selbst: 1 Onset-Ereignis in 32 Versuchen (Männerstimmen 4 in 18). Schluchz-Präfix + Regie: Tonhöhe der Männerstimmen "
+                              "steigt stark (Jakob 112 -> 241 Hz), Encoder-Identität 0,02-0,61 - ob das Weinen ist oder eine andere Stimme, entscheidet das Ohr."},
+        publishable=True)
+
+
 def census() -> dict | None:
     b = Builder(CENSUS)
     arms = {"vd": b.arm("vd", "VoiceDesign (Beschreibung)", "Fähigkeit als Teil der Stimmbeschreibung.", "baseline", "describe"),
@@ -145,46 +196,62 @@ def census() -> dict | None:
 
 def attribute_steering(server: str | None) -> dict | None:
     b = Builder(STEER)
-    none = b.arm("none", "Ohne Steering", "Gespeicherte Stimme, neutral.", "baseline", "direct")
-    arm = b.arm("steer", "Attribut-Steering", "Aktivierungsrichtung aus 960 beschrifteten VoiceDesign-Takes, auf die gespeicherte Stimme addiert.",
-                method="hybrid")
     summary_path = RESULTS / STEER / "summary-steer.json"
-    if not summary_path.exists():
+    if not summary_path.exists() or "age-age-move_p0.9-emma-0" not in b.records:
         return None
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    labels = {"age-80": "älter (≈ 80)", "timbre-raspy": "rauer", "mood-tired": "müder"}
-    for prefix, label in labels.items():
-        key = f"self_{prefix.replace('-', '_')}"
-        usable = {v: s for v, s in summary.items() if v.startswith(prefix) and not s["runaway"] and (s["wer"] or 0) <= 0.1}
-        if not usable:
+    none = b.arm("none", "Unverändert", "Gespeicherte Stimme, neutral.", "baseline", "direct")
+    move = b.arm("move", "Alters-Regler (Sprechervektor)", "Vektor entlang der „sehr alt“-Richtung verschoben, bis sein Alters-Score 0,9 erreicht.",
+                 method="nudge")
+    both = b.arm("both", "Alters-Regler + Regie", "Derselbe verschobene Vektor plus Regieanweisung „sehr alte Stimme“.", method="hybrid")
+    instruct = b.arm("instruct", "Nur Regie „sehr alt“", "Bisheriger Weg im Hybrid.", "baseline", "direct")
+    steer = b.arm("steer", "Attribut-Steering", "Aktivierungsrichtung aus 960 beschrifteten Design-Takes, halbe Flüster-Stärke, Schicht 20.",
+                  method="hybrid")
+    for voice in VOICES:
+        ref = b.reference(VOICES[voice], server)
+        a = b.take(f"age-age-none-{voice}-0", none, f"unverändert · {LABELS[voice]}")
+        c = b.take(f"age-age-move_p0.9-{voice}-0", move, f"Alters-Regler · {LABELS[voice]}")
+        d = b.take(f"age-age-move_p0.9+instruct-{voice}-0", both, f"Alters-Regler + Regie · {LABELS[voice]}")
+        b.ab(f"age-{voice}-move", a, c, "Welche Aufnahme klingt älter?", "fit")
+        b.rate(f"age-{voice}-move-id", c, "Dieselbe Person wie die Referenz - nur älter? Natürlich?", ["identity", "naturalness"], reference=ref)
+        b.ab(f"age-{voice}-both", c, d, "Welche klingt glaubwürdiger nach einer sehr alten Person?", "fit")
+        b.rate(f"age-{voice}-both-id", d, "Dieselbe Person wie die Referenz - nur sehr alt? Natürlich?", ["identity", "naturalness"], reference=ref)
+    for voice in ("jakob", "markus"):
+        a = b.take(f"age-age-none-{voice}-0", none, f"unverändert · {LABELS[voice]}")
+        e = b.take(f"age-age-instruct-{voice}-0", instruct, f"Nur Regie · {LABELS[voice]}")
+        b.ab(f"age-{voice}-instruct", a, e, "Welche Aufnahme klingt älter?", "fit")
+    for prefix, label, voices in (("age-80", "älter", ("emma", "jakob")), ("timbre-raspy", "rauer", ("emma", "jakob")),
+                                  ("mood-tired", "müder", ("emma", "jakob"))):
+        variant = f"{prefix}_L20_a0.5"
+        if variant not in summary:
             continue
-        variant = max(usable, key=lambda v: usable[v].get(key) or 0)
-        for voice in (list(VOICES) if prefix == "age-80" else ["emma", "jakob"]):
-            a = b.take(f"steer-none-{voice}-0", none, f"neutral · {LABELS[voice]}")
-            c = b.take(f"steer-{variant}-{voice}-0", arm, f"{label} · {LABELS[voice]} · {variant}")
-            b.ab(f"{prefix}-{voice}-fit", a, c, f"Welche Aufnahme klingt {label}?", "fit")
-            b.rate(f"{prefix}-{voice}-id", c, f"Noch dieselbe Person wie die Referenz - nur {label}? Natürlich?", ["identity", "naturalness"],
-                   reference=b.reference(VOICES[voice], server))
-    if not b.trials:
-        return None
+        for voice in voices:
+            a = b.take(f"steer-none-{voice}-0", none, f"unverändert · {LABELS[voice]}")
+            c = b.take(f"steer-{variant}-{voice}-0", steer, f"Steering „{label}“ · {LABELS[voice]}")
+            b.ab(f"steer-{prefix}-{voice}", a, c, f"Welche Aufnahme klingt {label}? (Wenn eine kaputt klingt: „beide schlecht“ oder Notiz)", "fit")
+    stats = {key: summary[key] for key in ("age-none", "age-instruct", "age-move_p0.9", "age-move_p0.9+instruct", "age-80_L20_a0.5") if key in summary}
+    text = "; ".join(f"{key}: Alters-Score {value['p_old']}, Encoder-Identität {value['identity']}" for key, value in stats.items())
     return b.manifest(
-        id="s24-attribute-steering", title="Alter, Rauheit, Müdigkeit per Steering auf gespeicherten Stimmen", hypothesis="H41", priority=13,
-        question="Verändert eine aus beschrifteten Design-Takes gewonnene Aktivierungsrichtung eine gespeicherte Stimme hörbar in die gewünschte Richtung?",
-        why="Alter ließ sich per Regie im Hybrid nicht steuern („klingt nicht älter“). Steering hat beim Flüstern funktioniert.",
-        baseline="Dieselbe Stimme, derselbe Text und Seed ohne Steering.",
-        novelty="Richtungen aus 960 vorhandenen Takes mit Etikett statt aus eigens erzeugten Paaren; kein Training.",
-        listen_for=["Klingt es wirklich älter / rauer / müder - oder nur leiser, langsamer, kaputt?", "Bleibt die Person?", "Artefakte"],
-        promising_if="Die gesteuerte Aufnahme gewinnt die Mehrzahl der Vergleiche bei Identität >= 4.",
-        decision="Vielversprechend -> Alters-/Klang-Regler als Rezept-Baustein; sonst echte altersbeschriftete Sprecherdaten (Common Voice).",
-        automated={"summary": "Selbst-Check (Klassifikator auf den Aktivierungen der erzeugten Codes) und Messwerte in summary-steer.json; "
-                              "vorausgewählt ist je Attribut die Variante mit dem höchsten Selbst-Check ohne Wortfehler."},
+        id="s24-age-dial", title="Alters-Regler: Sprechervektor dosiert verschieben (plus Regie) - und Attribut-Steering", hypothesis="H41 / H43",
+        priority=16,
+        question="Klingt eine gespeicherte Stimme hörbar älter, wenn ihr Vektor bis zu einem Ziel-Score verschoben wird - und bleibt die Person?",
+        why="Regie „älter“ wirkt im Hybrid nicht (dein Urteil). Der Alters-Score stimmt mit deinen 12 bisherigen Altersurteilen überein und erlaubt "
+            "erstmals eine Dosierung je Stimme statt fester Achsen-Schritte.",
+        baseline="Dieselbe Stimme, derselbe Text und Seed unverändert bzw. nur mit Regie.",
+        novelty="Dosierung über einen am Ohr geprüften Score; Kombination Vektor + Regie; Attribut-Richtungen aus vorhandenen beschrifteten Takes.",
+        listen_for=["Älter - oder nur leiser, langsamer, dumpfer?", "Bleibt die Person?", "Steering: Artefakte, sehr leise Takes (pegelangeglichen)"],
+        promising_if="Alters-Regler gewinnt bei allen vier Stimmen gegen „unverändert“ bei Identität >= 4.",
+        decision="Vielversprechend -> Alters-Regler mit Regelkreis (messen, nachdosieren) als Voice-Lab-Methode; sonst echte altersbeschriftete Sprecherdaten.",
+        automated={"summary": text + ". Schwelle aus deinen Urteilen: ab +0,10 Alters-Score gegenüber der Ausgangsstimme hast du bisher „älter“ gehört."},
         publishable=True)
 
 
-def build_all(server: str | None) -> list:
+def build_all(server: str | None, skip: tuple[str, ...] = ()) -> list:
     written = []
     for folder, build in (("s24-laughter", lambda: laughter(server)), ("s24-capability-census", census),
-                          ("s24-attribute-steering", lambda: attribute_steering(server))):
+                          ("s24b-own-laugh-and-sob", lambda: own_laugh_and_sob(server)), ("s24-age-dial", lambda: attribute_steering(server))):
+        if folder in skip:
+            continue
         try:
             manifest = build()
         except (FileNotFoundError, KeyError) as error:
@@ -210,8 +277,9 @@ def build_all(server: str | None) -> list:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--server", default="http://127.0.0.1:17493", help="Voicebox server for reference clips ('' = offline)")
+    parser.add_argument("--skip", nargs="*", default=[], help="experiment folders to leave untouched (already answered)")
     args = parser.parse_args()
-    build_all(args.server or None)
+    build_all(args.server or None, tuple(args.skip))
 
 
 if __name__ == "__main__":

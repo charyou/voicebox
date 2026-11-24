@@ -1,27 +1,30 @@
 # Referenz-Samples aus Eleven v4 — Auftrag an den Owner (Version 2, Pilot zuerst)
 
-Stand 2026-11-24 (Session 24). Ersetzt die 94-Clip-Bestellung vom 2026-11-23
-(Git-Historie). Adressat: Owner. Clip-Liste zum Abhaken und als Manifest-Vorlage:
+Stand 2026-11-24 (Session 24, nach deinen Hörurteilen zu `s24-laughter` und
+`s24-capability-census`). Ersetzt die 94-Clip-Bestellung vom 2026-11-23
+(Git-Historie). Clip-Liste zum Abhaken und als Manifest-Vorlage:
 [`expressive-reference-pilot.csv`](expressive-reference-pilot.csv). Hintergrund:
-`LEARNINGS.md` L-2026-11-33…37, Harvest `docs/harvest/2026-11-24-session-24.md`.
+`LEARNINGS.md` L-2026-11-33…38, Harvest `docs/harvest/2026-11-24-session-24.md`.
 
 **Ziel:** nicht Eleven nachbauen, sondern unserem Hybrid Fähigkeiten zugänglich
 machen, für die uns **positive Beispiele fehlen**. Budget: höchstens 8 Minuten
-Audio geplant, davon jetzt **≈ 3,9 Minuten (Pilot, 32 Clips, ≈ 3 400 Zeichen
-inkl. Tags)**; Stufe 2 (≤ 3,3 Minuten) wird erst nach der Auswertung des Piloten
+Audio geplant, davon jetzt **≈ 3,7 Minuten (Pilot, 32 Clips, 3 308 Zeichen inkl.
+Tags)**; Stufe 2 (≤ 3,0 Minuten) wird erst nach der Auswertung des Piloten
 freigegeben; mindestens 2 Minuten bleiben Reserve für Wiederholungen.
 
 ## Was sich gegenüber der ersten Bestellung geändert hat
 
-| Alte Bestellung | Neuer Stand | Konsequenz |
+| Alte Bestellung | Neuer Stand (gehört von dir, n = 1) | Konsequenz |
 |---|---|---|
-| Flüstern: 16 Clips + Wechsel | Flüstern ist lokal erschlossen: Steering 4/4 und Achse 2/4 von dir als echtes Flüstern bestätigt, aus **selbst erzeugten** Paaren | nur noch 2 Clips als **Positivkontrolle** der Ingest-Strecke |
-| Lachen: 16 Clips | Lachen kommt lokal spontan vor (zwei von dir markierte Takes) und lässt sich als Präfix exakt wiedergeben (Session 24) | extern nur „lachend **sprechen**" (das haben wir nicht), 6 Clips |
-| Weinen: 16 Clips | lokal kein einziges überzeugendes Beispiel („weinend geht nicht") | **Kern des Piloten**, mit zwei Intensitäten |
-| Schreien: 16 Clips + Leiter | lokal ungeprüft per Ohr; Census-Takes liegen im Listening Lab | im Piloten, 6 Clips; Leiter erst in Stufe 2 |
+| Flüstern: 16 Clips + Wechsel | lokal erschlossen: Steering 4/4, VoiceDesign-Flüsterbeschreibung 2/2, Hybrid-Regie 2/2 der vorgefilterten Takes | nur noch 2 Clips als **Positivkontrolle** der Ingest-Strecke |
+| Lachen: 16 Clips | Lachen am Satzanfang lokal reproduzierbar: Präfix 8/8, vorgefilterte „lachend"-Regie 4/4 | extern nur „lachend **sprechen**" (Lachen in den Wörtern), 6 Clips |
+| Weinen: 16 Clips | fehlt auf beiden Engines: „klingt traurig, aber kein sobbing oder voice breaks" (4/4 Takes) | **Kern des Piloten: 18 der 32 Clips**, zwei Intensitäten, drei passende Texte |
+| Schreien: 16 Clips + Leiter | funktioniert im Hybrid mit gespeicherten Stimmen (2/2: Ausdruck 5, Natürlichkeit 5) | **gestrichen** |
 | Englisch-Transfer: 20 Clips | Richtungen haben beim Flüstern ohne Englisch-Daten auf fremde Stimmen übertragen | gestrichen |
-| 4 Texte × 5 Ausdrücke × 2 Stimmen als volles Raster | ein gemeinsamer neutraler Satz dient allen Ausdrücken als Gegenstück | 16 statt 20 Clips je Stimme bei mehr Fragestellungen |
-| Alter, Schnupfen, Dialekt, Singen: nicht enthalten | deine Beobachtungen; VoiceDesign setzt solche Wörter messbar nicht um (L-2026-11-34) | je 1 **Sonde** in Stufe 2: Kann v4 das überhaupt? |
+| volles Raster 4 Texte × 5 Ausdrücke | ein gemeinsamer neutraler Satz dient allen Ausdrücken als Gegenstück | weniger Neutral-Clips |
+| Schnupfen, Singen, Lallen: nicht enthalten | VoiceDesign: verstopfte Nase 1 von 2 „sehr gut", Singen „Singsang, aber da", Lallen nur angedeutet | je 1 **Sonde** in Stufe 2: Wie klingt das beim Referenzsystem? |
+| Alter, Dialekt: nicht enthalten | v4 dokumentiert beides nicht als steuerbar | nur 1 Akzent-Sonde; sonst andere Datenquelle (siehe unten) |
+| — | nonverbale Ereignisse lassen sich als Code-Präfix exakt vor jeden Satz setzen | **neu in Stufe 2: Ereignis-Bibliothek** (Schluchzen, Seufzen, Luftholen, Räuspern, Lachen weiblich) |
 
 ## Geprüfte Fakten zu Eleven v4 (offizielle Seiten, gelesen 2026-11-24)
 
@@ -56,8 +59,8 @@ freigegeben; mindestens 2 Minuten bleiben Reserve für Wiederholungen.
   KI-Modellen zu verwenden, sofern die geltenden Vertragsbedingungen es nicht
   erlauben. Deine ausdrückliche Freigabe muss also genau das abdecken; bitte
   lege den Nachweis zur Charge (`batch-01/CLEARANCE.txt`, ein Satz mit Datum und
-  Quelle genügt). Steering-Richtungen und Achsen sind ebenfalls „aus Output
-  abgeleitet".
+  Quelle genügt). Steering-Richtungen, Achsen und Präfixe sind ebenfalls „aus
+  Output abgeleitet".
 
 ## Einstellungen (für alle Clips gleich)
 
@@ -80,16 +83,15 @@ freigegeben; mindestens 2 Minuten bleiben Reserve für Wiederholungen.
 | Ausdruck | Behalten, wenn … | Verwerfen, wenn … |
 |---|---|---|
 | `neutral` | sachlich, ohne Emotion | hörbar gefärbt |
-| `cry` / `tearful` / `sob` | Stimme bricht, Schluchzen/Luftholen hörbar, **der Text wird trotzdem gesprochen** | nur traurig-leise; oder Weinen als Geräusch *vor* dem Satz und danach normal |
-| `laugh` | Lachen **in** den Wörtern (lachend gesprochen) | nur ein „haha" davor |
-| `shout` | laut, gepresst, angestrengt | nur energisch |
+| `cry` / `tearful` / `sob` | Stimme bricht, Schluchzen/Luftholen hörbar, **der Text wird trotzdem gesprochen** | nur traurig-leise (das können wir schon); oder Weinen als Geräusch *vor* dem Satz und danach normal |
+| `laugh` | Lachen **in** den Wörtern (lachend gesprochen) | nur ein „haha" davor (das können wir schon) |
 | `whisper` | stimmlos | leise gesprochen |
 
 Wenn ein Ausdruck nach den zwei kostenlosen Neugenerierungen nicht gelingt:
 Clip auslassen und in `note` „nicht erreichbar" eintragen. Das ist ein Ergebnis,
 kein Fehler.
 
-## Pilot (32 Clips, ≈ 3,9 min, 3 394 Zeichen inkl. Tags)
+## Pilot (32 Clips, ≈ 3,7 min, 3 308 Zeichen inkl. Tags)
 
 Texte:
 
@@ -97,48 +99,49 @@ Texte:
 |---|---|---|
 | S0 | Der Zug nach Hamburg fährt heute um sieben Uhr vierzig von Gleis drei ab. | inhaltlich neutral, **ein** neutrales Gegenstück für alle Ausdrücke (train) |
 | S1 | Im Keller stehen noch zwölf Kisten, die bis Freitag nach oben getragen werden müssen. | inhaltlich neutral, **test** (nie zum Extrahieren) |
-| KC | Ich kann einfach nicht mehr, es ist alles zu viel. Ich habe so lange gewartet. | passt zum Weinen (train) |
+| KC1 | Ich kann einfach nicht mehr, es ist alles zu viel. Ich habe so lange gewartet. | passt zum Weinen (train) |
+| KC2 | Es tut mir so leid, ich wollte das alles nicht. Bitte geh jetzt nicht weg. | passt zum Weinen (train) |
+| KC3 | Sie haben gesagt, er kommt nicht mehr zurück. Ich verstehe das einfach nicht. | passt zum Weinen (train) |
 | KL | Das glaubst du mir nie, was heute passiert ist, er ist einfach ins Wasser gefallen! | passt zum Lachen (train) |
-| KS | Raus hier, sofort! Ich habe dir tausendmal gesagt, dass du das lassen sollst! | passt zum Schreien (train) |
 
 Je Stimme 16 Clips:
 
 | Text | Fassungen (`expression`) | Prompt-Präfix (englischer Tag + deutscher Text) |
 |---|---|---|
-| S0 | `neutral`, `cry`, `laugh`, `shout`, `whisper` | — · `[crying, sobbing, voice breaking]` · `[laughing while speaking, can't stop laughing]` · `[shouts, furious, at the top of the voice]` · `[whispers]` |
-| S1 | `neutral`, `cry`, `laugh`, `shout` | wie S0 |
-| KC | `neutral`, `tearful`, `sob` | — · `[on the verge of tears, voice trembling]` · `[sobbing uncontrollably, gasping between words]` |
+| S0 | `neutral`, `cry`, `laugh`, `whisper` | — · `[crying, sobbing, voice breaking]` · `[laughing while speaking, can't stop laughing]` · `[whispers]` |
+| S1 | `neutral`, `cry`, `laugh` | wie S0 |
+| KC1 | `neutral`, `tearful`, `sob` | — · `[on the verge of tears, voice trembling]` · `[sobbing uncontrollably, gasping between words]` |
+| KC2 | `neutral`, `sob` | — · `[sobbing uncontrollably, gasping between words]` |
+| KC3 | `neutral`, `sob` | wie KC2 |
 | KL | `neutral`, `laugh` | — · `[laughing while speaking, can't stop laughing]` |
-| KS | `neutral`, `shout` | — · `[shouts, furious, at the top of the voice]` |
 
 Warum diese 32:
 
 1. **Codec-Gate** (Minuten nach dem Ablegen): Encode → Decode jedes Clips mit dem
-   Qwen-12-Hz-Codec. Kann der Codec Schluchzen und Schreien nicht wiedergeben,
-   hilft kein Talker-Verfahren — dann sparen wir Stufe 2 für diese Ausdrücke.
+   Qwen-12-Hz-Codec. Kann der Codec Schluchzen nicht wiedergeben, hilft kein
+   Talker-Verfahren — dann sparen wir Stufe 2 dafür.
 2. **Positivkontrolle** (`whisper`, 2 Clips): Die aus Referenz-Audio gewonnene
    Flüster-Richtung muss sich wie unsere selbst gewonnene verhalten. Tut sie
    das, ist ein späteres Scheitern beim Weinen ein Befund über Weinen und nicht
    über die Strecke.
-3. **Richtungen** für Weinen, lachend Sprechen, Schreien: je Stimme 2–3 Paare
-   (S0 + passender Text), Test auf S1 und auf **unseren** Stimmen. Beim Flüstern
-   reichten 12 Paare; hier sind es 4–6 je Ausdruck — bewusst knapp, der Pilot
-   soll zeigen, ob der Weg trägt.
-4. **Intensität** nur beim Weinen (`tearful` → `sob`): prüft, ob das Gewicht der
-   Richtung die Stufe abbildet.
+3. **Weinen**: 10 Trainingspaare (5 je Stimme) plus 2 Testpaare — beim Flüstern
+   reichten 12 Paare für eine Richtung, die auf fremde Stimmen überträgt.
+   `tearful` → `sob` prüft, ob das Gewicht der Richtung die Stufe abbildet.
+4. **Lachend sprechen**: 4 Trainingspaare, 2 Testpaare — bewusst knapp; zeigt, ob
+   sich „Lachen in den Wörtern" von „Lachen davor" trennen lässt.
 
-## Stufe 2 (≤ 3,3 min, erst nach dem Piloten; Reihenfolge = Priorität)
+## Stufe 2 (≤ 3,0 min, erst nach dem Piloten; Reihenfolge = Priorität)
 
 | Block | Clips | ≈ min | Frage | Bedingung |
 |---|---:|---:|---|---|
-| B Mehr Paare für den Ausdruck, der im Piloten trägt (3 weitere Texte × 2 Stimmen × [neutral + Ausdruck]) | 12 | 1,4 | Reicht mehr Material für zuverlässiges Steering bzw. einen kleinen Adapter? | Codec-Gate bestanden, Richtung zeigt Wirkung |
-| C Wechsel im Satz: `Ich wollte dir nur kurz etwas sagen. [whispers] Aber bitte erzähl es niemandem weiter. [shouts] Und komm ja nicht wieder zu spät!` · `Und dann ist er einfach, [laughs] einfach ins Wasser gefallen.` · `[sighs] Na schön, dann machen wir es eben noch einmal.` (× 2 Stimmen) | 6 | 0,8 | Vorlage für zeitlich begrenztes Steering (Ein/Aus an einer Textstelle) | — |
-| D Sonden, je 1 Clip + das vorhandene S0-neutral, eine Stimme: `[sings softly, lullaby melody]` Schlaflied · `[heavy cold, completely blocked nose, sniffling]` · `[very old, frail, trembling voice]` · `[slurred, drunk, heavy tongue]` · `[strong Bavarian accent]` mit bairisch geschriebenem Satz | 5 | 0,7 | Kann v4 das überhaupt? Nur dann lohnt eine eigene Charge | — |
-| E Intensitätsleiter Wut auf KS: `[slightly irritated]`, `[angry, loud]`, bereits vorhanden: `shout` (× 2 Stimmen) | 4 | 0,4 | Skaliert eine Richtung? | Schrei-Richtung zeigt Wirkung |
+| B **Ereignis-Bibliothek** (je Stimme, kurz, ohne langen Satz dahinter): `[sobs]` · `[sighs deeply]` · `[gasps]` · `[clears throat]` · `[laughs]` · `[sniffs]`, jeweils gefolgt von „Also gut." | 12 | 0,6 | Lassen sich fremde nonverbale Ereignisse als Code-Präfix vor unsere Stimmen setzen (gleiches Geschlecht)? Lokal mit eigenem Lachen 8/8 | — |
+| C Mehr Paare für den Ausdruck, der im Piloten trägt (3 weitere Texte × 2 Stimmen × [neutral + Ausdruck]) | 12 | 1,4 | Reicht mehr Material für zuverlässiges Steering bzw. einen kleinen Adapter? | Codec-Gate bestanden, Richtung zeigt Wirkung |
+| D Sonden, je 1 Clip + das vorhandene S0-neutral, eine Stimme: `[sings softly, lullaby melody]` Schlaflied · `[heavy cold, completely blocked nose, sniffling]` · `[very old, frail, trembling voice]` · `[slurred, drunk, heavy tongue]` · `[strong Bavarian accent]` mit bairisch geschriebenem Satz | 5 | 0,7 | Wie klingt das beim Referenzsystem — lohnt eine eigene Charge? | — |
+| E Wechsel im Satz: `Ich wollte dir nur kurz etwas sagen. [whispers] Aber bitte erzähl es niemandem weiter.` · `Und dann ist er einfach, [laughs] einfach ins Wasser gefallen.` (× 2 Stimmen) | 4 | 0,3 | Vorlage für zeitlich begrenztes Steering (Ein/Aus an einer Textstelle) | — |
 
 ## Was wir bewusst **nicht** bestellen
 
-- Flüster-Raster, Englisch-Transfer, vollständige 5 × 4-Raster (siehe oben).
+- Flüster- und Schrei-Raster, Englisch-Transfer, vollständige Raster (siehe oben).
 - Alters- und Dialektserien: v4 dokumentiert weder Dialekte noch Alter als
   steuerbar; dafür sind echte Sprecheraufnahmen mit Alters- und Herkunftsangabe
   (z. B. Common Voice Deutsch, CC0) die passendere Quelle — eigene Entscheidung,
@@ -166,10 +169,11 @@ f1_S0_cry.wav,f1,german,"Der Zug nach Hamburg …",cry,3,S0,train,"[crying, sobb
 ```powershell
 backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe ingest --folder data\research\expressive-reference\batch-01
 backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe steer --expression whisper --source reference --plan window   # Positivkontrolle
-backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe steer --expression cry --source reference --plan window
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe steer --expression sob --source reference --plan window
 backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.expressive_probe evaluate
 ```
 
 `ingest` schreibt zuerst den Codec-Bericht (`ingest-report.json`) und eine
 Hörseite. Die Hybrid-Gewichte bleiben unverändert; es entstehen nur kleine
-Zusatzdateien (Richtungen), registriert in `docs/research/model-artifacts.json`.
+Zusatzdateien (Richtungen, Präfixe), registriert in
+`docs/research/model-artifacts.json`.

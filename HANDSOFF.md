@@ -1,6 +1,119 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 23 (2026-11-23): one engine, sampling control, expressivity, text→vector, 0.6B, MCP
+## Current state — Session 24 (2026-11-24): listening evidence merged, laughter prefixes, census, age score, reference order v2
+
+**Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). Research code in
+`backend/benchmarks/`; **no production inference path was changed.** Product-side changes: Listening Lab
+events record the displayed A/B sides; Voice Lab session experiments keep their identity reference
+(`tools/studio/lab_store.py`, needs a Studio restart to load). Evidence: `LEARNINGS.md` L-2026-11-33…38.
+Harvest with the reconciliation table, hypothesis register and capability map:
+`docs/harvest/2026-11-24-session-24.md`.
+
+"Heard" below means: judged by the owner in the Listening Lab — one listener, 1–2 takes per cell.
+
+| Item | Result | Label |
+|---|---|---|
+| Session-23 metrics vs the owner's ears (651 events) | held: Hybrid ICL, whisper steering/axis, streaming; **withdrawn:** Hybrid "older" advantage, Hybrid design "on par", 0.6B distillation; exceeded: description → vector | heard (n = 1) |
+| What VoiceDesign realises of a brief | gender, pitch, "about eighty", a few moods, pace; seven of eight timbre words and ages 20–68 at chance | measured (960 takes) |
+| Laugh at the start of a take | replayed as a code prefix: 8/8 mechanically, **8/8 heard as real laughs**; male giggle on the female voice loses the person | measured + heard |
+| "Laughing" instruction | 4/24 start with a laugh (screen), 4/4 confirmed by ear | measured + heard |
+| Laughter steering from two examples | no; produced a sob-like onset and a stutter | refuted at this data size |
+| Census by instruction | whisper: VoiceDesign 5/16, Hybrid 1/16 (both heard); **shouting works on the Hybrid (heard 2/2)**; blocked nose: VoiceDesign 1 of 2 "very good"; sing-song: there; slurred: hinted; **crying: absent (0/4)** | measured + heard |
+| "Apparent old age" score | separates the owner's 12 older / not-older judgements completely (threshold +0.10, in-sample) | verified, n = 12 |
+| Dosed age move (vector to score 0.9) | rendered score 0.02 → 0.45 on all four voices; + instruction 0.65 | measured · not heard |
+| Attribute steering from labelled activations | moves the class score at half strength; quiet takes, runaways at full strength | measured · not heard |
+| Own-voice laugh prefixes, sob prefix for crying | rendered (female voice laughs by itself in 1 of 32 takes) | measured · not heard |
+| Eleven v4 order | rewritten as a 32-clip pilot (≈ 3.7 min, 3,308 characters incl. tags), crying as the core, shouting removed | written, facts checked 2026-11-24 |
+| Feedback integrity | complete and traceable; sides reconstructed and now stored per event; Voice Lab identity trials lacked their reference (fixed) | verified + fixed |
+
+### Working context
+
+- **Waiting in Studio → Research → Listening Lab:** `s24b-own-laugh-and-sob` (19 trials) and
+  `s24-age-dial` (24 trials). All session-24 experiments are level-matched
+  (`research_experiments_s24.level_match`; whisper takes to −32 dBFS, others to −24 dBFS active RMS).
+  Rebuilding with `python -m backend.benchmarks.research_experiments_s24 --skip s24-laughter s24-capability-census`
+  leaves the two answered experiments untouched.
+- **Restart Studio** to load the lab-store fix (identity references in Voice Lab session experiments).
+  The page change (`context.shown`) is live through Vite.
+- **Read all feedback in one file:** `backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --out digest.md`
+  (maps every note to its take; "A"/"B" in notes are *displayed* sides).
+- **Saved for the owner:** profile `96eccfd5` "Seebär – alter Erzähler (Lab H13)" from the take he asked to keep
+  (`H13-anchored_male-age68-0`, raised by 17.7 dB; copy under `data/research/kept-takes/`).
+- **Runs** (ignored): `x24-capabilities-20261124` (decodability, steering, age), `x24-laughter-20261124`
+  (prefixes `prefix-*.pt`, `summary.json`), `x24-census-20261124`; logs `backend/tests/results/expressive/logs/x24-*`.
+  Later runs used `MIOPEN_FIND_MODE=2` (decode stalls, L-2026-11-28).
+- **Checkpoints and earlier artefacts verified unchanged** (`research_artifacts verify`: VERIFIED) before the new
+  artefacts were added to `docs/research/model-artifacts.json`.
+- The backend was not restarted; the server had no model loaded while the probes used the GPU.
+
+### Corrected assumptions
+
+- An identity score that stays high under "make it older" means nothing changed (L-2026-11-33).
+- Gender + WER are not "design quality"; encoder similarity to a teacher is not audio quality.
+- VoiceDesign does whisper — with a dedicated strong clause, for new speakers.
+- Timbre adjectives in a brief leave no measurable trace; fine age steps neither.
+- Shouting needs no research on the Hybrid; crying is the real gap.
+- For short non-verbal events, exact replay beats steering.
+
+### Commands run
+
+```powershell
+backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --out <file>
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.capability_probe acts        # then decode
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.capability_probe steer --targets age=80 timbre=raspy mood=tired
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.capability_probe agecheck    # then age, evaluate
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.laugh_probe render           # then evaluate, own, evaluate
+backend\venv-rocm714\Scripts\python.exe -m backend.benchmarks.capability_census render --engine vd|hybrid   # then evaluate
+backend\venv\Scripts\python.exe -m backend.benchmarks.research_experiments_s24
+backend\venv\Scripts\python.exe -m backend.benchmarks.research_artifacts verify             # then snapshot
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_lab_store.py -q
+cd app; npm run typecheck; npm run test:studio-contracts
+```
+
+Results: see the table; lab-store tests 11 passed; Studio typecheck clean, 44 contract tests passed; Ruff clean on
+the new modules. Broad backend suite: 327 passed / 7 skipped / 2 pre-existing environment failures
+(`test_amd_gpu_detect::test_no_amd_via_wmi`, `test_progress::test_hf_progress_tracker`).
+
+### Not run / open
+
+- Listening of `s24b-own-laugh-and-sob` and `s24-age-dial`.
+- The repeat series of laughter steering (`laugh_probe render --tag R --steer-seeds 3 --layers 20 24 --alphas 2.0 3.0`):
+  prepared, not run — after the listening result it would mine mixed onsets rather than laughs.
+- CustomVoice in the census; a closed-loop age dose (H44); level-matched repeat of description → vector.
+- Still open from session 23: Hybrid ICL on the served path + the 30-request varied run, preview and streaming
+  routes, served A/B of `MIOPEN_FIND_MODE=2`, the unattributed served speed gap (L-2026-11-27).
+- No PyInstaller build, no served-path measurement, no performance claim in this session.
+
+### Risks
+
+- Everything "heard" rests on one listener and 1–2 takes per cell; the pre-selection by screening features
+  shows the best takes, not the average.
+- The onset-event screen and the age threshold were calibrated on the same takes they are reported on.
+- A prefix cut from one voice drags delivery (and by encoder, identity) of another; cross-gender use failed by ear.
+- Strong moves (age, steering) lower the level by 10–20 dB; level-matching hides that in the Lab, a product path
+  must normalise explicitly.
+- Public Eleven terms restrict training on output unless the governing terms allow it; the clearance must be on file
+  with the batch (see the order).
+
+### Decisions needed from the owner
+
+1. **Generate the Eleven v4 pilot** (`docs/research/expressive-reference-spec.md`, 32 clips; template
+   `expressive-reference-pilot.csv`) and file the clearance note with the batch.
+2. **Real-speaker corpus for age and dialect** (H45): may a German corpus with age/region metadata (Common Voice
+   German is CC0 but needs an account and a multi-GB download) be fetched, or a subset you select?
+3. **Audio-event classifier as a screen** (H46): may an AudioSet-trained classifier (≈ 350 MB, evaluation only) be
+   downloaded to replace the hand-made laugh/sob/sing screens?
+4. Whether the Hybrid ICL path should be built into the served engine now (listening gate passed).
+
+**Exact next action:** listen to `s24b-own-laugh-and-sob` and `s24-age-dial` in the Listening Lab. If the own-voice
+laughs keep the person (identity ≥ 4): add a `prefix` field to voice recipes on the Hybrid row path and a
+`laugh_probe`-style miner per saved voice. If the dosed age move is heard as older with identity ≥ 4: implement the
+closed loop (render → `OldAge` score → re-dose) as a Voice Lab method. In parallel the owner generates the 32 pilot
+clips; then `expressive_probe ingest --folder data\research\expressive-reference\batch-01` (codec gate first).
+
+---
+
+## Previous state — Session 23 (2026-11-23): one engine, sampling control, expressivity, text→vector, 0.6B, MCP
 
 **Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed), cut from
 tag `baseline/pre-research-2026-11-23` on `feature/voicedesign-studio` (the owner's untracked

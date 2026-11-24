@@ -244,3 +244,21 @@ def test_lab_flag_pairs_become_blind_ab_trials_with_variant_arms(store) -> None:
     assert pair["a"] == "en1" and pair["blind"] is True
     store.add_feedback("lab-s2", [{"kind": "choice", "trial_id": pair["id"], "value": "zh1"}])
     assert store.evidence()["describe.brief-zh"]["positive"] == 1
+
+
+def test_refined_takes_keep_their_reference_when_rounds_are_newest_first(store) -> None:
+    """The Lab stores the newest round first: the parent is visited after its child."""
+    store.save_session("s3", {"idea": "x", "rounds": [
+        {"id": "r2", "kind": "refine", "takes": [
+            {"generation_id": "child", "method": "direct", "parent_ids": ["parent"]},
+            {"generation_id": "orphan", "method": "direct", "parent_ids": ["not-in-this-session"]},
+        ]},
+        {"id": "r1", "kind": "describe", "takes": [{"generation_id": "parent", "method": "describe"}]},
+    ]})
+    trials = {trial["take"]: trial for trial in store.experiment("lab-s3")["manifest"]["trials"]}
+    assert trials["child"]["reference"] == "parent"
+    assert "identity" in trials["child"]["criteria"]
+    # without an audible reference the identity question is not asked at all
+    assert "reference" not in trials["orphan"]
+    assert trials["orphan"]["criteria"] == ["fit", "naturalness"]
+

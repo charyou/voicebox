@@ -30,7 +30,9 @@ without guessing from GPU vendor or server version.
   (incl. "no audible difference", "both bad", "can't judge"), 1–5 ratings and
   identity checks are stored as structured, agent-readable feedback with a
   verdict per experiment, method evidence across experiments, and shareable
-  HTML report exports.
+  HTML report exports. Notes that speak of "A" and "B" stay traceable: each
+  answer records which take was shown on which side, and refined Voice Lab
+  takes are judged for identity next to the take they came from.
 - **Design voices from a description and keep the best one.** The new Design
   workspace generates several Qwen VoiceDesign takes per round, verifies a
   chosen take against its text, and saves it as a reusable voice that works in

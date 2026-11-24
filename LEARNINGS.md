@@ -566,7 +566,9 @@ Primary metric: server-measured inference ms per generated acoustic frame
   costs 148 (standalone all three: ≈ 135–145). Same batch path in code, no
   runtime events, graph mode unaffected. Until attributed, read the session
   ratio as "this workload on this server", not as a property of the merge.
-- **Status:** technically tested · measured on ROCm (probe and one served session per set) · not subjectively qualified · experimental.
+- **Status:** technically tested · measured on ROCm (probe and one served session per set) · experimental.
+  **Listened 2026-11-24 (L-2026-11-33):** ICL confirmed (Hybrid closer than Base in 3/4 voices); Hybrid direction preferred over
+  CustomVoice; Hybrid *design* slightly behind VoiceDesign; the "older" advantage is withdrawn (the Hybrid take did not sound older).
 
 ## L-2026-11-28 · Two-second previews with exact continuation; real streaming is within reach; MIOpen search stalls decodes
 
@@ -685,7 +687,9 @@ Primary metric: server-measured inference ms per generated acoustic frame
   This is the pipeline prepared for the owner's reference clips (scream, cry,
   laugh; `docs/research/expressive-reference-spec.md`), where pairs come from
   real audio instead of rare self-hits.
-- **Status:** measured on ROCm (probe, n = 8 per method, automated criterion) · not listened (`s23-whisper-unlocked`) · experimental.
+- **Status:** measured on ROCm (probe, n = 8 per method, automated criterion) · experimental.
+  **Listened 2026-11-24 (L-2026-11-33):** steering 4/4 real whisper, axis 2/4 (one voice), instruction and offset none; the
+  voicing criterion matched the ear in 16/16 takes. Open quality issues: very low level, long takes, a loud start.
 
 ## L-2026-11-30 · Speaker vectors can be predicted from a description without rendering VoiceDesign audio (H23)
 
@@ -735,7 +739,9 @@ Primary metric: server-measured inference ms per generated acoustic frame
   the vector engine" is feasible without loading VoiceDesign for rendering, and
   proposals are reproducible, blendable recipe vectors with delivery control.
   The 960 short takes are also direct distillation targets (L-2026-11-32).
-- **Status:** measured on ROCm (probe, n = 16 rendered / 96 fitted) · not listened · experimental.
+- **Status:** measured on ROCm (probe, n = 16 rendered / 96 fitted) · experimental.
+  **Listened 2026-11-24 (L-2026-11-33):** preferred over the Hybrid's text design in 9 of 16 comparisons, never worse; level
+  difference of 3-5 dB not controlled.
 
 ## L-2026-11-31 · A fresh agent could not discover Voicebox's production capabilities over MCP; descriptions and a playbook fix most of it
 
@@ -820,7 +826,259 @@ Primary metric: server-measured inference ms per generated acoustic frame
   a listening comparison against the Hybrid. Direction and speaker-vector use
   on 0.6B need the 0.6B Base encoder (1,024-d vectors; not compatible with the
   1.7B space).
-- **Status:** measured on ROCm (probe, n = 32) · not listened · experimental.
+- **Status:** measured on ROCm (probe, n = 32) · experimental.
+  **Listened 2026-11-24 (L-2026-11-33):** the distilled student is *worse* (artefacts, one gender flip; before 6, after 1) - the
+  automated improvement did not survive listening. Not usable in this form.
+
+## L-2026-11-33 · First listening round: where the session-23 metrics held and where they misled
+
+- **Evidence base:** 651 Listening Lab events (one rater, the owner; 13 probe
+  experiments and 12 Voice Lab sessions, 2026-11-15…24). Every comment mapped
+  to its take with `python -m backend.benchmarks.listening_digest`; full table
+  in `docs/harvest/2026-11-24-session-24.md` §1. Everything below is n = 1
+  listener and 1–2 takes per cell.
+- **Held (ear agrees with the metric):** Hybrid and CustomVoice ICL are at
+  least as close to the reference as Base ICL (3/4 voices each; L-2026-11-27).
+  Whisper: steering gave real whisper in 4/4 listened takes, the speaker-space
+  axis in 2/4 (one voice), instruction and slot offset in none — and the
+  voicing criterion (voiced ratio < 0.3) agreed with the ear in **16/16**
+  takes, so it is a usable detector (L-2026-11-29). Packet-wise decoding is not
+  heard (2/2 "same"). 12 codebooks are "80–90 %", 8 are unusable.
+- **Misled — corrections:**
+  1. *"Same voice, but older" on the Hybrid is not better than the VoiceDesign
+     anchor.* Identity 0.76 vs 0.37 was read as an advantage; by ear the Hybrid
+     take "does not sound older" (both voices, plus the 2026-11-15 t = 0.3
+     take: fit 2, identity 5). The identity stayed high because nothing
+     changed. The anchored VoiceDesign takes do sound older (fit 4–5) and were
+     still rated identity 3–4 while the encoder gave 0.15–0.50: **encoder
+     identity counts ageing as a different speaker.** Never score a
+     transformation by identity alone; pair it with a measure of the intended
+     change.
+  2. *Hybrid design is not "on par" with VoiceDesign.* Gender 12/12 and WER 0
+     do not measure description fit: 0 wins, 2 losses, 2 ties, 1 undecided;
+     VoiceDesign follows pace and energy words harder.
+  3. *The 0.6B design distillation is worse, not better* (before 6, after 1,
+     tie 1): artefacts, "robotic" stress, one gender flip — while gender
+     accuracy and teacher similarity rose (L-2026-11-32). None of our
+     automated metrics hears artefacts.
+  4. *The Hybrid is the better director by ear* (expression 3:1, identity 2:1
+     with 2 ties) although its encoder identity is lower; CustomVoice rendered
+     "neutral" and "joy" as audibly *angry* in two of four takes.
+- **Exceeded:** vectors predicted from the description (L-2026-11-30) beat the
+  Hybrid's own text design in 9 of 16 comparisons and lost none; the notes say
+  "older", "frail", "more character", "less studio". Confound: those takes are
+  3–5 dB quieter.
+- **Method:** (1) A/B takes differed in level by 3–10 dB in several
+  experiments; session-24 experiments are level-matched
+  (`research_experiments_s24.level_match`). (2) Notes say "A"/"B" as displayed;
+  the side is a stable hash, now also stored in each event
+  (`context.shown`). (3) An automated metric earns trust only after it has been
+  compared with listening once — the whisper criterion has, identity under
+  transformations and "design fit" have not.
+- **Status:** subjectively qualified by one listener (qualitative, n = 1) · automated numbers unchanged.
+
+## L-2026-11-34 · VoiceDesign realises few of the attributes a brief names: gender, pitch, "very old", some moods — not timbre words
+
+- **Finding:** in the 960 labelled VoiceDesign takes of L-2026-11-30 (random
+  factorial briefs: gender, age, pitch, timbre, pace, mood; 4-s takes) only
+  part of the description is recoverable from the audio. One-vs-rest AUC of a
+  linear classifier, 5-fold grouped by brief, from (a) the take's speaker
+  vector and (b) the mean Talker activation of the Hybrid when the take's codes
+  are teacher-forced as a plain vector row **without the description in
+  context** (layers 4–24 agree within ±0.03, layer 16 shown):
+
+  | Attribute | AUC vector | AUC activations L16 |
+  |---|---:|---:|
+  | gender | 0.99 | 0.99 |
+  | pitch high / low / mid | 0.84 / 0.83 / 0.56 | 0.85 / 0.83 / 0.61 |
+  | age "about eighty" | 0.81 | 0.81 |
+  | age 20s / 30s / 40s / 50s / late sixties | 0.52 / 0.54 / 0.56 / 0.63 / 0.56 | 0.55 / 0.56 / 0.56 / 0.64 / 0.56 |
+  | mood shy / energetic / tired / cheerful | 0.71 / 0.65 / 0.66 / 0.62 | 0.69 / 0.67 / 0.64 / 0.60 |
+  | pace fast / slow | 0.66 / 0.63 | 0.65 / 0.64 |
+  | timbre raspy | 0.62 | 0.61 |
+  | timbre nasal / breathy / husky / warm / smooth / clear / resonant | 0.47–0.55 | 0.49–0.53 |
+
+  A ridge regression of age in years from the vector reaches Spearman 0.32–0.39
+  (mean absolute error ≈ 15 years); the fitted mean moves only from 47 to 61
+  years between "twenties" and "eighty".
+- **Reading:** two independent representations agree that a single timbre word
+  inside a multi-attribute brief leaves no systematic trace, and that age is
+  rendered only at the extreme with explicit acoustic descriptors
+  (consistent with L-2026-11-10 and with the owner's "the range you can prompt
+  is not very wide", "age is hit by chance"). "Nasal" is not a controllable
+  property of this model through the brief.
+- **Limits:** 4-second takes; one template family; mean-pooled features (a
+  property carried only by short events would be missed); the Hybrid, not
+  VoiceDesign, produced the activations.
+- **Evidence:** `backend/benchmarks/capability_probe.py` (`acts`, `decode`), run
+  `x24-capabilities-20261124` (`decode.json`, `acts-vd-dataset.pt`), 2026-11-24,
+  standalone, Hybrid t = 0.3, teacher-forced NLL 1.10.
+- **Implication:** (1) Design chips and the assistant's briefs should lean on
+  what is realised (pitch, pace, energy, strong age descriptors) and stop
+  promising timbre adjectives. (2) An accurate age control cannot be learned
+  from VoiceDesign's own output — it needs speakers with known age (a public
+  corpus with age metadata) or listening labels (H24). (3) Attribute axes from
+  description labels exist only for gender, pitch, "very old" and a few moods.
+- **Status:** measured on ROCm (probe, n = 960 takes) · consistent with owner listening · not a listening result itself.
+
+## L-2026-11-35 · Spontaneous laughter can be replayed as a code prefix on any voice; two examples are not enough to steer it
+
+- **Observation (owner, 2026-11-24):** two takes start with a laugh —
+  `direct-hybrid_joy-jakob-0` (Hybrid, joy direction, a giggle of ≈ 0.6 s) and
+  `H13-anchored_male-short_man-1` (VoiceDesign + anchor, breathy laughter of
+  ≈ 0.8 s). In the first 13 codec frames both show short loud bursts separated
+  by gaps before speech begins.
+- **Screening criterion ("onset event"):** ≥ 2 bursts and sustained speech
+  starting ≥ 0.6 s after the start. True for both confirmed takes, false for
+  0/24 neutral takes of the probe. It is calibrated on two positives and not a
+  laughter classifier; two earlier detector ideas failed (rhythm/spectral
+  repetition ranked the positives 59th and 195th of 204; Whisper token
+  timestamps put the first token at 0.0 s for every take).
+- **Results (Hybrid, 4 saved voices × 2 neutral texts, vector rows):**
+
+  | Method | onset events | text after the laugh | encoder identity |
+  |---|---:|---|---:|
+  | neutral | 0 / 24 | — | 0.68 |
+  | instruction "joy" | 0 / 24 | — | 0.59 |
+  | instruction "start with a short laugh, then speak while laughing" | 4 / 24 | intact | 0.53 |
+  | **prefix: the giggle's first 8 frames forced, then free generation** | **8 / 8** (by construction) | WER 0, complete | 0.67 (0.60–0.72 per voice) |
+  | prefix: the breathy laugh's first 11 frames (foreign voice) | 8 / 8 | WER 0, complete | 0.38 |
+  | onset steering (mean activation of the laugh frames − first frames of neutral takes, decay 0.85), layers 12/16/20, weight 1–2, one seed | 0–3 / 8 | intact | 0.47–0.59 |
+
+  The prefix is the wav re-encoded by the codec and replayed with
+  `research_lab.Control(prefix=…)`; the model then speaks the *whole* text.
+  Steering mostly delays the start of speech instead of laughing (weight 2 at
+  layer 12: 1.9 s of silence, 0 events).
+- **Evidence:** `backend/benchmarks/laugh_probe.py`, run `x24-laughter-20261124`
+  (`summary.json`, `steer-laugh-onset.pt`), seed 2411, 2026-11-24.
+- **Listened (owner, 2026-11-24, `s24-laughter`, level-matched, n = 1 listener):**
+  both prefixes are heard as a real laugh with a natural transition in **8/8**
+  takes (expression 5 in all, naturalness 5 in 7, 4 in 1). Identity after the
+  prefix: 4–5 on the three male voices for both prefixes; on the female voice
+  2 (the male giggle) and 3 (the breathy laugh) — "sounds completely different
+  in delivery". The encoder's 0.38 for the breathy laugh was again too
+  pessimistic (heard 4–5 on male voices). The four instruction takes
+  pre-selected by the onset-event screen are real laughs too (**4/4**,
+  expression 5, naturalness 5): the screen had no false positive among the
+  takes listened to. The five pre-selected steering takes were rated expressive
+  but are not laughs in the two cases with a note: "rather like crying or
+  sobbing at the start" (layer 16 + joy instruction, Markus) and "a slight
+  stutter, very natural" (layer 16, Emma).
+- **Follow-up, measured, not listened (`laugh_probe own`):** each voice gets a
+  prefix cut from *its own* screened take. The male voices had hits in the first
+  24 instruction takes (4 in 18); the female voice needed mining: **1 onset
+  event in 32 takes**. Own prefixes: text complete (WER 0, one take 0.08),
+  encoder identity Emma 0.75/0.73 (male giggle on Emma: 0.65); the men's own
+  laughs are long (1.0–2.7 s). The sob-like onset replayed as a 13-frame prefix
+  with a sad instruction: text complete, the pitch of the male voices rises
+  strongly (Jakob 112 → 241 Hz), encoder identity 0.02–0.61 — crying or a
+  different voice is a listening question (`s24b-own-laugh-and-sob`).
+- **Implication:** non-verbal events at the start of a take can be a *library of
+  code prefixes* (laugh, giggle, sigh, breath) mined once and replayed exactly —
+  no training, no weights, and composable with every engine row type. Whether
+  a giggle recorded on one voice is acceptable on another was the listening
+  question: yes within the same gender, no across genders.
+  Laughter *inside* speech has no local positive example.
+- **Status:** measured on ROCm (probe, n = 8 per method) · prefixes and screened instruction takes subjectively qualified by one listener · own-voice and sob prefixes not listened · experimental.
+
+## L-2026-11-36 · Census by instruction: whispering, shouting, a blocked nose and sing-song are reachable; crying is not
+
+- **Setup:** the same request on VoiceDesign (a strongly worded clause in the
+  brief, two personas) and on the Hybrid (four saved voices + instruction), on a
+  neutral text and on a text that fits the ability, 8 takes per cell
+  (`capability_census.py`, run `x24-census-20261124`, 304 takes, seed 2411).
+  The owner rated two takes per engine and ability on the fitting text,
+  pre-selected by a screening feature and level-matched
+  (`s24-capability-census`, 24 trials, 2026-11-24).
+
+  | Ability | VoiceDesign | Hybrid | Heard (expression / naturalness, 1–5) |
+  |---|---|---|---|
+  | whisper | 5/16 voiceless (voiced ratio < 0.3) | 1/16 | VoiceDesign 5/5, 5/5 · Hybrid 5/5, 5/5 (one of them with voiced ratio 0.43) |
+  | shout | F0 +53 %, spectral centroid +32 % vs the neutral take of the same text, WER 0.08 | F0 +22 %, centroid +11 %, WER 0 | VoiceDesign 4/3, 5/3 · **Hybrid 5/5, 5/5** |
+  | cry | F0 +40 %, slower, 5 dB quieter | F0 +29 %, slower | VoiceDesign 3/5, 3/5 · Hybrid 3/5, 2/3 — "sad, but no sobbing or voice breaks" |
+  | sing (lullaby text) | held-note ratio 0.36 (neutral 0.07), 7.8 chars/s | 0.16 (0.03) | VoiceDesign 5/4 "sing-song, not pretty, but there", 4/3 · Hybrid 3/3, 2/4 "no singing" |
+  | a cold | — | — | VoiceDesign 3/4 "more nasal than usual", **5/5 "like a blocked nose, very good"** · Hybrid 2/4, 3/4 |
+  | slurred | WER median 0 | WER median 0, slower | VoiceDesign 4/5 "slightly unclear, not really slurring", 3/3 · Hybrid 4/4, 3/3 "no slurring" |
+
+- **Corrections:** (1) "VoiceDesign ignores whispering in a brief"
+  (L-2026-11-27) held for a weak clause; a dedicated strong clause gives real
+  whispering in about a third of the takes — for a *new* speaker, not for a
+  saved identity. (2) L-2026-11-34 is about one adjective among six attributes;
+  a dedicated clause for a blocked nose worked in one of the two takes heard.
+  (3) Shouting needs no research on the Hybrid: the instruction is enough.
+  (4) The whisper criterion is conservative: a take with voiced ratio 0.43 was
+  also accepted as whispering.
+- **Clarity is hard to reduce:** every one of the 32 "slurred" takes stays fully
+  intelligible to the ASR, and by ear the best is "slightly unclear" — in line
+  with the owner's "everything is very clear" for the innkeeper session.
+- **Unlistened lead:** with the crying instruction on the *neutral* text, 2 of 8
+  takes on each engine begin with an onset event before the sentence (up to
+  2.3 s); none of the fitting-text takes the owner heard did. They are in
+  `s24b-own-laugh-and-sob`.
+- **Implication:** crying (sobbing, voice breaks) is the one requested ability
+  without a single local positive example — it is the core of the Eleven v4
+  pilot. Whisper, shout, a blocked nose and sing-song have positives that can be
+  mined; for a blocked nose and singing there is no automated criterion yet.
+- **Status:** measured on ROCm (probe, n = 8 per cell) · subjectively qualified by one listener on 2 pre-selected takes per cell · experimental.
+
+## L-2026-11-37 · An "apparent old age" score that agrees with listening; a dosed vector move ages every test voice by that score
+
+- **Score:** P("about eighty") from a logistic regression on the speaker
+  vectors of the 960 labelled design takes (64 principal components;
+  `capability_probe.OldAge`). On the twelve existing takes the owner had judged
+  for "sounds older" (axis nudges, VoiceDesign anchor, Hybrid instructions at
+  t = 0.3/0.5), the change of the score against the unchanged voice separates
+  the judgements completely: **all 5 "not older" takes ≤ +0.03, all 7 "older"
+  takes ≥ +0.10** (`agecheck.json`). The threshold was read off the same twelve
+  takes (in-sample, one listener).
+- **Dosed move** (Hybrid, 4 saved voices × 2 texts, same seed): the vector is
+  moved along the gender's "very old" direction until *its own* score reaches a
+  target, norm kept.
+
+  | Variant | score of the rendered audio (median; Emma / Jakob / Markus / old man) | encoder identity | chars/s |
+  |---|---|---:|---:|
+  | unchanged | 0.02 (0.09 / 0.02 / 0.00 / 0.03) | 0.72 | 15.1 |
+  | instruction "very old voice …" only | 0.09 (0.37 / 0.03 / 0.05 / 0.19) | 0.47 | 11.1 |
+  | vector to 0.5 | 0.08 (0.10 / 0.08 / 0.01 / 0.05) | 0.60 | 15.8 |
+  | **vector to 0.9** | **0.45 (0.53 / 0.29 / 0.19 / 0.50)** | 0.41 | 14.5 |
+  | vector to 0.99 | 0.43 (0.72 / 0.12 / 0.12 / 0.68) | 0.38 | 14.1 |
+  | **vector to 0.9 + instruction** | **0.65 (0.65 / 0.83 / 0.57 / 0.31)** | 0.05 | 10.3 |
+  | activation steering "age 80", layer 20, half whisper strength | 0.63 (0.93 / 0.74 / 0.09 / 0.63) | 0.22 | 9.2 |
+
+  At target 0.9 all four voices pass the +0.10 threshold; the instruction alone
+  passes it only for the two voices that were already closest (which matches
+  "the Hybrid does not make Jakob older"). The rendered score stays far below
+  the vector's (0.9 → 0.45) and is not monotonic for two voices at 0.99: the
+  dose must be closed-loop per voice (render, measure, re-dose), as in the
+  vector-feedback probe (H20). Encoder identity falls with the score by
+  construction (L-2026-11-33, correction 1) and says nothing here.
+- **Attribute steering from labelled activations (H41):** class-mean
+  differences of the Talker activations (960 takes, projected onto the 64
+  leading components, scaled to the norm of the whisper direction) move the
+  output into the class region of the activation classifier at half strength
+  (age 0.07 → 0.54, raspy → 0.95, tired → 0.65 at layer 20; WER ≤ 0.07) but the
+  takes become 10–15 dB quieter and encoder identity drops to ≈ 0.2; at full
+  strength 1–3 of 8 takes run into the frame cap (the raw class difference is
+  seven times smaller than the whisper direction, so "whisper strength" is a
+  large multiple of it). The self-check uses the classifier the direction came
+  from — it is a consistency check, not evidence of the percept.
+- **Evidence:** `capability_probe.py` (`agecheck`, `age`, `steer`, `evaluate`), run
+  `x24-capabilities-20261124` (`agecheck.json`, `summary-steer.json`), seed 2411.
+- **Status:** score checked against 12 owner judgements (in-sample) · dosed move measured on ROCm (n = 2 takes per voice and variant) · not listened (`s24-age-dial`) · experimental.
+
+## L-2026-11-38 · Eleven v4 as a reference system: facts that shape the order (checked 2026-11-24)
+
+- Verified against the official documentation, help centre, pricing and policy
+  pages on 2026-11-24; the facts and the resulting clip order live in
+  [`docs/research/expressive-reference-spec.md`](docs/research/expressive-reference-spec.md).
+  Those that changed the plan: audio tags are free-form and **count as billed
+  characters**; German is supported but no German dialect is documented and
+  accent tags are marked experimental; instant clones reproduce the delivery of
+  their sample and react less to expressions it lacks; two regenerations are
+  free in the web interface; the public Prohibited Use Policy (section 12,
+  2026-10-09) restricts using output to train or improve models unless the
+  governing terms allow it — the owner's clearance has to cover exactly that.
+- **Status:** external facts, checked once · re-check before a second batch.
 
 ## How to maintain this document
 

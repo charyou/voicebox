@@ -6,6 +6,57 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 24 — 2026-11-24 — Listening evidence merged, laughter prefixes, capability census, age score, reference order v2
+
+Branch `research/unified-hybrid-expressive`. Research only for inference: no
+production inference path changed.
+
+### Changes
+
+- **Listening evidence joined with the measurements:** `listening_digest.py`
+  maps every Listening Lab answer and note to its take, arm, automated metrics
+  and the displayed A/B side. Reconciliation of 651 + 146 owner events with the
+  session-23 numbers: `LEARNINGS.md` L-2026-11-33, harvest
+  `docs/harvest/2026-11-24-session-24.md` (reconciliation table, hypothesis
+  register, capability map). Dated listening notes added to L-2026-11-27/29/30/32.
+- **Listening Lab:** events of A/B trials store the displayed sides
+  (`context.shown`); Voice Lab session experiments keep the identity reference
+  of refined takes (rounds are stored newest first; the parent was dropped) and
+  no longer ask for identity without a reference. Session-24 experiments are
+  level-matched.
+- **Probes with results** (L-2026-11-34…37): `capability_probe` (which
+  described attributes VoiceDesign realises; attribute steering from labelled
+  activations; an "apparent old age" score checked against 12 owner judgements;
+  a dosed age move), `laugh_probe` (owner-confirmed laughs replayed as code
+  prefixes, onset steering, onset-event screening, own-voice prefix mining, a
+  sob prefix), `capability_census` (whisper, cry, shout, sing, cold, slurred on
+  VoiceDesign and Hybrid).
+- **For the owner:** four listening experiments via
+  `research_experiments_s24.py` (`s24-laughter` and `s24-capability-census`
+  answered the same day; `s24b-own-laugh-and-sob`, `s24-age-dial` waiting);
+  `docs/research/expressive-reference-spec.md` rewritten as an Eleven v4 pilot
+  of 32 clips with verified v4 facts (L-2026-11-38) and the manifest template
+  `expressive-reference-pilot.csv`; the take he asked to keep saved as a voice.
+- **Reproducibility:** checkpoints and session-23 artefacts verified unchanged;
+  laugh/sob prefixes, the onset direction and the activation dataset registered
+  in `docs/research/model-artifacts.json`.
+
+### Verification
+
+- Lab-store tests 11 passed (one new); Studio typecheck and 44 contract tests
+  passed; Ruff clean on the new modules. Broad backend suite: 327 passed, 7 skipped,
+  2 failed (the two known environment-bound tests: `test_amd_gpu_detect::test_no_amd_via_wmi`,
+  `test_progress::test_hf_progress_tracker`).
+- Not run: served-path measurements, PyInstaller build, any performance claim.
+
+### Files changed
+
+- `backend/benchmarks/{listening_digest,capability_probe,capability_census,laugh_probe,research_experiments_s24,research_artifacts}.py`
+- `tools/studio/lab_store.py`, `tools/studio/LAB.md`, `app/src/studio/ListeningLab.tsx`,
+  `backend/tests/test_studio_lab_store.py`
+- `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`, `docs/harvest/2026-11-24-session-24.md`,
+  `docs/research/{expressive-reference-spec.md,expressive-reference-pilot.csv,model-artifacts.json}`
+
 ## Session 23 — 2026-11-23 — One engine, sampling control, expressivity, text→vector, 0.6B, discoverable MCP
 
 Branch `research/unified-hybrid-expressive` (from tag `baseline/pre-research-2026-11-23`).
@@ -134,58 +185,23 @@ failures. Not done: owner listening; performance qualification.
 
 ## Session 21 — 2026-11-14 — Expressive voices, AI-assisted discovery, agent contract
 
-### Changes
-
-- Rewrote `AGENTS.md`/`CLAUDE.md` around the product North Star and
-  engineering contract (durable rules only); the old ROCm research state moved
-  verbatim to `ROADMAP-STATUS.md`.
-- Qwen CustomVoice now runs on the shared optimized Qwen core and renders
-  cloned profiles as **directed clones** (Base speaker vector from a standalone
-  encoder + English delivery direction). Measured in German: 100 % rank-1
-  identity, clean WER, working angry/joy/sad/ironic directions; whisper and
-  German directions do not transfer (`LEARNINGS.md` L-2026-11-09).
-- Text-length runaway guard for every Qwen engine (a runaway had held a B4
-  batch >14 min; capped 49 s).
-- Engine guides (model knowledge packs) with `/engines/guides` and MCP tools
-  `voice_guide`, `design_voices`, `keep_voice`, `generation_status`,
-  `speak(instruct)`; capability `expressive_clone`; ADR-0005/0006.
-- Studio: Faithful/Directed delivery in Create and Batch with presets and
-  "Suggest for this text"; Design voice ideas (description + audition script
-  pairs via ChatGPT/local/library, variation and range controls, regenerate
-  either field, "More like this" with feedback, duration meter calibrated by
-  measured pace, 20–25 s target / 30 s max); Voices "Try deliveries".
-- VoiceDesign probes: age needs acoustic descriptors; English descriptions
-  only; 872-char descriptions are fine → instruct limit 500 → 2,000.
-- Sign in with ChatGPT verified end to end (model gpt-6.1-sol).
-- Design "Surprise me": random persona sparks (grounded/playful/absurd),
-  persona-only by default, expanded by the assistant or used as is offline.
-- Owner listening qualified detailed descriptions, dialect-in-script and
-  acoustic age (L-2026-11-18); HQ English clones and an Aiden accent probe
-  (L-2026-11-19); harvest `docs/harvest/2026-11-15-session-21.md`.
-- Research continuation (no production change): checkpoint deltas are full,
-  correlated fine-tunes; gender axis + early identity; 12-codebook mode with
-  mean fill (−16…−23 %/frame); VoiceDesign accepts speaker vectors; a
-  CustomVoice↔VoiceDesign weight merge designs and directs (L-2026-11-20…23,
-  harvest §11–13 with ranked recommendation).
-- Served Qwen 1.7–2.8× faster on Windows: the server now requests 1 ms timer
-  resolution and opts out of power throttling; unloaded models are actually
-  freed (`gc.collect()`; 4.3 GB → 0.15 GB).
-
-### Files changed
-
-- `AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `HANDSOFF.md`,
-  `ROADMAP-STATUS.md`, `COMPATIBILITY-LEDGER.md`, `Changelog_Fork.MD`,
-  `CHANGELOG.md`, `docs/adr/0005-*.md`, `docs/adr/0006-*.md`,
-  `tools/studio/HANDOFF.md`
-- `backend/backends/{qwen_speaker,qwen_custom_voice_backend,pytorch_backend,qwen_voice_design_backend,__init__}.py`,
-  `backend/engine_guides/*.md`, `backend/services/{engine_guides,generation,profiles}.py`,
-  `backend/routes/{engine_guides,generations,studio,__init__}.py`, `backend/models.py`,
-  `backend/mcp_server/tools.py`, `backend/build_binary.py`,
-  `backend/benchmarks/{expressive_clone_probe,expressive_analysis,voice_design_probe,talker_step_probe}.py`,
-  `backend/utils/windows_scheduling.py`, `backend/backends/base.py`, `backend/app.py`,
-  `backend/tests/{test_expressive_voice,test_agent_voice_tools,test_voice_design,test_studio_api}.py`
-- `app/src/studio/{api.ts,components.tsx,delivery.ts,voiceIdeas.ts,VoiceAudition.tsx,DesignPage.tsx,pages.tsx,voiceDesign.ts,studio.css}`,
-  `app/tests/studio-contracts.test.mjs`
+- `AGENTS.md`/`CLAUDE.md` rewritten around the product North Star; old ROCm
+  research state moved to `ROADMAP-STATUS.md`.
+- CustomVoice on the shared Qwen core with **directed clones** (Base speaker
+  vector + English delivery direction; L-2026-11-09); text-length runaway guard.
+- Engine guides with `/engines/guides` and MCP tools `voice_guide`,
+  `design_voices`, `keep_voice`, `generation_status`, `speak(instruct)`;
+  ADR-0005/0006.
+- Studio: Faithful/Directed delivery, Design voice ideas and "Surprise me",
+  Voices "Try deliveries"; instruct limit 500 -> 2,000; Sign in with ChatGPT
+  verified.
+- Served Qwen 1.7-2.8x faster on Windows (1 ms timer, no power throttling);
+  unloaded models are freed.
+- Research: checkpoint deltas, gender axis, 12-codebook mode, VoiceDesign with
+  speaker vectors, CustomVoice<->VoiceDesign weight merge (L-2026-11-20...23).
+- Files: agent contract and docs, `backend/backends/{qwen_speaker,qwen_custom_voice_backend,pytorch_backend,qwen_voice_design_backend}.py`,
+  `backend/engine_guides/`, `backend/services/{engine_guides,generation,profiles}.py`, `backend/mcp_server/tools.py`,
+  `backend/utils/windows_scheduling.py`, probes under `backend/benchmarks/`, `app/src/studio/*`, related tests.
 
 ## Session 20 — 2026-11-13 — VoiceDesign, design-then-clone, Studio assistant
 

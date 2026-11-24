@@ -145,6 +145,78 @@
    "base": null
   },
   {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/prefix-giggle.pt",
+   "what": "codec-code prefixes of owner-confirmed laughs (H38)",
+   "bytes": 2067,
+   "sha256": "ea3681d1aeb149ea6aecb583fc1c64b31b3be44bcf9f639725fc9b65cfd43d4c",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/prefix-laugh.pt",
+   "what": "codec-code prefixes of owner-confirmed laughs (H38)",
+   "bytes": 2124,
+   "sha256": "3c3f2ab904a07584c6026fde04be2e2a40d7efceeabd07d33372284b5f5601d6",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/prefix-own-emma.pt",
+   "what": "codec-code prefixes of owner-confirmed laughs (H38)",
+   "bytes": 2081,
+   "sha256": "70f9d6680b72e974e6a11ee0f23796affcd3a3faf39bdedbb9bb889727418957",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/prefix-own-jakob.pt",
+   "what": "codec-code prefixes of owner-confirmed laughs (H38)",
+   "bytes": 2600,
+   "sha256": "e12e825b904b230304932c9d12f55933637b68bca6ebfd9b64153d98db7b17ea",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/prefix-own-markus.pt",
+   "what": "codec-code prefixes of owner-confirmed laughs (H38)",
+   "bytes": 2223,
+   "sha256": "99353e5a9445ccdb80e96aff57bdb0aca850685e4b724691ec66cdf7ec71b696",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/prefix-own-old.pt",
+   "what": "codec-code prefixes of owner-confirmed laughs (H38)",
+   "bytes": 2906,
+   "sha256": "674e2fdfaf6c1a7ed32d0a9ba5181fe0292c5e6ef194ca2e318c73ef6e495daa",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/prefix-sob.pt",
+   "what": "codec-code prefixes of owner-confirmed laughs (H38)",
+   "bytes": 2174,
+   "sha256": "4e7142155d411f042e0699fc5c64155bdf4ebd7b7aad1c2b612fc11b68179174",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-laughter-20261124/steer-laugh-onset.pt",
+   "what": "onset steering directions from two laughs (H39, no effect)",
+   "bytes": 231215,
+   "sha256": "0977d2ecd1948408c1ceec6092a58fcb94ea9da611b930bc29645453d6269fba",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.laugh_probe render",
+   "base": null
+  },
+  {
+   "path": "backend/tests/results/expressive/x24-capabilities-20261124/acts-vd-dataset.pt",
+   "what": "layer-mean Talker activations of the 960 labelled design takes (H37/H41)",
+   "bytes": 110110881,
+   "sha256": "8085d2e93e38ce432d15ca78c1f089ba9e2d06da0a3ffc18a80b8729779acd68",
+   "command": "backend\\venv-rocm714\\Scripts\\python.exe -m backend.benchmarks.capability_probe acts",
+   "base": null
+  },
+  {
    "path": "backend/tests/results/expressive/d23-distill-06b-20261123/lora-design-06b-fixed.pt",
    "what": "voice-design LoRA for the 0.6B CustomVoice Talker (H35)",
    "bytes": 80860467,
