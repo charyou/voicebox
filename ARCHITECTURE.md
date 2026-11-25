@@ -1,6 +1,6 @@
 # Voicebox (AMD/ROCm fork) + Voicebox Studio — architecture
 
-**State as of 2026-11-15** (branch `feature/voicedesign-studio`). This file
+**State as of 2026-11-25** (branch `research/unified-hybrid-expressive`). This file
 describes what the code does today. Decisions and their rationale live in
 [`docs/adr/`](docs/adr/); measurements and negative results in
 [`LEARNINGS.md`](LEARNINGS.md); the next action in [`HANDSOFF.md`](HANDSOFF.md).
@@ -18,6 +18,8 @@ Studio companion = tools/studio/app.py supervisor + tools/studio/assist.py
      server's local LLM; owns all assistant credentials
    - Lab store (tools/studio/lab_store.py): Voice Lab sessions, experiments,
      append-only listening feedback, reports — plain files in data/studio-lab
+   - Creator (tools/studio/creator/, routes /creator/*): works, interpretation,
+     casting, production jobs, cuts and exports — plain files in data/studio-creator
    - never imports an engine, never owns a model
 Voicebox server (backend/) — the only GPU/model owner
    routes → services → backends (engine registry) → qwen-tts / other engines
@@ -64,8 +66,24 @@ Batch and Podcast; they appear in Design and as "Design drafts" in Voices.
 
 ## Studio
 
-Workspaces: Create, Design, **Voice Lab** (beta), Podcast, Batch, Research,
-Voices, History, MCP (`app/src/studio/App.tsx`). Voice Lab (`VoiceLabPage.tsx`,
+Workspaces: **Creator** (beta, landing page), Create, Design, **Voice Lab** (beta), Podcast (legacy), Batch,
+Research, Voices, History, MCP (`app/src/studio/App.tsx`).
+
+**Creator** (ADR-0009; `CreatorPage.tsx`, pure client and helpers `creator.ts`; companion package
+`tools/studio/creator`, reference `tools/studio/CREATOR.md`). A work is a document: `work.json` (bible, cast,
+part index), one `parts/<part>.json` per chapter or episode (verbatim text, scenes, segments with all takes and
+the pick), cached take audio, immutable cuts, a decision log. Flow: `text.atomize` cuts the text
+deterministically → the assistant understands the part and annotates atoms by number (`director`) →
+`document.apply_interpretation` writes segments and adds new characters → casting picks saved voices or designs
+new ones (VoiceDesign batch, `profiles/from-generation`) → `production.produce` renders what the document needs
+as tensor batches (one request per engine), screens every take (`screen.judge`: words, defects, speaker, pace),
+retakes failures, picks, and `production.cut` mixes an immutable cut (`mix.assemble`) from which every export is
+derived (`exports`). Whether a take is current is derived from the route fingerprint (`document.route`), so a
+recast or a new direction re-renders exactly the affected segments. Notes in natural language become validated
+plans (`director.normalise_revision`, `document.apply_plan`). The server sees only `voicebox-http/1` calls with
+`source: studio_creator`.
+
+The other workspaces: Voice Lab (`VoiceLabPage.tsx`,
 pure logic `voiceLab.ts`) grows a voice as a family of takes: casting from an
 idea, wishes turned into model-aware moves by the assistant (or a keyword
 planner), methods with maturity labels, keep via `/profiles/from-generation`.
@@ -86,7 +104,7 @@ authoritative for takes and jobs.
 ## User data and backups
 
 `scripts/backup-workspace.ps1` archives source, a full git bundle, unique
-ignored repo data (incl. the Studio Lab store `data/studio-lab`) and `%APPDATA%\sh.voicebox.app` (SQLite via online-backup
+ignored repo data (incl. the Studio Lab store `data/studio-lab` and the Creator store `data/studio-creator`) and `%APPDATA%\sh.voicebox.app` (SQLite via online-backup
 API, secret columns redacted) and verifies every entry. Not covered: browser
 localStorage, `%LOCALAPPDATA%\VoiceboxStudio` (encrypted assistant
 credentials, intentionally excluded).

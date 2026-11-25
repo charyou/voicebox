@@ -156,7 +156,7 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
 |---|---|---|
 | Voicebox server (`backend/`, upstream-shaped) | engines, model residency, profiles/samples, generation + history, the serial GPU queue, capability reporting, engine-level batching, speaker conditioning, speaker space + voice recipes (`generations.conditioning`) | workflow drafts, editorial state, exports/mixing, cloud LLM calls |
 | ROCm acceleration (`backend/backends/qwen_*`, `benchmarks/`, runtimes) | CodePredictor/Talker modes, graph capture, runtime selection, qualification harnesses | product workflows, Studio state |
-| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, Podcast jobs/mixing/export, assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
+| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, the Creator (works, interpretation, casting, production documents, cuts, exports; ADR-0009), Podcast jobs/mixing/export (legacy), assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
 
 - The only Studio→server dependency is the versioned HTTP contract plus the
   capability document. Capability negotiation describes observable API
@@ -282,7 +282,7 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   a token-protected loopback supervisor/companion that stays reachable while
   FastAPI is down, may start/restart only a loopback backend (prefers ROCm
   launchers, graceful `/shutdown` first), and never imports an engine.
-- Workflow-first IA (Create, Design, Voice Lab, Podcast, Batch, Research,
+- Workflow-first IA (Creator, Create, Design, Voice Lab, Podcast (legacy), Batch, Research,
   Voices, History, MCP) with progressive disclosure; global activity reachable from
   every workflow; Windows full-HD quality and responsive breakpoints.
 - Backend history is authoritative for jobs; browser storage holds drafts and
@@ -294,6 +294,10 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
 - Assistant prompts and model knowledge (prompting best practices per model
   version) are Studio-owned, data-driven and replaceable; the companion owns
   execution paths. Without ChatGPT every workflow keeps a local or manual path.
+- In the Creator the user's text is never retyped by a model (atoms annotated by number, coverage checked),
+  whether a take is current is derived from what it was rendered from (never a stored flag), a cut is
+  immutable and the only source of exports, and every take or decision of the user survives a
+  re-interpretation, a recast and a retake (ADR-0009).
 - Generation methods carry an honest maturity (stable / beta / experimental)
   in the Voice Lab catalog; a method graduates only on listening evidence
   (ADR-0007).
@@ -320,6 +324,7 @@ UX, persistence, supervision or its HTTP contracts also read
 | `ROADMAP.md` / `ROADMAP-STATUS.md` | ROCm research plan / phase evidence |
 | `tools/studio/HANDOFF.md` | Studio product reasoning and failure lessons |
 | `tools/studio/LAB.md` | Voice Lab / Listening Lab files, schemas, agent access |
+| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, limits; export schema in `docs/creator/export-format.md` |
 | `docs/harvest/` | dated session harvests: pitfalls, opportunities, retrospectives (immutable; items graduate to `HANDSOFF.md`/ADRs) |
 | `docs/research/` | research work orders for the owner and `model-artifacts.json`, the manifest that pins checkpoints, the Hybrid recipe and learned artefacts (ADR-0008) |
 | `CHANGELOG.md` | generated release notes; edit only `[Unreleased]` |

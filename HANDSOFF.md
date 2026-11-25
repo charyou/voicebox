@@ -1,6 +1,114 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 25 closed (2026-11-25): North-Star showcase finished, production harvest written
+## Current state — Session 26 (2026-11-25): the Creator, first vertical slice, exercised on two real productions
+
+**Branch:** `research/unified-hybrid-expressive` (nothing committed in session 26 — the owner decides; the new files are
+staged, see "Files"). **Studio product code changed** (companion + UI) and one server enum value
+(`backend/models.py`: batch `source` accepts `studio_creator`). **No inference path, checkpoint or engine code was
+changed.**
+
+**Read first:** `docs/adr/0009-creator-work-documents-and-production.md` (what was decided and why),
+`tools/studio/CREATOR.md` (modules, routes, quality policy, limits),
+`docs/harvest/2026-11-25-creator-first-slice.md` (both test productions step by step, defects found and fixed,
+measurements, the proposal for expressive events, ranked next steps). Findings: `LEARNINGS.md` L-2026-11-49…51.
+
+| Item | State | Label |
+|---|---|---|
+| Creator workspace: text or idea → work document → cast → direction → audio → notes → exports | landing page of Studio; all earlier workspaces unchanged, Podcast labelled legacy | implemented · technically tested |
+| Backend flow against fakes (coverage, growing book, memory, repair, recast, notes, beats, exports, no-assistant path) | 16 tests | tested |
+| Test A: *Alice*, chapter I opening then chapter VII opening as a growing book | 0:48 + 2:51; cast kept, three new characters cast; speaker correction, direction note, recast and undo, restart, export — all through the UI | run once · measured · **not listened** |
+| Test B: *The Bliss Protocol* from a three-sentence idea | 2:22; Picard on the saved clone as asked, two designed voices, a line split into three beats by a note, a retake, exports incl. video | run once · measured · **not listened** |
+| Production speed | about 3× the audio length (careful mode); a fixed cost per batch on short lines | measured, one run · cause open (L-2026-11-50) |
+| Expressive events (laugh, sob, whisper) | not producible in the Creator (served engines only); proposal in the harvest, section 6 | not implemented |
+
+### What the owner has to do to see it
+
+1. **Restart Studio** (`start-studio.bat`): the running Studio on port 7860 was started before the Creator existed;
+   its page already shows the Creator in the rail and says "Restart Studio once to load it". The dev instance on
+   port 7861 used for testing can be closed (it shares the backend).
+2. Restarting the **backend** as well lets Creator takes carry `source: studio_creator` in History (until then they
+   are stored as `studio_batch`; nothing else differs).
+3. Open **Creator → Your works**: *Alice's Adventures in Wonderland* (two chapters, five cuts of chapter VII) and
+   *The Bliss Protocol* (three cuts). Exports are in each work's `cuts/<part>/<cut>/exports` (the Export tab has
+   "Open the folder"). Six voices designed for Alice and two for Bliss are saved voices now
+   ("<Character> · <Work>"); delete them in Voices if they should not stay.
+
+### Working context
+
+- **Store:** `data/studio-creator/` (ignored by git, added to `scripts/backup-workspace.ps1`). About 60 MB after
+  both productions. **No backup was run in this session** — run `pwsh -File scripts\backup-workspace.ps1` before
+  the next larger change.
+- **Assistant:** ChatGPT sign-in as before; the Creator adds an optional OpenAI-compatible API provider (key
+  stored DPAPI-encrypted next to the ChatGPT credentials). The API path is unit-tested with a fake session only —
+  **never run against a live provider**.
+- **Dev loop:** `VOICEBOX_STUDIO_PORT=7861 VOICEBOX_STUDIO_INBROWSER=0 backend\venv-rocm714\Scripts\python.exe
+  tools\studio\app.py` starts a second Studio that reuses the running backend; Python changes need a restart of
+  that process, the page hot-reloads.
+- **Drive G:** 12.8 GB free at the start of the session.
+
+### Commands run
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_assist.py backend\tests\test_studio_helpers.py backend\tests\test_studio_api.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run   # 74 passed
+backend\venv\Scripts\python.exe -m ruff check tools\studio\creator tools\studio\app.py backend\tests\test_studio_creator.py                  # clean
+cd app; npm run typecheck; npm run test:studio-contracts                                                                                       # clean; 50 passed
+```
+
+### Not run / open
+
+- **Listening.** Every quality statement is from transcripts, signal measures and server records.
+- The broad backend suite; a CPU/non-ROCm smoke; a PyInstaller build; a production at 1280/900/700 px widths (the
+  layout has breakpoints, they were not exercised); the video was rendered but not watched.
+- The fast rendering mode (`graph` first pass with a strict words check) exists as a work setting and is untested
+  on real audio.
+- A full chapter (150+ passages), an interrupted job resumed after a companion restart on real audio (covered by
+  tests against fakes only), retention of unused takes.
+- The API-key provider against a live endpoint; MCP tools for the Creator.
+
+### Risks
+
+- The Creator designs and **keeps** voices automatically (each kept candidate is a saved voice on the server). A
+  long book creates many; there is no clean-up of voices a work no longer uses.
+- *The Bliss Protocol* uses the saved "Patrick Stewart" clone in a fictional scene because the task asked for it.
+  The video carries an on-screen line; passing files on is the owner's decision. The server has no "real person"
+  flag: the caster's restraint is a prompt rule, not an enforcement.
+- The screen cannot hear a wrong emotion or a strange voice; a first production can contain takes that pass every
+  check and still sound wrong.
+- Assistant prompts send the work's text, character notes and directions to ChatGPT (or the configured API). No
+  audio, no reference transcripts, no profile ids.
+- `tools/studio/app.py` gained about 190 lines of routing in the handler closure; it follows the Lab pattern but
+  the file keeps growing (ADR-0001 step 2 is unchanged).
+
+### Decisions needed from the owner
+
+1. **Listen** to both productions and say what is wrong — the harvest's next steps are ranked on the assumption
+   that the first automatic pass is acceptable; that is unproven.
+2. **Commit.** Nothing was committed. Suggested: one commit "Creator: first vertical slice (ADR-0009)" with code,
+   tests and docs.
+3. **Forced frames in the served engine** (unchanged from session 25, P1) — now also the gate for events in the
+   Creator (harvest section 6).
+4. Whether the designed test voices and the two works stay.
+
+**Exact next action (needs no decision):** reproduce the per-batch fixed cost on short lines in the HTTP harness
+(`backend/benchmarks/voice_design_http.py` conventions): 20 dialogue batches of four rows under 2 s, log generated
+steps per batch against the longest row and the frame cap, one engine at a time (L-2026-11-50). It is the largest
+cost a Creator user feels and it decides whether B8 or a shorter slack for short rows is the fix.
+
+### Files
+
+New: `tools/studio/creator/` (12 modules), `tools/studio/CREATOR.md`, `app/src/studio/CreatorPage.tsx`,
+`app/src/studio/creator.ts`, `app/src/studio/creator.css`, `app/tests/creator-contracts.test.mjs`,
+`backend/tests/test_studio_creator.py`, `backend/tests/fixtures/creator/alice_ch7_opening.txt`,
+`docs/adr/0009-creator-work-documents-and-production.md`, `docs/creator/export-format.md`,
+`docs/harvest/2026-11-25-creator-first-slice.md`.
+Changed: `tools/studio/app.py` (Creator routes, file responses with Range), `app/src/studio/App.tsx` (rail, landing
+page), `app/package.json` (contract test file), `backend/models.py` (one enum value), `scripts/backup-workspace.ps1`,
+`AGENTS.md` = `CLAUDE.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `COMPATIBILITY-LEDGER.md`, `CHANGELOG.md`,
+`Changelog_Fork.MD`, `tools/studio/HANDOFF.md`, this file.
+
+---
+
+## Previous state — Session 25 closed (2026-11-25): North-Star showcase finished, production harvest written
 
 **Branch:** `research/unified-hybrid-expressive` (local commits only, not pushed). **No production inference path, no
 checkpoint and no Studio product code was changed in session 25.** New code is research harness

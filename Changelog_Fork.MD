@@ -6,6 +6,55 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 26 — 2026-11-25 — Creator: from a text or an idea to a directed, exportable production
+
+Branch `research/unified-hybrid-expressive`. Studio product code (companion + UI) and one server enum value. No
+inference path, checkpoint or engine code changed.
+
+### Changes
+
+- **Creator workspace (beta, new landing page).** Companion package `tools/studio/creator/` (text atoms, store,
+  assistant providers, director prompts and validation, document logic, server client, take screening, montage,
+  jobs and flows, exports, service) with routes under `/studio-control/creator/*`; UI `CreatorPage.tsx`,
+  `creator.ts`, `creator.css`. Decision: ADR-0009. Reference: `tools/studio/CREATOR.md`,
+  `docs/creator/export-format.md`.
+- **Works as documents:** bible, cast with voices, parts with verbatim text, scenes, segments, every take and the
+  pick; immutable cuts; a decision log; resumable jobs. Store: `data/studio-creator` (ignored, in the backup).
+- **Interpretation:** deterministic atoms annotated by number; one understanding call plus parallel direction
+  windows; evidence-gated character memory; casting from saved voices or VoiceDesign candidates kept through
+  `profiles/from-generation`, running while the lines are directed.
+- **Production:** one rendering path per voice and part; tensor batches per engine; screening with reasons (words,
+  added sounds, runaway, truncation, holes, speaker on takes ≥ 2.5 s, pace against the voice's other lines);
+  automatic retakes; reuse of earlier takes when a change is undone; montage with register levels, structural gaps
+  and pauses from stage directions.
+- **Direction after production:** notes in natural language → validated plans (speaker, direction, beats, pause,
+  reading form, retake) → only the planned passages are re-recorded; previous takes stay.
+- **Exports:** MP3, WAV, manifest `voicebox-creator-production/1`, SRT, VTT, transcript, raw takes, video (the
+  audiogram tool is now wired in).
+- **Assistant:** a second provider (any OpenAI-compatible endpoint with a stored key) next to ChatGPT sign-in.
+- **Studio shell:** Creator first in the rail; Podcast labelled *legacy*; every earlier workspace unchanged.
+- **Server:** `QwenBatchRequest.source` accepts `studio_creator` (client falls back on older servers).
+
+### Validation
+
+- `backend/tests/test_studio_creator.py`: 16 tests (coverage, a book growing by chapters, evidence-gated memory,
+  automatic repair of a damaged take, recast re-rendering exactly the affected lines, notes and beats, exports
+  matching the audio, written scripts, no-assistant path, protected wording). All Studio tests: 74 passed.
+- `app`: typecheck clean; contract tests 50 passed (6 new in `tests/creator-contracts.test.mjs`).
+- Ruff clean on `tools/studio/creator`, `tools/studio/app.py`, the new test.
+- Two real productions through the UI on a second Studio instance: *Alice's Adventures in Wonderland* (chapter I
+  opening 0:48, chapter VII opening 2:51, five cuts after corrections) and *The Bliss Protocol* (2:22, written from
+  an idea, Picard on the saved clone, two designed voices, a line split into three beats by a note). Checked by
+  transcripts, signal measures and server records; **not listened** (the agent cannot hear).
+- Findings: `LEARNINGS.md` L-2026-11-49…51; field report `docs/harvest/2026-11-25-creator-first-slice.md`.
+
+### Not done
+
+- No listening verdict. No served-path performance claim (the batch timing is one run). No PyInstaller build. The
+  broad backend suite was not run (one enum value changed in `backend/models.py`; `test_studio_api.py` passed).
+- Forced-frame methods (events, stacked references, acting by demonstration) are not in the Creator; proposal in
+  the harvest, section 6.
+
 ## Session 25 — 2026-11-24 — Audio North-Star showcase "Achtzehn Sekunden" with a stock comparison
 
 Branch `research/unified-hybrid-expressive`. Research harness only: no

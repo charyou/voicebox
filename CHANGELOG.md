@@ -15,6 +15,23 @@ without guessing from GPU vendor or server version.
 
 ### Studio
 
+- **Creator (beta): from a text or an idea to a finished production.** Paste a
+  poem, a chapter or a script, or describe an idea in a sentence. The
+  assistant reads it in the context of the work, finds narrator and
+  characters, proposes a cast from your saved voices or designs new ones, and
+  directs every line; one click produces the audio. Your wording is never
+  changed. A work keeps its cast, voices and story so far, so the next chapter
+  or episode needs only its text or a premise. Every take is checked against
+  the text and for defects, and failed takes are recorded again before you
+  hear them. Afterwards, select any passage and direct it in your own words
+  ("not angry, disappointed", "a slow escalation, then he shouts"): you see
+  the plan, only those passages are recorded again, and the previous take
+  stays for comparison. Export MP3 or WAV, production data (JSON), subtitles,
+  a transcript, raw takes and a captioned video, all describing exactly the
+  same mix. Works with ChatGPT sign-in or your own OpenAI-compatible API key;
+  without an assistant, scripts are voiced as written.
+- **Podcast is now labelled legacy.** It keeps working unchanged; new
+  productions start in the Creator.
 - **Voice Lab (beta): grow a voice take by take.** Describe a voice in your own
   words; ChatGPT casts several candidates with one shared audition script.
   Pick one and say what should change ("etwas jünger", "weniger Dialekt",

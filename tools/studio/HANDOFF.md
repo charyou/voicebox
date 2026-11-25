@@ -10,6 +10,30 @@ before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
 
+## 2026-11-25 Creator (first vertical slice)
+
+Decision: [ADR-0009](../../docs/adr/0009-creator-work-documents-and-production.md); practical reference:
+[CREATOR.md](CREATOR.md); field report: `docs/harvest/2026-11-25-creator-first-slice.md`.
+
+The Creator is the new landing workspace: text or idea in, a work document with cast, direction, takes, cuts and
+exports out. It is the first consumer of the audiogram tool (video export from a cut's cue sheet) and of the
+take-screening ideas of the North-Star harvest (`creator/screen.py`). Lessons that apply to any later Studio work:
+
+- **Derived state beats flags.** "Is this audio still valid" is computed from what a take was rendered from. A
+  recast, an edit and an undo all fall out of one comparison, and nothing can go stale silently.
+- **A page that shows derived state must re-read it when its inputs change.** The script view once said "up to
+  date" after a recast because only the work was refreshed; the part is now re-read whenever the work changes.
+- **Job lists read from disk lag behind the live job** (progress is saved at most every 0.4 s and not at all
+  between events). Overlay the live state.
+- **A proposal the user has to act on belongs where the user is** (the plan card sits in the sticky director bar,
+  not at the end of the script).
+- **Buttons that repeat in a list need distinct accessible names** ("Use the saved voice X"); the agent's own
+  mis-click in the voice picker was the test.
+- **The companion has to be restarted for Python changes; the page hot-reloads.** The Creator page shows a
+  clear message when it talks to a companion without Creator routes (`GET creator/version` → 404).
+- QA was done on a second instance (`VOICEBOX_STUDIO_PORT=7861`, `VOICEBOX_STUDIO_INBROWSER=0`) that reuses the
+  running backend; the owner's Studio on 7860 was never restarted.
+
 ## 2026-11-25 Audiogram export tool (from the North-Star showcase)
 
 `tools/studio/audiogram.py` is a new standalone export tool: an audio file plus a cue sheet (speakers, line
@@ -17,8 +41,8 @@ times, texts, optional register and events) becomes a captioned, audio-reactive 
 square format, with a `.srt` sidecar. It imports no engine and talks to no server; it needs numpy, Pillow and
 the `ffmpeg` binary. Usage and spec: `tools/studio/README.md`; tests: `backend/tests/test_studio_audiogram.py`.
 
-It is **not wired into Studio yet**. The only cue-sheet producer is the research montage
-(`backend/benchmarks/showcase_northstar_video.py`). The intended product step - an adapter from a Podcast job
+It is wired into the Creator's Export tab since session 26 (`creator/exports.py`); the research montage
+(`backend/benchmarks/showcase_northstar_video.py`) is the other cue-sheet producer. The intended product step - an adapter from a Podcast job
 snapshot and a companion route - is described with its first step and success criterion in
 `docs/harvest/2026-11-25-north-star-production.md` (idea F), together with the design reasons kept from the
 build: one stage instead of a speaker grid, per-cue normalisation of the audio features (a whisper has to move

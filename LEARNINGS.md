@@ -1645,6 +1645,73 @@ with our methods, 376 with stock Base, 69 minutes of audio, seed 2511.
   `comparison.json` of the run.
 - **Status:** measured on ROCm (automated, candidate pool) · probe not listened · experimental.
 
+## L-2026-11-49 · Creator production: the speaker measure is blind below about 2.5 s, and the faithful and directed paths hold a designed voice equally
+
+**Finding.** The centred speaker similarity (`POST /voices/similarity`, take against its saved voice) depends on the
+length of the take far more than on the rendering path. For four designed voices of one production, three lines
+each (1.0 s, 1.5 s, 4 s), the 1–2 s takes read 0.30–0.48 where the 4 s take of the same voice reads 0.61–0.71
+(Alice: 0.71–0.79 against 0.88). Base in-context (`qwen`) and the directed vector path (`qwen_custom_voice`, neutral
+direction) differ by at most 0.07 per cell, in both directions.
+
+**Evidence.** `probe_paths` in session 26 (12 lines × 2 paths, one seed, same batch composition per path); the
+chapter VII production (55 passages): every "may not sound like the cast voice" warning sat on a take under 2 s,
+and seven identity retakes changed nothing.
+
+**Scope.** Designed voices (VoiceDesign → `profiles/from-generation`), English, one seed per cell, not listened.
+The North-Star pool numbers (in-context 0.80–0.86 against vector 0.72) were for a real-speaker clone on the Hybrid
+and are not contradicted.
+
+**Implication.** A speaker check needs a minimum of speech (the Creator uses 2.5 s); short dialogue lines cannot
+be screened for identity by this encoder at all. Choosing the rendering path per line to protect identity is not
+supported for designed voices; consistency of path per voice is the better rule.
+
+**Status.** measured · not listened.
+
+## L-2026-11-50 · Creator production: tensor batches of short lines carry a fixed cost of about 8–20 s; dialogue renders at about 3× its length
+
+**Finding.** On the served batch path (`/generate/qwen-batch`, B4, `upstream`, rows of several voices, scheduled by
+length) the inference time of a batch does not follow its generated frames when the rows are short: batches whose
+longest row is 0.7–2.6 s took 10.9–25.1 s (aggregate 310–725 ms per generated frame); batches with 10–12 s rows
+took 67–73 s (184–218 ms/frame, near the known 156–166 ms baseline). A 47-passage audio play (2:23 of audio, 61
+takes incl. candidates and retakes) took 8:13; a 55-passage chapter (2:51, 75 takes) about 8 min of rendering.
+
+**Evidence.** `performance.batch_inference_seconds` / `batch_acoustic_frames` of the history rows of the two
+Creator productions (17 batch groups listed in the session; server-measured, served process, one run each).
+Screening is not the cost: transcription 0.3–0.6 s and similarity 0.05–0.3 s per take on the idle server.
+
+**Scope.** Served process (ROCm 7.14 Python backend started by Studio), mixed engines in one job, model loads
+included in the first batch of each engine, other Studio activity not excluded. One run; unattributed until
+reproduced in the HTTP harness under the measurement rules of `AGENTS.md`.
+
+**Implication.** Hypothesis to test first: a batch runs toward its text-length frame cap (10 s of slack) when one
+row does not stop. Candidates: a slack proportional to the text for short rows, B8 for rows under 2 s, a per-row
+stop. Until then dialogue-heavy productions cost about 3× their audio length in wall time.
+
+**Status.** measured on the served path, one run · cause not established.
+
+## L-2026-11-51 · Creator: annotating numbered atoms keeps a text verbatim; output length, not the model, sets the assistant's latency
+
+**Finding.** Cutting a text deterministically into numbered atoms (quotes, narration, script lines, headings, stage
+directions) and letting the assistant annotate atoms by number gave complete coverage with no word changed on
+every run (Alice chapter VII opening: 55–71 atoms; a 51-line script), including straight single quotes with
+apostrophes inside. A wrong cut is repaired because neighbouring atoms of one speaker are joined again. Evidence
+quotes for new character facts are checked against the source, and facts without a real quote are dropped.
+
+Latency through ChatGPT sign-in (Responses API, no output cap): one call that understands *and* directs 71 atoms
+took 60–104 s across four models (10–13 k characters out); understanding alone 18–34 s (2–6 k out); a direction
+window of 24 atoms 18–23 s (2.5 k out); a revision plan about 8 s; a 436-word script about 22 s. Splitting into
+one understanding call plus parallel direction windows brought a chapter opening to 45–60 s.
+
+**Evidence.** `creator/llm.py` call log in session 26; `probe_interpret` runs with `gpt-6.2-sol`, `gpt-6-luna`,
+`gpt-6.2-astra`, `gpt-6.1-terra`; `backend/tests/test_studio_creator.py` (coverage, evidence).
+
+**Scope.** English prose and scripts; one account; one run per model.
+
+**Implication.** Keep assistant outputs short and parallel; never ask one call for both a summary and per-line
+work. Word-by-word acting notes are long and unusable by the speech model: directions are capped at about 18 words.
+
+**Status.** implemented · technically tested · measured once.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what
