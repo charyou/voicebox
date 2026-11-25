@@ -95,6 +95,20 @@ class Voicebox:
             body["language"] = language
         return self._json("POST", "/profiles/from-generation", body, timeout=120)
 
+    def expression_assets(self) -> list[dict]:
+        """Events and example performances the server holds for expressive rendering (empty on servers without it)."""
+        try:
+            return self._json("GET", "/expression/assets", timeout=20).get("assets", [])
+        except VoiceboxError:
+            return []
+
+    def has_codes(self, generation_id: str) -> bool:
+        """Whether the server still holds the acoustic codes of a take (kept with ``keep_codes``)."""
+        try:
+            return bool(self._json("GET", f"/expression/codes/{urllib.parse.quote(generation_id, safe='')}", timeout=20).get("kept"))
+        except VoiceboxError:
+            return False
+
     def model_status(self) -> list[dict]:
         try:
             return self._json("GET", "/models/status", timeout=20).get("models", [])
@@ -103,7 +117,7 @@ class Voicebox:
 
     # ── rendering ────────────────────────────────────────────────────────
     def batch(self, items: list[dict], engine: str, *, batch_size: int = 4, seed: int | None = None, language: str | None = None,
-              mode: str = "upstream") -> dict:
+              mode: str = "upstream", keep_codes: bool = False) -> dict:
         """Queue rows as one request. ``items``: ``{profile_id, text, language, instruct?, speaker?}``.
 
         The server schedules rows of similar length into tensor batches (a short line padded to a long one wastes
@@ -117,12 +131,16 @@ class Voicebox:
                 row["instruct"] = item["instruct"][:2000]
             if item.get("speaker"):
                 row["speaker"] = item["speaker"]
+            if item.get("expression"):  # forced frames (experimental, server ADR-0010)
+                row["expression"] = item["expression"]
             if seed is not None:
                 row["seed"] = seed
             rows.append(row)
         body = {"items": rows, "engine": engine, "batch_size": batch_size if batch_size in (1, 2, 4, 6, 8) else 4,
                 "model_size": "1.7B", "optimization_mode": mode if mode in ("upstream", "graph") else "upstream", "normalize": True,
                 "sort_by_length": True, "source": self._source}
+        if keep_codes:
+            body["keep_codes"] = True
         try:
             return self._json("POST", "/generate/qwen-batch", body, timeout=120)
         except VoiceboxError as error:

@@ -35,6 +35,7 @@ import { studioApi } from './api';
 import { Button, Field, Modal, Notice, Pill, SectionTitle } from './components';
 import {
   CreatorError,
+  EVENT_LABELS,
   KIND_LABELS,
   creatorApi,
   cutFileUrl,
@@ -49,6 +50,7 @@ import {
   pickedTake,
   speakerColours,
   stateLabel,
+  takeMethod,
   takeUrl,
 } from './creator';
 import type {
@@ -805,8 +807,9 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
       </div>
       <div className="cr-seg-body">
         <p className="cr-seg-text">{segment.text}</p>
-        {segment.role !== 'stage' && state !== 'silent' && (direction.instruct || (direction.emotion && direction.emotion !== 'neutral')) && (
+        {segment.role !== 'stage' && state !== 'silent' && (direction.event || direction.instruct || (direction.emotion && direction.emotion !== 'neutral')) && (
           <span className={`cr-dir ${emotionFamily(direction.emotion)}`}>
+            {direction.event && segment.state.event && <i className="cr-event" title="Performed by the experimental expressive method: a donor performs the line, this voice takes the performance over.">{EVENT_LABELS[direction.event]}</i>}
             <b>{direction.emotion || 'directed'}</b>
             <i className="cr-intensity" aria-label={`intensity ${direction.intensity ?? 1} of 5`}>{[1, 2, 3, 4, 5].map((step) => <u key={step} className={step <= (direction.intensity ?? 1) ? 'on' : ''} />)}</i>
             {direction.instruct && <span>{direction.instruct}</span>}
@@ -860,7 +863,7 @@ function DirectorBar({ count, disabled, assistantReady, onClear, onRetake, onNot
           value={note}
           disabled={disabled || !assistantReady}
           placeholder={assistantReady
-            ? (count ? 'Tell the director: “not angry, disappointed” · “slower, with more doubt” · “this is the Hatter, not Alice”' : 'A note for the whole part: “the scene should feel more threatening”')
+            ? (count ? 'Tell the director: “not angry, disappointed” · “whisper this” · “she laughs before she answers” · “this is the Hatter”' : 'A note for the whole part: “the scene should feel more threatening”')
             : 'Connect the assistant to direct in your own words. Manual edits work without it.'}
           onChange={(event) => setNote(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter') submit(); }}
@@ -1025,6 +1028,16 @@ function SegmentInspector({ segment, work, part, colours, act, notify, busy, pla
               <input type="range" min={1} max={5} step={1} value={direction.intensity ?? 1} onChange={(event) => void update({ direction: { intensity: Number(event.target.value) } })} />
             </Field>
           </div>
+          {segment.role === 'speech' && (
+            <Field label="Event (experimental)" hint="A real whisper, a laugh before the line, or crying. A donor voice performs the line and this voice takes the performance over: slower, and always worth a listen.">
+              <select value={direction.event ?? ''} onChange={(event) => void update({ direction: { event: event.target.value || null } })}>
+                <option value="">None</option>
+                <option value="whisper">Whispered</option>
+                <option value="laugh">With a laugh</option>
+                <option value="cry">Crying</option>
+              </select>
+            </Field>
+          )}
           <Field label="Direction for the voice" hint={segment.state.directed
             ? 'English, one or two short sentences: the feeling first, then pace, loudness, pitch.'
             : 'Empty or light: rendered faithfully in the voice’s natural tone. Write a direction to shape the delivery.'}>
@@ -1099,7 +1112,7 @@ function TakeItem({ take, segment, workId, player, onUse }: { take: Take; segmen
       </button>
       <div>
         <strong>{picked ? 'In use' : previous ? 'Previous' : take.status === 'failed' ? 'Failed' : take.status === 'pending' ? 'Rendering' : 'Take'}
-          <small>{take.duration ? ` · ${take.duration.toFixed(1)} s` : ''} · {take.engine === 'qwen' ? 'faithful' : 'directed'}{why ? ` · ${why}` : ''}</small></strong>
+          <small>{take.duration ? ` · ${take.duration.toFixed(1)} s` : ''} · {takeMethod(take)}{why ? ` · ${why}` : ''}</small></strong>
         {take.instruct && <span className="cr-take-instruct">{take.instruct}</span>}
         {take.status === 'failed' && <span className="cr-flag fail">{take.error}</span>}
         {reasons.map((reason) => <span key={reason.code} className={`cr-flag ${reason.level}`}>{reason.level === 'ear' ? <Ear size={11} /> : <AlertTriangle size={11} />} {reason.message}</span>)}
@@ -1183,6 +1196,12 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
             <select value={work.settings.render ?? 'safe'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { render: event.target.value } }))}>
               <option value="safe">Careful (proven path)</option>
               <option value="fast">Fast (experimental)</option>
+            </select>
+          </Field>
+          <Field label="Whisper, laugh, crying" hint="Experimental: where the text or your note asks for one, a donor voice performs the line and the cast voice takes the performance over.">
+            <select value={work.settings.expressive ?? 'on'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { expressive: event.target.value } }))}>
+              <option value="on">Perform them (experimental)</option>
+              <option value="off">Off: direct them as ordinary speech</option>
             </select>
           </Field>
         </div>

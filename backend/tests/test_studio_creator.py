@@ -41,12 +41,13 @@ tx, st, doc, director, sc, mx, ex = C["text"], C["store"], C["document"], C["dir
 # ── fakes ────────────────────────────────────────────────────────────────
 
 
-def speech(text: str, rate: int = 24000, lead: float = 0.2, level: float = 0.2, silent: bool = False) -> bytes:
-    """A stand-in take: syllable-like noise bursts, about 15 characters per second."""
+def speech(text: str, rate: int = 24000, lead: float = 0.2, level: float = 0.2, silent: bool = False, tone: bool = False) -> bytes:
+    """A stand-in take: syllable-like noise bursts (``tone``: a pitched voice instead), about 15 characters per second."""
     seconds = max(0.4, len(text) / 15.0)
     rng = np.random.default_rng(len(text))
     t = np.arange(int(seconds * rate)) / rate
-    body = rng.standard_normal(len(t)).astype(np.float32) * (0.6 + 0.4 * np.sin(2 * np.pi * 4 * t)) * level
+    source = np.sign(np.sin(2 * np.pi * 140 * t)) if tone else rng.standard_normal(len(t))
+    body = source.astype(np.float32) * (0.6 + 0.4 * np.sin(2 * np.pi * 4 * t)) * level
     if silent:
         body *= 0.0
     samples = np.concatenate([np.zeros(int(lead * rate), np.float32), body.astype(np.float32), np.zeros(int(0.3 * rate), np.float32)])
@@ -70,6 +71,10 @@ class FakeVoicebox:
         ]
         self.batches: list[dict] = []
         self.break_first = ""  # the first take of a text containing this is silent (a damaged take)
+        self.expressive = True
+        self.voiced_donors = False  # designed donors speak with a pitched voice: no whisper to hand over
+        self.assets = [{"id": "laugh-m", "kind": "event", "register": "laugh", "gender": "m", "frames": 24, "seconds": 1.9,
+                        "label": "Laugh", "voice_profile_id": "v-de"}]
         self.broken: set[str] = set()
         self.counter = 0
 
@@ -77,7 +82,13 @@ class FakeVoicebox:
         return True
 
     def capabilities(self):
-        return {"voice_design": True}
+        return {"voice_design": True, "expressive_frames": self.expressive, "hybrid_engine": True}
+
+    def expression_assets(self):
+        return list(self.assets)
+
+    def has_codes(self, generation_id):
+        return bool(self.generations.get(generation_id, {}).get("codes"))
 
     def profiles(self):
         return list(self.saved)
@@ -100,8 +111,8 @@ class FakeVoicebox:
     def model_status(self):
         return [{"model_name": "whisper-small", "downloaded": True}]
 
-    def batch(self, items, engine, *, batch_size=4, seed=None, language=None, mode="upstream"):
-        self.batches.append({"engine": engine, "items": items, "mode": mode})
+    def batch(self, items, engine, *, batch_size=4, seed=None, language=None, mode="upstream", keep_codes=False):
+        self.batches.append({"engine": engine, "items": items, "mode": mode, "keep_codes": keep_codes})
         generations = []
         for item in items:
             self.counter += 1
@@ -111,7 +122,8 @@ class FakeVoicebox:
                 self.broken.add(item["text"])
             self.generations[generation_id] = {"id": generation_id, "status": "completed", "text": item["text"], "engine": engine,
                                                "profile_id": item["profile_id"], "instruct": item.get("instruct"), "seed": seed, "silent": broken,
-                                               "runtime_events": []}
+                                               "tone": self.voiced_donors and str(item["profile_id"]).startswith("draft-"), "runtime_events": [],
+                                               "codes": keep_codes}
             generations.append({"id": generation_id, "seed": seed})
         return {"batch_id": f"b{len(self.batches)}", "generations": generations}
 
@@ -131,11 +143,11 @@ class FakeVoicebox:
 
     def audio(self, generation_id):
         record = self.generations[generation_id]
-        return speech(record["text"], silent=record["silent"])
+        return speech(record["text"], silent=record["silent"], tone=record["tone"])
 
     def transcribe(self, wav, language, model="small"):
         for record in self.generations.values():
-            if speech(record["text"], silent=record["silent"]) == wav:
+            if speech(record["text"], silent=record["silent"], tone=record["tone"]) == wav:
                 return "" if record["silent"] else record["text"]
         return ""
 
@@ -189,6 +201,9 @@ class FakeAssistant:
                 return {"understanding": "Two beats.", "changes": [{"id": selected[0], "beats": [
                     {"start": line[:8], "direction": {"emotion": "angry", "intensity": 4, "instruct": "Sharp and angry."}},
                     {"start": middle, "direction": {"emotion": "tearful", "intensity": 4, "instruct": "Voice breaking, close to tears."}}]}]}
+            if "whisper" in note:
+                return {"understanding": "Whispered.", "changes": [{"id": selected[0], "direction": {
+                    "emotion": "secretive", "intensity": 2, "instruct": "Secretive and close.", "event": "whisper"}}]}
             if "who" in note:
                 return {"understanding": "Reassigned.", "changes": [{"id": selected[0], "speaker": "hatter"}]}
             return {"understanding": "Made it disappointed instead of angry.", "changes": [
@@ -209,7 +224,11 @@ class FakeAssistant:
                     entry.update({"c": 0.5, "alt": "Hatter"})
                 lines.append(entry)
             elif code == "L":
-                lines.append({"i": int(index), "s": hint.split(" / ")[0].title(), "r": "speech", "e": "dry", "n": 2, "d": "Dry and warm."})
+                entry = {"i": int(index), "s": hint.split(" / ")[0].title(), "r": "speech", "e": "dry", "n": 2, "d": "Dry and warm."}
+                aside = hint.split(" / ")[1] if " / " in hint else ""
+                if aside in {"whispering", "laughing", "crying"}:
+                    entry["x"] = {"whispering": "whisper", "laughing": "laugh", "crying": "cry"}[aside]
+                lines.append(entry)
             elif code == "H":
                 lines.append({"i": int(index), "s": "narrator", "r": "heading", "say": "Chapter seven: A Mad Tea-Party" if "VII" in body else ""})
             elif code == "D":
@@ -255,7 +274,7 @@ def creator(tmp_path):
 def test_every_character_of_a_text_is_in_exactly_one_atom():
     source = FIXTURE.read_text(encoding="utf-8")
     text, atoms = tx.atomize(source)
-    assert tx.primary_quote_style(text) == "straight_single"
+    assert tx.primary_quote_style(text) == "single"
     assert tx.check_coverage(text, [(a.start, a.end) for a in atoms]) == {"ok": True, "missing": [], "overlap": 0}
     assert all(text[a.start: a.end] == a.text for a in atoms)
     assert max(len(a.text) for a in atoms) <= tx.MAX_ATOM_CHARS
@@ -661,3 +680,131 @@ def test_evidence_and_reading_forms_are_checked():
     assert not director.close_reading("'Have some wine,'", "Would you care for a glass of something stronger, my dear?")
     assert director.split_points("Get out! I mean it. Please.", ["Get", "I mean", "Please"]) == [0, 9, 20]
     assert director.split_points("Get out!", ["Get", "never said"]) is None
+
+
+# ── expressive events (experimental) ─────────────────────────────────────
+
+SCRIPT = "ANNA (whispering): Is it on?\nBEN (laughing): It has been on for an hour, Anna.\nANNA: Oh no. Then they heard everything."
+
+
+def test_an_event_is_performed_by_a_donor_and_taken_over_by_the_cast_voice(creator):
+    made = creator.create({"title": "On air", "text": SCRIPT, "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    part = creator.part(work_id, part_id)["part"]
+    whisper, laugh, plain = part["segments"]
+    assert (whisper["direction"]["event"], laugh["direction"]["event"], plain["direction"].get("event")) == ("whisper", "laugh", None)
+    assert whisper["state"]["engine"] == "qwen_hybrid"
+    assert whisper["state"]["event"] == "whisper"
+    assert part["counts"]["ok"] == 3
+
+    hybrid = [b for b in creator.vb.batches if b["engine"] == "qwen_hybrid"]
+    donors, transfers = hybrid
+    assert donors["keep_codes"] is True  # a donor take is kept as a performance
+    assert transfers["keep_codes"] is False
+    assert len(donors["items"]) == 6  # four donor candidates for a whisper, two for a laugh
+    whisper_donor, laugh_donor = donors["items"][0], donors["items"][4]
+    assert whisper_donor["profile_id"].startswith("draft-")  # a whisper: a voice designed for the line
+    assert "voiceless whisper" in whisper_donor["instruct"]
+    assert "expression" not in whisper_donor
+    assert laugh_donor["expression"] == {"asset": "laugh-m", "books": 16, "mode": "prefix"}  # a laugh: a heard event in front
+    assert laugh_donor["speaker"] == {"sources": [{"preset": "ryan"}]}  # ... on a native speaker of the work's language
+    donor_ids = {g for g in creator.vb.generations if creator.vb.generations[g]["text"] == whisper["spoken_text"] and creator.vb.generations[g]["engine"] == "qwen_hybrid"}
+    for item in transfers["items"]:
+        assert item["expression"]["books"] == 2
+        assert item["expression"]["mode"] == "replay"
+    assert transfers["items"][0]["expression"]["generation_id"] in donor_ids
+    assert transfers["items"][0]["profile_id"] == whisper["takes"][0]["profile_id"]  # on the cast voice
+
+    take = st.take(whisper, whisper["pick"])
+    assert take["method"] == "performance"
+    assert take["event"] == "whisper"
+    assert take["donor"]["kind"] == "designed"
+    assert any(r["code"] == "expressive" and r["level"] == "ear" for r in take["screen"]["reasons"])  # always for the user's ears
+    assert st.take(laugh, laugh["pick"])["donor"]["kind"] == "event"
+    assert st.take(plain, plain["pick"]).get("method") is None
+
+    # nothing is performed twice, and an event can be taken away again: only that line is re-rendered
+    before = creator.vb.counter
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    assert creator.vb.counter == before
+    creator.update_segments(work_id, part_id, {"ids": [whisper["id"]], "patch": {"direction": {"event": None}}})
+    part = creator.part(work_id, part_id)["part"]
+    assert [s["state"]["state"] for s in part["segments"]] == ["stale", "ok", "ok"]
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    assert creator.vb.counter == before + 2  # a very short line gets two candidates
+    assert creator.vb.batches[-1]["engine"] == "qwen_custom_voice"
+
+    # a note can ask for an event
+    wait_for(creator, creator.revise(work_id, part_id, {"note": "whisper this", "segments": [plain["id"]], "apply": True})["job"])
+    last = creator.part(work_id, part_id)["part"]["segments"][2]
+    assert last["direction"]["event"] == "whisper"
+    assert st.take(last, last["pick"])["method"] == "performance"
+
+
+def test_without_the_expressive_method_the_line_is_directed_speech_and_says_so(creator):
+    creator.vb.expressive = False
+    made = creator.create({"title": "On air", "text": SCRIPT, "auto": True})
+    wait_for(creator, made["job"])
+    part = creator.part(made["work_id"], made["part_id"])["part"]
+    whisper = part["segments"][0]
+    take = st.take(whisper, whisper["pick"])
+    assert take["method"] == "directed-fallback"
+    assert take["engine"] == "qwen_custom_voice"
+    assert take["instruct"].startswith("Whisper softly")
+    assert any(r["code"] == "expressive_unavailable" for r in take["screen"]["reasons"])
+    assert whisper["state"]["state"] == "ok"  # rendered, flagged - not left in limbo
+    assert not any(b["engine"] == "qwen_hybrid" for b in creator.vb.batches)
+
+    # the work can switch the method off: the event is then simply not used
+    creator.update_work(made["work_id"], {"settings": {"expressive": "off"}})
+    whisper = creator.part(made["work_id"], made["part_id"])["part"]["segments"][0]
+    assert whisper["state"]["engine"] == "qwen_custom_voice"
+    assert whisper["state"]["event"] == ""
+
+
+def test_a_donor_that_does_not_whisper_is_not_transferred(creator):
+    """First real run: a half-voiced donor, transferred, came out as ordinary speech. Such a line is directed instead."""
+    creator.vb.voiced_donors = True
+    made = creator.create({"title": "On air", "text": SCRIPT, "auto": True})
+    wait_for(creator, made["job"])
+    whisper, laugh, _plain = creator.part(made["work_id"], made["part_id"])["part"]["segments"]
+    take = st.take(whisper, whisper["pick"])
+    assert take["method"] == "directed-fallback"
+    reason = next(r for r in take["screen"]["reasons"] if r["code"] == "expressive_unavailable")
+    assert "really whispered" in reason["message"]
+    assert not any(item.get("expression", {}).get("generation_id") and item["text"] == whisper["spoken_text"]
+                   for batch in creator.vb.batches for item in batch["items"])  # nothing was transferred for the whisper
+    assert st.take(laugh, laugh["pick"])["method"] == "performance"  # the laugh beside it is still performed
+
+
+def test_another_take_falls_back_on_a_donor_that_worked_before(creator):
+    """Donors are a draw. When a retake finds none, the donor of the earlier good take performs again - not directed speech."""
+    made = creator.create({"title": "On air", "text": SCRIPT, "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    whisper = creator.part(work_id, part_id)["part"]["segments"][0]
+    first = st.take(whisper, whisper["pick"])
+    creator.vb.voiced_donors = True
+    wait_for(creator, creator.produce(work_id, part_id, {"segments": [whisper["id"]], "force": True})["job"])
+    whisper = creator.part(work_id, part_id)["part"]["segments"][0]
+    again = st.take(whisper, whisper["pick"])
+    assert again["id"] != first["id"]
+    assert again["method"] == "performance"
+    assert again["donor"]["take"] == first["donor"]["take"]
+
+
+def test_whispers_are_told_from_quiet_speech():
+    rate = 24000
+    t = np.arange(rate * 2) / rate
+    voiced = (0.3 * np.sin(2 * np.pi * 140 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))).astype(np.float32)
+    whisper = (np.random.default_rng(3).standard_normal(rate * 2) * 0.05).astype(np.float32)
+    assert sc.voiced_ratio(voiced, rate) > 0.8
+    assert sc.voiced_ratio(whisper, rate) < 0.1
+    spoken = sc.judge({"speech_s": 2.0, "finite": True}, "Is it on?", "Is it on?", "en", event="whisper", voiced=0.7)
+    assert any(r["code"] == "not_whispered" for r in spoken["reasons"])
+    real = sc.judge({"speech_s": 2.0, "finite": True}, "Is it on?", "Is it on?", "en", event="whisper", voiced=0.05)
+    assert [r["code"] for r in real["reasons"]] == ["expressive"]
+    laughed = sc.judge({"speech_s": 3.0, "finite": True}, "It has been on for an hour.", "Haha, it has been on for an hour.", "en", event="laugh")
+    assert not any(r["code"] == "added_sound" for r in laughed["reasons"])  # the laugh was asked for
+    assert mx.register_of({"event": "whisper", "instruct": "Secretive."}) == "whisper"

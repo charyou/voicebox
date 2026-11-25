@@ -11,10 +11,14 @@ export type WorkKind = 'story' | 'book' | 'podcast' | 'drama' | 'other';
 export type SegmentRole = 'speech' | 'narration' | 'tag' | 'heading' | 'stage';
 export type SegmentStateName = 'silent' | 'unvoiced' | 'missing' | 'pending' | 'stale' | 'ok';
 
+export type ExpressiveEvent = 'whisper' | 'laugh' | 'cry';
+
 export interface Direction {
   emotion?: string;
   intensity?: number;
   instruct?: string;
+  /** A real whisper, a laugh or crying, performed by the experimental expressive method. */
+  event?: ExpressiveEvent | null;
 }
 
 export interface ScreenReason {
@@ -35,6 +39,10 @@ export interface Take {
   duration?: number;
   error?: string | null;
   transcript?: string | null;
+  /** How the take was made when it is not an ordinary render. */
+  method?: 'performance' | 'directed-fallback';
+  event?: ExpressiveEvent;
+  donor?: { take: string; kind: 'designed' | 'event'; label: string; screen?: string };
   screen?: { level: 'ok' | 'warn' | 'fail'; reasons: ScreenReason[]; measures?: Record<string, number>; words_checked?: boolean };
 }
 
@@ -58,7 +66,7 @@ export interface Segment {
   takes: Take[];
   pick: string | null;
   previous_pick?: string | null;
-  state: { state: SegmentStateName; engine?: string; directed?: boolean; level?: 'ok' | 'warn' | 'fail'; why?: string };
+  state: { state: SegmentStateName; engine?: string; directed?: boolean; level?: 'ok' | 'warn' | 'fail'; why?: string; event?: string };
 }
 
 export interface Scene {
@@ -171,7 +179,7 @@ export interface Work {
   bible: { premise: string; style: string; narration: string; format: string; notes: string; locked?: string[] };
   characters: Character[];
   parts: WorkPartEntry[];
-  settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast' };
+  settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast'; expressive?: 'on' | 'off' };
   updated_at: string;
   created_at: string;
 }
@@ -489,12 +497,22 @@ export function describeChange(change: PlanChange, names: Record<string, string>
   const parts: string[] = [];
   if (change.speaker) parts.push(`speaker → ${names[change.speaker] || change.speaker}`);
   if (change.beats?.length) parts.push(`${change.beats.length} beats: ${change.beats.map((beat) => beat.direction.emotion || 'directed').join(' → ')}`);
+  if (change.direction?.event) parts.push(EVENT_LABELS[change.direction.event]);
   if (change.direction) parts.push(change.direction.instruct ? `${change.direction.emotion || 'direction'}: ${change.direction.instruct}` : 'back to the natural delivery');
   if (change.text) parts.push('new wording');
   if (change.say) parts.push(`read as “${change.say}”`);
   if (change.gap_ms != null) parts.push(`pause ${change.gap_ms} ms before`);
   if (change.retake && !parts.length) parts.push('record again');
   return parts.join(' · ');
+}
+
+export const EVENT_LABELS: Record<ExpressiveEvent, string> = { whisper: 'whispered', laugh: 'with a laugh', cry: 'crying' };
+
+/** How a take was made, in the words the take list shows. */
+export function takeMethod(take: Pick<Take, 'engine' | 'method' | 'donor'>): string {
+  if (take.method === 'performance') return take.donor?.kind === 'event' ? 'performed · a heard event, transferred' : 'performed · a designed donor, transferred';
+  if (take.method === 'directed-fallback') return 'directed · expressive method unavailable';
+  return take.engine === 'qwen' ? 'faithful' : 'directed';
 }
 
 export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };

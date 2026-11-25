@@ -146,6 +146,8 @@ class Creator:
                     settings["speaker_tags"] = patch["settings"]["speaker_tags"]
                 if "disclosure" in patch["settings"]:
                     settings["disclosure"] = str(patch["settings"]["disclosure"] or "")[:200]
+                if patch["settings"].get("expressive") in {"on", "off"}:
+                    settings["expressive"] = patch["settings"]["expressive"]
                 if patch["settings"].get("render") in {"safe", "fast"}:
                     settings["render"] = patch["settings"]["render"]
                 if "pace" in patch["settings"]:
@@ -344,6 +346,11 @@ class Creator:
                             current[key] = patch["direction"][key].strip()[: director.INSTRUCT_MAX if key == "instruct" else 40]
                     if "intensity" in patch["direction"]:
                         current["intensity"] = min(5, max(1, int(patch["direction"]["intensity"])))
+                    if "event" in patch["direction"]:
+                        if patch["direction"]["event"] in director.EVENTS:
+                            current["event"] = patch["direction"]["event"]
+                        else:
+                            current.pop("event", None)
                     seg["direction"] = current
                     doc._lock(seg, "direction")
                 if "spoken" in patch:

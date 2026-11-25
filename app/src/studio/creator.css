@@ -160,6 +160,7 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 .cr-dir.bright b { background: rgba(243,186,99,.18); color: #f7cf8f; }
 .cr-dir.warm b { background: rgba(255,157,108,.16); color: #ffbc98; }
 .cr-dir.odd b { background: rgba(84,214,173,.14); color: #86e4c6; }
+.cr-event { font-style: normal; font-weight: 640; padding: 1px 8px; border-radius: 999px; border: 1px dashed rgba(104,168,255,.55); color: #9cc6ff; background: rgba(104,168,255,.08); }
 .cr-intensity { display: inline-flex; gap: 2px; }
 .cr-intensity u { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.14); text-decoration: none; }
 .cr-intensity u.on { background: currentColor; opacity: .85; }

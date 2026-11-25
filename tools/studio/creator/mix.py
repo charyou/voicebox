@@ -113,6 +113,8 @@ def register_of(direction: dict | None) -> str:
     """A coarse loudness register from a direction (for levelling only; the delivery itself is the model's)."""
     if not direction:
         return ""
+    if direction.get("event") == "whisper":
+        return "whisper"
     words = f"{direction.get('emotion', '')} {direction.get('instruct', '')}".lower()
     words = _NEGATED.sub(" ", words)  # "rather than a shout" is not a shout
     if any(w in words for w in ("whisper", "under her breath", "under his breath", "hushed", "barely audible")):

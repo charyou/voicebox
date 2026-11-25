@@ -14,6 +14,7 @@ import {
   pickedTake,
   speakerColours,
   stateLabel,
+  takeMethod,
   takeUrl,
 } from '../src/studio/creator.ts';
 
@@ -114,4 +115,9 @@ test('A director plan is described the way the review list shows it', () => {
   assert.equal(describeChange({ id: 's1', beats: [{ start: 'I', direction: { emotion: 'icy' } }, { start: 'Open', direction: { emotion: 'anger' } }] }, names), '2 beats: icy → anger');
   assert.equal(describeChange({ id: 's1', retake: true }, names), 'record again');
   assert.equal(describeChange({ id: 's1', direction: { instruct: '' } }, names), 'back to the natural delivery');
+  assert.equal(describeChange({ id: 's1', direction: { emotion: 'secretive', instruct: 'Close and quiet.', event: 'whisper' } }, names), 'whispered · secretive: Close and quiet.');
+  assert.equal(takeMethod({ engine: 'qwen_hybrid', method: 'performance', donor: { take: 't', kind: 'designed', label: 'x' } }), 'performed · a designed donor, transferred');
+  assert.equal(takeMethod({ engine: 'qwen_hybrid', method: 'performance', donor: { take: 't', kind: 'event', label: 'x' } }), 'performed · a heard event, transferred');
+  assert.equal(takeMethod({ engine: 'qwen_custom_voice', method: 'directed-fallback' }), 'directed · expressive method unavailable');
+  assert.equal(takeMethod({ engine: 'qwen' }), 'faithful');
 });

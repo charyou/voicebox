@@ -16,6 +16,8 @@ from . import text as tx
 MERGE_LIMIT = tx.MAX_ATOM_CHARS
 DIRECTED_ENGINE = "qwen_custom_voice"
 FAITHFUL_ENGINE = "qwen"
+EXPRESSIVE_ENGINE = "qwen_hybrid"  # donor and transfer run in one merged model, as in the research (server ADR-0010)
+ENGINES = (FAITHFUL_ENGINE, DIRECTED_ENGINE, EXPRESSIVE_ENGINE)
 
 
 # ── cast helpers ─────────────────────────────────────────────────────────
@@ -108,7 +110,8 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
             "kind": atom["kind"], "role": role, "start": atom["start"], "end": atom["end"], "paragraph": atom["paragraph"],
             "scene": scene_of(atom["index"]), "speaker": speaker, "alt": cast_id(note.get("alt")) if role == "speech" else None,
             "confidence": float(note.get("confidence", 1.0 if speaker else 0.0)),
-            "direction": {"emotion": note.get("emotion", ""), "intensity": int(note.get("intensity", 1)), "instruct": note.get("instruct", "")},
+            "direction": {"emotion": note.get("emotion", ""), "intensity": int(note.get("intensity", 1)), "instruct": note.get("instruct", ""),
+                          **({"event": note["event"]} if note.get("event") else {})},
             "say": note.get("say", ""), "atoms": 1, "silent": scene_title,
         }
         last = raw[-1] if raw else None
@@ -266,12 +269,27 @@ def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
     if path == "directed" and not instruct:
         instruct = NEUTRAL_INSTRUCT
     preset = voice.get("kind") == "preset"
+    event = event_of(work, seg)
+    if event and not preset:
+        # an event is a performance by a donor, transferred to this voice; the direction describes the rest
+        return {"profile_id": voice["profile_id"], "engine": EXPRESSIVE_ENGINE, "text": text, "instruct": compiled_instruct(work, seg),
+                "event": event, "language": work.get("language") or "en"}
     engine = DIRECTED_ENGINE if (instruct or preset) else FAITHFUL_ENGINE
     return {"profile_id": voice["profile_id"], "engine": engine, "text": text, "instruct": instruct if engine == DIRECTED_ENGINE else "",
             "language": work.get("language") or "en"}
 
 
+def event_of(work: dict, seg: dict) -> str:
+    """The expressive event a segment asks for (whisper, laugh, cry), unless the work switched the method off."""
+    if (work.get("settings") or {}).get("expressive") == "off":
+        return ""
+    event = (seg.get("direction") or {}).get("event") or ""
+    return event if event in director.EVENTS and seg.get("role") == "speech" else ""
+
+
 def route_fingerprint(plan: dict) -> str:
+    if plan.get("event"):
+        return st.fingerprint(plan["text"], plan["profile_id"], plan["engine"], plan["instruct"], plan["event"])
     return st.fingerprint(plan["text"], plan["profile_id"], plan["engine"], plan["instruct"])
 
 
@@ -283,7 +301,7 @@ def state(work: dict, seg: dict, paths: dict | None = None) -> dict:
     if plan is None:
         return {"state": "unvoiced"}
     wanted = route_fingerprint(plan)
-    info = {"engine": plan["engine"], "directed": plan["engine"] == DIRECTED_ENGINE, "fingerprint": wanted}
+    info = {"engine": plan["engine"], "directed": plan["engine"] != FAITHFUL_ENGINE, "fingerprint": wanted, "event": plan.get("event") or ""}
     pick = st.take(seg, seg.get("pick"))
     if pick is None:
         pending = any(t.get("status") == "pending" for t in seg.get("takes", []))
@@ -307,6 +325,8 @@ def hard(seg: dict) -> bool:
     """Lines an automatic first pass renders twice: strong deliveries and very short lines (harvest 2.2.7, 4.2)."""
     direction = seg.get("direction") or {}
     letters = sum(ch.isalnum() for ch in seg.get("text") or "")
+    if direction.get("event"):
+        return False  # an event is produced by its own method, with its own candidates
     return int(direction.get("intensity") or 1) >= 4 or mx.register_of(direction) in {"whisper", "shout"} or (0 < letters < 14 and seg.get("role") == "speech")
 
 
@@ -384,7 +404,7 @@ def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
             if points is not None:
                 targets = split_segment(part, seg["id"], points[1:])
                 for target, beat in zip(targets, change["beats"]):
-                    target["direction"] = beat["direction"]
+                    target["direction"] = {k: v for k, v in beat["direction"].items() if not (k == "event" and not v)}
                     _lock(target, "direction")
         if change.get("text") and not part.get("text_locked"):
             seg["text"], seg["edited"], seg["spoken"] = change["text"], True, None
@@ -393,7 +413,10 @@ def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
                 target["speaker"], target["role"], target["confidence"], target["alt_speaker"] = change["speaker"], "speech", 1.0, None
                 _lock(target, "speaker")
         if change.get("direction") and not change.get("beats"):
-            seg["direction"] = change["direction"]
+            direction = dict(change["direction"])
+            if "event" not in direction and (seg.get("direction") or {}).get("event"):
+                direction["event"] = seg["direction"]["event"]  # a note about the delivery keeps the event
+            seg["direction"] = {k: v for k, v in direction.items() if not (k == "event" and not v)}
             _lock(seg, "direction")
         if change.get("say"):
             seg["spoken"] = change["say"]

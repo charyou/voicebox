@@ -163,17 +163,45 @@ def measure(samples, rate: int) -> dict:
     return out
 
 
+def voiced_ratio(samples, rate: int) -> float:
+    """Share of the active speech that is voiced (has a pitch). A real whisper is voiceless: about 0.0-0.3; ordinary
+    speech 0.5-0.8. Normalised autocorrelation per 40 ms frame, pitch range 70-400 Hz."""
+    import numpy as np
+
+    y = np.asarray(samples, dtype=np.float32)
+    size, hop = int(rate * 0.04), int(rate * 0.02)
+    if len(y) < size * 3:
+        return 0.0
+    count = 1 + (len(y) - size) // hop
+    frames = np.stack([y[k * hop: k * hop + size] for k in range(count)])
+    frames = frames - frames.mean(axis=1, keepdims=True)
+    energy = np.sqrt((frames ** 2).mean(axis=1))
+    active = energy > max(1e-4, 0.1 * float(np.percentile(energy, 95)))
+    if not active.any():
+        return 0.0
+    frames = frames[active] * np.hanning(size)
+    spectrum = np.fft.rfft(frames, n=2 * size, axis=1)
+    auto = np.fft.irfft(np.abs(spectrum) ** 2, axis=1)[:, :size]
+    auto = auto / (auto[:, :1] + 1e-9)
+    low, high = int(rate / 400), int(rate / 70)
+    peak = auto[:, low:high].max(axis=1)
+    return round(float((peak > 0.45).mean()), 3)
+
+
 # ── verdict ──────────────────────────────────────────────────────────────
 
 
 def judge(measures: dict, text: str, transcript: str | None, language: str = "en", *, similarity: float | None = None,
-          strong: bool = False, quiet: bool = False, truncated: bool = False, strict_words: bool = False) -> dict:
+          strong: bool = False, quiet: bool = False, truncated: bool = False, strict_words: bool = False,
+          event: str = "", extra_s: float = 0.0, voiced: float | None = None) -> dict:
     """The verdict on one take.
 
     ``strong``: an intense delivery was asked for (no measure can tell whether it landed: flagged for the ear).
     ``quiet``: whispered or very soft (the speaker measure is meaningless there).
     ``truncated``: the server's runaway guard cut the take.
     ``strict_words``: the take comes from the fast render mode, which can drop words: a doubtful word is a failure.
+    ``event``: the take was asked to whisper, laugh or cry (experimental expressive method); ``extra_s`` is the
+    length of a forced event before the words; ``voiced`` the voiced share of the speech (for whispers).
     """
     reasons: list[dict] = []
 
@@ -191,7 +219,7 @@ def judge(measures: dict, text: str, transcript: str | None, language: str = "en
             add("fail", "truncated", "The model ran on and the take was cut off.")
         if letters >= 12 and pace > 30:
             add("fail", "too_fast", "Far too short for this text: words are probably missing.")
-        elif letters >= 4 and spoken > letters / 4.0 + 6.0:
+        elif letters >= 4 and spoken > letters / 4.0 + 6.0 + extra_s:
             add("fail", "runaway", "Far too long for this text: the model added sounds or words.")
         elif letters >= 40 and pace < 6.5:
             add("warn", "slow", "Very slow for this text.")
@@ -205,7 +233,7 @@ def judge(measures: dict, text: str, transcript: str | None, language: str = "en
         short = error["ref_words"] <= 4
         worst = min(error["wer"], error["cer"] * 2)
         extra = error["hyp_words"] - error["ref_words"]
-        if error["added_sounds"]:
+        if error["added_sounds"] and event not in {"laugh", "cry"}:  # a laugh that was asked for is not an added sound
             add("fail", "added_sound", "The voice added a sound that is not in the text (a laugh, a sigh or a filler).")
         if not transcript.strip():
             add("fail" if not short else "warn", "no_words", "No words were recognised in the take.")
@@ -222,8 +250,15 @@ def judge(measures: dict, text: str, transcript: str | None, language: str = "en
         measures = {**measures, "speaker": similarity}
         if similarity < SPEAKER_FLOOR and not quiet and (measures.get("speech_s") or 0.0) >= SPEAKER_MIN_SPEECH_S:
             add("warn", "speaker", "May not sound like the cast voice.")
+    if event == "whisper" and voiced is not None:
+        measures = {**measures, "voiced": voiced}
+        if voiced > 0.4:
+            add("warn", "not_whispered", "Sounds voiced rather than whispered.")
     level = "fail" if any(r["level"] == "fail" for r in reasons) else ("warn" if reasons else "ok")
-    if strong and level != "fail":
+    if event and level != "fail":
+        add("ear", "expressive", {"whisper": "A whisper", "laugh": "A laugh", "cry": "Crying"}.get(event, "An expressive take")
+            + " by the experimental expressive method: listen before you keep it.")
+    elif strong and level != "fail":
         add("ear", "delivery", "A strong delivery: only your ears can tell whether it landed.")
     return {"level": level, "reasons": reasons, "measures": measures}
 

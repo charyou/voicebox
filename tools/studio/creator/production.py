@@ -503,28 +503,40 @@ class Flows:
             if reused:
                 job.log(f"{reused} passage{'s' if reused != 1 else ''} already had a matching take: reused, not rendered again.")
         with self.jobs.render_lock:
-            for round_number in range(RETAKE_ROUNDS + 1):
-                job.check()
-                work, part = self.store.work(work_id), self.store.part(work_id, part_id)
-                targets = []
-                for seg in part["segments"]:
-                    if segment_ids is not None and seg["id"] not in segment_ids:
-                        continue
-                    info = doc.state(work, seg, part.get("paths"))
-                    if round_number == 0:
-                        if info["state"] in {"missing", "stale"} or (force and info["state"] == "ok") or info["state"] == "pending":
+            # One engine after the other, each with its own retake rounds: the server keeps at most two Qwen
+            # engines loaded and unloads the Base model on every switch (measured in session 26), so a job that
+            # alternated engines per round paid a model load per round.
+            rendered_any = False
+            for engine in doc.ENGINES:
+                for round_number in range(RETAKE_ROUNDS + 1):
+                    job.check()
+                    work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+                    targets = []
+                    for seg in part["segments"]:
+                        if segment_ids is not None and seg["id"] not in segment_ids:
+                            continue
+                        info = doc.state(work, seg, part.get("paths"))
+                        if info.get("engine") != engine:
+                            continue
+                        if round_number == 0:
+                            if info["state"] in {"missing", "stale"} or (force and info["state"] == "ok") or info["state"] == "pending":
+                                targets.append(seg)
+                        elif seg.get("auto_retake"):
                             targets.append(seg)
-                    elif seg.get("auto_retake"):
-                        targets.append(seg)
+                    if not targets:
+                        break
+                    rendered_any = True
+                    label = "Rendering" if round_number == 0 else f"Checking again: {len(targets)} take{'s' if len(targets) != 1 else ''} did not pass"
+                    if engine == doc.EXPRESSIVE_ENGINE:
+                        label = "Performing expressive lines" if round_number == 0 else label
+                        self._render_expressive(job, work, part, targets, language, label, reason if round_number == 0 else "auto-retake", round_number)
+                    else:
+                        self._render_round(job, work, part, targets, language, label, reason if round_number == 0 else "auto-retake", round_number, engine)
+            if not rendered_any:
+                work, part = self.store.work(work_id), self.store.part(work_id, part_id)
                 unvoiced = [s for s in part["segments"] if doc.state(work, s, part.get("paths"))["state"] == "unvoiced"]
-                if round_number == 0 and not targets:
-                    job.log("Nothing to render: every passage is up to date." if not unvoiced else
-                            f"{len(unvoiced)} passage{'s' if len(unvoiced) != 1 else ''} without a voice - cast them first.")
-                    break
-                if not targets:
-                    break
-                label = "Rendering" if round_number == 0 else f"Checking again: {len(targets)} take{'s' if len(targets) != 1 else ''} did not pass"
-                self._render_round(job, work, part, targets, language, label, reason if round_number == 0 else "auto-retake", round_number)
+                job.log("Nothing to render: every passage is up to date." if not unvoiced else
+                        f"{len(unvoiced)} passage{'s' if len(unvoiced) != 1 else ''} without a voice - cast them first.")
             self._coherence(work_id, part_id)
         job.check()
         part = self.store.part(work_id, part_id)
@@ -562,7 +574,8 @@ class Flows:
         self.store.update_part(work_id, part_id, change)
         return count[0]
 
-    def _render_round(self, job: Job, work: dict, part: dict, targets: list[dict], language: str, label: str, reason: str, round_number: int) -> None:
+    def _render_round(self, job: Job, work: dict, part: dict, targets: list[dict], language: str, label: str, reason: str, round_number: int,
+                      engine: str) -> None:
         work_id, part_id = work["id"], part["id"]
         rows: list[dict] = []
         for seg in targets:
@@ -578,8 +591,8 @@ class Flows:
         # fast mode is an explicit trade (AGENTS.md, engines): the first pass may drop words, so its words check is
         # strict and every retake runs on the proven path
         fast = (work.get("settings") or {}).get("render") == "fast" and round_number == 0
-        # one request per engine and window: neighbours render together, model switches stay rare
-        for engine in (doc.FAITHFUL_ENGINE, doc.DIRECTED_ENGINE):
+        # one request per window: neighbours render together
+        for _engine in (engine,):
             engine_rows = [row for row in rows if row["plan"]["engine"] == engine]
             for offset in range(0, len(engine_rows), MAX_ROWS_PER_REQUEST):
                 job.check()
@@ -626,6 +639,199 @@ class Flows:
                 job.check()
                 self._pick(work_id, part_id, [row["segment"] for row in window], reason, last_round=round_number == RETAKE_ROUNDS)
 
+    def _render_expressive(self, job: Job, work: dict, part: dict, targets: list[dict], language: str, label: str, reason: str,
+                           round_number: int) -> None:
+        """Whisper, laugh, cry (experimental): a donor performs the line, the cast voice takes the performance over.
+
+        Acting by demonstration (harvest 2026-11-25, idea A; server ADR-0010): pass 1 renders each line with a donor
+        that has the ability - a voice designed on the spot for the character and the event, or a voice with a heard
+        laugh or sob replayed in front - and keeps its acoustic codes; pass 2 replays the first two codebooks of the
+        best donor take on the cast voice, twice, so the pick can prefer the take that stays the speaker (H67).
+        Where the server cannot do this, the line is rendered as directed speech and says so.
+        """
+        work_id, part_id = work["id"], part["id"]
+        capabilities = self.vb.capabilities()
+        available = bool(capabilities.get("expressive_frames") and capabilities.get("hybrid_engine"))
+        assets = self.vb.expression_assets() if available else []
+        profiles = {p["id"]: p for p in self.vb.profiles()} if available else {}
+        rows = []
+        for seg in targets:
+            plan = doc.route(work, seg, part.get("paths"))
+            if plan is None:
+                continue
+            rows.append({"segment": seg["id"], "plan": plan, "fingerprint": doc.route_fingerprint(plan), "performed": available,
+                         "character": st.character(work, seg.get("speaker")) or {}})
+        if not rows:
+            return
+        if not available:
+            note = "This Voicebox server has no expressive method: rendered as directed speech."
+            job.log(f"{len(rows)} expressive line{'s' if len(rows) != 1 else ''}: {note}")
+            self._expressive_fallback(job, work, part_id, rows, language, reason, round_number, note)
+            return
+        draft_id = self._design_draft(work)
+        done = {"n": 0}
+
+        # pass 1: donors
+        donor_items, owners = [], []
+        for row in rows:
+            donor = expressive_donor(row["plan"], row["character"], assets, profiles, language, draft_id)
+            row["donor"] = donor
+            row["extra_s"] = donor["extra_s"]
+            for item in donor["items"]:
+                donor_items.append(item)
+                owners.append(row)
+        job.progress("render", f"{label}: {len(rows)} passage{'s' if len(rows) != 1 else ''} (donor performances)", 0,
+                     len(donor_items) + 2 * len(rows))
+        queued = self.vb.batch(donor_items, doc.EXPRESSIVE_ENGINE, batch_size=4, keep_codes=True,
+                               seed=_seed(work_id, part_id, "donor", str(round_number), str(time.time_ns())))
+        donor_ids = [g["id"] for g in queued["generations"]]
+
+        def donor_done(_record: dict) -> None:
+            done["n"] += 1
+            job.progress(done=done["n"])
+
+        try:
+            records = self.vb.wait(donor_ids, cancelled=job.cancelled, on_progress=donor_done)
+        finally:
+            if job.cancelled():
+                self.vb.cancel_batch(queued["batch_id"], donor_ids)
+        job.check()
+        model = self._asr()
+        fallback_rows = []
+        for row in rows:
+            candidates = []
+            for generation_id, owner in zip(donor_ids, owners, strict=True):
+                if owner is not row or (records.get(generation_id) or {}).get("status") != "completed":
+                    continue
+                wav = self.vb.audio(generation_id)
+                samples, rate = sc.read_wav(wav)
+                measures = sc.measure(samples, rate)
+                event = row["plan"]["event"]
+                verdict = sc.judge(measures, row["plan"]["text"], self.vb.transcribe(wav, language, model) if model else None, language,
+                                   event=event, extra_s=row["donor"]["extra_s"], quiet=True,
+                                   voiced=sc.voiced_ratio(samples, rate) if event == "whisper" else None)
+                candidates.append({"id": generation_id, "screen": verdict, "duration": measures["duration_s"]})
+            usable = [c for c in sc.rank(candidates) if c["screen"]["level"] != "fail"]
+            whisper = row["plan"]["event"] == "whisper"
+            if whisper:
+                # a voiced "whisper" has nothing to hand over: transferred, it came out as ordinary speech in a foreign
+                # melody (first real run: donor 0.39 voiced -> takes 0.58 and 0.67)
+                voiceless = [c for c in usable if c["screen"].get("measures", {}).get("voiced", 1.0) <= WHISPER_DONOR_VOICED]
+                if usable and not voiceless:
+                    row["fallback_note"] = "No donor really whispered this line: rendered as quiet directed speech."
+                usable = voiceless
+            if not usable:
+                # donors are a draw: before giving the event up, the donor of an earlier take of this passage that
+                # passed is transferred again (second real run: four donors in a row did not whisper where two had)
+                proven = self._proven_donor(work_id, part_id, row)
+                if proven is not None:
+                    row["donor"] = {**row["donor"], **proven["donor"]}
+                    row["extra_s"] = row["donor"]["extra_s"]
+                    row.pop("fallback_note", None)
+                    usable = [proven["take"]]
+                    job.log(f"Passage {row['segment']}: no new donor qualified - the donor of an earlier take performs it again.")
+            if usable:
+                # among usable donors a whisper that is really voiceless comes first; a laugh or a sob that runs on
+                # (a take far longer than its words) comes last
+                usable.sort(key=lambda c: (c["screen"].get("measures", {}).get("voiced", 0.0) if row["plan"]["event"] == "whisper" else 0.0,
+                                           c["screen"]["level"] != "ok", c["duration"]))
+                row["donor_take"], row["donor_candidates"] = usable[0], candidates
+            else:
+                row["performed"] = False
+                row.setdefault("fallback_note", "No donor performance passed the checks: rendered as directed speech.")
+                fallback_rows.append(row)
+        performed = [row for row in rows if row.get("donor_take")]
+
+        # pass 2: the performance on the cast voice
+        if performed:
+            job.progress(message=f"{label}: transferring {len(performed)} performance{'s' if len(performed) != 1 else ''} to the cast")
+            items, take_owners = [], []
+            for row in performed:
+                for _ in range(2):
+                    items.append({"profile_id": row["plan"]["profile_id"], "text": row["plan"]["text"], "language": language,
+                                  "expression": {"generation_id": row["donor_take"]["id"], "books": 2, "mode": "replay"}})
+                    take_owners.append(row)
+            queued = self.vb.batch(items, doc.EXPRESSIVE_ENGINE, batch_size=4,
+                                   seed=_seed(work_id, part_id, "transfer", str(round_number), str(time.time_ns())))
+            take_ids = [g["id"] for g in queued["generations"]]
+            seed = (queued["generations"][0] or {}).get("seed") if queued["generations"] else None
+
+            def remember(target: dict) -> None:
+                for row, generation_id in zip(take_owners, take_ids, strict=True):
+                    seg = st.segment(target, row["segment"])
+                    if seg is not None:
+                        seg.setdefault("takes", []).append({
+                            "id": generation_id, "at": st.now(), "status": "pending", "engine": doc.EXPRESSIVE_ENGINE, "profile_id": row["plan"]["profile_id"],
+                            "text": row["plan"]["text"], "instruct": row["plan"]["instruct"], "fingerprint": row["fingerprint"], "reason": reason, "seed": seed,
+                            "method": "performance", "event": row["plan"]["event"],
+                            "donor": {"take": row["donor_take"]["id"], "kind": row["donor"]["kind"], "label": row["donor"]["label"],
+                                      "screen": row["donor_take"]["screen"]["level"], "extra_s": row["donor"]["extra_s"]}})
+
+            self.store.update_part(work_id, part_id, remember)
+            owner_of = dict(zip(take_ids, take_owners, strict=True))
+
+            def take_done(record: dict) -> None:
+                self._finish_take(work, part_id, owner_of[record["id"]], record, language)
+                done["n"] += 1
+                job.progress(done=done["n"])
+
+            try:
+                self.vb.wait(take_ids, cancelled=job.cancelled, on_progress=take_done)
+            finally:
+                if job.cancelled():
+                    self.vb.cancel_batch(queued["batch_id"], take_ids)
+            job.check()
+            self._pick(work_id, part_id, [row["segment"] for row in performed], reason, last_round=round_number == RETAKE_ROUNDS)
+        if fallback_rows:
+            for row in fallback_rows:
+                job.log(f"Passage {row['segment']}: {row['fallback_note']}")
+            self._expressive_fallback(job, work, part_id, fallback_rows, language, reason, round_number, fallback_rows[0]["fallback_note"])
+
+    def _proven_donor(self, work_id: str, part_id: str, row: dict) -> dict | None:
+        """The donor behind an earlier performed take of this passage that passed every check, if the server still has it."""
+        seg = st.segment(self.store.part(work_id, part_id), row["segment"]) or {}
+        for take in reversed(seg.get("takes") or []):
+            donor = take.get("donor") or {}
+            if (take.get("method") != "performance" or take.get("status") != "ok" or take.get("fingerprint") != row["fingerprint"]
+                    or (take.get("screen") or {}).get("level") != "ok" or not donor.get("take")):
+                continue
+            if self.vb.has_codes(donor["take"]):
+                return {"take": {"id": donor["take"], "screen": {"level": donor.get("screen") or "ok", "measures": {}}, "duration": take.get("duration") or 0.0},
+                        "donor": {"kind": donor.get("kind") or "designed", "label": donor.get("label") or "an earlier donor",
+                                  "extra_s": float(donor.get("extra_s") or 0.0)}}
+        return None
+
+    def _expressive_fallback(self, job: Job, work: dict, part_id: str, rows: list[dict], language: str, reason: str, round_number: int, note: str) -> None:
+        """Render expressive lines as directed speech (the event named in the direction) and say so on the take."""
+        work_id = work["id"]
+        items = []
+        for row in rows:
+            row["performed"] = False
+            row.setdefault("fallback_note", note)
+            instruct = f"{EVENT_DIRECTIONS.get(row['plan']['event'], '')} {row['plan']['instruct']}".strip()
+            items.append({"profile_id": row["plan"]["profile_id"], "text": row["plan"]["text"], "language": language, "instruct": instruct})
+        queued = self.vb.batch(items, doc.DIRECTED_ENGINE, batch_size=4, seed=_seed(work_id, part_id, "fallback", str(round_number), str(time.time_ns())))
+        ids = [g["id"] for g in queued["generations"]]
+
+        def remember(target: dict) -> None:
+            for row, item, generation_id in zip(rows, items, ids, strict=True):
+                seg = st.segment(target, row["segment"])
+                if seg is not None:
+                    seg.setdefault("takes", []).append({
+                        "id": generation_id, "at": st.now(), "status": "pending", "engine": doc.DIRECTED_ENGINE, "profile_id": row["plan"]["profile_id"],
+                        "text": row["plan"]["text"], "instruct": item["instruct"], "fingerprint": row["fingerprint"], "reason": reason,
+                        "method": "directed-fallback", "event": row["plan"]["event"]})
+
+        self.store.update_part(work_id, part_id, remember)
+        owner_of = dict(zip(ids, rows, strict=True))
+        try:
+            self.vb.wait(ids, cancelled=job.cancelled, on_progress=lambda record: self._finish_take(work, part_id, owner_of[record["id"]], record, language))
+        finally:
+            if job.cancelled():
+                self.vb.cancel_batch(queued["batch_id"], ids)
+        job.check()
+        self._pick(work_id, part_id, [row["segment"] for row in rows], reason, last_round=True)
+
     def _finish_take(self, work: dict, part_id: str, row: dict, record: dict, language: str, strict_words: bool = False) -> None:
         """Fetch, cache and screen one finished take, then write the verdict into the part."""
         generation_id = record["id"]
@@ -642,13 +848,21 @@ class Flows:
                 register = mx.register_of(direction)
                 model = self._asr()
                 transcript = self.vb.transcribe(wav, language, model) if model else None
-                directed = row["plan"]["engine"] == doc.DIRECTED_ENGINE
+                event = row["plan"].get("event") or ""
+                directed = row["plan"]["engine"] != doc.FAITHFUL_ENGINE
                 long_enough = measures["speech_s"] >= sc.SPEAKER_MIN_SPEECH_S  # the speaker measure means nothing on a short take
                 similarity = self.vb.similarity(generation_id, row["plan"]["profile_id"]) if (directed and long_enough) else None
-                truncated = any("frame cap" in str(event).lower() or "runaway" in str(event).lower() for event in record.get("runtime_events") or [])
+                # a replayed performance is cut at the donor's length by design: the frame cap is not a runaway there
+                truncated = not event and any("frame cap" in str(note).lower() or "runaway" in str(note).lower() for note in record.get("runtime_events") or [])
                 verdict = sc.judge(measures, row["plan"]["text"], transcript, language, similarity=similarity,
                                    strong=int(direction.get("intensity") or 1) >= 4 or register in {"whisper", "shout"},
-                                   quiet=register == "whisper", truncated=truncated, strict_words=strict_words)
+                                   quiet=register == "whisper" or bool(event), truncated=truncated, strict_words=strict_words,
+                                   event=event if row.get("performed", True) else "", extra_s=float(row.get("extra_s") or 0.0),
+                                   voiced=sc.voiced_ratio(samples, rate) if event == "whisper" else None)
+                if event and not row.get("performed", True):
+                    verdict["reasons"].append({"level": "warn", "code": "expressive_unavailable", "message": row.get("fallback_note") or
+                                               "The expressive method was not available: rendered as directed speech."})
+                    verdict["level"] = "warn" if verdict["level"] == "ok" else verdict["level"]
                 if transcript is None:
                     verdict["words_checked"] = False
                 update = {"status": "ok", "duration": measures["duration_s"], "screen": verdict, "transcript": transcript, "error": None}
@@ -817,6 +1031,70 @@ class Flows:
             job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes.")
             job.result(cut=cut_id, duration=sheet["duration"])
         return record
+
+
+EVENT_DIRECTIONS = {
+    # directed speech when no performance is available; the directions the research takes were made with
+    "whisper": "Whisper softly and secretively, very quiet and breathy.",
+    "laugh": "Start with a short laugh, then speak while laughing, amused and delighted.",
+    "cry": "Speak in a sad, broken voice, slow, sobbing and close to tears.",
+}
+EVENT_DESCRIPTIONS = {
+    "whisper": "Whispering the whole time: a real voiceless whisper without any voiced tone, breathy, very quiet, close to the listener, secretive.",
+    "laugh": "Laughing: bursts into a short real laugh first, then keeps speaking through the laughter, amused and delighted.",
+    "cry": "Crying: speaks through sobs in a broken, tearful voice, slow, close to breaking down.",
+}
+EVENT_AFTER = {
+    "laugh": "Amused and delighted, still smiling, speaking clearly right after the laugh.",
+    "cry": "Sad and broken, close to tears, speaking slowly through the sob.",
+}
+EVENT_REGISTERS = {"laugh": "laugh", "cry": "sob"}
+WHISPER_DONOR_VOICED = 0.3  # voiced share above which a donor is not a whisper (research whispers 0.06-0.08, speech 0.44-0.96)
+NATIVE_PRESETS = {("en", "m"): "ryan"}  # built-in speakers that are native in a language (CustomVoice speaker table)
+LANGUAGE_NAMES = {"en": "English", "de": "German", "fr": "French", "es": "Spanish", "it": "Italian", "pt": "Portuguese", "nl": "Dutch",
+                  "ja": "Japanese", "zh": "Chinese", "ko": "Korean", "ru": "Russian"}
+
+
+def expressive_donor(plan: dict, character: dict, assets: list[dict], profiles: dict[str, dict], language: str, draft_id: str) -> dict:
+    """Who performs an expressive line before the cast voice takes it over.
+
+    * a **heard event** (a laugh, a sob from the asset library) replayed in front of a donor voice that speaks the
+      work's language natively - the asset's own voice, or a built-in native speaker - when one of the right gender exists;
+    * otherwise a **designed donor**: a voice described for this character and this event, rendered once. This is the
+      only path for a whisper (the research found whispering by example, not by a prefix) and the fallback for the rest.
+
+    Returns ``{"items": batch rows (the candidates), "kind", "label", "extra_s"}``; the rows are rendered on the Hybrid
+    with kept codes.
+    """
+    event = plan["event"]
+    gender = character.get("gender") if character.get("gender") in {"f", "m"} else ""
+    register = EVENT_REGISTERS.get(event)
+    if register:
+        fitting = [a for a in assets if a.get("register") == register and a.get("kind") == "event" and (not gender or a.get("gender") == gender)]
+        # a clear but compact event: about 1.5-2 s (first real run: a 2.7 s laugh set the whole line laughing)
+        fitting.sort(key=lambda a: abs(float(a.get("seconds") or 0.0) - 1.7))
+        for asset in fitting:
+            expression = {"asset": asset["id"], "books": 16, "mode": "prefix"}
+            extra = float(asset.get("seconds") or 0.0)
+            after = f"{EVENT_AFTER[event]} {plan.get('instruct') or ''}".strip()  # the event is there: direct what follows it
+            voice = profiles.get(asset.get("voice_profile_id") or "")
+            if voice is not None and voice.get("language") == language and voice.get("voice_type") == "cloned":
+                item = {"profile_id": voice["id"], "text": plan["text"], "language": language, "instruct": after, "expression": expression}
+                return {"items": [item, dict(item)], "kind": "event", "label": f"{asset.get('label')} on {voice.get('name')}", "extra_s": extra}
+            preset = NATIVE_PRESETS.get((language, asset.get("gender") or ""))
+            if preset:
+                item = {"profile_id": plan["profile_id"], "text": plan["text"], "language": language, "instruct": after,
+                        "speaker": {"sources": [{"preset": preset}]}, "expression": expression}
+                return {"items": [item, dict(item)], "kind": "event", "label": f"{asset.get('label')} on the built-in speaker {preset}", "extra_s": extra}
+    who = {"f": "A woman", "m": "A man"}.get(gender, "A person")
+    age = f", {character['age']}" if character.get("age") else ""
+    native = f"native {LANGUAGE_NAMES.get(language, language)} speaker"
+    voice_idea = (character.get("voice_brief") or "")[:260]
+    full = f"{who}{age}, {native}. {EVENT_DESCRIPTIONS[event]} {voice_idea}".strip()
+    lean = f"{who}{age}, {native}. {EVENT_DESCRIPTIONS[event]}"  # nothing that competes with the event
+    descriptions = [lean, lean, full, full] if event == "whisper" else [full, lean]
+    return {"items": [{"profile_id": draft_id, "text": plan["text"], "language": language, "instruct": d[:1900]} for d in descriptions],
+            "kind": "designed", "label": "a voice designed for this line", "extra_s": 0.0}
 
 
 def _plain_interpretation(atoms: list[dict]) -> tuple[dict, dict[int, dict]]:

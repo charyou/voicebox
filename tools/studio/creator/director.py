@@ -28,6 +28,7 @@ WINDOW_ATOMS = 24
 WINDOW_OVERLAP = 6
 PARALLEL_CALLS = 4
 INSTRUCT_MAX = 240
+EVENTS = ("whisper", "laugh", "cry")  # performed by the experimental expressive method (server ADR-0010)
 
 SPEECH_MODEL_NOTES = """How the speech models behave (write directions for them, not for a human actor):
 - A direction is English, one or two short sentences, even when the text is in another language.
@@ -38,7 +39,12 @@ SPEECH_MODEL_NOTES = """How the speech models behave (write directions for them,
 - The words carry as much as the direction: a direction that contradicts its line gives a weak, mixed result.
 - Strong directions pull a cloned voice away from sounding like itself; ask for exactly as much as the moment needs.
 - Lines without a direction are rendered faithfully in the voice's natural tone - the right choice for calm
-  narration and neutral lines. Give a direction only where the delivery should audibly differ from that."""
+  narration and neutral lines. Give a direction only where the delivery should audibly differ from that.
+- Three events are the exception to "no sounds": a real WHISPER (the whole line voiceless), a LAUGH (a laugh,
+  then the line spoken while still amused) and CRYING (the line spoken through sobs). They are performed by a
+  separate experimental method and are requested with the event field, never by describing them in a direction.
+  Use an event only where the text itself calls for it ("she whispered", "(laughing)", "he sobbed") or the author
+  asks; it is slower to produce and less reliable than a direction."""
 
 INTENSITY = "Intensity n: 1 neutral, 2 light colour, 3 clearly emotional, 4 strong, 5 extreme (rare)."
 
@@ -112,6 +118,7 @@ _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST
    "r": "speech" | "narration" | "tag" | "heading" | "stage",
    "e": "one or two words for the emotion or attitude", "n": intensity 1-5,
    "d": "the direction for the speech model" (omit for neutral lines),
+   "x": "whisper" | "laugh" | "cry" (an event, only where the text calls for one; omit otherwise),
    "c": your confidence in the speaker, 0-1 (omit when certain), "alt": "second most likely speaker" (only when c < 0.7),
    "say": "reading form" (only when the written form would be read aloud wrongly)}]"""
 
@@ -287,6 +294,8 @@ def normalise_lines(reply: dict, atoms: list[dict], resolve) -> dict[int, dict]:
                       "alt": resolve(str(raw.get("alt") or "")) if raw.get("alt") else None}
         if role == "speech" and speaker is None:
             annotation["confidence"] = 0.0
+        if raw.get("x") in EVENTS and role == "speech":
+            annotation["event"] = raw["x"]
         say = _clip(raw.get("say"), 600)
         if say and close_reading(atom["text"], say):
             annotation["say"] = say
@@ -500,7 +509,9 @@ Write for the ear:
 - Every speaker has a recognisable way of talking. Keep established characters in character and in continuity with the
   earlier parts; do not contradict what is known.
 - No sound effects or music cues the production depends on, no laughter or sighs written as words ("haha", "*sighs*"):
-  the voices cannot perform them reliably. A reaction is a line of speech.
+  the voices cannot perform them reliably. A reaction is a line of speech. A whisper, a laugh or crying can be asked
+  for where the scene truly turns on it, as a parenthetical after the name - MIRA (whispering): ... / BEN (laughing): ...
+  / ANNA (crying): ... - at most two or three times in a piece.
 - Numbers, dates and abbreviations written out as they are spoken.
 - Aim for the requested length. Spoken audio runs at roughly 150 words per minute.
 - Introduce a new character only when the premise asks for one or the piece needs one, and give them a clear name.
@@ -554,6 +565,8 @@ What you can change:
   the speech model can use it: the emotion or attitude first, then the overall prosody (pace, loudness, pitch,
   energy), at most about 18 words - "Disappointed and a little hurt, quiet and slow, sinking at the end." No
   word-by-word acting notes. An empty "instruct" returns the line to the voice's natural, undirected delivery.
+  Add "event": "whisper" | "laugh" | "cry" inside a direction when the author wants the line really whispered,
+  laughed or cried ("event": "none" removes one); the direction then describes the rest of the delivery.
 - "beats": split one line into consecutive beats, each with its own direction, when the delivery has to develop inside
   the line (anger that collapses into tears, a calm start before a shout). Give each beat's "start": the first words of
   the beat copied exactly from the line; the first beat starts at the line's first word. Two or three beats at most.
@@ -680,7 +693,12 @@ def _direction(raw: Any) -> dict | None:
         intensity = min(5, max(1, int(raw.get("intensity", 2))))
     except (TypeError, ValueError):
         intensity = 2
-    return {"emotion": _clip(raw.get("emotion"), 40).lower(), "intensity": intensity, "instruct": _clip(raw.get("instruct"), INSTRUCT_MAX)}
+    direction = {"emotion": _clip(raw.get("emotion"), 40).lower(), "intensity": intensity, "instruct": _clip(raw.get("instruct"), INSTRUCT_MAX)}
+    if raw.get("event") in EVENTS:
+        direction["event"] = raw["event"]
+    elif raw.get("event") in {"none", ""} and "event" in raw:
+        direction["event"] = None
+    return direction
 
 
 def split_points(text: str, starts: list[str]) -> list[int] | None:
