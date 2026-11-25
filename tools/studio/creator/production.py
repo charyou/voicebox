@@ -892,7 +892,7 @@ class Flows:
                 wanted = doc.route_fingerprint(plan)
                 fresh = [t for t in seg.get("takes", []) if t.get("fingerprint") == wanted and t.get("status") in {"ok", "failed"}]
                 usable = [t for t in sc.rank([t for t in fresh if t.get("status") == "ok"]) if (t.get("screen") or {}).get("level") != "fail"]
-                newest_reason = max((t for t in fresh), key=lambda t: t.get("at", ""), default={}).get("reason")
+                newest_reason = fresh[-1].get("reason") if fresh else None  # takes are appended in the order they were asked for
                 drifted = bool(usable) and not last_round and not seg.get("identity_retaken") and all(
                     any(r.get("code") == "speaker" for r in (t.get("screen") or {}).get("reasons", [])) for t in usable)
                 if drifted:

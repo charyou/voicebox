@@ -311,6 +311,33 @@ def test_reading_form_keeps_the_words_and_drops_what_is_not_spoken():
     assert tx.detect_language("Das ist nicht der Weg, und er weiß es.") == "de"
 
 
+def test_a_write_waits_for_a_reader_instead_of_failing(tmp_path, monkeypatch):
+    """Windows refuses to replace a file that is open elsewhere; a production must not die of a page reload."""
+    import os
+
+    target = tmp_path / "part.json"
+    st.atomic_write(target, "{}")
+    real, calls = os.replace, {"n": 0}
+
+    def busy(source, destination):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise PermissionError(5, "Zugriff verweigert")
+        real(source, destination)
+
+    monkeypatch.setattr(st.os, "replace", busy)
+    monkeypatch.setattr(st.time, "sleep", lambda _s: None)
+    st.atomic_write(target, '{"ok": true}')
+    assert st.read_json(target) == {"ok": True}
+    assert list(tmp_path.iterdir()) == [target]  # no temporary file left behind
+
+    calls["n"] = -100  # busy for good: the error surfaces and the temporary file is removed
+    monkeypatch.setattr(st.os, "replace", lambda _a, _b: (_ for _ in ()).throw(PermissionError(5, "busy")))
+    with pytest.raises(PermissionError):
+        st.atomic_write(target, "{}")
+    assert list(tmp_path.iterdir()) == [target]
+
+
 def test_hard_wrapped_text_with_untidy_quotes_is_read_as_paragraphs():
     """A page copied from a PDF: lines broken mid-sentence, no blank lines, straight opening and curly closing marks."""
     import textwrap

@@ -66,25 +66,52 @@ def default_root() -> Path:
     return Path(override) if override else Path(__file__).resolve().parents[3] / "data" / "studio-creator"
 
 
+BUSY_WAITS = (0.02, 0.05, 0.1, 0.2, 0.4, 0.8, 1.2)  # seconds; about 2.8 s in all
+
+
+def _replace(temporary: Path, path: Path) -> None:
+    """``os.replace`` that waits for a reader to let go.
+
+    On Windows a file cannot be replaced while anything has it open - the page polling the part in another thread,
+    a second Studio, a backup, a virus scanner. That is a matter of milliseconds, so the write waits instead of
+    failing (a production was lost to exactly this on 2026-11-25).
+    """
+    for wait in (*BUSY_WAITS, None):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if wait is None:
+                temporary.unlink(missing_ok=True)
+                raise
+            time.sleep(wait)
+
+
 def atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
+    _replace(temporary, path)
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     temporary.write_bytes(data)
-    os.replace(temporary, path)
+    _replace(temporary, path)
 
 
 def read_json(path: Path) -> Any:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    for wait in (*BUSY_WAITS[:4], None):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except PermissionError:  # being replaced right now (Windows): look again in a moment
+            if wait is None:
+                return None
+            time.sleep(wait)
+        except (OSError, ValueError):
+            return None
+    return None
 
 
 def fingerprint(*parts: Any) -> str:
