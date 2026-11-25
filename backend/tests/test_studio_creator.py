@@ -292,6 +292,35 @@ def test_reading_form_keeps_the_words_and_drops_what_is_not_spoken():
     assert tx.detect_language("Das ist nicht der Weg, und er weiß es.") == "de"
 
 
+def test_hard_wrapped_text_with_untidy_quotes_is_read_as_paragraphs():
+    """A page copied from a PDF: lines broken mid-sentence, no blank lines, straight opening and curly closing marks."""
+    import textwrap
+
+    paragraphs = [
+        "Chapter 1 – The Lamp.",  # noqa: RUF001 (a book's own dash)
+        "Mr. Hale lived at number nine, and he was proud to say that nothing unusual had ever happened there, thank you very much.",
+        'One evening the lamp in the hall went out. "Not again,” said Mr. Hale, who disliked surprises. "It was new in March.”',
+        "“Then it is not the lamp,” said his wife. She had been waiting for this for some time, and she was not at all sorry.",
+    ]
+    newline = chr(10)
+    wrapped = newline.join(newline.join(textwrap.wrap(p, 46)) for p in paragraphs)
+    assert newline * 2 not in wrapped
+    text, atoms = tx.atomize(wrapped)
+    assert tx.check_coverage(text, [(a.start, a.end) for a in atoms])["ok"]
+    assert [a.kind for a in atoms] == ["heading", "prose", "prose", "quote", "prose", "quote", "quote", "prose"]
+    assert len({a.paragraph for a in atoms}) == 4  # four paragraphs, not one per line
+    narration = atoms[1]
+    assert newline in narration.text  # the source stays as it was pasted ...
+    assert tx.spoken_text(narration.text) == paragraphs[1]  # ... and is read as one flowing sentence
+    assert tx.spoken_text(atoms[3].text, "quote") == "Not again."  # mixed marks still close a quotation
+    assert tx.spoken_text(atoms[6].text, "quote") == "Then it is not the lamp."
+    assert all('"' not in tx.spoken_text(a.text, a.kind) and "”" not in tx.spoken_text(a.text, a.kind) for a in atoms)
+    verse = newline.join(["Roses are red", "Violets are blue", "Sugar is sweet", "And so are you"])
+    assert [tx.spoken_text(a.text) for a in tx.atomize(verse)[1]] == ["Roses are red, Violets are blue, Sugar is sweet, And so are you"]
+    lines = newline.join(["First sentence here.", "Second sentence here.", "Third one follows.", "And a fourth."])
+    assert len(tx.atomize(lines)[1]) == 4
+
+
 def test_german_quotes_are_found():
     _text, atoms = tx.atomize("„Guten Morgen“, sagte Anna. „Ich hab’s gewusst.“")  # noqa: RUF001 - the typographic character is the test input
     assert [a.kind for a in atoms] == ["quote", "prose", "quote"]

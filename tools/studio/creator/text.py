@@ -23,15 +23,10 @@ from dataclasses import asdict, dataclass
 MAX_ATOM_CHARS = 380  # about 25 s of speech: one model call, one ASR window, one comfortable retake unit
 MIN_SPLIT_CHARS = 120
 
-QUOTE_PAIRS = {
-    "curly_double": ("“", "”"),
-    "german_double": ("„", "“"),
-    "guillemet_in": ("»", "«"),
-    "guillemet_out": ("«", "»"),
-    "curly_single": ("‘", "’"),
-    "straight_double": ('"', '"'),
-    "straight_single": ("'", "'"),
-}
+# Quotation marks are scanned by family, not by exact pair: pasted and scanned texts mix straight and
+# typographic marks freely ("Hagrid,”), and what opens or closes is decided by where a mark stands.
+DOUBLE_MARKS = set('"“”„‟«»')
+SINGLE_MARKS = set("'‘’‚‹›")
 _OPEN_BEFORE = set(" \t\n([{—–-/")
 _CLOSE_AFTER = set(" \t\n.,;:!?)]}—–-…/")
 _SCRIPT_LINE = re.compile(
@@ -76,16 +71,52 @@ def normalise(text: str) -> str:
     return "\n".join(out)
 
 
+_LINE_END = ".!?…:;\"'”’»«)]"
+
+
 def _paragraphs(text: str) -> list[tuple[int, int]]:
-    """Spans of paragraphs. Blank lines separate them; a text without blank lines is one paragraph per line."""
-    spans: list[tuple[int, int]] = []
-    blank_separated = "\n\n" in text
+    """Spans of paragraphs.
+
+    Blank lines separate paragraphs (single line breaks inside one are soft wraps). A text without blank lines is
+    either one paragraph per line (every line ends a sentence) or **hard-wrapped** - copied from a PDF or an e-book,
+    lines broken mid-sentence at a fixed width. Hard-wrapped lines are joined; a new paragraph then starts after a
+    line that ends a sentence although the next word would still have fitted on it, or before a heading.
+    """
+    if "\n\n" in text:
+        spans: list[tuple[int, int]] = []
+        position = 0
+        for block in re.split(r"(\n\n)", text):
+            if block and block.strip():
+                lead = len(block) - len(block.lstrip())
+                spans.append((position + lead, position + len(block.rstrip())))
+            position += len(block)
+        return spans
+    lines: list[tuple[int, int]] = []
     position = 0
-    for block in re.split(r"(\n\n)" if blank_separated else r"(\n)", text):
-        if block and block.strip():
-            lead = len(block) - len(block.lstrip())
-            spans.append((position + lead, position + len(block.rstrip())))
-        position += len(block)
+    for line in text.split("\n"):
+        if line.strip():
+            lead = len(line) - len(line.lstrip())
+            lines.append((position + lead, position + len(line.rstrip())))
+        position += len(line) + 1
+    if len(lines) < 3:
+        return lines
+    body = [text[a:b] for a, b in lines]
+    unfinished = sum(1 for line in body[:-1] if line[-1] not in _LINE_END) / (len(body) - 1)
+    if unfinished < 0.25:
+        return lines  # one paragraph (or one verse, one script line) per line
+    width = sorted(len(line) for line in body)[int(0.95 * (len(body) - 1))]
+    spans = []
+    first = 0
+    for k in range(1, len(lines) + 1):
+        last_line = body[k - 1]
+        # the classic unwrap test: a break is meant when the next line's first word would still have fitted
+        fits = k < len(lines) and len(last_line) + 1 + len(body[k].split(" ", 1)[0]) <= width
+        ends_paragraph = k == len(lines) or (
+            last_line[-1] in _LINE_END and (fits or bool(_HEADING.match(body[k])))
+        ) or (k - 1 == first and bool(_HEADING.match(last_line)) and len(last_line) <= 120)
+        if ends_paragraph:
+            spans.append((lines[first][0], lines[k - 1][1]))
+            first = k
     return spans
 
 
@@ -107,49 +138,33 @@ def _plausible_name(name: str) -> bool:
 
 
 def primary_quote_style(text: str) -> str | None:
-    """The quotation style a prose text uses for speech (the one that most often *opens* at a word start)."""
-    counts: dict[str, int] = {}
-    for style, (opener, _closer) in QUOTE_PAIRS.items():
-        if opener == "'":
-            pattern = r"(?:^|(?<=[\s(—–]))'(?=[A-Za-zÀ-ɏ])"
-        else:
-            pattern = r"(?:^|(?<=[\s(—–]))" + re.escape(opener) + r"(?=\S)"
-        counts[style] = len(re.findall(pattern, text, flags=re.MULTILINE))
-    # an opening curly double quote is also the *closing* German one: prefer the German style when it occurs
-    if counts.get("german_double"):
-        counts["curly_double"] = 0
-    if counts.get("guillemet_in") and counts.get("guillemet_out"):
-        first_in, first_out = text.find("»"), text.find("«")
-        counts["guillemet_in" if first_out < first_in else "guillemet_out"] = 0
-    style, count = max(counts.items(), key=lambda item: item[1])
-    if count == 0:
+    """The family of marks a prose text uses for speech: ``double`` or ``single`` (the one that more often opens at
+    a word start), or ``None`` when it has no quotations."""
+    double = len(re.findall(r"(?:^|(?<=[\s(—–]))[\"“”„‟«»](?=\S)", text, flags=re.MULTILINE))
+    single = len(re.findall(r"(?:^|(?<=[\s(—–]))['‘‚](?=[A-Za-zÀ-ɏ])", text, flags=re.MULTILINE))
+    if not double and not single:
         return None
-    if style == "straight_single" and counts.get("straight_double", 0) >= count:
-        return "straight_double"
-    return style
+    return "single" if single > double else "double"
 
 
 def _quote_spans(paragraph: str, style: str) -> list[tuple[int, int]]:
     """``(start, end)`` of quotations inside one paragraph, quote marks included."""
-    opener, closer = QUOTE_PAIRS[style]
-    symmetric = opener == closer
+    marks = SINGLE_MARKS if style == "single" else DOUBLE_MARKS
     spans: list[tuple[int, int]] = []
     inside_from: int | None = None
     n = len(paragraph)
     for k, char in enumerate(paragraph):
-        if char not in (opener, closer):
+        if char not in marks:
             continue
         before = paragraph[k - 1] if k else " "
         after = paragraph[k + 1] if k + 1 < n else " "
-        if char == "'" and before.isalnum() and after.isalnum():
+        if style == "single" and before.isalnum() and after.isalnum():
             continue  # an apostrophe inside a word: don't, it's
         if inside_from is None:
-            opens = char == opener and (before in _OPEN_BEFORE or k == 0) and not after.isspace()
-            if opens:
+            if (before in _OPEN_BEFORE or k == 0) and not after.isspace():
                 inside_from = k
             continue
-        closes = char == closer and not before.isspace() and (after in _CLOSE_AFTER or k + 1 == n or not symmetric)
-        if closes:
+        if not before.isspace() and (after in _CLOSE_AFTER or k + 1 == n):
             spans.append((inside_from, k + 1))
             inside_from = None
     if inside_from is not None:  # a quotation that runs on into the next paragraph has no closing mark
@@ -283,6 +298,22 @@ def emphasised_words(text: str) -> list[str]:
     return [w for w in _CAPS_WORD.findall(text) if w not in _KEEP_CAPS]
 
 
+def _unwrap(text: str) -> str:
+    """Line breaks inside a passage: a wrapped prose line simply runs on; a verse line (short, no punctuation at its
+    end) gets the small pause its line break stands for."""
+    if "\n" not in text:
+        return text
+    lines = [line.strip() for line in text.split("\n") if line.strip()]
+    # verse: at least three short lines that each begin with a capital; a fragment of wrapped prose rarely does
+    verse = (len(lines) >= 3 and sorted(len(line) for line in lines)[len(lines) // 2] < 46
+             and all(line[:1].isupper() or not line[:1].isalpha() for line in lines[1:]))
+    out = lines[0]
+    for line in lines[1:]:
+        joiner = ", " if verse and out[-1:].isalnum() else " "
+        out = f"{out}{joiner}{line}"
+    return out
+
+
 def spoken_text(text: str, kind: str = "prose") -> str:
     """What the speech model is given for a segment.
 
@@ -298,9 +329,10 @@ def spoken_text(text: str, kind: str = "prose") -> str:
         return out.strip()
     if kind == "direction":
         return ""
+    out = _unwrap(out)
     if kind == "quote":
         out = out.strip(_EDGE_QUOTES + " ")
-        out = re.sub(r"[\"“”„«»]", "", out)  # nested quotation marks carry no sound
+    out = re.sub(r"[\"“”„‟«»]", "", out)  # quotation marks carry no sound (nested or stray)
     out = re.sub(r"\s*\((?:[^()]{1,120})\)\s*", " ", out) if kind == "line" else out
     out = re.sub(r"\[(?:[^\[\]]{1,80})\]", " ", out)
     out = re.sub(r"(?<!\w)[*_]{1,2}(\S(?:.*?\S)?)[*_]{1,2}(?!\w)", r"\1", out)
