@@ -43,10 +43,11 @@ multi-entry build (a known coupling, ADR-0001 step 5).
 | Qwen CustomVoice | `backends/qwen_custom_voice_backend.py` | Subclass of the core. Preset profiles → native speaker; cloned profiles → "directed clone": speaker vector from the reference audio + `instruct` delivery (ADR-0005). Mixed batches allowed. |
 | Speaker space + voice recipes | `services/speaker_space.py`, `routes/voices.py` | Batch rows may carry a `speaker` recipe (blend sources / sample / axis moves); resolved on the CPU encoder before rendering and stored with recipe + vector in `generations.conditioning`. Learned space (Gaussian + age/gender axes) from this installation's voices; `/voices/space[/rebuild]`, `/voices/analysis/{id}`, `/voices/similarity`. VoiceDesign uses a recipe as identity anchor (ADR-0007). |
 | Speaker vectors | `backends/qwen_speaker.py` | Model-library helpers: standalone Base speaker encoder (loads only `speaker_encoder.*`), native speaker rows, norm-preserving blend, vector-conditioned synthesis. Uses private qwen-tts 0.1.1 helpers (ledger). |
+| Forced frames (experimental) | `backends/qwen_expression.py`, `services/expression.py`, `routes/expression.py` | A batch row on the vector path (`qwen_custom_voice`, `qwen_hybrid`; `upstream` mode; not MLX) may carry an `expression`: replay the first N codebooks of a kept take (performance transfer) or play an event's frames in front (prefix). Hooks on `talker.generate` and the code predictor exist only while such a batch runs. `keep_codes` stores a take's codes next to its audio; heard events live as assets in `<data dir>/expression-assets` (`/expression/assets`, `/expression/codes/{id}`). Capability `expressive_frames`. ADR-0010; private qwen-tts internals (ledger). |
 | ROCm acceleration | `backends/qwen_optimizations.py`, `qwen_predictor_graph.py`, `qwen_talker_graph.py` | Model-generic over `model.model.talker.code_predictor`; selected per request via `optimization_mode`. |
 | Generation pipeline | `services/generation.py`, `services/task_queue.py` | One serial GPU slot. Scalar `run_generation` and `run_qwen_batch_generation(engine=…)`. VoiceDesign takes are never chunked. |
 | Profiles | `services/profiles.py`, `routes/profiles.py` | `cloned` / `preset` / `designed`; `origin` JSON provenance; `POST /profiles/from-generation`. |
-| Capabilities | `GET /studio/capabilities` (`routes/studio.py`) | Route/build level incl. `voice_design`, `profile_from_generation`, `expressive_clone`; model install state via `/models/status`. |
+| Capabilities | `GET /studio/capabilities` (`routes/studio.py`) | Route/build level incl. `voice_design`, `profile_from_generation`, `expressive_clone`, `expressive_frames`; model install state via `/models/status`. |
 | Engine guides | `backend/engine_guides/*.md`, `services/engine_guides.py`, `GET /engines/guides[/{id}]` | Versioned model knowledge (VoiceDesign descriptions, CustomVoice delivery, cloning references) for the Studio assistant and MCP agents (ADR-0006). |
 | MCP | `backend/mcp_server/tools.py` at `/mcp` | `capabilities`, `voice_guide` (incl. the `workflows` playbook), `design_voices`, `lab_takes` (typed voice recipes), `generation_status` (`wait_seconds`), `voice_analysis`, `transcribe` (also by `generation_id`), `list_takes`, `keep_voice`, `clone_voice`, `speak` (incl. `instruct`), `speaker_space`, `list_profiles`, `list_captures`; thin wrappers over the same routes/services as Studio. Server instructions, typed schemas and descriptions are the agent contract and are tested for discoverability (`backend/mcp_server/README.md`). |
 | Studio-only server routes | `routes/studio.py`, `services/podcast_jobs.py` | Podcast job snapshots, export/remix, MP3, open-folder — slated for the companion (ADR-0001 step 2). |
@@ -81,7 +82,11 @@ retakes failures, picks, and `production.cut` mixes an immutable cut (`mix.assem
 derived (`exports`). Whether a take is current is derived from the route fingerprint (`document.route`), so a
 recast or a new direction re-renders exactly the affected segments. Notes in natural language become validated
 plans (`director.normalise_revision`, `document.apply_plan`). The server sees only `voicebox-http/1` calls with
-`source: studio_creator`.
+`source: studio_creator`. A passage whose direction carries an `event` (whisper, laugh, cry; experimental,
+ADR-0010) is routed to `production._render_expressive`: donor takes on the Hybrid with kept codes, donor
+screening, then the best donor's first two codebooks replayed on the cast voice; directed speech with a visible
+reason when the server or the donors cannot do it. A production finishes one engine before the next
+(faithful → directed → expressive) because the server reloads models when engines alternate (L-2026-11-52).
 
 The other workspaces: Voice Lab (`VoiceLabPage.tsx`,
 pure logic `voiceLab.ts`) grows a voice as a family of takes: casting from an

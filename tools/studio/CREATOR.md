@@ -1,12 +1,15 @@
 # Creator — practical reference
 
 The Creator turns a text or an idea into a finished audio production and keeps every line open for direction
-afterwards. Decision record: [ADR-0009](../../docs/adr/0009-creator-work-documents-and-production.md). Export schema:
-[`docs/creator/export-format.md`](../../docs/creator/export-format.md). First field report and open questions:
-[`docs/harvest/2026-11-25-creator-first-slice.md`](../../docs/harvest/2026-11-25-creator-first-slice.md).
+afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-documents-and-production.md) (the Creator),
+[ADR-0010](../../docs/adr/0010-forced-frames-and-expressive-events.md) (whisper, laugh, crying). Export schema:
+[`docs/creator/export-format.md`](../../docs/creator/export-format.md). Field reports and open questions:
+[first slice](../../docs/harvest/2026-11-25-creator-first-slice.md),
+[expressive slice and product harvest](../../docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md).
 
 Maturity: **beta** (implemented · technically tested · two real productions run through the UI · not listened to
-by the owner yet).
+by the owner yet). Whisper, laugh and crying are **experimental** (implemented · technically tested · one real part
+of four lines, run three times · not listened).
 
 ## What a user does
 
@@ -19,6 +22,7 @@ by the owner yet).
 | A recurring show | The work *is* the format: *Cast & world* holds premise, tone, format notes and "what happened so far". *Add an episode* with a one-line premise is enough. |
 | A note after production | Select passages (or none: the whole part) → type in the director bar ("not angry, disappointed", "slow escalation, then he shouts", "this is the Hatter"). The plan is shown; *Apply and record* re-renders only its passages; the previous take stays for comparison. |
 | Manual control | Click a passage: speaker, feeling, intensity, direction, reading form, pause, split into beats, takes (play, use, another take). |
+| A whisper, a laugh, crying (experimental) | Three ways, all the same field: write it in a script (`MIRA (whispering): Is it on?`), say it in a note ("whisper this", "he laughs first"), or choose *Event* in a passage's inspector. The passage shows a chip; the take list says how each take was made ("performed · a designed donor, transferred"). *Cast & world* → *Whisper, laugh, crying* switches the method off for a work. |
 | Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. |
 
 ## Modules (`tools/studio/creator/`)
@@ -33,7 +37,7 @@ by the owner yet).
 | `voicebox.py` | HTTP client for the server (batches, history, audio, transcription, similarity, design drafts, keep voice) |
 | `screen.py` | take measures and verdicts with reasons; ranking |
 | `mix.py` | montage: trim, level, gaps, stage-direction pauses, loudness, limiter; cue sheet |
-| `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut |
+| `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut; the expressive method (`_render_expressive`, `expressive_donor`) |
 | `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP; video through `tools/studio/audiogram.py` |
 | `service.py` | the operations behind the routes (the same ones the UI uses) |
 
@@ -48,7 +52,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET/POST assistant` | provider status · settings (`provider`, `models`, `api: {base_url, model, api_key}`) |
 | `GET voices` | saved voices usable in a production, with where they are cast |
 | `POST create` | `{text | premise, title?, kind?, language?, minutes?, note?, auto}` → new work + part + pipeline job |
-| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible, settings (`speaker_tags`, `pace`, `render`, `disclosure`) · soft delete |
+| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible, settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`) · soft delete |
 | `POST works/<w>/parts` | add a chapter or episode (same body as `create`) |
 | `POST works/<w>/cast` | cast open characters (`characters?`, `note?`, `design?`) |
 | `POST/PATCH/DELETE works/<w>/characters[/<c>]` | add · edit (fields, `range`, `voice: {profile_id} | {confirm: true} | null`) · remove |
@@ -58,7 +62,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST …/parts/<p>/interpret` `{note?}` · `rewrite` `{note}` | interpret again (locked fields and takes of unchanged passages are kept) · write again |
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
-| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits · beats |
+| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`) · beats |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses) |
 | `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
 | `POST …/parts/<p>/export` `{formats, mp3_kbps?}` · `video` `{format, disclosure?}` | build exports · render a video (job) |
@@ -75,12 +79,46 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
    a shout louder); pauses follow structure and stage directions.
 5. **Ears:** strong deliveries are marked "for your ears" — no measure decides them.
 
+## Whisper, laugh, crying (experimental)
+
+A passage whose direction carries an `event` is not spoken by instruction — the served engines cannot do that —
+but **performed by a donor and taken over by the cast voice** (ADR-0010):
+
+1. *Donors* (Hybrid engine, codes kept). A whisper: four voices designed on the spot for this character and this
+   event, two of them described by nothing but the event. A laugh or a sob: a heard event from the server's asset
+   library (`GET /expression/assets`), about 1.7 s long and of the character's gender, replayed in front of a voice
+   that is native in the work's language; a designed donor when no such asset exists.
+2. *Donor check.* Words and defects as for any take; a whisper donor whose voiced share is above 0.3 is not a
+   whisper and is not used. If no new donor qualifies, the donor of an earlier take of the same passage that passed
+   is used again; if there is none, the passage is rendered as directed speech and the take says so.
+3. *Transfer.* The donor's first two codebooks are replayed on the cast voice, twice; the usual screening picks.
+4. *What the take shows.* How it was made, the donor, `not_whispered` when a "whisper" is voiced, and always "for
+   your ears": nothing measures whether a laugh is a good laugh or whether someone cries.
+
+Voices that take part: every designed or cloned cast voice. Built-in preset speakers as cast voices are rendered
+as directed speech. Languages: the donor is described as a native speaker of the work's language; heard events
+exist for German voices and are replayed on a native built-in speaker for English male characters (`ryan`) —
+other combinations use designed donors.
+
+Requirements on the server: capability `expressive_frames` (PyTorch backends), the Hybrid engine, and for heard
+events the asset library (`backend/benchmarks/export_expression_assets.py --data-dir <data dir>` imports the
+research events once). Without them every event falls back to directed speech.
+
 ## Known limits (2026-11-25)
 
-- Laughing, crying, real whispering and other events are not producible on demand: the Creator uses the served
-  engines only. Scripts written by the assistant avoid them; directions that ask for them are best-effort.
+- **Expressive events are a draw, not a guarantee** (first real results, measured, not listened — L-2026-11-53):
+  a real voiceless whisper came out on one voice in one run and not in the next (donors differ from draw to draw);
+  on a child's voice the best result was half-voiced; a transferred whisper lost a word ("Don't turn around" →
+  "Turn around") and still passed the word check; a laugh from a long asset ran on for ten seconds until a shorter
+  asset was preferred; a "crying" take is fully voiced and nothing measures whether it cries. Events inside a
+  sentence, sighs, shouts-by-example, stacked references and emotional transitions within one line are not built.
+- An expressive passage costs six to eight renders on the Hybrid (about 35 s per line, plus loading the model).
 - Production speed is bounded by the served batch path (about 3× the audio length in careful mode on the reference
-  machine, dominated by a fixed cost per batch on short lines). *Fast* rendering exists as an experimental setting.
+  machine). Part of the cost was the server unloading and reloading a model every time a production alternated
+  between the faithful and the directed engine; productions now finish one engine before the next (L-2026-11-52).
+  *Fast* rendering exists as an experimental setting.
+- Text copied from a PDF or an e-book (lines broken mid-sentence, mixed straight and curly quotes) is read as
+  paragraphs since 2026-11-25; a part interpreted before that needs *Interpret again*.
 - No word-level timings; captions inside a passage are estimated.
 - Voices have no "real person" flag on the server. The caster is told never to use a voice named after a person
   unless the author asks; exports of works with cloned voices show a reminder.

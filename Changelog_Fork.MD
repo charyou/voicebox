@@ -53,7 +53,57 @@ inference path, checkpoint or engine code changed.
 - No listening verdict. No served-path performance claim (the batch timing is one run). No PyInstaller build. The
   broad backend suite was not run (one enum value changed in `backend/models.py`; `test_studio_api.py` passed).
 - Forced-frame methods (events, stacked references, acting by demonstration) are not in the Creator; proposal in
-  the harvest, section 6.
+  the harvest, section 6. *(Superseded by part 2 below for whisper, laugh and crying.)*
+
+### Part 2 — expressive events in the served engine and the Creator; fixed cost; pasted text
+
+Branch `feature/creator-expressive-engine` (from `research/unified-hybrid-expressive` after the Creator commits
+`dfacb7e`, `6c7ae2e`). **Engine code changed** (opt-in per batch row, experimental). No checkpoint changed.
+
+Changes
+
+- **Engine: forced frames per batch row (ADR-0010).** `backends/qwen_expression.py` (performance transfer by
+  replaying the first N codebooks of a kept take; event prefix with all codebooks), wired into the vector path of
+  `qwen_custom_voice` and `qwen_hybrid` (`qwen_speaker.generate_with_speaker_embeddings`), `upstream` mode only,
+  not MLX. Contract: `QwenBatchItem.expression`, `QwenBatchRequest.keep_codes`, `/expression/assets`,
+  `/expression/codes/{id}`, capability `expressive_frames`. `backend/benchmarks/export_expression_assets.py`
+  imports heard research events into the data directory.
+- **Creator: whisper, laugh, crying as a direction (experimental).** `direction.event` set by the director (script
+  asides, prose), by a note or by hand; donor-then-transfer in `production._render_expressive`; donor gate for
+  whispers (voiced share); reuse of a donor that worked for the passage; directed fallback with a visible reason;
+  `screen.voiced_ratio` and `not_whispered`; UI chip, inspector select, take method, work setting.
+- **Creator: one engine after the other.** A production finishes an engine, retake rounds included, before the
+  next; the server reloaded a model at every change between engines (L-2026-11-52).
+- **Creator: pasted book text.** Hard-wrapped lines are unwrapped into paragraphs; quotation marks are paired by
+  family (L-2026-11-54). Found by the owner's first own text.
+
+Validation
+
+- `backend/tests/test_qwen_expression.py` 8 passed; `backend/tests/test_studio_creator.py` 22 passed; all Studio
+  test files together 88 passed; `app` typecheck clean, contract tests 50 passed; ruff clean on the new and the
+  Creator files (`backend/models.py` keeps its older annotation style).
+- Broad backend suite once in this part: 350 passed; two failures in `test_amd_gpu_detect` and `test_progress`
+  and a collection error in `test_profile_duplicate_names.py` — unrelated to the changed files, **not** checked
+  against the base commit.
+- Real server: one Creator part of four expressive lines, three runs (L-2026-11-53) — a voiceless whisper on one
+  voice in two of three runs (once through donor reuse), a half-voiced whisper on a child's voice, a laugh with
+  complete words after the asset was shortened, a "crying" take nothing can measure. **Not listened.**
+
+Not done
+
+- No listening verdict on any expressive take. No measurement of the engine order's effect. No CPU, MLX or
+  packaged-build check of the new server routes. Kept codes are not deleted with their generation. No MCP tool for
+  expressions. Events inside a sentence, stacked references and whisper by example are not in the served engine.
+
+Files (part 2): `backend/backends/qwen_expression.py`, `qwen_speaker.py`, `qwen_custom_voice_backend.py`,
+`qwen_hybrid_backend.py`, `backends/__init__.py`, `backend/models.py`, `backend/routes/expression.py`,
+`routes/generations.py`, `routes/studio.py`, `routes/__init__.py`, `backend/services/expression.py`,
+`services/generation.py`, `backend/benchmarks/export_expression_assets.py`, `backend/tests/test_qwen_expression.py`,
+`test_studio_api.py`, `test_studio_creator.py`, `tools/studio/creator/{director,document,mix,production,screen,service,text,voicebox}.py`,
+`app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`, `app/tests/creator-contracts.test.mjs`,
+`docs/adr/0010-forced-frames-and-expressive-events.md`,
+`docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`,
+`COMPATIBILITY-LEDGER.md`, `LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`, this file.
 
 ## Session 25 — 2026-11-24 — Audio North-Star showcase "Achtzehn Sekunden" with a stock comparison
 

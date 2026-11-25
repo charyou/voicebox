@@ -1,9 +1,143 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 26 (2026-11-25): the Creator, first vertical slice, exercised on two real productions
+## Current state — Session 26, part 2 (2026-11-25): whisper, laugh and crying in the served engine and the Creator (experimental); fixed cost; pasted text
 
-**Branch:** `research/unified-hybrid-expressive` (nothing committed in session 26 — the owner decides; the new files are
-staged, see "Files"). **Studio product code changed** (companion + UI) and one server enum value
+**Branch:** `feature/creator-expressive-engine`, cut from `research/unified-hybrid-expressive` after the Creator
+commits. Everything is committed locally; nothing is pushed.
+
+| Commit | Content |
+|---|---|
+| `dfacb7e`, `6c7ae2e` (on `research/unified-hybrid-expressive`) | the Creator, first slice: code and tests · documentation (part 1 below) |
+| `c9bb714` | Engine: forced frames per batch row (experimental expression, ADR-0010) |
+| `21f87b1` | Creator: hard-wrapped text and untidy quotation marks |
+| `fd73d5c` | Creator: whisper, laugh and crying as a direction; one engine after the other |
+| the documentation commit after it | ADR-0010, harvest, this handoff, learnings, changelogs, reference |
+
+**Engine code changed** — opt-in per batch row, experimental. A batch without an `expression` takes the unchanged
+path; no checkpoint, no existing work, no existing take was modified.
+
+**Read first:** `docs/adr/0010-forced-frames-and-expressive-events.md` (mechanism, contract, the Creator method),
+`docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md` (results, **critical product retrospective**,
+product and research approaches, North-Star ideas, ranked next steps), `tools/studio/CREATOR.md` (how to use it,
+limits). Findings: `LEARNINGS.md` L-2026-11-52 (fixed cost), -53 (expressive results), -54 (pasted text).
+
+| Item | State | Label |
+|---|---|---|
+| Forced frames in the served engine: performance transfer (replay N codebooks of a kept take), event prefix; `expression`, `keep_codes`, `/expression/assets`, `/expression/codes/{id}`, capability `expressive_frames` | `qwen_custom_voice` and `qwen_hybrid`, `upstream` mode, not MLX | implemented · 8 tests against fakes · run on the real model |
+| Creator: `direction.event` (whisper, laugh, cry) by the director, by note, by hand; donor-then-transfer; whisper donor gate; reuse of a proven donor; directed fallback with a visible reason; switch per work | UI: chip, inspector select, take method, work setting | implemented · 22 Creator tests · one real part of four lines, three runs · **not listened** |
+| Whisper | voiceless on the Hatter's voice in two of three runs (0.06–0.16 voiced share; once only through donor reuse); half-voiced on Alice's child voice (0.22–0.25) and "Don't" lost | measured · a draw |
+| Laugh | words complete after preferring a 1.7 s event; the 2.7 s event ran on for 10 s | measured · one observation each |
+| Crying | complete, fully voiced lines close to the speaker | **nothing measures whether it cries** |
+| Fixed cost per batch (L-2026-11-50) | not polling, not screening; the server reloads a model at every engine change because Qwen models stay together only while 6 GB are free; the Creator now finishes one engine before the next | partly attributed · effect of the change **not measured** |
+| Pasted book text | hard-wrapped lines and unmatched quotation marks are read as paragraphs and speech | implemented · tested (found by the owner's first own text) |
+
+### What the owner has to do to see it
+
+1. **Restart Studio** (`start-studio.bat`). The Studio on port 7860 still runs the Creator code of part 1: no
+   events, and the old text reading. The backend on 17493 is already the new one (it was restarted from the dev
+   instance while idle); a Studio restart will take it over or start its own.
+2. Creator → *Alice's Adventures in Wonderland* → part **Expressive test (experimental)**: five lines, 0:22. Each
+   expressive passage has several takes from the three runs in its take list — compare them; the take list says
+   how each was made. **Please listen and say what landed.** This is the only evidence that counts.
+3. The owner's own work *harry-potter* was interpreted with the old text reading: open the part and use
+   **Interpret again** (the produced takes of unchanged passages are kept where the text still matches; most will
+   not match because passages are now whole sentences and paragraphs).
+4. To use events in a new production: write `NAME (whispering):` / `(laughing)` / `(crying)` in a script, or
+   select a passage and write "whisper this" in the director bar, or choose *Event* in the inspector.
+
+### Working context
+
+- **Heard events:** seven research events were imported into the server's data directory
+  (`<data dir>\expression-assets`: one sob, five laughs, one whisper example) with
+  `backend\venv-rocm714\Scripts\python.exe backend\benchmarks\export_expression_assets.py --data-dir <data dir>`.
+  They are data of this installation, not in git. Without them a laugh or a sob uses a designed donor.
+- **Kept codes:** 24 `generations\<id>.codes.npy` files exist after the test runs (a few hundred kB). Nothing
+  deletes them yet.
+- **Store:** `data/studio-creator` is about 254 MB (three works incl. the owner's). **No backup was run in this
+  session**; run `pwsh -File scripts\backup-workspace.ps1` before the next larger change. Drive G: about 13 GB free.
+- **Dev loop:** unchanged (second Studio on port 7861 with `VOICEBOX_STUDIO_PORT=7861`,
+  `VOICEBOX_STUDIO_INBROWSER=0`). The dev instance is still running and can be closed.
+- **Models in play:** a production with events uses VoiceDesign, Base, CustomVoice and the Hybrid; see
+  L-2026-11-52 for what that does on 16 GB.
+
+### Commands run
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_qwen_expression.py backend\tests\test_studio_api.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_assist.py backend\tests\test_studio_helpers.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider   # 88 passed
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\backends\qwen_expression.py backend\services\expression.py backend\routes\expression.py backend\benchmarks\export_expression_assets.py backend\tests\test_qwen_expression.py backend\tests\test_studio_creator.py   # clean
+cd app; npm run typecheck; npm run test:studio-contracts                                                            # clean; 50 passed
+```
+
+The broad backend suite ran once before the last Creator changes: 350 passed, 2 failed
+(`test_amd_gpu_detect::test_no_amd_via_wmi`, `test_progress::test_hf_progress_tracker`), 1 collection error
+(`test_profile_duplicate_names.py`, an absolute `from database import`). None touches a changed file; **none was
+checked against the base commit**, so "pre-existing" is an assumption for the two failures.
+
+### Not run / open
+
+- **Listening** — for every expressive take and still for both productions of part 1.
+- The effect of the engine order on a production's duration; the time of a model reload.
+- The engine on CPU, on MLX (capability is off there, untested), in a packaged build; `graph`/`fast` modes reject
+  an expression in the route (never exercised on the real server).
+- Events on German works (heard events are German voices; the route is the same, never run), on cloned voices of
+  real recordings, on more than four lines, in a long production.
+- Deleting kept codes with their generation; an MCP tool for expressions; the asset library has no UI.
+- Everything listed under "Not run / open" in part 1 below.
+
+### Risks
+
+- `qwen_expression.py` patches two methods of the loaded model for the duration of a batch. A failure inside the
+  batch restores them (tested against fakes); a qwen-tts update can change the internals it relies on
+  (`COMPATIBILITY-LEDGER.md`). The standard path does not enter this code.
+- An expressive passage can pass every check and be wrong: a whisper that lost a negation passed the word check;
+  a "crying" line may not cry; a laugh may be grotesque. The UI marks every such take for the ear — the user has
+  to listen.
+- The expressive method renders six to eight takes per passage and adds a fourth large model; on 16 GB this
+  forces reloads.
+- The seven heard events come from research takes of voices designed on this installation (six with a saved
+  voice kept from VoiceDesign, one without a profile); no recording of a real person is among them. The donor
+  mechanism itself would replay any kept take: a real
+  person's performance transferred to another voice is possible by API and is the owner's responsibility.
+
+### Decisions needed from the owner
+
+1. **Listen** (15 minutes: part 1's two productions, part 2's expressive part) — it re-ranks the next steps.
+2. **Merge.** `feature/creator-expressive-engine` → `research/unified-hybrid-expressive` (fast-forward) if the
+   experimental engine code may live on the main working branch; otherwise keep the branch apart.
+3. **The direction after listening** — the harvest proposes the listening queue first (section 4.1) and one
+   afternoon for "a recorded performance as donor" (5.8 → North-Star idea 6.1).
+4. Whether the test voices and works stay (unchanged from part 1).
+
+**Exact next action (needs no decision):** build the **listening queue** (harvest 4.1) in the Creator: after a
+production, a playlist of exactly the picks whose screen has an `ear` or `warn` reason, each preceded by the
+previous passage, with *good* / *again* / *wrong feeling*; *good* stored on the take (`heard: good`), *again*
+calling `produce` with `force` for that passage. Data and routes exist (`document.view`, `takes/<id>.wav`,
+`produce {segments, force}`); it is Studio work only and it turns the owner's listening into stored evidence.
+
+### Files (part 2)
+
+New: `backend/backends/qwen_expression.py`, `backend/services/expression.py`, `backend/routes/expression.py`,
+`backend/benchmarks/export_expression_assets.py`, `backend/tests/test_qwen_expression.py`,
+`docs/adr/0010-forced-frames-and-expressive-events.md`,
+`docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md`.
+Changed: `backend/backends/{qwen_speaker,qwen_custom_voice_backend,qwen_hybrid_backend,__init__}.py`,
+`backend/models.py`, `backend/routes/{generations,studio,__init__}.py`, `backend/services/generation.py`,
+`backend/tests/{test_studio_api,test_studio_creator}.py`,
+`tools/studio/creator/{director,document,mix,production,screen,service,text,voicebox}.py`,
+`app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`, `app/tests/creator-contracts.test.mjs`,
+`tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `COMPATIBILITY-LEDGER.md`, `LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`,
+`CHANGELOG.md`, `Changelog_Fork.MD`, this file.
+
+---
+
+## Previous state — Session 26, part 1 (2026-11-25): the Creator, first vertical slice, exercised on two real productions
+
+> Superseded where part 2 above says otherwise: the Creator **is committed** (`dfacb7e`, `6c7ae2e`), expressive
+> events exist experimentally, the fixed cost is partly attributed, and engine code has changed since.
+
+
+**Branch:** `research/unified-hybrid-expressive` (committed after this was written: `dfacb7e` code and tests,
+`6c7ae2e` documentation). **Studio product code changed** (companion + UI) and one server enum value
 (`backend/models.py`: batch `source` accepts `studio_creator`). **No inference path, checkpoint or engine code was
 changed.**
 

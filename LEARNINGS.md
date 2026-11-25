@@ -1712,6 +1712,120 @@ work. Word-by-word acting notes are long and unusable by the speech model: direc
 
 **Status.** implemented · technically tested · measured once.
 
+## L-2026-11-52 · The per-batch "fixed cost" (L-2026-11-50): not polling, not screening; a model reload at every engine change is part of it
+
+**Finding.** Follow-up to L-2026-11-50, on the served process, short and without the HTTP harness. (1) **Status
+polling is not the cost**: the same four-row batch took 10.2 s with the Creator's polling and 10.4 s without.
+(2) **Screening is not the cost on an idle server**, but transcription running *while* the next batch renders
+slows that batch by about 20 %. (3) **A quiet B4 batch on the vector path costs about 0.42 s per generation
+step**, which is about 165 ms per aggregate frame when the four rows are equally long — the known baseline. A
+batch runs as many steps as its longest row needs, so a batch that mixes one long row with three short ones shows
+a high aggregate ms/frame without anything being wrong. (4) **The server unloads and reloads a model at every
+change between the faithful and the directed engine**: the backend log of the Creator productions shows
+`Unloading resident TTS engine qwen before loading qwen_custom_voice`, followed by `Loading TTS model
+qwen-tts-1.7B` at the next faithful group, once per alternation — and a production that renders engine by engine
+*per retake round* alternates several times.
+
+**Change.** `production.produce` now finishes one engine, retake rounds included, before the next (faithful →
+directed → expressive), so a production changes the model at most twice.
+
+**Evidence.** `probe_poll`, `probe_screen_load`, `probe_sim_load` runs in the session (served process, one run
+each); backend log lines quoted above; 22 Creator tests (order of batches against fakes).
+
+**Scope and limits.** One run per probe, on the served ROCm 7.14 process, not under the measurement rules of
+`AGENTS.md`. Two probes were disturbed by a production the owner ran at the same time (walls of 137 s and 198 s)
+and were discarded. **The reload was seen in the log, not timed** (the registry's own comment says about 30 s per
+1.7B checkpoint on this GPU); the effect of the new order on a whole production was **not measured**. A remainder
+of the 8–20 s on groups of very short rows is still unattributed.
+
+**Why the server unloads (read in source, `backends/__init__.py::load_engine_model`).** Qwen engines may stay
+resident together only while at least 6 GB of device memory are free
+(`TTS_CORESIDENCY_MIN_FREE_BYTES`). A Creator production uses up to four 1.7B models (VoiceDesign for casting,
+Base, CustomVoice, the Hybrid for events) plus the recogniser on a 16 GB card: the first two fit, the next request
+finds less than 6 GB free and evicts one, and from then on every change of engine is a reload.
+
+**Implication.** Next measurement, narrower than the handoff of session 26 asked for: time a production of about
+40 short lines before and after the engine order. Then decide between (a) unloading VoiceDesign as soon as casting
+is done (the Creator knows when), (b) evicting the least recently used model instead of the first one found, and
+(c) one checkpoint for directed and expressive rows (the Hybrid serves both; whether it may replace CustomVoice
+for directed lines is a listening question).
+
+**Status.** partly attributed · one cause removed in the Creator · effect not measured.
+
+## L-2026-11-53 · Expressive events through the served engine: donor-then-transfer works end to end; the donor is a draw and the screen can only judge whispers
+
+**Finding.** Forced frames per batch row (ADR-0010) reproduce the research methods on the served engine, and the
+Creator's donor-then-transfer method ran end to end on a real part (four lines: two whispers, a laugh, a crying
+line; *Alice* voices designed by the Creator). Three runs, measured, **not listened**:
+
+| Line | Run 1 (2 donors per line, longest asset) | Run 2 (4 whisper donors, 2 lean; compact asset; donor gate 0.3) | Run 3 (donor reuse) |
+|---|---|---|---|
+| Hatter, whisper, "Then we must be very, very quiet." | donor voiced 0.08 → takes 0.06 / 0.08; words right on the pick | none of four donors below 0.3 → directed fallback, voiced 0.54 | again none of four → earlier donor used: takes 0.11 / 0.16, words right, 25 s |
+| Alice (child), whisper, "Don't turn around. Someone is listening at the door." | donor 0.39 → takes 0.58 / 0.67, flagged `not_whispered` | takes 0.22 / 0.25; "Don't" lost on both (WER 0.11 and 0.22; the pick passed) | — |
+| Hatter, laugh, "Oh, that is the best thing I have heard all week!" | 2.7 s laugh asset → takes of 10.5 s; one take only laughter ("Ha ha ha…", failed), the pick lost "Oh," | 1.7 s asset → takes of 5.8 s, all words on the pick | — |
+| Alice, crying, "I waited for you. …" | voiced 0.95, words right, speaker 0.79–0.82 | the same picture (voiced 0.95, speaker 0.84) | — |
+
+Voiced share is the autocorrelation measure of `screen.voiced_ratio` (research whispers 0.06–0.07, speech
+0.44–0.96). Time: about 3 min for the four lines in run 1 (Hybrid load included), 2:15 in run 2 (12 donors, 6
+transfers, 1 fallback).
+
+What follows from it:
+
+1. **The transfer keeps what the donor has and nothing more.** A voiceless donor gives voiceless takes; a
+   half-voiced donor gives ordinary speech in a foreign melody (0.39 → 0.58 / 0.67). The donor has to be gated,
+   not the take.
+2. **A designed whisper donor is a draw with a low and voice-dependent yield.** For the old man's description: a
+   voiceless donor in run 1, none in eight further draws. A description that names only the event did not fix it.
+3. **The event's length sets the take's length.** After a 2.7 s laugh the model kept laughing; after 1.7 s it
+   spoke. Compact assets first.
+4. **A whisper costs words.** The transferred whisper dropped "Don't" twice — a negation — and one take passed
+   the word check, which forgives one word in nine.
+5. **Nothing measures crying.** The "crying" takes are fully voiced, complete and close to the speaker; whether
+   they cry is unknown. The same holds for whether a laugh is a good laugh.
+6. **The speaker measure is meaningless on a whisper** (0.26–0.35 on takes that are the cast voice by
+   construction of the method), as the showcase rule "never the speaker measure across registers" said.
+
+**Evidence.** Part `p003` of the work *Alice's Adventures in Wonderland* in the Creator store (takes with
+`method: performance`, donor, screen); server history rows with the runtime event "Expression (experimental): …";
+`backend/tests/test_qwen_expression.py`, `backend/tests/test_studio_creator.py`.
+
+**Scope.** One part, four lines, English, two designed voices, one machine, three runs. Donor voicing of run 2
+and 3 is known only as "above or below the gate" (donor candidates are not stored in the part).
+
+**Implication.** (a) Keep donors that worked: the Creator now reuses the donor of an earlier good take of the
+same passage; the next step is a per-voice *range card* built once (harvest of this date). (b) A stricter word
+check for negations and for expressive takes. (c) A crying measure is research (breath and voice breaks), not a
+threshold to guess. (d) Whisper by a re-voiced *example* in the row's own voice (L-2026-11-45, 7/8) is the method
+with the better measured yield and is not built into the served engine yet (stacked context).
+
+**Status.** implemented · technically tested · measured on one part · not listened.
+
+## L-2026-11-54 · Creator: pasted book text is hard-wrapped and its quotation marks do not pair
+
+**Finding.** The first text a user pasted on their own (a chapter opening copied from an e-book) had no blank
+lines, lines broken mid-sentence at a fixed width, and quotations that open with a straight mark and close with a
+curly one. The atomiser took every line for a paragraph and found no speech: 80 snippets, one voice. Both
+assumptions — "a line break without a blank line separates paragraphs" and "quotation marks come in matching
+pairs" — were true for the two test texts and false for the first real one.
+
+**Change.** `text._paragraphs` unwraps a text without blank lines when a quarter or more of its lines do not end a
+sentence; a paragraph ends where a line ends a sentence although the next line's first word would still have
+fitted (the classic unwrap test), or before a heading. Quotation marks are scanned by family (double or single)
+and what opens or closes is decided by position. The spoken form joins wrapped lines and drops stray marks. The
+same text is now 27 passages in 7 paragraphs with 8 quotations.
+
+**Evidence.** `backend/tests/test_studio_creator.py::test_hard_wrapped_text_with_untidy_quotes_is_read_as_paragraphs`
+(a synthetic page, no book text in the repository); the owner's part re-atomised in the session.
+
+**Scope.** English prose. Verse without punctuation and scripts are kept line by line (covered by the earlier
+tests). Hyphenation at line ends ("some-\nthing") is not rejoined.
+
+**Implication.** Test fixtures written by the developer inherit the developer's formatting. The next text classes
+to try before a user does: PDF with hyphenation and page numbers, a web page with navigation debris, German
+»quotes« and dialogue dashes.
+
+**Status.** implemented · technically tested.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

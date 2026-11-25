@@ -298,6 +298,10 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   whether a take is current is derived from what it was rendered from (never a stored flag), a cut is
   immutable and the only source of exports, and every take or decision of the user survives a
   re-interpretation, a recast and a retake (ADR-0009).
+- Forced frames (`expression` on a batch row, ADR-0010) are experimental and opt-in per row: a batch without
+  one must take the unchanged path, hooks never outlive a batch, no checkpoint is modified. In the Creator an
+  expressive take always says how it was made, is always marked for the ear, and falls back to directed speech
+  with a visible reason — never silently.
 - Generation methods carry an honest maturity (stable / beta / experimental)
   in the Voice Lab catalog; a method graduates only on listening evidence
   (ADR-0007).

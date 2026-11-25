@@ -30,6 +30,17 @@ without guessing from GPU vendor or server version.
   a transcript, raw takes and a captioned video, all describing exactly the
   same mix. Works with ChatGPT sign-in or your own OpenAI-compatible API key;
   without an assistant, scripts are voiced as written.
+- **Creator: whispering, laughing and crying (experimental).** Write it in a
+  script (`MIRA (whispering): Is it on?`), ask for it in a note ("whisper
+  this", "he laughs first") or choose it for a passage. The line is first
+  performed by a donor that can do it and then taken over by the cast voice,
+  so it also works for voices you cloned or designed. Each such take shows
+  how it was made and is marked for your ears; when the method cannot
+  deliver, the line is spoken as ordinary directed speech and says so. Results
+  vary from take to take and can be switched off per work.
+- **Creator: text copied from PDFs and e-books is read correctly.** Lines
+  broken in the middle of a sentence are joined into paragraphs, and speech
+  is found even when opening and closing quotation marks do not match.
 - **Podcast is now labelled legacy.** It keeps working unchanged; new
   productions start in the Creator.
 - **Voice Lab (beta): grow a voice take by take.** Describe a voice in your own
