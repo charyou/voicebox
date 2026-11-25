@@ -28,6 +28,7 @@ def register_routers(app: FastAPI) -> None:
     from .studio import router as studio_router
     from .engine_guides import router as engine_guides_router
     from .voices import router as voices_router
+    from .expression import router as expression_router
 
     app.include_router(health_router)
     app.include_router(profiles_router)
@@ -52,3 +53,4 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(studio_router)
     app.include_router(engine_guides_router)
     app.include_router(voices_router)
+    app.include_router(expression_router)

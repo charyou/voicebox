@@ -40,6 +40,7 @@ async def run_qwen_batch_generation(
     normalize: bool,
     sort_by_length: bool,
     engine: str = "qwen",
+    keep_codes: bool = False,
 ) -> None:
     """Generate and persist scalar rows through bounded Qwen tensor batches.
 
@@ -98,15 +99,30 @@ async def run_qwen_batch_generation(
 
             telemetry_before = _qwen_runtime_snapshot(tts_model)
             frames_before = int(getattr(tts_model, "request_acoustic_frames", 0))
+            # Forced frames and kept codes (experimental, ADR-0010): only groups that ask for them leave the
+            # ordinary path; the expression rides on a copy of the row's prompt.
+            group_prompts = [row_prompt(row) for row in group]
+            expression_notes: dict[str, dict[str, Any]] = {}
+            special = keep_codes or any(row.get("expression") for row in group)
+            if special:
+                group_prompts, expression_notes = _attach_expressions(group, group_prompts)
+                tts_model.capture_codes = True
             started = time.perf_counter()
-            wavs, sample_rate = await tts_model.generate_batch(
-                [str(row["text"]) for row in group],
-                [row_prompt(row) for row in group],
-                [str(row["language"]) for row in group],
-                seed=next((row["seed"] for row in group if row.get("seed") is not None), None),
-                instructs=[row.get("instruct") for row in group],
-            )
+            try:
+                wavs, sample_rate = await tts_model.generate_batch(
+                    [str(row["text"]) for row in group],
+                    group_prompts,
+                    [str(row["language"]) for row in group],
+                    seed=next((row["seed"] for row in group if row.get("seed") is not None), None),
+                    instructs=[row.get("instruct") for row in group],
+                )
+            finally:
+                if special:
+                    tts_model.capture_codes = False
             inference_seconds = time.perf_counter() - started
+            if special:
+                _keep_group_codes(group, getattr(tts_model, "captured_codes", None), keep_codes)
+                tts_model.captured_codes = None
             frames_after = int(getattr(tts_model, "request_acoustic_frames", 0))
             batch_frames = frames_after - frames_before
             runtime_events = _qwen_runtime_events(
@@ -124,6 +140,13 @@ async def run_qwen_batch_generation(
                     audio = normalize_audio(audio)
                 duration = len(audio) / sample_rate
                 generation_id = str(row["generation_id"])
+                note = expression_notes.get(generation_id)
+                row_events = runtime_events
+                if note:
+                    row_events = [*runtime_events, (
+                        f"Expression (experimental): {note['mode']} of {note.get('asset') or note.get('generation_id')} "
+                        f"with {note['books']} codebooks, {note['frames']} frames."
+                    )]
                 final_path = _save_generate(
                     generation_id=generation_id,
                     audio=audio,
@@ -157,7 +180,7 @@ async def run_qwen_batch_generation(
                     audio_path=final_path,
                     duration=duration,
                     optimization_selected=selected_optimization,
-                    runtime_events=runtime_events,
+                    runtime_events=row_events,
                     performance=performance,
                 )
     except asyncio.CancelledError:
@@ -185,6 +208,41 @@ async def run_qwen_batch_generation(
         for generation_id in generation_ids:
             get_task_manager().complete_generation(generation_id)
         bg_db.close()
+
+
+def _attach_expressions(group: list[dict[str, Any]], prompts: list[Any]) -> tuple[list[Any], dict[str, dict[str, Any]]]:
+    """Copies of the group's prompts with each row's forced frames attached; plus a provenance note per take."""
+    import torch
+
+    from ..backends.qwen_custom_voice_backend import EXPRESSION_KEY
+    from ..backends.qwen_expression import RowExpression
+    from . import expression as expression_service
+
+    out: list[Any] = []
+    notes: dict[str, dict[str, Any]] = {}
+    for row, prompt in zip(group, prompts, strict=True):
+        spec = row.get("expression")
+        if not spec:
+            out.append(prompt)
+            continue
+        if not isinstance(prompt, dict):
+            raise ValueError("Forced frames need a speaker-vector row (a cloned voice, a recipe or a built-in speaker)")
+        codes, note = expression_service.resolve(spec)
+        out.append({**prompt, EXPRESSION_KEY: RowExpression(torch.from_numpy(codes.astype("int64")), books=note["books"], replay=note["mode"] == "replay")})
+        notes[str(row["generation_id"])] = note
+    return out, notes
+
+
+def _keep_group_codes(group: list[dict[str, Any]], captured: dict[int, Any] | None, keep: bool) -> None:
+    """Store the acoustic codes of a group's rows next to their audio when the request asked for it."""
+    if not keep or not captured:
+        return
+    from . import expression as expression_service
+
+    for index, row in enumerate(group):
+        codes = captured.get(index)
+        if codes is not None and len(codes):
+            expression_service.save_codes(str(row["generation_id"]), codes.numpy() if hasattr(codes, "numpy") else codes)
 
 
 async def _resolve_recipe_prompts(rows: list[dict[str, Any]], engine: str, db) -> dict[str, Any]:

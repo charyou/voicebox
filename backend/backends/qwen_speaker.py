@@ -247,9 +247,15 @@ def generate_with_speaker_embeddings(
     languages: Sequence[str],
     instructs: Sequence[str | None] | None = None,
     non_streaming_mode: bool = True,
+    expressions: Sequence[Any] | None = None,
+    codes_out: list | None = None,
     **generate_kwargs: Any,
 ) -> tuple[list[np.ndarray], int]:
     """Batched CustomVoice-style synthesis from explicit speaker vectors.
+
+    ``expressions`` (experimental, ADR-0010): one ``qwen_expression.RowExpression`` or ``None`` per row - forced
+    frames for an event prefix or a performance transfer. ``codes_out``: a list that receives the generated codes
+    of every row (after cutting replays), for takes that are kept as a performance.
 
     ``model_wrapper`` is a ``qwen_tts.Qwen3TTSModel``. Works for CustomVoice
     (instruction control) and Base (no instruction training). Every row uses
@@ -289,15 +295,45 @@ def generate_with_speaker_embeddings(
         "x_vector_only_mode": [True] * count,
         "icl_mode": [False] * count,
     }
+    row_expressions = list(expressions) if expressions is not None else [None] * count
+    if len(row_expressions) != count:
+        raise ValueError("expressions must match texts")
+    control = None
+    if any(expression is not None for expression in row_expressions):
+        from .qwen_expression import ForcedFrames, frame_budget, supported
+
+        reason = supported(model_wrapper)
+        if reason:
+            raise ValueError(f"Expressive rendering is not available: {reason}")
+        control = ForcedFrames(row_expressions)
+        budget = frame_budget(row_expressions, generate_kwargs.get("max_new_tokens"))
+        if budget:
+            generate_kwargs = {**generate_kwargs, "max_new_tokens": budget}
     gen_kwargs = model_wrapper._merge_generate_kwargs(**generate_kwargs)
-    codes, _ = inner.generate(
-        input_ids=input_ids,
-        instruct_ids=instruct_ids,
-        voice_clone_prompt=voice_clone_prompt,
-        languages=list(languages),
-        non_streaming_mode=non_streaming_mode,
-        **gen_kwargs,
-    )
+    if control is None:
+        codes, _ = inner.generate(
+            input_ids=input_ids,
+            instruct_ids=instruct_ids,
+            voice_clone_prompt=voice_clone_prompt,
+            languages=list(languages),
+            non_streaming_mode=non_streaming_mode,
+            **gen_kwargs,
+        )
+    else:
+        from .qwen_expression import cut_replays, forced_frames
+
+        with forced_frames(model_wrapper, control):
+            codes, _ = inner.generate(
+                input_ids=input_ids,
+                instruct_ids=instruct_ids,
+                voice_clone_prompt=voice_clone_prompt,
+                languages=list(languages),
+                non_streaming_mode=non_streaming_mode,
+                **gen_kwargs,
+            )
+        codes = cut_replays(list(codes), row_expressions)
+    if codes_out is not None:
+        codes_out.extend(code.detach().to("cpu") for code in codes)
     wavs, sample_rate = inner.speech_tokenizer.decode([{"audio_codes": c} for c in codes])
     return wavs, sample_rate
 

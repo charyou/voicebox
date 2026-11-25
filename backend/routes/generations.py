@@ -225,6 +225,14 @@ async def generate_qwen_batch(
     model_size = "1.7B" if is_design or engine in HYBRID_ENGINES else data.model_size
     row_instructs: list[str | None] = []
     row_recipes: list[dict | None] = []
+    expressive = any(item.expression is not None for item in data.items)
+    if expressive or data.keep_codes:
+        from ..backends import EXPRESSION_ENGINES
+
+        if engine not in EXPRESSION_ENGINES:
+            raise HTTPException(status_code=400, detail="Expressions and kept codes need the engine qwen_custom_voice or qwen_hybrid")
+        if expressive and data.optimization_mode != "upstream":
+            raise HTTPException(status_code=400, detail="Forced frames need optimization_mode 'upstream'")
     for index, item in enumerate(data.items):
         profile = await profiles.get_profile(item.profile_id, db)
         if not profile:
@@ -243,6 +251,15 @@ async def generate_qwen_batch(
         hybrid_design = (
             engine in HYBRID_ENGINES and recipe is None and (getattr(profile, "voice_type", None) or "") == "designed"
         )
+        if item.expression is not None:
+            from ..services import expression as expression_service
+
+            if hybrid_design:
+                raise HTTPException(status_code=400, detail=f"Row {index + 1}: a design row has no speaker to force frames on")
+            try:
+                expression_service.check_sources(item.expression.model_dump())
+            except expression_service.ExpressionError as error:
+                raise HTTPException(status_code=error.status, detail=f"Row {index + 1}: {error}") from error
         if is_design or hybrid_design:
             if len(item.text) > VOICE_DESIGN_MAX_TEXT_CHARS:
                 raise HTTPException(
@@ -294,6 +311,7 @@ async def generate_qwen_batch(
                 "seed": item.seed,
                 "instruct": row_instructs[index],
                 "speaker": row_recipes[index],
+                "expression": item.expression.model_dump() if item.expression is not None else None,
             }
         )
 
@@ -308,6 +326,7 @@ async def generate_qwen_batch(
             optimization_mode=data.optimization_mode,
             normalize=data.normalize,
             sort_by_length=data.sort_by_length,
+            keep_codes=data.keep_codes,
         ),
     )
     return models.QwenBatchResponse(

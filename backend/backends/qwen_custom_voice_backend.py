@@ -75,6 +75,13 @@ def is_speaker_embedding_prompt(voice_prompt: Any) -> bool:
     return isinstance(voice_prompt, dict) and voice_prompt.get("voice_type") == EXPRESSIVE_CLONE_PROMPT_KIND
 
 
+EXPRESSION_KEY = "expression"  # a qwen_expression.RowExpression attached to a row's prompt (experimental, ADR-0010)
+
+
+def row_expression(voice_prompt: Any) -> Any:
+    return voice_prompt.get(EXPRESSION_KEY) if isinstance(voice_prompt, dict) else None
+
+
 def _preset_speaker(voice_prompt: Any) -> str:
     if isinstance(voice_prompt, dict):
         return str(voice_prompt.get("preset_voice_id") or QWEN_CV_DEFAULT_SPEAKER)
@@ -200,7 +207,11 @@ class QwenCustomVoiceBackend(PyTorchTTSBackend):
         from .qwen_speaker import generate_with_speaker_embeddings
 
         rows = list(range(len(texts)))
-        if not any(is_speaker_embedding_prompt(p) for p in prompt_items):
+        expressions = [row_expression(p) for p in prompt_items]
+        capture = bool(getattr(self, "capture_codes", False))
+        self.captured_codes = None
+        special = capture or any(e is not None for e in expressions)
+        if not special and not any(is_speaker_embedding_prompt(p) for p in prompt_items):
             # Pure native batch: the upstream call (keeps dialect handling).
             return self.model.generate_custom_voice(
                 text=texts,
@@ -209,7 +220,8 @@ class QwenCustomVoiceBackend(PyTorchTTSBackend):
                 instruct=[i or "" for i in instructs],
                 **self._generation_kwargs(),
             )
-        dialect_rows = [i for i in rows if self._uses_dialect_tag(prompt_items[i], language_names[i])]
+        # Rows with forced frames or kept codes always take the vector path (a dialect tag is a preset-only detail).
+        dialect_rows = [] if special else [i for i in rows if self._uses_dialect_tag(prompt_items[i], language_names[i])]
         vector_rows = [i for i in rows if i not in dialect_rows]
         outputs: dict[int, Any] = {}
         sample_rate = None
@@ -220,9 +232,13 @@ class QwenCustomVoiceBackend(PyTorchTTSBackend):
                 [self._row_vector(prompt_items[i]) for i in vector_rows],
                 [language_names[i] for i in vector_rows],
                 [instructs[i] for i in vector_rows],
+                expressions=[expressions[i] for i in vector_rows] if special else None,
+                codes_out=(sink := []) if special else None,
                 **self._generation_kwargs(),
             )
             outputs.update(zip(vector_rows, wavs, strict=True))
+            if special:
+                self.captured_codes = dict(zip(vector_rows, sink, strict=True))
         if dialect_rows:
             wavs, sample_rate = self.model.generate_custom_voice(
                 text=[texts[i] for i in dialect_rows],

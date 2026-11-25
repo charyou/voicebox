@@ -59,6 +59,7 @@ async def studio_capabilities() -> models.VoiceboxServerCapabilities:
             speaker_recipes=get_backend_type() != "mlx",
             voice_analysis=get_backend_type() != "mlx",
             hybrid_engine=get_backend_type() != "mlx",
+            expressive_frames=get_backend_type() != "mlx",
         ),
     )
 

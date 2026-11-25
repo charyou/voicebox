@@ -5,7 +5,7 @@ Pydantic models for request/response validation.
 from datetime import datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .utils.capture_chords import (
     default_push_to_talk_chord,
@@ -248,6 +248,26 @@ class GenerationResponse(BaseModel):
         from_attributes = True
 
 
+class ExpressionSpec(BaseModel):
+    """Forced frames for one batch row (experimental, ADR-0010).
+
+    ``replay`` + 2 codebooks: the source take's performance in this row's voice (the row's text must be the
+    source's text). ``prefix`` + 16 codebooks: an event (a laugh, a sob) replayed at the start, then the row speaks.
+    """
+
+    generation_id: Optional[str] = Field(None, description="A take rendered with keep_codes.")
+    asset: Optional[str] = Field(None, description="An expression asset id (GET /expression/assets).")
+    books: int = Field(2, ge=1, le=16, description="Codebooks replayed per frame: 16 = the audio itself, 2 = the performance in the row's own voice.")
+    mode: Literal["replay", "prefix"] = "replay"
+    max_frames: Optional[int] = Field(None, ge=2, le=1500)
+
+    @model_validator(mode="after")
+    def _one_source(self):
+        if bool(self.generation_id) == bool(self.asset):
+            raise ValueError("An expression needs exactly one source: generation_id or asset")
+        return self
+
+
 class QwenBatchItem(BaseModel):
     """One independently persisted row inside a real Qwen tensor batch."""
 
@@ -273,6 +293,13 @@ class QwenBatchItem(BaseModel):
             "identity anchor the description acts on (experimental). Requires a designed or cloned row profile."
         ),
     )
+    expression: Optional[ExpressionSpec] = Field(
+        None,
+        description=(
+            "Experimental (ADR-0010): forced frames - a performance transferred from another take, or an event "
+            "prefix. CustomVoice and Hybrid rows with a speaker vector only; needs optimization_mode 'upstream'."
+        ),
+    )
 
 
 class QwenBatchRequest(BaseModel):
@@ -286,6 +313,10 @@ class QwenBatchRequest(BaseModel):
     optimization_mode: Literal["upstream", "fast", "graph"] = "upstream"
     normalize: bool = True
     sort_by_length: bool = True
+    keep_codes: bool = Field(
+        False,
+        description="Keep each row's acoustic codes so the take can serve as a performance for another voice (CustomVoice, Hybrid).",
+    )
     source: Literal[
         "qwen_batch", "studio_batch", "studio_podcast", "studio_research", "studio_voice_design", "studio_voice_lab",
         "studio_creator",
@@ -335,6 +366,7 @@ class VoiceboxServerFeatureSet(BaseModel):
     # The experimental merged CustomVoice/VoiceDesign engine ``qwen_hybrid``
     # is registered (installation state: /models/status).
     hybrid_engine: bool = False
+    expressive_frames: bool = False
 
 
 class SpeakerSimilarityRequest(BaseModel):

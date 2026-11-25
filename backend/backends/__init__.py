@@ -338,6 +338,8 @@ DESIGN_ENGINES = frozenset({"qwen_voice_design"})
 
 # Engines that both design from a description and render cloned/vector voices.
 HYBRID_ENGINES = frozenset({"qwen_hybrid"})
+# Engines whose vector path accepts forced frames and can keep acoustic codes (experimental, ADR-0010).
+EXPRESSION_ENGINES = frozenset({"qwen_custom_voice", "qwen_hybrid"})
 
 # Engines whose batch rows accept a ``speaker`` voice recipe (ADR-0007):
 # CustomVoice/Hybrid speak with the vector; VoiceDesign uses it as an anchor.

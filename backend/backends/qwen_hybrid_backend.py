@@ -126,6 +126,7 @@ class QwenHybridBackend(QwenCustomVoiceBackend):
             non_streaming_mode=True,
             **wrapper._merge_generate_kwargs(**self._generation_kwargs()),
         )
+        self._design_codes = [code.detach().to("cpu") for code in codes]
         return wrapper.model.speech_tokenizer.decode([{"audio_codes": c} for c in codes])
 
     def _synthesize_batch(
@@ -142,12 +143,15 @@ class QwenHybridBackend(QwenCustomVoiceBackend):
             return super()._synthesize_batch(texts, prompt_items, language_names, instructs)
         rest = [i for i in range(len(texts)) if i not in design]
         outputs: dict[int, Any] = {}
+        captured: dict[int, Any] = {}
         wavs, sample_rate = self._design_rows(
             [texts[i] for i in design],
             [resolve_design_instruct(prompt_items[i], instructs[i]) for i in design],
             [language_names[i] for i in design],
         )
         outputs.update(zip(design, wavs, strict=True))
+        if getattr(self, "capture_codes", False):
+            captured.update(zip(design, getattr(self, "_design_codes", []), strict=False))
         if rest:
             wavs, sample_rate = super()._synthesize_batch(
                 [texts[i] for i in rest],
@@ -156,6 +160,9 @@ class QwenHybridBackend(QwenCustomVoiceBackend):
                 [instructs[i] for i in rest],
             )
             outputs.update(zip(rest, wavs, strict=True))
+            for local, codes in (getattr(self, "captured_codes", None) or {}).items():
+                captured[rest[local]] = codes
+        self.captured_codes = captured or None
         return [outputs[i] for i in range(len(texts))], sample_rate
 
 

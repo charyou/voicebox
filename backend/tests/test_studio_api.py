@@ -209,6 +209,7 @@ def test_studio_capabilities_are_stable_versioned_and_truthful(studio_client: Te
             "speaker_recipes": True,
             "voice_analysis": True,
             "hybrid_engine": True,
+            "expressive_frames": True,
         },
     }
 
