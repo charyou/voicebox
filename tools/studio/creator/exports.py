@@ -1,0 +1,303 @@
+"""Exports of a cut: finished audio, structured production data, subtitles, raw takes, video.
+
+Everything is derived from one immutable cut (``cut.json`` + ``master.wav``), so the manifest, the subtitles, the
+stems and the video always describe exactly the audio they sit next to. A retake makes a new cut; old cuts and
+their exports stay untouched. Files are written into ``<cut>/exports`` and listed for download; pipelines can read
+the folder directly (``latest.json`` in the part's cut folder points at the newest cut).
+
+The manifest format is documented in ``docs/creator/export-format.md`` (``voicebox-creator-production/1``).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+from . import store as st
+
+MANIFEST_SCHEMA = "voicebox-creator-production/1"
+CAPTION_CHARS = 84
+SPEAKER_COLOURS = ["#9b8cff", "#54d6ad", "#f3ba63", "#68a8ff", "#ff8fb1", "#7ee0e8", "#c9e265", "#ff9d6c", "#b7a0ff", "#8fd3a4"]
+FORMATS = ("mp3", "wav", "manifest", "srt", "vtt", "transcript", "stems")
+MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".json": "application/json", ".srt": "application/x-subrip", ".vtt": "text/vtt",
+        ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".zip": "application/zip", ".mp4": "video/mp4"}
+
+
+def ffmpeg_path() -> str | None:
+    return shutil.which("ffmpeg")
+
+
+def load_cut(directory: Path) -> dict:
+    sheet = st.read_json(directory / "cut.json")
+    if not isinstance(sheet, dict) or not (directory / "master.wav").is_file():
+        raise st.CreatorError("This cut no longer exists.", 404)
+    return sheet
+
+
+def base_name(sheet: dict) -> str:
+    work, part = st.slug(sheet["work"]["title"], "work", 40), st.slug(sheet["part"]["title"], "part", 40)
+    return f"{work}_{part}_{sheet['cut']}" if part != work else f"{work}_{sheet['cut']}"
+
+
+# ── captions ─────────────────────────────────────────────────────────────
+
+
+def caption_chunks(text: str, limit: int = CAPTION_CHARS) -> list[str]:
+    """A cue's text in caption-sized pieces, broken at clauses rather than at a character count."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= limit:
+        return [text] if text else []
+    pieces = re.split(r"(?<=[.!?…;:])\s+|(?<=,)\s+|\s+(?=[—–])", text)
+    chunks: list[str] = []
+    current = ""
+    for piece in pieces:
+        while len(piece) > limit:  # a clause longer than a caption: break at the last space
+            cut = piece.rfind(" ", 0, limit)
+            cut = cut if cut > 0 else limit
+            head, piece = piece[:cut], piece[cut:].lstrip()
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(head)
+        if not current:
+            current = piece
+        elif len(current) + 1 + len(piece) <= limit:
+            current = f"{current} {piece}"
+        else:
+            chunks.append(current)
+            current = piece
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def captions(sheet: dict, labels: bool | None = None) -> list[dict]:
+    """``[{start, end, text, speaker}]``: time inside a cue is shared out by characters (an estimate, marked as such)."""
+    voices = {cue["speaker"] for cue in sheet["cues"] if cue.get("role") == "speech"}
+    labels = len(voices) > 1 if labels is None else labels
+    out = []
+    for cue in sheet["cues"]:
+        chunks = caption_chunks(cue["text"])
+        total = sum(len(chunk) for chunk in chunks) or 1
+        cursor = cue["start"]
+        name = (sheet["speakers"].get(cue["speaker"]) or {}).get("name", "")
+        for k, chunk in enumerate(chunks):
+            end = cue["end"] if k == len(chunks) - 1 else cursor + (cue["end"] - cue["start"]) * len(chunk) / total
+            prefix = f"{name}: " if labels and cue.get("role") == "speech" and name and k == 0 else ""
+            out.append({"start": round(cursor, 3), "end": round(end, 3), "text": prefix + chunk, "speaker": cue["speaker"], "segment": cue["segment"]})
+            cursor = end
+    return out
+
+
+def _stamp(seconds: float, comma: bool) -> str:
+    millis = round(seconds * 1000)
+    hours, rest = divmod(millis, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    secs, millis = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}{',' if comma else '.'}{millis:03d}"
+
+
+def srt(sheet: dict) -> str:
+    return "\n".join(f"{k}\n{_stamp(c['start'], True)} --> {_stamp(c['end'], True)}\n{c['text']}\n" for k, c in enumerate(captions(sheet), start=1))
+
+
+def vtt(sheet: dict) -> str:
+    body = "\n".join(f"{_stamp(c['start'], False)} --> {_stamp(c['end'], False)}\n{c['text']}\n" for c in captions(sheet))
+    return f"WEBVTT\n\n{body}"
+
+
+def transcript(sheet: dict) -> str:
+    lines = [f"# {sheet['work']['title']} – {sheet['part']['title']}", ""]
+    scene = None
+    scenes = {s["id"]: s for s in sheet.get("scenes", [])}
+    for cue in sheet["cues"]:
+        if cue.get("scene") != scene and len(scenes) > 1:
+            scene = cue.get("scene")
+            lines += [f"## {(scenes.get(scene) or {}).get('title') or scene}", ""]
+        name = (sheet["speakers"].get(cue["speaker"]) or {}).get("name", cue["speaker"] or "")
+        minutes, seconds = divmod(int(cue["start"]), 60)
+        lines.append(f"[{minutes:02d}:{seconds:02d}] **{name}:** {cue['text']}")
+    return "\n".join(lines) + "\n"
+
+
+# ── manifest ─────────────────────────────────────────────────────────────
+
+
+def manifest(sheet: dict, files: dict[str, str]) -> dict:
+    """The documented production manifest: what is said when, by whom, how, and from which take."""
+    return {
+        "schema": MANIFEST_SCHEMA,
+        "work": sheet["work"], "part": sheet["part"],
+        "cut": {"id": sheet["cut"], "created_at": sheet["created_at"], "duration": sheet["duration"], "sample_rate": sheet["sample_rate"]},
+        "files": files,
+        "speakers": [{"id": key, **value} for key, value in sheet["speakers"].items()],
+        "scenes": sheet.get("scenes", []),
+        "segments": [{
+            "id": cue["segment"], "index": k, "scene": cue["scene"], "speaker": cue["speaker"], "role": cue["role"],
+            "start": cue["start"], "end": cue["end"], "duration": round(cue["end"] - cue["start"], 3),
+            "text": cue["text"], "spoken": cue["spoken"], "source_span": cue["source_span"],
+            "direction": cue["direction"], "pause_before_ms": cue["gap_ms"], "gain_db": cue["gain_db"],
+            "take": {**cue["take"], "file": f"takes/{k + 1:04d}_{cue['segment']}_{st.slug(cue['speaker'] or 'voice', 'voice', 24)}.wav" if "stems" in files else None},
+        } for k, cue in enumerate(sheet["cues"])],
+        "timing": {"unit": "seconds", "segment_times": "measured (positions in the finished audio)",
+                   "caption_times": "estimated inside a segment (shared out by characters)", "word_times": None,
+                   "word_times_note": "not provided: no reliable word alignment is available on this installation"},
+    }
+
+
+# ── build ────────────────────────────────────────────────────────────────
+
+
+def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audio=None) -> list[dict]:
+    """Write the requested exports of the cut in ``directory``. Returns the files of this request only.
+
+    ``take_audio(take_id) -> Path`` gives the cached raw take (needed for ``stems``).
+    """
+    sheet = load_cut(directory)
+    out = directory / "exports"
+    out.mkdir(exist_ok=True)
+    name = base_name(sheet)
+    wanted = [f for f in formats if f in FORMATS] or ["mp3"]
+    made: dict[str, Path] = {}
+    if "wav" in wanted:
+        made["wav"] = out / f"{name}.wav"
+        if not made["wav"].is_file():
+            shutil.copyfile(directory / "master.wav", made["wav"])
+    if "mp3" in wanted:
+        ffmpeg = ffmpeg_path()
+        if ffmpeg is None:
+            raise st.CreatorError("MP3 export needs ffmpeg on this computer. WAV export works without it.", 409)
+        kbps = mp3_kbps if mp3_kbps in (128, 192, 256, 320) else 192
+        made["mp3"] = out / f"{name}_{kbps}k.mp3"
+        if not made["mp3"].is_file():
+            command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(directory / "master.wav"), "-codec:a", "libmp3lame",
+                       "-b:a", f"{kbps}k", "-metadata", f"title={sheet['part']['title']}", "-metadata", f"album={sheet['work']['title']}",
+                       "-metadata", "comment=Produced with Voicebox Studio. Voices are AI-generated.", str(made["mp3"])]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
+            if result.returncode != 0:
+                made["mp3"].unlink(missing_ok=True)
+                raise st.CreatorError(f"MP3 encoding failed: {result.stderr.strip()[:200]}", 500)
+    if "srt" in wanted:
+        made["srt"] = out / f"{name}.srt"
+        st.atomic_write(made["srt"], srt(sheet))
+    if "vtt" in wanted:
+        made["vtt"] = out / f"{name}.vtt"
+        st.atomic_write(made["vtt"], vtt(sheet))
+    if "transcript" in wanted:
+        made["transcript"] = out / f"{name}_transcript.md"
+        st.atomic_write(made["transcript"], transcript(sheet))
+    files = {key: path.name for key, path in made.items()}
+    if "stems" in wanted:
+        files["stems"] = f"{name}_takes.zip"
+    document = manifest(sheet, files)
+    if "manifest" in wanted or "stems" in wanted:
+        made["manifest"] = out / f"{name}.json"
+        document["files"]["manifest"] = made["manifest"].name
+        st.atomic_write(made["manifest"], json.dumps(document, ensure_ascii=False, indent=1))
+    if "stems" in wanted:
+        made["stems"] = out / files["stems"]
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("production.json", json.dumps(document, ensure_ascii=False, indent=1))
+            archive.write(directory / "master.wav", "master.wav")
+            archive.writestr("README.txt", STEMS_README)
+            for segment in document["segments"]:
+                path = take_audio(segment["take"]["id"]) if take_audio else None
+                if path is not None and Path(path).is_file():
+                    archive.write(path, segment["take"]["file"])
+        st.atomic_write_bytes(made["stems"], buffer.getvalue())
+    st.atomic_write(directory.parent / "latest.json", json.dumps({"cut": sheet["cut"], "folder": directory.name, "at": sheet["created_at"],
+                                                                 "duration": sheet["duration"]}, indent=1))
+    return [describe(path, kind) for kind, path in made.items()]
+
+
+def describe(path: Path, kind: str) -> dict:
+    return {"kind": kind, "name": path.name, "bytes": path.stat().st_size, "mime": MIME.get(path.suffix.lower(), "application/octet-stream")}
+
+
+def listing(directory: Path) -> list[dict]:
+    out = directory / "exports"
+    if not out.is_dir():
+        return []
+    def kind(path: Path) -> str:
+        suffix = path.suffix.lower()
+        if suffix == ".zip":
+            return "stems"
+        if suffix == ".json":
+            return "manifest"
+        if suffix == ".md":
+            return "transcript"
+        return suffix.lstrip(".")
+
+    return [describe(path, "video" if path.suffix.lower() == ".mp4" else kind(path)) for path in sorted(out.iterdir()) if path.is_file()]
+
+
+STEMS_README = """Raw takes of one cut, produced with Voicebox Studio.
+
+production.json  the manifest (schema voicebox-creator-production/1): every segment with speaker, text, direction,
+                 its position in master.wav (start/end in seconds) and its take file
+master.wav       the finished mix
+takes/           one WAV per segment, exactly as rendered: untrimmed, unlevelled. To rebuild the mix, start each take
+                 at take.offset_s, apply gain_db and place it at the segment's start.
+"""
+
+
+# ── video ────────────────────────────────────────────────────────────────
+
+_MOOD = {"whisper": "whisper", "soft": "soft", "shout": "shout", "loud": "shout", "sad": "sob"}
+
+
+def video_spec(sheet: dict, *, disclosure: str = "", register_of=None) -> dict:
+    """The cue sheet of ``tools/studio/audiogram.py`` for this cut."""
+    speakers = {}
+    for k, (key, value) in enumerate(sheet["speakers"].items()):
+        speakers[key] = {"label": value["name"], "color": SPEAKER_COLOURS[k % len(SPEAKER_COLOURS)],
+                         "style": "line" if value.get("role") == "narrator" else "orb", "shelf": True}
+    cues = []
+    for cue in sheet["cues"]:
+        register = register_of(cue.get("direction")) if register_of else ""
+        cues.append({"start": cue["start"], "end": cue["end"], "speaker": cue["speaker"], "text": cue["text"], "mood": _MOOD.get(register, "neutral")})
+    return {"title": sheet["work"]["title"], "subtitle": sheet["part"]["title"] if sheet["part"]["title"] != sheet["work"]["title"] else "",
+            "disclosure": disclosure, "speakers": speakers, "cues": cues}
+
+
+def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of=None, progress=lambda message: None) -> dict:
+    """Render the cut as a captioned, audio-reactive MP4 (``short`` 9:16, ``landscape`` 16:9, ``square``)."""
+    sheet = load_cut(directory)
+    if ffmpeg_path() is None:
+        raise st.CreatorError("Video export needs ffmpeg on this computer.", 409)
+    module = _audiogram()
+    if fmt not in module.FORMATS:
+        raise st.CreatorError("Unknown video format.", 400)
+    out = directory / "exports"
+    out.mkdir(exist_ok=True)
+    target = out / f"{base_name(sheet)}_{fmt}.mp4"
+    spec = video_spec(sheet, disclosure=disclosure, register_of=register_of)
+    progress(f"Rendering the {fmt} video ({sheet['duration'] / 60:.1f} min of audio; this takes a few minutes)")
+    try:
+        gram = module.Audiogram(directory / "master.wav", spec, fmt=fmt)
+        gram.render(directory / "master.wav", target)
+    except SystemExit as error:  # the tool is a CLI at heart: it exits on ffmpeg failures
+        target.unlink(missing_ok=True)
+        raise st.CreatorError(f"The video could not be rendered: {error}", 500) from error
+    st.atomic_write(target.with_suffix(".srt"), srt(sheet))
+    return describe(target, "video")
+
+
+def _audiogram():
+    name = "voicebox_studio_audiogram"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / "audiogram.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module

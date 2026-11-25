@@ -1,0 +1,1434 @@
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  Check,
+  ChevronRight,
+  Clapperboard,
+  Download,
+  Ear,
+  FileAudio,
+  FolderOpen,
+  Lightbulb,
+  LoaderCircle,
+  Lock,
+  Mic2,
+  Pause,
+  PenLine,
+  Play,
+  Plus,
+  RefreshCw,
+  Scissors,
+  Send,
+  Sparkles,
+  Square,
+  Trash2,
+  Undo2,
+  Users,
+  VolumeX,
+  WandSparkles,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { studioApi } from './api';
+import { Button, Field, Modal, Notice, Pill, SectionTitle } from './components';
+import {
+  CreatorError,
+  KIND_LABELS,
+  creatorApi,
+  cutFileUrl,
+  describeChange,
+  emotionFamily,
+  estimateMinutes,
+  formatBytes,
+  formatClock,
+  guessIntent,
+  partNoun,
+  partProgress,
+  pickedTake,
+  speakerColours,
+  stateLabel,
+  takeUrl,
+} from './creator';
+import type {
+  AssistantStatus,
+  Character,
+  CreatorJob,
+  CueSheet,
+  ExportFile,
+  Overview,
+  Part,
+  PlanChange,
+  RevisionPlan,
+  SavedVoice,
+  Segment,
+  Take,
+  Work,
+  WorkKind,
+} from './creator';
+import './creator.css';
+
+type Tab = 'script' | 'cast' | 'export';
+interface Route { work: string | null; part: string | null; tab: Tab }
+
+const LAST_KEY = 'voicebox-studio-creator-last';
+const DRAFT_KEY = 'voicebox-studio-creator-draft';
+const LANGUAGES: Array<[string, string]> = [['', 'Detect'], ['en', 'English'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ja', 'Japanese'], ['zh', 'Chinese']];
+
+function readRoute(): Route {
+  const query = new URLSearchParams(window.location.hash.split('?')[1] || '');
+  const tab = query.get('tab');
+  return { work: query.get('work'), part: query.get('part'), tab: tab === 'cast' || tab === 'export' ? tab : 'script' };
+}
+
+function writeRoute(route: Route): void {
+  const query = new URLSearchParams();
+  if (route.work) query.set('work', route.work);
+  if (route.part) query.set('part', route.part);
+  if (route.work && route.tab !== 'script') query.set('tab', route.tab);
+  const text = query.toString();
+  window.location.hash = `/creator${text ? `?${text}` : ''}`;
+  try {
+    if (route.work) localStorage.setItem(LAST_KEY, JSON.stringify(route));
+  } catch { /* storage is a convenience only */ }
+}
+
+/** One audio element for every take button on the page. */
+function usePlayer() {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  useEffect(() => () => { audio.current?.pause(); }, []);
+  const toggle = useCallback((key: string, url: string) => {
+    if (!audio.current) {
+      audio.current = new Audio();
+      audio.current.addEventListener('ended', () => setPlaying(null));
+      audio.current.addEventListener('error', () => setPlaying(null));
+    }
+    const element = audio.current;
+    if (playing === key) {
+      element.pause();
+      setPlaying(null);
+      return;
+    }
+    element.src = url;
+    void element.play().then(() => setPlaying(key)).catch(() => setPlaying(null));
+  }, [playing]);
+  const stop = useCallback(() => { audio.current?.pause(); setPlaying(null); }, []);
+  return { playing, toggle, stop };
+}
+
+export function CreatorPage({ notify }: { notify: (message: string) => void }) {
+  const [route, setRouteState] = useState<Route>(readRoute);
+  const [problem, setProblem] = useState<CreatorError | null>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const onHash = () => setRouteState(readRoute());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  useEffect(() => {
+    creatorApi.version().then(() => setReady(true)).catch((error: CreatorError) => setProblem(error));
+  }, []);
+  const go = useCallback((next: Partial<Route>) => {
+    const merged = { ...readRoute(), ...next };
+    if (!merged.work) merged.part = null;
+    writeRoute(merged);
+    setRouteState(merged);
+  }, []);
+
+  if (problem) {
+    return (
+      <div className="page-grid">
+        <SectionTitle eyebrow="Creator" title="From a text or an idea to a finished production." />
+        <Notice tone="warning"><strong>The Creator is not available.</strong> {problem.message}</Notice>
+      </div>
+    );
+  }
+  if (!ready) return <div className="cr-loading"><LoaderCircle className="spin" size={18} /> Opening the Creator…</div>;
+  if (!route.work) return <Home notify={notify} open={(work, part) => go({ work, part, tab: 'script' })} />;
+  return <WorkView key={route.work} route={route} go={go} notify={notify} />;
+}
+
+// ── assistant ────────────────────────────────────────────────────────────
+
+function AssistantChip({ notify, onChange }: { notify: (message: string) => void; onChange?: (ready: boolean) => void }) {
+  const [status, setStatus] = useState<AssistantStatus | null>(null);
+  const [open, setOpen] = useState(false);
+  const [api, setApi] = useState({ base_url: '', model: '', api_key: '' });
+  const load = useCallback(async () => {
+    try {
+      const next = await creatorApi.assistant();
+      setStatus(next);
+      setApi((current) => ({ ...current, base_url: next.api.base_url, model: next.api.model }));
+      onChange?.(next.ready);
+    } catch { /* shown as "not connected" */ }
+  }, [onChange]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const timer = window.setInterval(() => void load(), 2500);
+    return () => window.clearInterval(timer);
+  }, [open, load]);
+  const label = !status ? 'Assistant…' : status.active === 'chatgpt' ? 'ChatGPT connected' : status.active === 'api' ? 'API assistant' : 'No assistant';
+  const save = async (payload: Record<string, unknown>) => {
+    try {
+      setStatus(await creatorApi.configureAssistant(payload));
+      notify('Assistant settings saved.');
+    } catch (error) { notify((error as Error).message); }
+  };
+  return (
+    <>
+      <button type="button" className={`cr-assistant ${status?.ready ? 'on' : 'off'}`} onClick={() => setOpen(true)} title="Assistant settings">
+        <Sparkles size={14} /> {label}
+      </button>
+      <Modal open={open} onOpenChange={setOpen} title="The assistant" description="It writes, interprets, casts and directs. It never receives audio or voice recordings.">
+        {status && (
+          <div className="cr-modal-body">
+            <div className="cr-provider">
+              <div>
+                <strong>ChatGPT</strong>
+                <p>{status.chatgpt.signed_in ? `Connected${status.chatgpt.email ? ` as ${status.chatgpt.email}` : ''}. Uses your ChatGPT plan, no API key.` : 'Sign in with your ChatGPT account. No API key needed.'}</p>
+                {status.chatgpt.last_error && <p className="cr-error">{status.chatgpt.last_error}</p>}
+              </div>
+              {status.chatgpt.signed_in
+                ? <Pill tone="success">connected</Pill>
+                : <Button variant="primary" onClick={async () => {
+                  const started = await studioApi.assistSignIn();
+                  notify(started.opened ? 'Finish the sign-in in your browser.' : 'Open the sign-in link to connect.');
+                }}>Connect ChatGPT</Button>}
+            </div>
+            {status.chatgpt.signed_in && (
+              <Field label="Model" hint="One model for all assistant work. The account's first model is used when nothing is chosen.">
+                <select value={status.models.default || ''} onChange={(event) => void save({ models: { default: event.target.value } })}>
+                  <option value="">Account default ({status.chatgpt.default_model || '–'})</option>
+                  {status.chatgpt.models.map((model) => <option key={model} value={model}>{model}</option>)}
+                </select>
+              </Field>
+            )}
+            <details className="cr-details">
+              <summary>Use an API key instead</summary>
+              <p className="studio-hint">Any OpenAI-compatible chat endpoint (OpenAI, OpenRouter, a local server). The key is stored encrypted on this computer and never shown again.</p>
+              <div className="cr-form-grid">
+                <Field label="API address"><input value={api.base_url} placeholder="https://api.openai.com/v1" onChange={(event) => setApi({ ...api, base_url: event.target.value })} /></Field>
+                <Field label="Model"><input value={api.model} placeholder="model name" onChange={(event) => setApi({ ...api, model: event.target.value })} /></Field>
+                <Field label={status.api.key_stored ? `API key (stored ${status.api.key_hint})` : 'API key'}>
+                  <input type="password" value={api.api_key} autoComplete="off" placeholder={status.api.key_stored ? 'leave empty to keep' : ''} onChange={(event) => setApi({ ...api, api_key: event.target.value })} />
+                </Field>
+                <Field label="Use">
+                  <select value={status.provider} onChange={(event) => void save({ provider: event.target.value })}>
+                    <option value="auto">ChatGPT when connected, else the API</option>
+                    <option value="chatgpt">ChatGPT only</option>
+                    <option value="api">The API only</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="cr-row-actions">
+                <Button onClick={() => void save({ api: { base_url: api.base_url, model: api.model, ...(api.api_key ? { api_key: api.api_key } : {}) } }).then(() => setApi({ ...api, api_key: '' }))}>Save API settings</Button>
+                {status.api.key_stored && <Button variant="ghost" onClick={() => void save({ api: { api_key: '' } })}>Remove stored key</Button>}
+              </div>
+            </details>
+            <p className="studio-hint">{status.sends}</p>
+            {status.recent.length > 0 && (
+              <details className="cr-details">
+                <summary>Recent assistant calls ({status.recent.length})</summary>
+                <ul className="cr-calls">{status.recent.slice().reverse().map((entry, index) => (
+                  <li key={`${entry.at}-${index}`}><span>{entry.at}</span><span>{entry.task}</span><span>{entry.model}</span><span>{entry.seconds}s</span></li>
+                ))}</ul>
+              </details>
+            )}
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+// ── home ─────────────────────────────────────────────────────────────────
+
+interface Draft { input: string; mode: 'text' | 'idea' | null; target: string; kind: WorkKind | ''; language: string; minutes: number; title: string; note: string }
+const EMPTY_DRAFT: Draft = { input: '', mode: null, target: '', kind: '', language: '', minutes: 3, title: '', note: '' };
+
+function loadDraft(): Draft {
+  try {
+    return { ...EMPTY_DRAFT, ...(JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') as Partial<Draft>) };
+  } catch {
+    return EMPTY_DRAFT;
+  }
+}
+
+function Composer({ works, fixedWork, notify, onStarted, assistantReady }: {
+  works: Overview['works'];
+  fixedWork?: Work;
+  notify: (message: string) => void;
+  onStarted: (work: string, part: string) => void;
+  assistantReady: boolean;
+}) {
+  const [draft, setDraftState] = useState<Draft>(() => (fixedWork ? EMPTY_DRAFT : loadDraft()));
+  const [busy, setBusy] = useState(false);
+  const setDraft = (patch: Partial<Draft>) => setDraftState((current) => {
+    const next = { ...current, ...patch };
+    if (!fixedWork) {
+      try { localStorage.setItem(DRAFT_KEY, JSON.stringify(next)); } catch { /* a draft is a convenience */ }
+    }
+    return next;
+  });
+  const mode = draft.mode ?? guessIntent(draft.input);
+  const target = fixedWork?.id ?? draft.target;
+  const targetWork = fixedWork ?? works.find((work) => work.id === target);
+  const noun = targetWork ? partNoun(targetWork.kind) : 'piece';
+  const minutes = mode === 'text' ? estimateMinutes(draft.input) : draft.minutes;
+  const start = async (auto: boolean) => {
+    if (!draft.input.trim()) return;
+    setBusy(true);
+    try {
+      const payload = {
+        ...(mode === 'text' ? { text: draft.input } : { premise: draft.input }),
+        ...(target ? { work_id: target, part_title: draft.title } : { title: draft.title }),
+        kind: draft.kind, language: draft.language, minutes: draft.minutes, note: draft.note, auto,
+      };
+      const started = target ? await creatorApi.addPart(target, payload) : await creatorApi.create(payload);
+      setDraftState(EMPTY_DRAFT);
+      try { localStorage.removeItem(DRAFT_KEY); } catch { /* nothing to clear */ }
+      onStarted(started.work_id, started.part_id);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const needsAssistant = mode === 'idea' && !assistantReady;
+  return (
+    <section className="studio-card cr-composer">
+      {!fixedWork && <h2>What do you want to make?</h2>}
+      <div className="cr-entry-grid" role="radiogroup" aria-label="How do you want to start?">
+        {([
+          ['text', BookOpen, 'I have a text', 'A poem, a story, a chapter or a script. Your wording stays exactly as it is.'],
+          ['idea', Lightbulb, 'I have an idea', 'A premise is enough. The assistant writes it; you read, change and direct.'],
+        ] as const).map(([id, Icon, title, what]) => (
+          <button key={id} type="button" role="radio" aria-checked={mode === id} className={`cr-entry ${mode === id ? 'active' : ''}`} onClick={() => setDraft({ mode: id })}>
+            <Icon size={18} /><strong>{title}</strong><span>{what}</span>
+          </button>
+        ))}
+      </div>
+      <textarea
+        className="cr-input"
+        value={draft.input}
+        rows={mode === 'text' ? 9 : 4}
+        placeholder={mode === 'text'
+          ? 'Paste your text here. Prose with dialogue and scripts (NAME: line) are both understood.'
+          : targetWork ? `What happens in the next ${noun}? The cast and what happened so far are known.` : 'Describe it in a sentence or two: who, where, what is funny or at stake.'}
+        onChange={(event) => setDraft({ input: event.target.value, ...(draft.mode && !event.target.value ? { mode: null } : {}) })}
+      />
+      <div className="cr-compose-options">
+        {!fixedWork && (
+          <Field label="Add to">
+            <select value={draft.target} onChange={(event) => setDraft({ target: event.target.value })}>
+              <option value="">A new work</option>
+              {works.map((work) => <option key={work.id} value={work.id}>{work.title}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label={target ? `Title of this ${noun}` : 'Title'}>
+          <input value={draft.title} placeholder="optional" onChange={(event) => setDraft({ title: event.target.value })} />
+        </Field>
+        {!target && (
+          <Field label="Kind">
+            <select value={draft.kind} onChange={(event) => setDraft({ kind: event.target.value as WorkKind | '' })}>
+              <option value="">Decide for me</option>
+              <option value="story">Story or poem</option>
+              <option value="book">Book (chapters)</option>
+              <option value="podcast">Podcast</option>
+              <option value="drama">Audio play</option>
+            </select>
+          </Field>
+        )}
+        {!target && (
+          <Field label="Language">
+            <select value={draft.language} onChange={(event) => setDraft({ language: event.target.value })}>
+              {LANGUAGES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+            </select>
+          </Field>
+        )}
+        {mode === 'idea' && (
+          <Field label="Length">
+            <select value={draft.minutes} onChange={(event) => setDraft({ minutes: Number(event.target.value) })}>
+              {[1, 2, 3, 5, 8, 12].map((value) => <option key={value} value={value}>about {value} min</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Note to the director" className="cr-wide">
+          <input value={draft.note} placeholder="optional: tone, casting wishes, what matters to you" onChange={(event) => setDraft({ note: event.target.value })} />
+        </Field>
+      </div>
+      {needsAssistant && <Notice tone="warning">Writing from an idea needs the assistant. Connect ChatGPT (top right), or paste a finished text.</Notice>}
+      {mode === 'text' && !assistantReady && draft.input.trim() && <Notice>Without the assistant a script is voiced as written (speakers from its names, no direction). Connect ChatGPT for interpretation, casting and direction.</Notice>}
+      <div className="cr-compose-actions">
+        <span className="studio-hint">
+          {draft.input.trim() ? (mode === 'text' ? `About ${Math.max(0.1, minutes).toFixed(1)} min of audio. ` : '') : ''}
+          {targetWork ? `Cast and context of “${targetWork.title}” are used.` : 'Cast, direction and voices are proposed for you.'}
+        </span>
+        <Button disabled={busy || !draft.input.trim() || needsAssistant} onClick={() => void start(false)} title="Stops before rendering so you can check cast and direction">
+          <Users size={15} /> Propose first
+        </Button>
+        <Button variant="primary" disabled={busy || !draft.input.trim() || needsAssistant} onClick={() => void start(true)}>
+          {busy ? <LoaderCircle className="spin" size={15} /> : <WandSparkles size={15} />} Produce it
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function Home({ notify, open }: { notify: (message: string) => void; open: (work: string, part: string | null) => void }) {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [assistantReady, setAssistantReady] = useState(true);
+  const load = useCallback(() => creatorApi.overview().then(setOverview).catch((error: Error) => notify(error.message)), [notify]);
+  useEffect(() => { void load(); }, [load]);
+  const last = useMemo(() => {
+    try { return JSON.parse(localStorage.getItem(LAST_KEY) || 'null') as Route | null; } catch { return null; }
+  }, []);
+  return (
+    <div className="page-grid cr-home">
+      <SectionTitle
+        eyebrow="Creator"
+        title="From a text or an idea to a finished production."
+        description="Paste a story or describe an episode. The assistant reads it, proposes a cast and a direction, and produces the audio. Every line stays open for your notes afterwards."
+        action={<AssistantChip notify={notify} onChange={setAssistantReady} />}
+      />
+      <div className="cr-home-grid">
+        <Composer works={overview?.works ?? []} notify={notify} onStarted={open} assistantReady={assistantReady} />
+        <section className="cr-works">
+          <div className="cr-works-head"><h2>Your works</h2>{overview && <span>{overview.works.length}</span>}</div>
+          {overview && overview.works.length === 0 && <p className="cr-empty">Nothing here yet. Your first production becomes a work you can come back to: add chapters or episodes, keep the cast, change any line.</p>}
+          {overview?.works.map((work) => {
+            const duration = work.parts.reduce((sum, part) => sum + (part.duration || 0), 0);
+            return (
+              <button key={work.id} type="button" className={`cr-work-card ${last?.work === work.id ? 'recent' : ''}`} onClick={() => open(work.id, last?.work === work.id ? last.part : null)}>
+                <div className="cr-work-top"><strong>{work.title}</strong><Pill>{KIND_LABELS[work.kind] ?? 'Text'}</Pill></div>
+                <span className="cr-work-meta">
+                  {work.parts.length} {partNoun(work.kind)}{work.parts.length === 1 ? '' : 's'}
+                  {duration > 0 && ` · ${formatClock(duration)}`} · {work.characters.length} voice{work.characters.length === 1 ? '' : 's'}
+                </span>
+                <span className="cr-work-cast">{work.characters.slice(0, 6).map((character) => character.name).join(' · ')}</span>
+                <ChevronRight size={16} className="cr-work-go" />
+              </button>
+            );
+          })}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+// ── work ─────────────────────────────────────────────────────────────────
+
+function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Route>) => void; notify: (message: string) => void }) {
+  const workId = route.work as string;
+  const [work, setWork] = useState<Work | null>(null);
+  const [part, setPart] = useState<Part | null>(null);
+  const [jobs, setJobs] = useState<Record<string, CreatorJob>>({});
+  const [plan, setPlan] = useState<RevisionPlan | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [assistantReady, setAssistantReady] = useState(true);
+  const seen = useRef<Set<string>>(new Set());
+  const partId = route.part ?? work?.parts[work.parts.length - 1]?.id ?? null;
+
+  const loadWork = useCallback(async () => {
+    try {
+      const loaded = await creatorApi.work(workId);
+      setWork(loaded.work);
+      setJobs((current) => {
+        const next = { ...current };
+        for (const job of loaded.jobs) next[job.id] = job;
+        return next;
+      });
+    } catch (error) {
+      if ((error as CreatorError).status === 404) setMissing(true);
+      else notify((error as Error).message);
+    }
+  }, [workId, notify]);
+  const loadPart = useCallback(async () => {
+    if (!partId) { setPart(null); return; }
+    try {
+      setPart((await creatorApi.part(workId, partId)).part);
+    } catch (error) {
+      if ((error as CreatorError).status !== 404) notify((error as Error).message);
+    }
+  }, [workId, partId, notify]);
+  useEffect(() => { void loadWork(); }, [loadWork]);
+  useEffect(() => { setPart(null); void loadPart(); }, [loadPart]);
+  // A change to the cast or the world changes what every passage needs: the part's derived states
+  // (outdated, no voice) are recomputed by the companion, so fetch them again.
+  const workStamp = work?.updated_at;
+  useEffect(() => { if (workStamp) void loadPart(); }, [workStamp, route.tab, loadPart]);
+
+  const running = useMemo(() => Object.values(jobs).filter((job) => job.status === 'running'), [jobs]);
+  const runningKey = running.map((job) => job.id).join(',');
+  useEffect(() => {
+    if (!runningKey) return undefined;
+    let ticks = 0;
+    const timer = window.setInterval(async () => {
+      ticks += 1;
+      const ids = runningKey.split(',');
+      const updates = await Promise.all(ids.map((id) => creatorApi.job(id).then((result) => result.job).catch(() => null)));
+      setJobs((current) => {
+        const next = { ...current };
+        for (const job of updates) if (job) next[job.id] = job;
+        return next;
+      });
+      if (ticks % 2 === 0) { void loadPart(); void loadWork(); }
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [runningKey, loadPart, loadWork]);
+  useEffect(() => {
+    for (const job of Object.values(jobs)) {
+      if (job.status === 'running' || seen.current.has(job.id)) continue;
+      seen.current.add(job.id);
+      void loadWork();
+      void loadPart();
+      if (job.status === 'failed') notify(job.error || 'That did not work.');
+      else if (job.kind === 'revise' && job.result.plan && !job.result.applied) setPlan(job.result.plan);
+      else if (job.status === 'done') notify(job.message || `${job.title} finished.`);
+    }
+  }, [jobs, loadWork, loadPart, notify]);
+
+  const track = useCallback((job: CreatorJob | undefined) => {
+    if (job) setJobs((current) => ({ ...current, [job.id]: job }));
+  }, []);
+  const act = useCallback(async <T,>(operation: () => Promise<T>): Promise<T | null> => {
+    try {
+      const result = await operation();
+      const record = result as { job?: CreatorJob; work?: Work; part?: Part };
+      if (record?.job) track(record.job);
+      if (record?.work) setWork(record.work);
+      if (record?.part) setPart(record.part);
+      return result;
+    } catch (error) {
+      notify((error as Error).message);
+      return null;
+    }
+  }, [notify, track]);
+
+  if (missing) {
+    return (
+      <div className="page-grid">
+        <Notice tone="warning">This work no longer exists.</Notice>
+        <div><Button onClick={() => go({ work: null })}><ArrowLeft size={15} /> All works</Button></div>
+      </div>
+    );
+  }
+  if (!work) return <div className="cr-loading"><LoaderCircle className="spin" size={18} /> Opening…</div>;
+  const colours = speakerColours(work.characters);
+  const noun = partNoun(work.kind);
+  const partJobs = running.filter((job) => !job.part_id || job.part_id === partId);
+  const uncast = work.characters.filter((character) => !character.voice?.profile_id).length;
+  const proposed = work.characters.filter((character) => character.voice?.status === 'proposed').length;
+
+  return (
+    <div className="cr-work">
+      <header className="cr-work-header">
+        <button type="button" className="cr-back" onClick={() => go({ work: null })} title="All works"><ArrowLeft size={16} /></button>
+        <div className="cr-work-title">
+          <span className="eyebrow">{KIND_LABELS[work.kind] ?? 'Work'} · {work.language.toUpperCase()}</span>
+          <InlineText value={work.title} className="cr-title-input" onSave={(title) => void act(() => creatorApi.updateWork(workId, { title }))} />
+        </div>
+        <div className="segmented cr-tabs" role="tablist">
+          {([['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
+            <button key={id} type="button" role="tab" aria-selected={route.tab === id} className={route.tab === id ? 'active' : ''} onClick={() => go({ tab: id })}>
+              <Icon size={14} /> {label}
+              {id === 'cast' && (uncast + proposed > 0) && <em>{uncast + proposed}</em>}
+            </button>
+          ))}
+        </div>
+        <AssistantChip notify={notify} onChange={setAssistantReady} />
+      </header>
+
+      <div className="cr-work-body">
+        <aside className="cr-parts">
+          <span className="eyebrow">{noun}s</span>
+          {work.parts.map((entry, index) => (
+            <button key={entry.id} type="button" className={`cr-part ${entry.id === partId ? 'active' : ''}`} onClick={() => go({ part: entry.id })}>
+              <i className={`cr-dot ${entry.status}`} />
+              <span><strong>{entry.title || `${noun} ${index + 1}`}</strong><small>{entry.duration ? formatClock(entry.duration) : entry.status === 'draft' ? 'draft' : 'not produced'}</small></span>
+            </button>
+          ))}
+          <button type="button" className="cr-part add" onClick={() => setAdding(true)}><Plus size={15} /> Add {noun === 'episode' ? 'an' : 'a'} {noun}</button>
+        </aside>
+
+        <div className="cr-main">
+          {partJobs.map((job) => <JobBanner key={job.id} job={job} onStop={() => void creatorApi.cancelJob(job.id).then((result) => track(result.job))} />)}
+          {route.tab === 'script' && (part
+            ? <ScriptTab work={work} part={part} colours={colours} act={act} notify={notify} busy={partJobs.length > 0} plan={plan} setPlan={setPlan} go={go} assistantReady={assistantReady} />
+            : <p className="cr-empty">{work.parts.length ? 'Opening…' : `This work has no ${noun}s yet.`}</p>)}
+          {route.tab === 'cast' && <CastTab work={work} colours={colours} act={act} notify={notify} busy={running.length > 0} assistantReady={assistantReady} />}
+          {route.tab === 'export' && (part ? <ExportTab work={work} part={part} act={act} notify={notify} jobs={Object.values(jobs)} /> : <p className="cr-empty">Nothing to export yet.</p>)}
+        </div>
+      </div>
+
+      <Modal open={adding} onOpenChange={setAdding} title={`Add ${noun === 'episode' ? 'an' : 'a'} ${noun} to “${work.title}”`} description="The cast, their voices and what happened so far are kept and used.">
+        <Composer works={[]} fixedWork={work} notify={notify} assistantReady={assistantReady} onStarted={(_, newPart) => { setAdding(false); void loadWork(); go({ part: newPart, tab: 'script' }); }} />
+      </Modal>
+    </div>
+  );
+}
+
+function JobBanner({ job, onStop }: { job: CreatorJob; onStop: () => void }) {
+  const share = job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : null;
+  return (
+    <div className="cr-job">
+      <LoaderCircle className="spin" size={16} />
+      <div className="cr-job-text">
+        <strong>{job.title}</strong>
+        <span>{job.message}{job.total > 0 ? ` · ${job.done} / ${job.total}` : ''}</span>
+        <div className={`cr-job-bar ${share == null ? 'indeterminate' : ''}`}><i style={share == null ? undefined : { width: `${share}%` }} /></div>
+      </div>
+      <Button variant="ghost" onClick={onStop}><Square size={13} /> Stop</Button>
+    </div>
+  );
+}
+
+function InlineText({ value, onSave, className = '', placeholder, multiline = false }: {
+  value: string; onSave: (value: string) => void; className?: string; placeholder?: string; multiline?: boolean;
+}) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const commit = () => { if (text.trim() !== value.trim()) onSave(text.trim()); };
+  return multiline
+    ? <textarea className={`cr-inline ${className}`} value={text} rows={2} placeholder={placeholder} onChange={(event) => setText(event.target.value)} onBlur={commit} />
+    : <input className={`cr-inline ${className}`} value={text} placeholder={placeholder} onChange={(event) => setText(event.target.value)} onBlur={commit}
+      onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }} />;
+}
+
+// ── script ───────────────────────────────────────────────────────────────
+
+type Act = <T>(operation: () => Promise<T>) => Promise<T | null>;
+
+function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, assistantReady }: {
+  work: Work; part: Part; colours: Record<string, string>; act: Act; notify: (message: string) => void; busy: boolean;
+  plan: RevisionPlan | null; setPlan: (plan: RevisionPlan | null) => void; go: (next: Partial<Route>) => void; assistantReady: boolean;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'all' | 'check'>('all');
+  const [cue, setCue] = useState<CueSheet | null>(null);
+  const [nowPlaying, setNowPlaying] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState(false);
+  const player = usePlayer();
+  const master = useRef<HTMLAudioElement | null>(null);
+  const names = useMemo(() => Object.fromEntries(work.characters.map((character) => [character.id, character.name])), [work.characters]);
+  const lastCut = part.cuts[part.cuts.length - 1];
+
+  useEffect(() => { setSelected([]); setAnchor(null); setFilter('all'); setEditingText(false); }, [part.id]);
+  useEffect(() => {
+    setCue(null);
+    if (lastCut) creatorApi.cut(work.id, part.id, lastCut.id).then((result) => setCue(result.cut)).catch(() => setCue(null));
+  }, [work.id, part.id, lastCut?.id]);
+  useEffect(() => {
+    setSelected((current) => current.filter((id) => part.segments.some((segment) => segment.id === id)));
+  }, [part.segments]);
+
+  const needsCheck = (segment: Segment) =>
+    (segment.role === 'speech' && segment.state.state !== 'silent' && (segment.speaker == null || ((segment.confidence ?? 1) < 0.7 && !(segment.locked || []).includes('speaker'))))
+    || (segment.state.state === 'ok' && (segment.state.level === 'warn' || segment.state.level === 'fail'))
+    || !!segment.previous_pick || segment.state.state === 'unvoiced' || segment.state.state === 'stale';
+  const visible = filter === 'check' ? part.segments.filter(needsCheck) : part.segments;
+  const progress = partProgress(part.counts);
+  const order = part.segments.map((segment) => segment.id);
+
+  const select = (id: string, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+    if (event.shiftKey && anchor) {
+      const [a, b] = [order.indexOf(anchor), order.indexOf(id)].sort((x, y) => x - y);
+      setSelected(order.slice(a, b + 1));
+    } else if (event.ctrlKey || event.metaKey) {
+      setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+      setAnchor(id);
+    } else {
+      setSelected((current) => (current.length === 1 && current[0] === id ? [] : [id]));
+      setAnchor(id);
+    }
+  };
+  const playFrom = (segmentId: string) => {
+    const entry = cue?.cues.find((item) => item.segment === segmentId);
+    if (!entry || !master.current) return;
+    player.stop();
+    master.current.currentTime = entry.start;
+    void master.current.play();
+  };
+  const onTime = () => {
+    const time = master.current?.currentTime ?? 0;
+    const entry = cue?.cues.find((item) => time >= item.start - 0.05 && time < item.end + 0.15);
+    setNowPlaying(entry && !master.current?.paused ? entry.segment : null);
+  };
+  const single = selected.length === 1 ? part.segments.find((segment) => segment.id === selected[0]) : undefined;
+  const sceneOf = (id: string) => part.scenes.find((scene) => scene.id === id);
+  const empty = part.segments.length === 0;
+
+  return (
+    <div className="cr-script-layout">
+      <div className="cr-script">
+        <div className="cr-part-head">
+          <div>
+            <InlineText value={part.title} className="cr-part-title" onSave={(title) => void act(() => creatorApi.updatePart(work.id, part.id, { title }))} />
+            <span className="cr-part-meta">
+              {progress.label}
+              {part.text_locked && <span title="Imported text: the wording is protected. Reading forms and directions can change."><Lock size={11} /> wording protected</span>}
+            </span>
+          </div>
+          <div className="cr-part-actions">
+            {part.counts.unvoiced > 0 && <Button onClick={() => go({ tab: 'cast' })}><Users size={15} /> Cast voices</Button>}
+            {!empty && (progress.toRender > 0
+              ? <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.produce(work.id, part.id))}><WandSparkles size={15} /> {part.counts.ok ? `Render ${progress.toRender} change${progress.toRender === 1 ? '' : 's'}` : 'Produce'}</Button>
+              : part.complete && !part.cut_current
+                ? <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.recut(work.id, part.id))}><Scissors size={15} /> Update the mix</Button>
+                : part.complete && <span className="cr-uptodate"><Check size={14} /> Up to date</span>)}
+          </div>
+        </div>
+
+        {lastCut && (
+          <div className={`cr-master ${part.cut_current && part.complete ? '' : 'outdated'}`}>
+            <audio ref={master} controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} onTimeUpdate={onTime} onPause={onTime} onEnded={() => setNowPlaying(null)} />
+            <span>
+              {formatClock(lastCut.duration)} · mix {lastCut.id.replace('c', '#')}
+              {!(part.cut_current && part.complete) && <em> · does not include your latest changes yet</em>}
+            </span>
+            <Button variant="ghost" onClick={() => go({ tab: 'export' })}><Download size={14} /> Export</Button>
+          </div>
+        )}
+
+        {empty && (
+          <div className="cr-draft">
+            {part.writer_notes && <Notice>{part.writer_notes}</Notice>}
+            {part.text ? <pre>{part.text}</pre> : <p className="cr-empty">{busy ? 'The script is being written…' : 'There is no text yet.'}</p>}
+            {part.text && !busy && <Button variant="primary" onClick={() => void act(() => creatorApi.interpret(work.id, part.id))}><Sparkles size={15} /> Interpret this text</Button>}
+          </div>
+        )}
+
+        {!empty && (
+          <div className="cr-toolbar">
+            <div className="segmented">
+              <button type="button" className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>Everything</button>
+              <button type="button" className={filter === 'check' ? 'active' : ''} onClick={() => setFilter('check')}>
+                To check {part.segments.filter(needsCheck).length > 0 && <em>{part.segments.filter(needsCheck).length}</em>}
+              </button>
+            </div>
+            {part.counts.uncertain > 0 && <span className="cr-flag warn"><AlertTriangle size={13} /> {part.counts.uncertain} speaker{part.counts.uncertain === 1 ? '' : 's'} unsure</span>}
+            {part.counts.flagged > 0 && <span className="cr-flag ear"><Ear size={13} /> {part.counts.flagged} take{part.counts.flagged === 1 ? '' : 's'} for your ears</span>}
+            <span className="cr-toolbar-hint">Click a passage to select it. Shift or Ctrl selects several.</span>
+          </div>
+        )}
+
+        {part.needs_interpretation && !empty && (
+          <Notice tone="warning">The text was edited. <button type="button" className="cr-link" onClick={() => void act(() => creatorApi.interpret(work.id, part.id))}>Interpret it again</button> to bring speakers and direction up to date. Passages that did not change keep their takes.</Notice>
+        )}
+
+        {!empty && <div className="cr-lines">
+          {visible.map((segment, index) => {
+            const previous = visible[index - 1];
+            const scene = (!previous || previous.scene !== segment.scene) ? sceneOf(segment.scene) : undefined;
+            return (
+              <div key={segment.id}>
+                {scene && filter === 'all' && (part.scenes.length > 1 || scene.direction) && (
+                  <div className="cr-scene">
+                    <Clapperboard size={14} />
+                    <InlineText value={scene.title} placeholder="Scene" className="cr-scene-title" onSave={(title) => void act(() => creatorApi.updatePart(work.id, part.id, { scenes: [{ id: scene.id, title }] }))} />
+                    {scene.mood && <Pill>{scene.mood}</Pill>}
+                    <InlineText value={scene.direction} placeholder="Staging note for this scene" className="cr-scene-direction" onSave={(direction) => void act(() => creatorApi.updatePart(work.id, part.id, { scenes: [{ id: scene.id, direction }] }))} />
+                  </div>
+                )}
+                <SegmentRow
+                  segment={segment}
+                  work={work}
+                  colour={segment.speaker ? colours[segment.speaker] : undefined}
+                  name={segment.speaker ? names[segment.speaker] : undefined}
+                  selected={selected.includes(segment.id)}
+                  playing={player.playing === segment.id}
+                  inMix={nowPlaying === segment.id}
+                  gap={!!previous && previous.paragraph !== segment.paragraph}
+                  onSelect={(event) => select(segment.id, event)}
+                  onPlay={() => { const take = pickedTake(segment); if (take) { master.current?.pause(); player.toggle(segment.id, takeUrl(work.id, take.id)); } }}
+                />
+              </div>
+            );
+          })}
+          {filter === 'check' && visible.length === 0 && <p className="cr-empty">Nothing needs your attention.</p>}
+        </div>}
+
+        {!empty && (
+          <DirectorBar
+            plan={plan && <PlanCard plan={plan} part={part} names={names} busy={busy}
+              onDiscard={() => setPlan(null)}
+              onApply={(chosen) => { setPlan(null); void act(() => creatorApi.applyRevision(work.id, part.id, chosen)); }} />}
+            count={selected.length}
+            disabled={busy}
+            assistantReady={assistantReady}
+            onClear={() => setSelected([])}
+            onRetake={() => void act(() => creatorApi.produce(work.id, part.id, { segments: selected, force: true }))}
+            onNote={(note, scope, direct) => void act(() => creatorApi.revise(work.id, part.id, { note, segments: selected, scope, apply: direct }))}
+          />
+        )}
+      </div>
+
+      <aside className="cr-inspector">
+        {single
+          ? <SegmentInspector segment={single} work={work} part={part} colours={colours} act={act} notify={notify} busy={busy}
+            player={player} canPlayFrom={!!cue?.cues.some((item) => item.segment === single.id)} onPlayFrom={() => playFrom(single.id)} />
+          : selected.length > 1
+            ? <BulkInspector ids={selected} work={work} part={part} act={act} />
+            : <PartOverview work={work} part={part} act={act} busy={busy} editingText={editingText} setEditingText={setEditingText} go={go} />}
+      </aside>
+    </div>
+  );
+}
+
+function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap, onSelect, onPlay }: {
+  segment: Segment; work: Work; colour?: string; name?: string; selected: boolean; playing: boolean; inMix: boolean; gap: boolean;
+  onSelect: (event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void; onPlay: () => void;
+}) {
+  const state = segment.state.state;
+  const direction = segment.direction || {};
+  const take = pickedTake(segment);
+  const unsure = segment.role === 'speech' && state !== 'silent' && (segment.speaker == null || ((segment.confidence ?? 1) < 0.7 && !(segment.locked || []).includes('speaker')));
+  const skippedTag = segment.role === 'tag' && work.settings.speaker_tags === 'skip';
+  const reasons = take?.screen?.reasons ?? [];
+  const classes = ['cr-seg', segment.role, state, selected ? 'selected' : '', inMix ? 'in-mix' : '', gap ? 'gap' : '', skippedTag || segment.silent ? 'muted' : ''].filter(Boolean).join(' ');
+  return (
+    <div className={classes} style={{ ['--speaker' as string]: colour ?? '#5b6370' }} onClick={(event) => onSelect(event)} role="button" tabIndex={0}
+      onKeyDown={(event) => { if (event.key === 'Enter') onSelect(event); if (event.key === ' ') { event.preventDefault(); onPlay(); } }}>
+      <button type="button" className="cr-seg-play" disabled={!take} title={take ? 'Play this take' : stateLabel(segment)}
+        onClick={(event) => { event.stopPropagation(); onPlay(); }}>
+        {state === 'pending' ? <LoaderCircle className="spin" size={14} /> : playing ? <Pause size={14} /> : take ? <Play size={14} /> : state === 'silent' ? <VolumeX size={13} /> : <i className="cr-seg-dot" />}
+      </button>
+      <div className="cr-seg-who">
+        {segment.role === 'speech' ? <strong>{name ?? 'Who?'}</strong> : segment.role === 'stage' ? <em>stage</em> : segment.role === 'heading' ? <em>title</em> : <em>{name ?? 'narrator'}</em>}
+      </div>
+      <div className="cr-seg-body">
+        <p className="cr-seg-text">{segment.text}</p>
+        {segment.role !== 'stage' && state !== 'silent' && (direction.instruct || (direction.emotion && direction.emotion !== 'neutral')) && (
+          <span className={`cr-dir ${emotionFamily(direction.emotion)}`}>
+            <b>{direction.emotion || 'directed'}</b>
+            <i className="cr-intensity" aria-label={`intensity ${direction.intensity ?? 1} of 5`}>{[1, 2, 3, 4, 5].map((step) => <u key={step} className={step <= (direction.intensity ?? 1) ? 'on' : ''} />)}</i>
+            {direction.instruct && <span>{direction.instruct}</span>}
+            {direction.instruct && !segment.state.directed && state !== 'unvoiced' && <small title="Light colour on narration is rendered in the narrator's own voice. Raise the intensity to 3 or edit the direction to force it.">not applied</small>}
+          </span>
+        )}
+        {segment.spoken && <span className="cr-say">read as: {segment.spoken}</span>}
+      </div>
+      <div className="cr-seg-flags">
+        {unsure && <span className="cr-flag warn" title={segment.alt_speaker ? `Could also be ${segment.alt_speaker}` : 'The speaker is uncertain'}><AlertTriangle size={12} /> speaker?</span>}
+        {state === 'unvoiced' && segment.speaker && <span className="cr-flag warn">no voice</span>}
+        {state === 'stale' && <span className="cr-flag stale"><RefreshCw size={12} /> {stateLabel(segment).toLowerCase()}</span>}
+        {segment.previous_pick && state === 'ok' && <span className="cr-flag compare">new take</span>}
+        {state === 'ok' && reasons.filter((reason) => reason.level !== 'ear').slice(0, 1).map((reason) => (
+          <span key={reason.code} className={`cr-flag ${reason.level === 'fail' ? 'fail' : 'warn'}`} title={reasons.map((item) => item.message).join(' ')}><AlertTriangle size={12} /> {reason.message}</span>
+        ))}
+        {state === 'ok' && reasons.length > 0 && reasons.every((reason) => reason.level === 'ear') && <span className="cr-flag ear" title={reasons[0].message}><Ear size={12} /></span>}
+      </div>
+    </div>
+  );
+}
+
+function DirectorBar({ count, disabled, assistantReady, onClear, onRetake, onNote, plan }: {
+  count: number; disabled: boolean; assistantReady: boolean; onClear: () => void; onRetake: () => void; plan?: ReactNode;
+  onNote: (note: string, scope: 'selection' | 'scene' | 'part', direct: boolean) => void;
+}) {
+  const [note, setNote] = useState('');
+  const [scope, setScope] = useState<'selection' | 'scene'>('selection');
+  const [direct, setDirect] = useState(false);
+  const effective = count === 0 ? 'part' : scope;
+  const submit = () => {
+    if (!note.trim()) return;
+    onNote(note.trim(), effective, direct);
+    setNote('');
+  };
+  return (
+    <div className="cr-director">
+      {plan}
+      <div className="cr-director-scope">
+        {count > 0
+          ? <><Pill tone="active">{count} passage{count === 1 ? '' : 's'} selected</Pill>
+            <button type="button" className={`cr-chip ${scope === 'scene' ? 'active' : ''}`} onClick={() => setScope(scope === 'scene' ? 'selection' : 'scene')} title="Let the note apply to the whole scene around the selection">whole scene</button>
+            <button type="button" className="cr-chip" onClick={onRetake} disabled={disabled} title="Record the selected passages again without changing anything"><RefreshCw size={12} /> Retake</button>
+            <button type="button" className="cr-chip" onClick={onClear}><X size={12} /> Clear</button></>
+          : <span className="studio-hint">Nothing selected: a note applies to the whole part. Select passages to direct them precisely.</span>}
+        <label className="cr-direct" title="Apply the assistant's changes and record them without showing the plan first"><input type="checkbox" checked={direct} onChange={(event) => setDirect(event.target.checked)} /> apply without review</label>
+      </div>
+      <div className="cr-director-input">
+        <Mic2 size={16} />
+        <input
+          value={note}
+          disabled={disabled || !assistantReady}
+          placeholder={assistantReady
+            ? (count ? 'Tell the director: “not angry, disappointed” · “slower, with more doubt” · “this is the Hatter, not Alice”' : 'A note for the whole part: “the scene should feel more threatening”')
+            : 'Connect the assistant to direct in your own words. Manual edits work without it.'}
+          onChange={(event) => setNote(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') submit(); }}
+        />
+        <Button variant="primary" disabled={disabled || !note.trim() || !assistantReady} onClick={submit}><Send size={14} /> Direct</Button>
+      </div>
+    </div>
+  );
+}
+
+function PlanCard({ plan, part, names, busy, onApply, onDiscard }: {
+  plan: RevisionPlan; part: Part; names: Record<string, string>; busy: boolean; onApply: (plan: RevisionPlan) => void; onDiscard: () => void;
+}) {
+  const [off, setOff] = useState<string[]>([]);
+  const text = (id: string) => part.segments.find((segment) => segment.id === id)?.text ?? '';
+  const chosen: PlanChange[] = plan.changes.filter((change) => !off.includes(change.id));
+  return (
+    <div className="cr-plan">
+      <div className="cr-plan-head">
+        <Sparkles size={16} />
+        <div>
+          <strong>{plan.question && !plan.changes.length ? 'The director has a question' : 'The director proposes'}</strong>
+          <p>{plan.question && !plan.changes.length ? plan.question : plan.understanding}</p>
+          {plan.note && <small>Your note: “{plan.note}”</small>}
+        </div>
+      </div>
+      {plan.changes.length > 0 && (
+        <ul>
+          {plan.changes.map((change) => (
+            <li key={change.id} className={off.includes(change.id) ? 'off' : ''}>
+              <label>
+                <input type="checkbox" checked={!off.includes(change.id)} onChange={() => setOff((current) => (current.includes(change.id) ? current.filter((id) => id !== change.id) : [...current, change.id]))} />
+                <span className="cr-plan-text">{text(change.id)}</span>
+              </label>
+              <span className="cr-plan-change">{describeChange(change, names)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {plan.scene && <p className="cr-plan-extra">Scene: {[plan.scene.mood, plan.scene.direction].filter(Boolean).join(' · ')}</p>}
+      {plan.characters?.map((character) => <p key={character.id} className="cr-plan-extra">{names[character.id] ?? character.id} from now on: {character.delivery || character.description}</p>)}
+      <div className="cr-row-actions">
+        <Button variant="ghost" onClick={onDiscard}>Discard</Button>
+        {plan.changes.length > 0 && <Button variant="primary" disabled={busy || chosen.length === 0} onClick={() => onApply({ ...plan, changes: chosen })}>
+          <Check size={14} /> Apply and record {chosen.length} passage{chosen.length === 1 ? '' : 's'}
+        </Button>}
+      </div>
+      {plan.changes.length > 0 && <p className="studio-hint">Only these passages are recorded again. Their current takes are kept, so you can compare and go back.</p>}
+    </div>
+  );
+}
+
+function PartOverview({ work, part, act, busy, editingText, setEditingText, go }: {
+  work: Work; part: Part; act: Act; busy: boolean; editingText: boolean; setEditingText: (value: boolean) => void; go: (next: Partial<Route>) => void;
+}) {
+  const [note, setNote] = useState('');
+  const [text, setText] = useState(part.text);
+  useEffect(() => setText(part.text), [part.text]);
+  return (
+    <div className="cr-panel">
+      <span className="eyebrow">This {partNoun(work.kind)}</span>
+      {part.summary ? <p>{part.summary}</p> : <p className="cr-muted">Not interpreted yet.</p>}
+      {part.arc && <p className="cr-muted"><strong>Arc.</strong> {part.arc}</p>}
+      {part.coverage && (part.coverage.ok
+        ? <p className="cr-check ok"><Check size={13} /> Every word of the text is in exactly one passage.</p>
+        : <p className="cr-check bad"><AlertTriangle size={13} /> Part of the text is not covered: “{part.coverage.missing[0]}”</p>)}
+      <div className="cr-panel-actions">
+        <Field label="Interpret again" hint="Speakers and directions you changed yourself are kept.">
+          <input value={note} placeholder="optional note: “the narrator is ironic”" onChange={(event) => setNote(event.target.value)} />
+        </Field>
+        <Button disabled={busy} onClick={() => void act(() => creatorApi.interpret(work.id, part.id, note)).then(() => setNote(''))}><Sparkles size={14} /> Interpret</Button>
+        {part.origin === 'written' && (
+          <Button disabled={busy || !note.trim()} title="Write the script again with this note. The cast is kept; the audio is produced anew."
+            onClick={() => { if (window.confirm('Write this part again? Its current takes will no longer be used.')) void act(() => creatorApi.rewrite(work.id, part.id, { note })).then(() => setNote('')); }}>
+            <PenLine size={14} /> Rewrite with this note
+          </Button>
+        )}
+      </div>
+      <details className="cr-details" open={editingText} onToggle={(event) => setEditingText((event.target as HTMLDetailsElement).open)}>
+        <summary>{part.text_locked ? 'Source text (protected)' : 'Edit the text'}</summary>
+        <textarea className="cr-source" value={text} rows={12} readOnly={part.text_locked} onChange={(event) => setText(event.target.value)} />
+        {part.text_locked
+          ? <Button variant="ghost" onClick={() => { if (window.confirm('Unlock the wording of this imported text for editing?')) void act(() => creatorApi.updatePart(work.id, part.id, { text_locked: false })); }}><Lock size={13} /> Unlock the wording</Button>
+          : <Button disabled={text === part.text || busy} onClick={() => void act(() => creatorApi.updatePart(work.id, part.id, { text }))}>Save text</Button>}
+      </details>
+      <div className="cr-panel-foot">
+        <Button variant="ghost" onClick={() => void act(() => creatorApi.openFolder(work.id))}><FolderOpen size={14} /> Open the work folder</Button>
+        <Button variant="ghost" onClick={() => {
+          if (!window.confirm(`Remove “${part.title}” from this work? Its files stay on disk.`)) return;
+          void act(() => creatorApi.deletePart(work.id, part.id)).then(() => go({ part: null }));
+        }}><Trash2 size={14} /> Remove this {partNoun(work.kind)}</Button>
+      </div>
+    </div>
+  );
+}
+
+function BulkInspector({ ids, work, part, act }: { ids: string[]; work: Work; part: Part; act: Act }) {
+  const update = (patch: Record<string, unknown>) => void act(() => creatorApi.updateSegments(work.id, part.id, ids, patch));
+  return (
+    <div className="cr-panel">
+      <span className="eyebrow">{ids.length} passages selected</span>
+      <Field label="Give them to">
+        <select value="" onChange={(event) => { if (event.target.value) update({ speaker: event.target.value }); }}>
+          <option value="">Choose a speaker…</option>
+          {work.characters.map((character) => <option key={character.id} value={character.id}>{character.name}</option>)}
+        </select>
+      </Field>
+      <div className="cr-panel-actions">
+        <Button onClick={() => update({ silent: true })}><VolumeX size={14} /> Do not voice</Button>
+        <Button onClick={() => update({ silent: false })}>Voice again</Button>
+      </div>
+      <p className="studio-hint">Use the director bar below for a note in your own words, or “Retake” to record them again unchanged.</p>
+    </div>
+  );
+}
+
+function SegmentInspector({ segment, work, part, colours, act, notify, busy, player, canPlayFrom, onPlayFrom }: {
+  segment: Segment; work: Work; part: Part; colours: Record<string, string>; act: Act; notify: (message: string) => void; busy: boolean;
+  player: ReturnType<typeof usePlayer>; canPlayFrom: boolean; onPlayFrom: () => void;
+}) {
+  const direction = segment.direction || {};
+  const [instruct, setInstruct] = useState(direction.instruct || '');
+  const [emotion, setEmotion] = useState(direction.emotion || '');
+  const [spoken, setSpoken] = useState(segment.spoken || '');
+  const [text, setText] = useState(segment.text);
+  const [splitting, setSplitting] = useState(false);
+  useEffect(() => {
+    setInstruct(segment.direction?.instruct || '');
+    setEmotion(segment.direction?.emotion || '');
+    setSpoken(segment.spoken || '');
+    setText(segment.text);
+    setSplitting(false);
+  }, [segment.id, segment.direction?.instruct, segment.direction?.emotion, segment.spoken, segment.text]);
+  const update = (patch: Record<string, unknown>) => act(() => creatorApi.updateSegments(work.id, part.id, [segment.id], patch));
+  const takes = segment.takes.slice().reverse();
+  const index = part.segments.findIndex((item) => item.id === segment.id);
+  const words = segment.text.split(/(\s+)/);
+  return (
+    <div className="cr-panel">
+      <span className="eyebrow">Passage · {stateLabel(segment)}</span>
+      {part.text_locked
+        ? <p className="cr-quote" style={{ borderColor: segment.speaker ? colours[segment.speaker] : undefined }}>{segment.text}</p>
+        : <textarea className="cr-quote-edit" value={text} rows={3} onChange={(event) => setText(event.target.value)} onBlur={() => { if (text.trim() && text.trim() !== segment.text) void update({ text }); }} />}
+
+      {segment.role !== 'stage' && (
+        <Field label="Speaker">
+          <select value={segment.speaker ?? ''} onChange={(event) => void update({ speaker: event.target.value || null })}>
+            <option value="">Nobody yet</option>
+            {work.characters.map((character) => <option key={character.id} value={character.id}>{character.name}{character.id === segment.alt_speaker ? ' (also possible)' : ''}</option>)}
+          </select>
+        </Field>
+      )}
+      {segment.role === 'speech' && (segment.confidence ?? 1) < 0.7 && !(segment.locked || []).includes('speaker') && (
+        <Button onClick={() => void update({ confirm_speaker: true })}><Check size={14} /> The speaker is right</Button>
+      )}
+
+      {segment.role !== 'stage' && (
+        <>
+          <div className="cr-form-grid two">
+            <Field label="Feeling"><input value={emotion} placeholder="neutral" onChange={(event) => setEmotion(event.target.value)} onBlur={() => { if (emotion !== (direction.emotion || '')) void update({ direction: { emotion } }); }} /></Field>
+            <Field label={`Intensity ${direction.intensity ?? 1} / 5`}>
+              <input type="range" min={1} max={5} step={1} value={direction.intensity ?? 1} onChange={(event) => void update({ direction: { intensity: Number(event.target.value) } })} />
+            </Field>
+          </div>
+          <Field label="Direction for the voice" hint={segment.state.directed
+            ? 'English, one or two short sentences: the feeling first, then pace, loudness, pitch.'
+            : 'Empty or light: rendered faithfully in the voice’s natural tone. Write a direction to shape the delivery.'}>
+            <textarea value={instruct} rows={3} placeholder="e.g. Disappointed and quiet, slower, the voice sinking at the end." onChange={(event) => setInstruct(event.target.value)}
+              onBlur={() => { if (instruct !== (direction.instruct || '')) void update({ direction: { instruct } }); }} />
+          </Field>
+          <details className="cr-details">
+            <summary>Reading, pause, splitting</summary>
+            <Field label="Read as" hint="Only how it is spoken (a name, a number, an abbreviation). The text itself does not change.">
+              <input value={spoken} placeholder={segment.spoken_text} onChange={(event) => setSpoken(event.target.value)} onBlur={() => { if (spoken !== (segment.spoken || '')) void update({ spoken }); }} />
+            </Field>
+            <Field label="Pause before (ms)" hint="Empty: decided from the text's structure.">
+              <input type="number" min={0} max={6000} step={50} value={segment.gap_ms ?? ''} placeholder="automatic"
+                onChange={(event) => void update({ gap_ms: event.target.value === '' ? null : Number(event.target.value) })} />
+            </Field>
+            <div className="cr-row-actions">
+              <Button onClick={() => setSplitting(!splitting)}><Scissors size={14} /> Split into two beats</Button>
+              {index < part.segments.length - 1 && <Button onClick={() => void act(() => creatorApi.mergeSegment(work.id, part.id, segment.id))}>Join with the next</Button>}
+              <Button onClick={() => void update({ silent: !segment.silent })}><VolumeX size={14} /> {segment.silent ? 'Voice it' : 'Do not voice'}</Button>
+            </div>
+            {splitting && (
+              <p className="cr-split">Click the word the second beat starts with:{' '}
+                {words.map((word, position) => {
+                  const offset = words.slice(0, position).join('').length;
+                  return /\S/.test(word) && offset > 0
+                    ? <button key={`${position}-${word}`} type="button" onClick={() => void act(() => creatorApi.splitSegment(work.id, part.id, segment.id, offset))}>{word}</button>
+                    : <span key={`${position}-${word}`}>{word}</span>;
+                })}
+              </p>
+            )}
+          </details>
+        </>
+      )}
+
+      <div className="cr-takes-head">
+        <span className="eyebrow">Takes</span>
+        <div className="cr-row-actions">
+          {canPlayFrom && <Button variant="ghost" onClick={onPlayFrom} title="Play the mix from this passage"><Play size={13} /> In context</Button>}
+          <Button disabled={busy || segment.state.state === 'unvoiced' || segment.state.state === 'silent'} onClick={() => void act(() => creatorApi.produce(work.id, part.id, { segments: [segment.id], force: segment.state.state === 'ok' }))}>
+            <RefreshCw size={13} /> {segment.state.state === 'ok' ? 'Another take' : 'Record'}
+          </Button>
+        </div>
+      </div>
+      {takes.length === 0 && <p className="cr-muted">{segment.state.state === 'unvoiced' ? 'This speaker has no voice yet.' : 'Not recorded yet.'}</p>}
+      <ul className="cr-takes">
+        {takes.map((take) => <TakeItem key={take.id} take={take} segment={segment} workId={work.id} player={player}
+          onUse={() => void update({ pick: take.id }).then(() => notify('This take is used. Update the mix to hear it in context.'))} />)}
+      </ul>
+      {segment.previous_pick && (
+        <div className="cr-compare">
+          <span>Compare the new take with the one before.</span>
+          <div className="cr-row-actions">
+            <Button onClick={() => void update({ pick: segment.previous_pick })}><Undo2 size={13} /> Back to the previous take</Button>
+            <Button variant="ghost" onClick={() => void update({ settle: true })}>Keep the new one</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TakeItem({ take, segment, workId, player, onUse }: { take: Take; segment: Segment; workId: string; player: ReturnType<typeof usePlayer>; onUse: () => void }) {
+  const picked = segment.pick === take.id;
+  const previous = segment.previous_pick === take.id;
+  const key = `take-${take.id}`;
+  const reasons = take.screen?.reasons ?? [];
+  const why = { first: 'first pass', update: 'after a change', retake: 'retake', revise: 'after your note', 'auto-retake': 'automatic retake', recast: 'new voice' }[take.reason ?? ''] ?? take.reason;
+  return (
+    <li className={`cr-take ${picked ? 'picked' : ''} ${take.status}`}>
+      <button type="button" className="cr-seg-play" disabled={take.status !== 'ok'} onClick={() => player.toggle(key, takeUrl(workId, take.id))}>
+        {take.status === 'pending' ? <LoaderCircle className="spin" size={14} /> : player.playing === key ? <Pause size={14} /> : <Play size={14} />}
+      </button>
+      <div>
+        <strong>{picked ? 'In use' : previous ? 'Previous' : take.status === 'failed' ? 'Failed' : take.status === 'pending' ? 'Rendering' : 'Take'}
+          <small>{take.duration ? ` · ${take.duration.toFixed(1)} s` : ''} · {take.engine === 'qwen' ? 'faithful' : 'directed'}{why ? ` · ${why}` : ''}</small></strong>
+        {take.instruct && <span className="cr-take-instruct">{take.instruct}</span>}
+        {take.status === 'failed' && <span className="cr-flag fail">{take.error}</span>}
+        {reasons.map((reason) => <span key={reason.code} className={`cr-flag ${reason.level}`}>{reason.level === 'ear' ? <Ear size={11} /> : <AlertTriangle size={11} />} {reason.message}</span>)}
+        {take.status === 'ok' && reasons.length === 0 && <span className="cr-flag okay"><Check size={11} /> Passed the automatic checks{take.screen?.words_checked === false ? ' (words not checked)' : ''}</span>}
+      </div>
+      {!picked && take.status === 'ok' && <Button variant="ghost" onClick={onUse}>Use</Button>}
+    </li>
+  );
+}
+
+// ── cast ─────────────────────────────────────────────────────────────────
+
+function CastTab({ work, colours, act, notify, busy, assistantReady }: {
+  work: Work; colours: Record<string, string>; act: Act; notify: (message: string) => void; busy: boolean; assistantReady: boolean;
+}) {
+  const [voices, setVoices] = useState<SavedVoice[]>([]);
+  const [picking, setPicking] = useState<Character | null>(null);
+  const [adding, setAdding] = useState('');
+  const [note, setNote] = useState('');
+  const player = usePlayer();
+  const loadVoices = useCallback(() => creatorApi.voices().then((result) => setVoices(result.voices)).catch(() => setVoices([])), []);
+  useEffect(() => { void loadVoices(); }, [loadVoices, work.updated_at]);
+  const open = work.characters.filter((character) => !character.voice?.profile_id);
+  const saveBible = (key: string, value: string) => void act(() => creatorApi.updateWork(work.id, { bible: { [key]: value } }));
+  const pickingNow = picking ? work.characters.find((character) => character.id === picking.id) ?? null : null;
+  return (
+    <div className="cr-cast-layout">
+      <section className="cr-cast">
+        <div className="cr-section-head">
+          <div><h2>Cast</h2><p>Who speaks, who they are, and which voice plays them. Voices stay with their characters across every {partNoun(work.kind)}.</p></div>
+          <div className="cr-row-actions">
+            {open.length > 0 && (
+              <>
+                <input className="cr-cast-note" value={note} placeholder="casting wish (optional)" onChange={(event) => setNote(event.target.value)} />
+                <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.cast(work.id, { note }))}>
+                  <WandSparkles size={15} /> Cast {open.length} open voice{open.length === 1 ? '' : 's'}
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+        {!assistantReady && open.length > 0 && <Notice>Without the assistant, new voices are designed from each character's notes. Choose saved voices by hand for more control.</Notice>}
+        <div className="cr-cast-grid">
+          {work.characters.map((character) => (
+            <CharacterCard key={character.id} character={character} work={work} colour={colours[character.id]} act={act} busy={busy} player={player} onPick={() => setPicking(character)} />
+          ))}
+          <div className="cr-character add">
+            <strong>Someone is missing?</strong>
+            <input value={adding} placeholder="Name of the character" onChange={(event) => setAdding(event.target.value)} />
+            <Button disabled={!adding.trim()} onClick={() => void act(() => creatorApi.addCharacter(work.id, { name: adding })).then(() => setAdding(''))}><Plus size={14} /> Add</Button>
+          </div>
+        </div>
+      </section>
+
+      <section className="cr-world">
+        <div className="cr-section-head"><div><h2>World</h2><p>What the assistant knows about this work. It reads this before every interpretation, every script and every note.</p></div></div>
+        {([
+          ['premise', 'Premise', 'What the work is about.'],
+          ['style', 'Tone and style', 'How it should feel and sound.'],
+          ['narration', 'Narration', 'Who tells it, and how.'],
+          ['format', 'Format', 'For a recurring show: concept, segments, running jokes, how an episode opens and ends.'],
+          ['notes', 'Your notes', 'Anything the director and the writer should always respect.'],
+        ] as const).map(([key, label, hint]) => (
+          <Field key={key} label={label} hint={hint}>
+            <InlineText multiline value={work.bible[key] || ''} onSave={(value) => saveBible(key, value)} />
+          </Field>
+        ))}
+        <div className="cr-form-grid two">
+          <Field label="Speaker tags" hint="“…,” said Alice. Skipping them suits an audio play; the text itself stays untouched.">
+            <select value={work.settings.speaker_tags ?? 'keep'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { speaker_tags: event.target.value } }))}>
+              <option value="keep">Read by the narrator</option>
+              <option value="skip">Skip (the voices tell who speaks)</option>
+            </select>
+          </Field>
+          <Field label="Pauses" hint="Between passages, paragraphs and scenes.">
+            <select value={String(work.settings.pace ?? 1)} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { pace: Number(event.target.value) } }))}>
+              <option value="0.75">Tight</option><option value="1">Natural</option><option value="1.3">Roomy</option>
+            </select>
+          </Field>
+          <Field label="Rendering" hint="Fast is experimental: about twice the speed, a first pass that can drop a word. Every take is checked against the text and retaken on the proven path if a word is in doubt.">
+            <select value={work.settings.render ?? 'safe'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { render: event.target.value } }))}>
+              <option value="safe">Careful (proven path)</option>
+              <option value="fast">Fast (experimental)</option>
+            </select>
+          </Field>
+        </div>
+        {work.parts.some((entry) => entry.summary) && (
+          <div className="cr-memory">
+            <span className="eyebrow">What happened so far</span>
+            {work.parts.filter((entry) => entry.summary).map((entry) => <p key={entry.id}><strong>{entry.title}.</strong> {entry.summary}</p>)}
+          </div>
+        )}
+      </section>
+
+      <Modal open={!!pickingNow} onOpenChange={(value) => { if (!value) { setPicking(null); player.stop(); } }} title={pickingNow ? `A voice for ${pickingNow.name}` : ''}
+        description="Choose a saved voice or design a new one. Passages already recorded with another voice are marked and re-recorded when you produce.">
+        {pickingNow && <VoicePicker character={pickingNow} work={work} voices={voices} act={act} notify={notify} busy={busy} player={player} onDone={() => { setPicking(null); player.stop(); void loadVoices(); }} />}
+      </Modal>
+    </div>
+  );
+}
+
+function CharacterCard({ character, work, colour, act, busy, player, onPick }: {
+  character: Character; work: Work; colour: string; act: Act; busy: boolean; player: ReturnType<typeof usePlayer>; onPick: () => void;
+}) {
+  const voice = character.voice;
+  const update = (patch: Record<string, unknown>) => void act(() => creatorApi.updateCharacter(work.id, character.id, patch));
+  const sample = voice?.generation_id ?? voice?.candidates?.find((candidate) => candidate.profile_id === voice.profile_id)?.id;
+  const playVoice = async () => {
+    const key = `voice-${character.id}`;
+    if (sample) { player.toggle(key, takeUrl(work.id, sample)); return; }
+    if (!voice?.profile_id) return;
+    try {
+      const response = await fetch(`/api/profiles/${encodeURIComponent(voice.profile_id)}/samples`);
+      const samples = (await response.json()) as Array<{ id: string }>;
+      if (samples[0]) player.toggle(key, `/api/samples/${encodeURIComponent(samples[0].id)}`);
+    } catch { /* no sample to play */ }
+  };
+  return (
+    <div className="cr-character" style={{ ['--speaker' as string]: colour }}>
+      <div className="cr-character-head">
+        <i className="cr-avatar">{character.name.slice(0, 1).toUpperCase()}</i>
+        <div>
+          <InlineText value={character.name} className="cr-character-name" onSave={(name) => update({ name })} />
+          <select className="cr-role" value={character.role} onChange={(event) => update({ role: event.target.value })}>
+            <option value="narrator">narrator</option><option value="character">character</option><option value="host">host</option><option value="guest">guest</option>
+          </select>
+        </div>
+      </div>
+      <div className={`cr-voice ${voice?.profile_id ? voice.status : 'open'}`}>
+        {voice?.profile_id ? (
+          <>
+            <button type="button" className="cr-seg-play" onClick={() => void playVoice()} title="Hear this voice">{player.playing === `voice-${character.id}` ? <Pause size={14} /> : <Play size={14} />}</button>
+            <div>
+              <strong>{voice.profile_name}</strong>
+              <small>{voice.source === 'designed' ? 'designed for this role' : voice.kind === 'preset' ? 'built-in speaker' : 'saved voice'}{voice.status === 'proposed' ? ' · proposed' : ''}</small>
+              {voice.why && <small className="cr-why">{voice.why}</small>}
+            </div>
+          </>
+        ) : <div><strong>No voice yet</strong><small>{voice?.candidates?.length ? 'Candidates are waiting for your ears.' : 'Cast it, or choose one yourself.'}</small></div>}
+        <div className="cr-voice-actions">
+          {voice?.status === 'proposed' && <Button variant="primary" onClick={() => update({ voice: { confirm: true } })}><Check size={13} /> Keep</Button>}
+          <Button disabled={busy} onClick={onPick}>{voice?.profile_id ? 'Change' : 'Choose'}</Button>
+        </div>
+      </div>
+      <Field label="Who they are"><InlineText multiline value={character.description} placeholder="Temperament, role in the story." onSave={(description) => update({ description })} /></Field>
+      <Field label="How they speak"><InlineText multiline value={character.delivery} placeholder="One sentence a director would give." onSave={(delivery) => update({ delivery })} /></Field>
+      <Field label={`Expressive range · ${character.range >= 0.8 ? 'full' : character.range >= 0.6 ? 'restrained' : 'flat'}`} hint="How far this character's voice moves with emotion. A deliberately flat character stays flat even in strong moments.">
+        <input type="range" min={0.2} max={1} step={0.1} value={character.range} onChange={(event) => update({ range: Number(event.target.value) })} />
+      </Field>
+      {character.history.length > 0 && (
+        <details className="cr-details">
+          <summary>Development ({character.history.length})</summary>
+          {character.history.map((entry, index) => (
+            <p key={`${entry.part}-${index}`} className="cr-history"><strong>{entry.part_title || entry.part}.</strong> {entry.note} <q>{entry.evidence}</q></p>
+          ))}
+        </details>
+      )}
+      {character.evidence && <p className="cr-evidence">First seen: <q>{character.evidence}</q></p>}
+    </div>
+  );
+}
+
+function VoicePicker({ character, work, voices, act, notify, busy, player, onDone }: {
+  character: Character; work: Work; voices: SavedVoice[]; act: Act; notify: (message: string) => void; busy: boolean; player: ReturnType<typeof usePlayer>; onDone: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [allLanguages, setAllLanguages] = useState(false);
+  const [brief, setBrief] = useState(character.voice?.brief || character.voice_brief || '');
+  const [wish, setWish] = useState('');
+  const candidates = (character.voice?.candidates ?? []).slice().reverse();
+  const shown = voices
+    .filter((voice) => allLanguages || voice.language === work.language)
+    .filter((voice) => !query.trim() || `${voice.name} ${voice.description}`.toLowerCase().includes(query.toLowerCase()));
+  const playSaved = async (voice: SavedVoice) => {
+    try {
+      const response = await fetch(`/api/profiles/${encodeURIComponent(voice.id)}/samples`);
+      const samples = (await response.json()) as Array<{ id: string }>;
+      if (samples[0]) player.toggle(`saved-${voice.id}`, `/api/samples/${encodeURIComponent(samples[0].id)}`);
+      else notify('This voice has no reference sample to play.');
+    } catch { notify('The sample could not be loaded.'); }
+  };
+  return (
+    <div className="cr-modal-body cr-picker">
+      <div className="cr-picker-col">
+        <span className="eyebrow">Saved voices</span>
+        <input value={query} placeholder="Search by name or description" onChange={(event) => setQuery(event.target.value)} />
+        <label className="cr-direct"><input type="checkbox" checked={allLanguages} onChange={(event) => setAllLanguages(event.target.checked)} /> show all languages</label>
+        <ul className="cr-voice-list">
+          {shown.map((voice) => (
+            <li key={voice.id} className={character.voice?.profile_id === voice.id ? 'current' : ''}>
+              <button type="button" className="cr-seg-play" onClick={() => void playSaved(voice)}>{player.playing === `saved-${voice.id}` ? <Pause size={14} /> : <Play size={14} />}</button>
+              <div>
+                <strong>{voice.name}</strong>
+                <small>{voice.kind}{voice.language !== work.language ? ` · ${voice.language}` : ''}{voice.cast_as.length ? ` · plays ${voice.cast_as.join(', ')}` : ''}</small>
+                {voice.description && <small className="cr-why">{voice.description}</small>}
+              </div>
+              <Button aria-label={`Use the saved voice ${voice.name}`} onClick={() => void act(() => creatorApi.updateCharacter(work.id, character.id, { voice: { profile_id: voice.id } })).then(onDone)}>Use</Button>
+            </li>
+          ))}
+          {shown.length === 0 && <li className="cr-muted">No saved voice matches.</li>}
+        </ul>
+        <p className="studio-hint">Clone a voice from a recording in <a href="#/voices">Voices</a>, or grow one in the <a href="#/lab">Voice Lab</a>. Voices you keep there appear in this list.</p>
+      </div>
+      <div className="cr-picker-col">
+        <span className="eyebrow">Design a new voice</span>
+        <Field label="Voice description" hint="English works best: who speaks, then pitch and texture, then pace and temperament.">
+          <textarea rows={5} value={brief} onChange={(event) => setBrief(event.target.value)} placeholder="A woman in her fifties, about 55, native English speaker. Low, slightly husky voice…" />
+        </Field>
+        <Field label="Or just a wish" hint="The assistant writes the description for you.">
+          <input value={wish} placeholder="“older and drier” · “a warm radio voice”" onChange={(event) => setWish(event.target.value)} />
+        </Field>
+        <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.voiceCandidates(work.id, character.id, { brief, note: wish }))}>
+          {busy ? <LoaderCircle className="spin" size={14} /> : <WandSparkles size={14} />} Design two candidates
+        </Button>
+        {candidates.length > 0 && <span className="eyebrow">Candidates</span>}
+        <ul className="cr-voice-list">
+          {candidates.map((candidate) => (
+            <li key={candidate.id} className={candidate.profile_id && candidate.profile_id === character.voice?.profile_id ? 'current' : ''}>
+              <button type="button" className="cr-seg-play" disabled={candidate.status !== 'ok'} onClick={() => player.toggle(`cand-${candidate.id}`, takeUrl(work.id, candidate.id))}>
+                {player.playing === `cand-${candidate.id}` ? <Pause size={14} /> : <Play size={14} />}
+              </button>
+              <div>
+                <strong>{candidate.profile_id && candidate.profile_id === character.voice?.profile_id ? 'In use' : 'Candidate'}<small>{candidate.duration ? ` · ${candidate.duration.toFixed(0)} s` : ''}</small></strong>
+                {candidate.screen?.reasons.map((reason) => <small key={reason.code} className="cr-flag warn">{reason.message}</small>)}
+                {candidate.brief && <small className="cr-why">{candidate.brief}</small>}
+              </div>
+              {candidate.status === 'ok' && candidate.screen?.level !== 'fail' && !(candidate.profile_id && candidate.profile_id === character.voice?.profile_id) && (
+                <Button aria-label={`Use this candidate (${candidate.duration ? candidate.duration.toFixed(0) : '?'} s)`} onClick={() => void act(() => creatorApi.keepVoiceCandidate(work.id, character.id, candidate.id)).then(onDone)}>Use</Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+// ── export ───────────────────────────────────────────────────────────────
+
+const EXPORTS: Array<[string, string, string]> = [
+  ['mp3', 'MP3', 'The finished piece, ready to publish.'],
+  ['wav', 'WAV', 'The finished piece, uncompressed.'],
+  ['manifest', 'Production data (JSON)', 'Every passage with speaker, text, direction, times and take: for pipelines.'],
+  ['srt', 'Subtitles (SRT)', 'Captions in time with the audio.'],
+  ['vtt', 'Subtitles (WebVTT)', 'The same captions for the web.'],
+  ['transcript', 'Transcript', 'Who says what, with time marks.'],
+  ['stems', 'Raw takes (ZIP)', 'Every take as its own WAV plus the manifest, to remix elsewhere.'],
+];
+
+function ExportTab({ work, part, act, notify, jobs }: { work: Work; part: Part; act: Act; notify: (message: string) => void; jobs: CreatorJob[] }) {
+  const lastCut = part.cuts[part.cuts.length - 1];
+  const [files, setFiles] = useState<ExportFile[]>([]);
+  const [chosen, setChosen] = useState<string[]>(['mp3']);
+  const [kbps, setKbps] = useState(192);
+  const [format, setFormat] = useState('landscape');
+  const [disclosure, setDisclosure] = useState(work.settings.disclosure || 'Voices are AI-generated.');
+  const [working, setWorking] = useState(false);
+  const videoJob = jobs.filter((job) => job.kind === 'video' && job.part_id === part.id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  const load = useCallback(() => {
+    if (!lastCut) return;
+    creatorApi.cut(work.id, part.id, lastCut.id).then((result) => setFiles(result.files)).catch(() => setFiles([]));
+  }, [work.id, part.id, lastCut?.id]);
+  useEffect(() => { load(); }, [load, videoJob?.status]);
+  if (!lastCut) return <p className="cr-empty">Produce this {partNoun(work.kind)} first. The finished mix and everything around it is exported from here.</p>;
+  const current = part.cut_current && part.complete;
+  const run = async (formats: string[], download: boolean) => {
+    setWorking(true);
+    const result = await act(() => creatorApi.exportFiles(work.id, part.id, formats, kbps));
+    setWorking(false);
+    if (!result) return;
+    setFiles(result.all);
+    if (download && result.files[0]) window.location.assign(cutFileUrl(work.id, part.id, result.cut, result.files[0].name, true));
+    else notify(`${result.files.length} file${result.files.length === 1 ? '' : 's'} ready.`);
+  };
+  return (
+    <div className="cr-export">
+      <section className="studio-card">
+        <div className="cr-section-head">
+          <div><h2>{part.title}</h2><p>Mix {lastCut.id.replace('c', '#')} · {formatClock(lastCut.duration)} · {lastCut.segments} takes · {new Date(lastCut.at).toLocaleString()}</p></div>
+          <Button variant="primary" disabled={working} onClick={() => void run(['mp3'], true)}>{working ? <LoaderCircle className="spin" size={15} /> : <FileAudio size={15} />} Download MP3</Button>
+        </div>
+        {!current && <Notice tone="warning">This mix does not include your latest changes. Render and mix again in the Script tab to export the current state.</Notice>}
+        <audio controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} className="cr-export-audio" />
+      </section>
+
+      <section className="studio-card">
+        <div className="cr-section-head"><div><h2>More from this mix</h2><p>All files describe exactly this mix. A retake makes a new mix; earlier ones stay as they were.</p></div></div>
+        <div className="cr-export-grid">
+          {EXPORTS.map(([id, label, what]) => (
+            <label key={id} className={`cr-export-option ${chosen.includes(id) ? 'on' : ''}`}>
+              <input type="checkbox" checked={chosen.includes(id)} onChange={() => setChosen((items) => (items.includes(id) ? items.filter((item) => item !== id) : [...items, id]))} />
+              <span><strong>{label}</strong><small>{what}</small></span>
+            </label>
+          ))}
+        </div>
+        <div className="cr-row-actions">
+          <Field label="MP3 quality"><select value={kbps} onChange={(event) => setKbps(Number(event.target.value))}>{[128, 192, 256, 320].map((value) => <option key={value} value={value}>{value} kbit/s</option>)}</select></Field>
+          <Button disabled={working || chosen.length === 0} onClick={() => void run(chosen, false)}><Download size={14} /> Prepare {chosen.length} file{chosen.length === 1 ? '' : 's'}</Button>
+          <Button variant="ghost" onClick={() => void act(() => creatorApi.openFolder(work.id, part.id))}><FolderOpen size={14} /> Open the folder</Button>
+        </div>
+        {files.length > 0 && (
+          <ul className="cr-files">
+            {files.map((file) => (
+              <li key={file.name}>
+                <a href={cutFileUrl(work.id, part.id, lastCut.id, file.name, true)}><Download size={13} /> {file.name}</a>
+                <span>{file.kind} · {formatBytes(file.bytes)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="studio-card">
+        <div className="cr-section-head"><div><h2>Video</h2><p>A captioned, audio-reactive video of this mix, with the speakers on stage. Rendering takes a few minutes.</p></div></div>
+        <div className="cr-row-actions">
+          <Field label="Format">
+            <select value={format} onChange={(event) => setFormat(event.target.value)}>
+              <option value="landscape">Landscape 16:9</option><option value="short">Short 9:16</option><option value="square">Square 1:1</option>
+            </select>
+          </Field>
+          <Field label="Line shown on screen" className="cr-wide"><input value={disclosure} onChange={(event) => setDisclosure(event.target.value)} /></Field>
+          <Button disabled={videoJob?.status === 'running'} onClick={() => void act(() => creatorApi.exportVideo(work.id, part.id, format, disclosure))}>
+            {videoJob?.status === 'running' ? <LoaderCircle className="spin" size={14} /> : <Clapperboard size={14} />} Render video
+          </Button>
+        </div>
+        {videoJob?.status === 'running' && <p className="studio-hint">{videoJob.message}</p>}
+        {work.characters.some((character) => character.voice?.kind === 'cloned') && <p className="studio-hint">This production uses cloned voices. Keep a visible note when you publish it.</p>}
+      </section>
+    </div>
+  );
+}

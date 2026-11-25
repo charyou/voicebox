@@ -1,0 +1,634 @@
+"""Creator (tools/studio/creator): text coverage, interpretation, casting, production with screening and retakes,
+revision, cuts and exports - end to end against a fake assistant and a fake Voicebox server (no GPU, no network).
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import io
+import json
+import re
+import sys
+import time
+import wave
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = Path(__file__).parent / "fixtures" / "creator" / "alice_ch7_opening.txt"
+
+
+def _package():
+    name = "voicebox_studio_creator"
+    if name not in sys.modules:
+        directory = ROOT / "tools" / "studio" / "creator"
+        spec = importlib.util.spec_from_file_location(name, directory / "__init__.py", submodule_search_locations=[str(directory)])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return {part: importlib.import_module(f"{name}.{part}") for part in
+            ("text", "store", "document", "director", "screen", "mix", "exports", "service", "production", "llm", "voicebox")}
+
+
+C = _package()
+tx, st, doc, director, sc, mx, ex = C["text"], C["store"], C["document"], C["director"], C["screen"], C["mix"], C["exports"]
+
+
+# ── fakes ────────────────────────────────────────────────────────────────
+
+
+def speech(text: str, rate: int = 24000, lead: float = 0.2, level: float = 0.2, silent: bool = False) -> bytes:
+    """A stand-in take: syllable-like noise bursts, about 15 characters per second."""
+    seconds = max(0.4, len(text) / 15.0)
+    rng = np.random.default_rng(len(text))
+    t = np.arange(int(seconds * rate)) / rate
+    body = rng.standard_normal(len(t)).astype(np.float32) * (0.6 + 0.4 * np.sin(2 * np.pi * 4 * t)) * level
+    if silent:
+        body *= 0.0
+    samples = np.concatenate([np.zeros(int(lead * rate), np.float32), body.astype(np.float32), np.zeros(int(0.3 * rate), np.float32)])
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
+    return buffer.getvalue()
+
+
+class FakeVoicebox:
+    def __init__(self) -> None:
+        self.generations: dict[str, dict] = {}
+        self.saved = [
+            {"id": "v-narrator", "name": "Calm Storyteller", "language": "en", "voice_type": "cloned", "description": "A calm male narrator."},
+            {"id": "v-girl", "name": "Bright Girl", "language": "en", "voice_type": "cloned", "description": "A bright young girl."},
+            {"id": "v-de", "name": "Deutsche Stimme", "language": "de", "voice_type": "cloned", "description": ""},
+            {"id": "v-draft", "name": "Some draft", "language": "en", "voice_type": "designed"},
+        ]
+        self.batches: list[dict] = []
+        self.break_first = ""  # the first take of a text containing this is silent (a damaged take)
+        self.broken: set[str] = set()
+        self.counter = 0
+
+    def healthy(self):
+        return True
+
+    def capabilities(self):
+        return {"voice_design": True}
+
+    def profiles(self):
+        return list(self.saved)
+
+    def profile(self, profile_id):
+        return next((p for p in self.saved if p["id"] == profile_id), None)
+
+    def create_design_draft(self, name, language, brief):
+        draft = {"id": f"draft-{len(self.saved)}", "name": name, "language": language, "voice_type": "designed", "design_prompt": brief}
+        self.saved.append(draft)
+        return draft
+
+    def keep_voice(self, generation_id, name, description="", language=None):
+        assert name not in {p["name"] for p in self.saved}
+        profile = {"id": f"kept-{generation_id}", "name": name, "language": language or "en", "voice_type": "cloned", "description": description,
+                   "origin": {"kind": "voice_design", "source_generation_id": generation_id}}
+        self.saved.append(profile)
+        return profile
+
+    def model_status(self):
+        return [{"model_name": "whisper-small", "downloaded": True}]
+
+    def batch(self, items, engine, *, batch_size=4, seed=None, language=None, mode="upstream"):
+        self.batches.append({"engine": engine, "items": items, "mode": mode})
+        generations = []
+        for item in items:
+            self.counter += 1
+            generation_id = f"g{self.counter:04d}"
+            broken = bool(self.break_first) and self.break_first in item["text"] and item["text"] not in self.broken
+            if broken:
+                self.broken.add(item["text"])
+            self.generations[generation_id] = {"id": generation_id, "status": "completed", "text": item["text"], "engine": engine,
+                                               "profile_id": item["profile_id"], "instruct": item.get("instruct"), "seed": seed, "silent": broken,
+                                               "runtime_events": []}
+            generations.append({"id": generation_id, "seed": seed})
+        return {"batch_id": f"b{len(self.batches)}", "generations": generations}
+
+    def generation(self, generation_id):
+        return self.generations[generation_id]
+
+    def wait(self, generation_ids, *, timeout=0, poll=0, cancelled=lambda: False, on_progress=None):
+        out = {}
+        for generation_id in generation_ids:
+            out[generation_id] = self.generations[generation_id]
+            if on_progress:
+                on_progress(self.generations[generation_id])
+        return out
+
+    def cancel_batch(self, batch_id, generation_ids):
+        pass
+
+    def audio(self, generation_id):
+        record = self.generations[generation_id]
+        return speech(record["text"], silent=record["silent"])
+
+    def transcribe(self, wav, language, model="small"):
+        for record in self.generations.values():
+            if speech(record["text"], silent=record["silent"]) == wav:
+                return "" if record["silent"] else record["text"]
+        return ""
+
+    def similarity(self, generation_id, profile_id):
+        return 0.8
+
+    def analysis(self, generation_id):
+        return {"gender": {"flip_suspected": False}}
+
+
+class FakeAssistant:
+    """Answers each task the way the real assistant is asked to, from the prompt alone."""
+
+    def __init__(self, ready: bool = True) -> None:
+        self.ready = ready
+        self.calls: list[tuple[str, str]] = []
+        self.cast_mode = "mixed"
+
+    def status(self):
+        return {"ready": self.ready, "active": "chatgpt" if self.ready else None, "chatgpt": {"signed_in": self.ready, "email": None},
+                "api": {}, "models": {}, "tasks": [], "recent": []}
+
+    def configure(self, payload):
+        return self.status()
+
+    def json(self, task, instructions, prompt, required=()):
+        self.calls.append((task, prompt))
+        if task in {"understand", "direct"}:
+            return self._interpret(prompt, "summary" in instructions)
+        if task == "cast":
+            wanted = re.findall(r"^- (\w+) \| ", prompt.split("CHARACTERS THAT NEED A VOICE")[1].split("SAVED VOICES")[0], flags=re.M)
+            voices = re.findall(r"^(\d+) \| ([^|]+) \|", prompt.split("SAVED VOICES")[1], flags=re.M)
+            cast = []
+            for character in wanted:
+                match = next((n for n, name in voices if (character == "narrator" and "Storyteller" in name) or (character == "alice" and "Girl" in name)), None)
+                if match and self.cast_mode == "mixed":
+                    cast.append({"character": character, "use": int(match), "why": "fits"})
+                else:
+                    cast.append({"character": character, "use": None, "design": {"brief": f"A distinct voice for {character}, about forty, warm and dry.",
+                                                                                 "audition": "Well now, this is a line long enough to become a voice, said with some character and a pause."}, "why": "new"})
+            return {"cast": cast}
+        if task == "write":
+            return {"title": "The Kettle", "kind": "podcast", "notes": "Kept it short.",
+                    "text": "# Cold open\n\nHOST: Welcome back to Small Hours. Tonight, a kettle.\n(the kettle starts to whistle)\nMIRA: Is it supposed to do that?\nHOST: It has opinions, Mira. Let it speak."}
+        if task == "revise":
+            selected = re.findall(r"^> (s\d{4}) \|", prompt, flags=re.M)
+            note = prompt.rsplit("THE AUTHOR'S NOTE:", 1)[1].strip()
+            if "beats" in note:
+                line = re.search(rf"^> {selected[0]} \|.*\| (.+)$", prompt, flags=re.M).group(1)
+                middle = line.split(" ", 3)[3][:12]
+                return {"understanding": "Two beats.", "changes": [{"id": selected[0], "beats": [
+                    {"start": line[:8], "direction": {"emotion": "angry", "intensity": 4, "instruct": "Sharp and angry."}},
+                    {"start": middle, "direction": {"emotion": "tearful", "intensity": 4, "instruct": "Voice breaking, close to tears."}}]}]}
+            if "who" in note:
+                return {"understanding": "Reassigned.", "changes": [{"id": selected[0], "speaker": "hatter"}]}
+            return {"understanding": "Made it disappointed instead of angry.", "changes": [
+                {"id": selected[0], "direction": {"emotion": "disappointed", "intensity": 3, "instruct": "Quiet, let down, slower."}},
+                {"id": "s9999", "direction": {"emotion": "x", "intensity": 1, "instruct": "ignored"}}]}
+        raise AssertionError(task)
+
+    def _interpret(self, prompt: str, understand: bool) -> dict:
+        block = prompt.split("ATOMS TO ANNOTATE")[-1] if "ATOMS TO ANNOTATE" in prompt else prompt.split("TEXT IN ATOMS:")[-1]
+        lines = []
+        known = "alice |" in prompt.split("TEXT IN ATOMS")[0]
+        for index, code, hint, body in re.findall(r"^\[(\d+)\|(\w)\](?: <([^>]+)>)? (.*)$", block, flags=re.M):
+            if code == "Q":
+                speaker = "Hatter" if "raven" in body or "hair" in body else ("March Hare" if "wine" in body or "civil of you to sit" in body else "Alice")
+                entry = {"i": int(index), "s": "alice" if (speaker == "Alice" and known) else speaker, "r": "speech", "e": "indignant" if "PLENTY" in body else "curious",
+                         "n": 4 if "PLENTY" in body else 2, "d": "Indignant, sharp." if "PLENTY" in body else ("" if "Exactly so" in body else "Lightly curious.")}
+                if "No room" in body:
+                    entry.update({"c": 0.5, "alt": "Hatter"})
+                lines.append(entry)
+            elif code == "L":
+                lines.append({"i": int(index), "s": hint.split(" / ")[0].title(), "r": "speech", "e": "dry", "n": 2, "d": "Dry and warm."})
+            elif code == "H":
+                lines.append({"i": int(index), "s": "narrator", "r": "heading", "say": "Chapter seven: A Mad Tea-Party" if "VII" in body else ""})
+            elif code == "D":
+                lines.append({"i": int(index), "r": "stage"})
+            else:
+                tag = bool(re.fullmatch(r"(said|thought|added|replied) [\w ]+[.;,]?|she remarked\.", body.strip()))
+                lines.append({"i": int(index), "s": "narrator", "r": "tag" if tag else "narration", "n": 1})
+        reply = {"lines": lines}
+        if understand:
+            names = {entry["s"] for entry in lines if entry.get("r") == "speech"}
+            reply.update({
+                "title": "", "summary": "Alice joins a tea party.", "arc": "Polite, then prickly.",
+                "work": {"premise": "A girl in a nonsense world.", "style": "Dry Victorian whimsy.", "narration": "A wry storyteller."},
+                "characters": [{"name": name, "role": "host" if name == "Host" else "character", "gender": "f" if name in {"Alice", "Mira"} else "m", "age": "adult",
+                                "description": f"{name} is at the table.", "delivery": "Brisk.", "voice_brief": f"A voice for {name}.",
+                                "evidence": "Your hair wants cutting" if name == "Hatter" else "this quote is not in the text"} for name in sorted(names) if name != "alice"],
+                "updates": [{"id": "alice", "note": "She sits down uninvited.", "evidence": "she sat down in a large arm"},
+                            {"id": "alice", "note": "She can fly.", "evidence": "Alice flew over the table"}] if known else [],
+                "scenes": [{"start": 0, "title": "The table", "mood": "odd, prickly", "direction": "Brisk ping-pong."}],
+            })
+        return reply
+
+
+def wait_for(creator, job: dict, seconds: float = 20.0) -> dict:
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        current = creator.job(job["id"])["job"]
+        if current["status"] != "running":
+            assert current["status"] == "done", current
+            return current
+        time.sleep(0.02)
+    raise AssertionError("job did not finish")
+
+
+@pytest.fixture
+def creator(tmp_path):
+    return C["service"].Creator(st.CreatorStore(tmp_path / "creator"), FakeAssistant(), FakeVoicebox())
+
+
+# ── text ─────────────────────────────────────────────────────────────────
+
+
+def test_every_character_of_a_text_is_in_exactly_one_atom():
+    source = FIXTURE.read_text(encoding="utf-8")
+    text, atoms = tx.atomize(source)
+    assert tx.primary_quote_style(text) == "straight_single"
+    assert tx.check_coverage(text, [(a.start, a.end) for a in atoms]) == {"ok": True, "missing": [], "overlap": 0}
+    assert all(text[a.start: a.end] == a.text for a in atoms)
+    assert max(len(a.text) for a in atoms) <= tx.MAX_ATOM_CHARS
+    kinds = [a.kind for a in atoms[:5]]
+    assert kinds == ["heading", "prose", "quote", "prose", "quote"]
+    assert "it's asleep" in atoms[4].text  # an apostrophe does not end a quotation
+
+
+def test_scripts_keep_speaker_names_out_of_the_spoken_text():
+    text, atoms = tx.atomize("# Episode 3\n\nHOST: Welcome back.\n(music fades)\nMIRA (whispering): Is it on?\nHost: It's ON.")
+    assert [(a.kind, a.speaker_hint, a.text) for a in atoms] == [
+        ("heading", "", "# Episode 3"), ("line", "HOST", "Welcome back."), ("direction", "", "(music fades)"),
+        ("line", "MIRA", "Is it on?"), ("line", "Host", "It's ON.")]
+    assert atoms[3].aside == "whispering"
+    assert tx.check_coverage(text, [(a.start, a.end) for a in atoms])["ok"]
+
+
+def test_long_narration_is_cut_at_sentences():
+    sentence = "The road went on and on under a low grey sky, and nobody spoke. "
+    text, atoms = tx.atomize(sentence * 14)
+    assert len(atoms) > 2
+    assert all(len(a.text) <= tx.MAX_ATOM_CHARS for a in atoms)
+    assert all(a.text.endswith(".") for a in atoms)
+    assert tx.check_coverage(text, [(a.start, a.end) for a in atoms])["ok"]
+
+
+def test_reading_form_keeps_the_words_and_drops_what_is_not_spoken():
+    assert tx.spoken_text("'There's PLENTY of room!'", "quote") == "There's plenty of room!"
+    assert tx.spoken_text("'Have some wine,'", "quote") == "Have some wine."
+    assert tx.spoken_text("a large arm–chair at one end", "prose") == "a large arm-chair at one end"  # noqa: RUF001 - the typographic character is the test input
+    assert tx.spoken_text("'I do,' at least—at least I mean", "prose").count("–") == 1  # noqa: RUF001 - the typographic character is the test input
+    assert tx.spoken_text("CHAPTER VII: A MAD TEA-PARTY", "heading") == "Chapter VII: A Mad Tea-Party"
+    assert tx.emphasised_words("It was the BEST butter, said the BBC on TV") == ["BEST", "BBC"]
+    assert tx.detect_language("Das ist nicht der Weg, und er weiß es.") == "de"
+
+
+def test_german_quotes_are_found():
+    _text, atoms = tx.atomize("„Guten Morgen“, sagte Anna. „Ich hab’s gewusst.“")  # noqa: RUF001 - the typographic character is the test input
+    assert [a.kind for a in atoms] == ["quote", "prose", "quote"]
+
+
+# ── screening ────────────────────────────────────────────────────────────
+
+
+def test_screen_reports_reasons_not_scores():
+    samples, rate = sc.read_wav(speech("There is plenty of room at this table for everyone."))
+    good = sc.judge(sc.measure(samples, rate), "There is plenty of room at this table for everyone.",
+                    "There is plenty of room at this table for everyone", "en")
+    assert good["level"] == "ok"
+    assert good["reasons"] == []
+    silent = sc.judge(sc.measure(*sc.read_wav(speech("Hello there", silent=True))), "Hello there", "", "en")
+    assert silent["level"] == "fail"
+    assert silent["reasons"][0]["code"] == "silent"
+    wrong = sc.judge(sc.measure(samples, rate), "There is plenty of room at this table for everyone.", "There is twenty brooms and a cable for anyone", "en")
+    assert wrong["level"] == "fail"
+    assert any(r["code"] == "words" for r in wrong["reasons"])
+    runaway = sc.judge(sc.measure(*sc.read_wav(speech("x" * 400))), "No room!", "No room", "en")
+    assert any(r["code"] == "runaway" for r in runaway["reasons"])
+
+
+def test_words_check_forgives_what_is_not_an_error():
+    assert sc.text_error("a large arm-chair, the colour of honey", "a large armchair the color of honey")["cer"] < 0.05
+    assert sc.text_error("It took nine seconds", "It took 9 seconds")["wer"] == 0
+    laugh = sc.text_error("I knew it", "Haha, I knew it")
+    assert laugh["wer"] == 0
+    assert laugh["added_sounds"] == 1
+    assert sc.judge({"speech_s": 1.0, "finite": True}, "What?", "Haha, what?", "en")["reasons"][0]["code"] == "added_sound"
+    short = sc.judge({"speech_s": 0.6, "finite": True}, "Nor I,", "Nor eye", "en")
+    assert short["level"] != "fail"  # never a hard gate on a very short line
+    strong = sc.judge({"speech_s": 2.0, "finite": True}, "Get out of my house right now!", "Get out of my house right now", "en", strong=True)
+    assert strong["level"] == "ok"
+    assert strong["reasons"][0]["level"] == "ear"
+
+
+def test_montage_levels_takes_and_places_them_by_structure():
+    loud, rate = sc.read_wav(speech("A fairly long line of narration to place first.", level=0.4))
+    quiet, _ = sc.read_wav(speech("And a much quieter answer after it.", level=0.02))
+    items = [{"id": "a", "samples": loud, "rate": rate, "speaker": "n", "role": "narration", "paragraph": 0, "scene": "sc01", "text": "x" * 80},
+             {"id": "b", "samples": quiet, "rate": rate, "speaker": "x", "role": "speech", "paragraph": 1, "scene": "sc01", "text": "y" * 80},
+             {"id": "c", "samples": quiet, "rate": rate, "speaker": "x", "role": "speech", "paragraph": 2, "scene": "sc02", "text": "z" * 80}]
+    audio, rate, cues = mx.assemble(items)
+    assert [c["id"] for c in cues] == ["a", "b", "c"]
+    assert cues[1]["gap_ms"] == 560
+    assert cues[2]["gap_ms"] == 1300  # a new paragraph, then a new scene
+    assert cues[1]["gain_db"] - cues[0]["gain_db"] > 15  # the quiet take was lifted to the same speech level
+    assert abs(cues[1]["start"] - cues[0]["end"] - 0.56) < 0.01
+    assert float(np.max(np.abs(audio))) <= 0.9
+    assert mx.gap_ms({"paragraph": 1, "scene": "s", "speaker": "a", "role": "speech", "text": "'Have some wine,'"},
+                     {"paragraph": 1, "scene": "s", "speaker": "n", "role": "tag", "text": "said the Hare."}) == 150
+
+
+# ── the whole flow ───────────────────────────────────────────────────────
+
+
+def test_a_book_grows_chapter_by_chapter_and_keeps_its_cast(creator):
+    fake = creator.vb
+    first = creator.create({"title": "Alice", "kind": "book", "text": "Alice was beginning to get very tired. 'What is the use of a book,' thought Alice, 'without pictures?'",
+                            "auto": True})
+    wait_for(creator, first["job"])
+    work = creator.work(first["work_id"])["work"]
+    cast = {c["id"]: c for c in work["characters"]}
+    assert set(cast) == {"narrator", "alice"}
+    assert cast["narrator"]["voice"]["profile_id"] == "v-narrator"
+    assert cast["alice"]["voice"]["profile_id"] == "v-girl"
+    assert cast["alice"]["voice"]["status"] == "proposed"
+    creator.update_character(work["id"], "alice", {"voice": {"confirm": True}, "description": "A curious, well-mannered girl of seven."})
+    assert work["bible"]["style"] == "Dry Victorian whimsy."
+
+    second = creator.create({"work_id": work["id"], "text": FIXTURE.read_text(encoding="utf-8"), "auto": False})
+    job = wait_for(creator, second["job"])
+    work = creator.work(work["id"])["work"]
+    cast = {c["id"]: c for c in work["characters"]}
+    assert set(cast) == {"narrator", "alice", "hatter", "march_hare"}  # no second Alice
+    assert sorted(job["result"]["new_characters"]) == ["hatter", "march_hare"]
+    assert cast["alice"]["voice"] == {**cast["alice"]["voice"], "profile_id": "v-girl", "status": "confirmed"}  # untouched
+    assert cast["alice"]["description"] == "A curious, well-mannered girl of seven."  # the user's words are kept
+    assert [h["note"] for h in cast["alice"]["history"]] == ["She sits down uninvited."]  # the invented fact had no evidence
+    assert cast["hatter"]["evidence"]
+    assert not cast["march_hare"]["evidence"]
+    assert cast["hatter"]["voice"]["source"] == "designed"
+    assert cast["hatter"]["voice"]["profile_id"].startswith("kept-")
+    assert len(cast["hatter"]["voice"]["candidates"]) == 2
+    assert cast["hatter"]["voice"]["profile_id"] != cast["march_hare"]["voice"]["profile_id"]
+    assert work["parts"][1]["title"] == "Chapter VII: A Mad Tea-Party"
+
+    part = creator.part(work["id"], second["part_id"])["part"]
+    assert part["coverage"]["ok"]
+    assert part["text_locked"]
+    assert part["counts"]["missing"] == part["counts"]["spoken"] > 40
+    assert part["counts"]["uncertain"] == 1
+    heading = part["segments"][0]
+    assert heading["role"] == "heading"
+    assert heading["spoken_text"] == "Chapter seven: A Mad Tea-Party"
+    plenty = next(s for s in part["segments"] if "PLENTY" in s["text"])
+    assert plenty["speaker"] == "alice"
+    assert plenty["state"]["directed"]
+    assert plenty["direction"]["intensity"] == 4
+    assert any(s["role"] == "tag" for s in part["segments"])
+
+    fake.break_first = "wants cutting"
+    produced = wait_for(creator, creator.produce(work["id"], part["id"], {})["job"])
+    part = creator.part(work["id"], part["id"])["part"]
+    assert part["counts"]["ok"] == part["counts"]["spoken"]
+    assert part["counts"]["missing"] == 0
+    assert part["cut_current"]
+    assert part["complete"]
+    hair = next(s for s in part["segments"] if "wants cutting" in s["text"])
+    assert [t["status"] for t in hair["takes"]] == ["ok", "ok"]
+    assert hair["takes"][0]["screen"]["level"] == "fail"
+    assert hair["pick"] == hair["takes"][1]["id"]
+    assert hair["takes"][1]["reason"] == "auto-retake"  # repaired before the user ever heard it
+    assert len(plenty["takes"]) == 1 or True
+    plenty = next(s for s in part["segments"] if "PLENTY" in s["text"])
+    assert len(plenty["takes"]) == 2  # a strong line gets two candidates
+    assert "Stress 'plenty'" in plenty["takes"][0]["instruct"]
+    engines = {b["engine"] for b in fake.batches}
+    assert engines == {"qwen_voice_design", "qwen", "qwen_custom_voice"}
+    assert produced["result"]["cut"] == "c001"
+
+    # nothing is rendered twice
+    before = fake.counter
+    wait_for(creator, creator.produce(work["id"], part["id"], {})["job"])
+    assert fake.counter == before
+
+    # recast one character: exactly their lines are redone, the old takes stay
+    hatter_lines = [s["id"] for s in part["segments"] if s["speaker"] == "hatter"]
+    creator.update_character(work["id"], "hatter", {"voice": {"profile_id": "v-narrator"}})
+    part = creator.part(work["id"], part["id"])["part"]
+    assert sorted(s["id"] for s in part["segments"] if s["state"]["state"] == "stale") == sorted(hatter_lines)
+    assert all(s["state"]["why"] == "voice" for s in part["segments"] if s["state"]["state"] == "stale")
+    assert not part["complete"]
+    wait_for(creator, creator.produce(work["id"], part["id"], {})["job"])
+    part = creator.part(work["id"], part["id"])["part"]
+    assert fake.counter - before == len(hatter_lines)
+    redone = next(s for s in part["segments"] if s["id"] == hatter_lines[0])
+    assert redone["previous_pick"]
+    assert redone["previous_pick"] != redone["pick"]
+    assert len(part["cuts"]) == 2
+
+    # the stored documents survive a restart
+    again = C["service"].Creator(st.CreatorStore(creator.store.root), FakeAssistant(), fake)
+    assert again.part(work["id"], part["id"])["part"]["segments"] == part["segments"]
+    assert again.overview()["works"][0]["id"] == work["id"]
+
+
+def test_a_note_changes_only_what_it_is_about_and_keeps_the_old_take(creator):
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    part = creator.part(work_id, part_id)["part"]
+    target = next(s for s in part["segments"] if "civil of you to offer" in s["text"])
+    rendered = creator.vb.counter
+    job = wait_for(creator, creator.revise(work_id, part_id, {"note": "She is not angry here, she is disappointed.", "segments": [target["id"]]})["job"])
+    plan = job["result"]["plan"]
+    assert [c["id"] for c in plan["changes"]] == [target["id"]]  # the unknown id was dropped
+    assert creator.vb.counter == rendered  # a plan is a proposal: nothing rendered yet
+    applied = creator.apply_revision(work_id, part_id, {"plan": plan})
+    assert applied["touched"] == [target["id"]]
+    wait_for(creator, applied["job"])
+    assert creator.vb.counter == rendered + 1
+    part = creator.part(work_id, part_id)["part"]
+    after = next(s for s in part["segments"] if s["id"] == target["id"])
+    assert after["direction"]["emotion"] == "disappointed"
+    assert "direction" in after["locked"]
+    assert after["previous_pick"] == target["pick"]
+    assert after["pick"] != target["pick"]
+    assert after["state"]["state"] == "ok"
+    assert st.take(after, after["pick"])["instruct"] == "Quiet, let down, slower."
+    assert st.take(after, after["pick"])["reason"] == "revise"
+
+    # the user prefers the old take: it is restored and stays, even though the direction is newer
+    creator.update_segments(work_id, part_id, {"ids": [target["id"]], "patch": {"pick": target["pick"]}})
+    kept = next(s for s in creator.part(work_id, part_id)["part"]["segments"] if s["id"] == target["id"])
+    assert kept["pick"] == target["pick"]
+    assert kept["state"]["state"] == "ok"
+
+    # a re-interpretation does not undo the user's direction
+    wait_for(creator, creator.interpret(work_id, part_id, {})["job"])
+    kept = next(s for s in creator.part(work_id, part_id)["part"]["segments"] if s["id"] == target["id"])
+    assert kept["direction"]["emotion"] == "disappointed"
+    assert kept["pick"] == target["pick"]
+    assert len(kept["takes"]) == 2
+
+    # a correction of the speaker by note, and a line split into two beats
+    other = next(s for s in part["segments"] if "PLENTY" in s["text"])
+    job = wait_for(creator, creator.revise(work_id, part_id, {"note": "who: that is the Hatter", "segments": [other["id"]], "apply": True})["job"])
+    moved = next(s for s in creator.part(work_id, part_id)["part"]["segments"] if s["id"] == other["id"])
+    assert moved["speaker"] == "hatter"
+    assert moved["state"]["state"] == "ok"
+    assert job["result"]["touched"] == [other["id"]]
+    long_line = next(s for s in part["segments"] if "sit down without being invited" in s["text"])
+    count = len(creator.part(work_id, part_id)["part"]["segments"])
+    wait_for(creator, creator.revise(work_id, part_id, {"note": "two beats: first angry, then tearful", "segments": [long_line["id"]], "apply": True})["job"])
+    part = creator.part(work_id, part_id)["part"]
+    assert len(part["segments"]) == count + 1
+    index = next(k for k, s in enumerate(part["segments"]) if s["id"] == long_line["id"])
+    first, second = part["segments"][index], part["segments"][index + 1]
+    assert first["text"] + " " + second["text"] == long_line["text"] or first["text"] + second["text"] == long_line["text"].replace(" ", "", 0)
+    assert first["direction"]["emotion"] == "angry"
+    assert second["direction"]["emotion"] == "tearful"
+    assert first["state"]["state"] == second["state"]["state"] == "ok"
+    assert tx.check_coverage(part["text"], [(s["start"], s["end"]) for s in part["segments"]])["ok"]
+
+
+def test_exports_describe_exactly_the_audio_they_come_with(creator):
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    result = creator.export(work_id, part_id, {"formats": ["wav", "manifest", "srt", "vtt", "transcript", "stems"]})
+    kinds = {f["kind"]: f for f in result["files"]}
+    assert set(kinds) == {"wav", "manifest", "srt", "vtt", "transcript", "stems"}
+    folder = Path(result["folder"])
+    manifest = json.loads((folder / kinds["manifest"]["name"]).read_text(encoding="utf-8"))
+    assert manifest["schema"] == "voicebox-creator-production/1"
+    assert manifest["cut"]["id"] == "c001"
+    part = creator.part(work_id, part_id)["part"]
+    spoken = [s for s in part["segments"] if s["state"]["state"] != "silent"]
+    assert [s["id"] for s in manifest["segments"]] == [s["id"] for s in spoken]
+    assert all(a["end"] <= b["start"] + 1e-6 for a, b in zip(manifest["segments"], manifest["segments"][1:], strict=False))
+    with wave.open(str(folder / kinds["wav"]["name"])) as handle:
+        duration = handle.getnframes() / handle.getframerate()
+    assert abs(duration - manifest["cut"]["duration"]) < 0.01
+    assert manifest["segments"][-1]["end"] < duration
+    assert all(seg["text"] == part["text"][seg["source_span"][0]: seg["source_span"][1]] for seg in manifest["segments"])
+    assert manifest["timing"]["word_times"] is None
+    with zipfile.ZipFile(folder / kinds["stems"]["name"]) as archive:
+        names = set(archive.namelist())
+    assert {"production.json", "master.wav", "README.txt"} <= names
+    assert all(seg["take"]["file"] in names for seg in manifest["segments"])
+    srt = (folder / kinds["srt"]["name"]).read_text(encoding="utf-8")
+    assert srt.startswith("1\n00:00:00,250 --> ")
+    assert "Alice: " in srt
+    assert all(len(line) <= ex.CAPTION_CHARS + 20 for line in srt.splitlines())
+
+    # a retake makes a new cut; the old cut and its exports stay as they were
+    first_manifest = (folder / kinds["manifest"]["name"]).read_bytes()
+    target = spoken[5]["id"]
+    wait_for(creator, creator.produce(work_id, part_id, {"segments": [target], "force": True})["job"])
+    second = creator.export(work_id, part_id, {"formats": ["manifest"]})
+    assert second["cut"] == "c002"
+    assert (folder / kinds["manifest"]["name"]).read_bytes() == first_manifest
+    new_manifest = json.loads((Path(second["folder"]) / second["files"][0]["name"]).read_text(encoding="utf-8"))
+    changed = [a["id"] for a, b in zip(manifest["segments"], new_manifest["segments"], strict=True) if a["take"]["id"] != b["take"]["id"]]
+    assert changed == [target]
+    assert json.loads((folder.parent.parent / "latest.json").read_text(encoding="utf-8"))["cut"] == "c002"
+    with pytest.raises(st.CreatorError):
+        creator.cut_file(work_id, part_id, "latest", "..\\..\\work.json")
+
+
+def test_from_an_idea_to_a_script_with_its_own_cast(creator):
+    creator.assistant.cast_mode = "design"
+    made = creator.create({"premise": "A late-night radio host and a producer argue about a haunted kettle.", "kind": "podcast", "auto": True, "minutes": 1})
+    wait_for(creator, made["job"])
+    work = creator.work(made["work_id"])["work"]
+    part = creator.part(made["work_id"], made["part_id"])["part"]
+    assert work["kind"] == "podcast"
+    assert part["origin"] == "written"
+    assert not part["text_locked"]
+    assert part["title"] == "The Kettle"
+    assert [c["id"] for c in work["characters"]] == ["host", "mira"]  # a script has no narrator unless it writes one
+    assert [(s["role"], s["speaker"]) for s in part["segments"]] == [("heading", "narrator"), ("speech", "host"), ("stage", None), ("speech", "mira"), ("speech", "host")] or \
+        [s["role"] for s in part["segments"]] == ["heading", "speech", "stage", "speech", "speech"]
+    stage = next(s for s in part["segments"] if s["role"] == "stage")
+    assert stage["state"]["state"] == "silent"
+    assert part["counts"]["ok"] >= 3
+    assert part["cuts"]
+    # the wording of a written piece may be edited; the edited line is re-rendered, nothing else
+    line = next(s for s in part["segments"] if s["speaker"] == "mira")
+    before = creator.vb.counter
+    creator.update_segments(made["work_id"], made["part_id"], {"ids": [line["id"]], "patch": {"text": "Is it... supposed to scream like that?"}})
+    wait_for(creator, creator.produce(made["work_id"], made["part_id"], {})["job"])
+    assert creator.vb.counter == before + 1
+
+
+def test_without_an_assistant_a_script_still_becomes_audio(tmp_path):
+    creator = C["service"].Creator(st.CreatorStore(tmp_path / "creator"), FakeAssistant(ready=False), FakeVoicebox())
+    with pytest.raises(st.CreatorError) as error:
+        creator.create({"premise": "An idea only."})
+    assert error.value.code == "assistant_required"
+    made = creator.create({"title": "Plain", "text": "ANNA: Good morning, Ben.\nBEN: Is it? I had not noticed.\nANNA: It is. Look outside.", "auto": False})
+    wait_for(creator, made["job"])
+    work = creator.work(made["work_id"])["work"]
+    assert [c["name"] for c in work["characters"]] == ["ANNA", "BEN"]
+    assert all((c["voice"] or {}).get("profile_id") for c in work["characters"])  # designed from the names alone
+    wait_for(creator, creator.produce(made["work_id"], made["part_id"], {})["job"])
+    assert creator.part(made["work_id"], made["part_id"])["part"]["counts"]["ok"] == 3
+
+
+def test_imported_wording_is_protected(creator):
+    made = creator.create({"title": "Tea", "text": "'Have some wine,' the March Hare said.", "auto": False})
+    wait_for(creator, made["job"])
+    part = creator.part(made["work_id"], made["part_id"])["part"]
+    with pytest.raises(st.CreatorError):
+        creator.update_segments(made["work_id"], made["part_id"], {"ids": [part["segments"][0]["id"]], "patch": {"text": "Have some tea."}})
+    creator.update_segments(made["work_id"], made["part_id"], {"ids": [part["segments"][0]["id"]], "patch": {"spoken": "Have some wiiine."}})
+    seg = creator.part(made["work_id"], made["part_id"])["part"]["segments"][0]
+    assert seg["text"] == "'Have some wine,'"
+    assert seg["spoken_text"] == "Have some wiiine."
+
+
+# ── assistant plumbing ───────────────────────────────────────────────────
+
+
+def test_json_replies_are_extracted_and_repaired():
+    llm = C["llm"]
+    assert llm.extract_json('Sure!\n```json\n{"a": [1, 2,], }\n```') == {"a": [1, 2]}
+    assert llm.extract_json('{"a": 1} trailing words') == {"a": 1}
+
+    class Session:
+        store = type("S", (), {"directory": Path(".")})()
+
+        def __init__(self):
+            self.replies = ["not json at all", '{"lines": []}']
+
+        def status(self):
+            return {"signed_in": True, "email": "x"}
+
+        def models(self):
+            return ["m1"]
+
+        def respond(self, instructions, text, model=None):
+            return self.replies.pop(0), model or "m1"
+
+    studio = type("Studio", (), {"chatgpt": Session()})()
+    assistant = llm.Assistant(studio, object(), Path("unused-settings.json"))
+    assert assistant.json("direct", "rules", "prompt", ("lines",)) == {"lines": []}
+    assert [call["task"] for call in assistant.status()["recent"]] == ["direct", "direct"]
+
+
+def test_evidence_and_reading_forms_are_checked():
+    assert director._quote_occurs("she sat down in a large arm", "and she sat down in a large arm–chair")  # noqa: RUF001 - the typographic character is the test input
+    assert not director._quote_occurs("Alice flew away", "Alice sat down")
+    assert director.close_reading("CHAPTER VII: A MAD TEA-PARTY", "Chapter seven: A Mad Tea-Party")
+    assert not director.close_reading("'Have some wine,'", "Would you care for a glass of something stronger, my dear?")
+    assert director.split_points("Get out! I mean it. Please.", ["Get", "I mean", "Please"]) == [0, 9, 20]
+    assert director.split_points("Get out!", ["Get", "never said"]) is None

@@ -1,0 +1,454 @@
+"""Document logic of a part: from annotated atoms to segments, routes, states and edits. Pure functions.
+
+A *segment* is the unit of production: one voice, one delivery, one take. It keeps every take ever rendered for
+it and a ``pick``. Whether a pick is still valid is never stored as a flag; it is derived by comparing what the
+pick was rendered from with what the document asks for now (``route`` -> fingerprint). That is what makes a
+recast or a changed direction re-render exactly the affected segments and nothing else.
+"""
+
+from __future__ import annotations
+
+from . import director
+from . import mix as mx
+from . import store as st
+from . import text as tx
+
+MERGE_LIMIT = tx.MAX_ATOM_CHARS
+DIRECTED_ENGINE = "qwen_custom_voice"
+FAITHFUL_ENGINE = "qwen"
+
+
+# ── cast helpers ─────────────────────────────────────────────────────────
+
+
+def ensure_narrator(work: dict) -> dict:
+    narrator = st.character(work, st.NARRATOR_ID) or next((c for c in work.get("characters", []) if c.get("role") == "narrator"), None)
+    if narrator is None:
+        narrator = st.new_character(work, "Erzähler" if work.get("language") == "de" else "Narrator", "narrator")
+        narrator["description"] = "The narrating voice of the work."
+    return narrator
+
+
+def narrator_id(work: dict) -> str:
+    return ensure_narrator(work)["id"]
+
+
+def add_characters(work: dict, part: dict, proposals: list[dict]) -> list[str]:
+    """Add proposed characters that are not in the cast yet. Known characters are never touched. Returns new ids."""
+    created: list[str] = []
+    for proposal in proposals:
+        name = (proposal.get("name") or "").strip()
+        if not name or director.match_character(work["characters"], name) is not None:
+            continue
+        role = proposal.get("role") or "character"
+        if role == "narrator" and (st.character(work, st.NARRATOR_ID) is not None or any(c.get("role") == "narrator" for c in work["characters"])):
+            continue  # one narrating voice per work; a second narrator is a decision for the author
+        entry = st.new_character(work, name[:1].upper() + name[1:] if name.islower() else name, role)
+        for key in ("aliases", "gender", "age", "description", "delivery", "voice_brief", "range", "evidence"):
+            if proposal.get(key) not in (None, ""):
+                entry[key] = proposal[key]
+        entry["first_part"] = part["id"]
+        created.append(entry["id"])
+    if created:
+        part["new_characters"] = list(dict.fromkeys([*part.get("new_characters", []), *created]))
+    return created
+
+
+# ── interpretation -> segments ───────────────────────────────────────────
+
+
+def apply_interpretation(work: dict, part: dict, atoms: list[dict], understanding: dict, annotations: dict[int, dict]) -> dict:
+    """Write an interpretation into the work and the part. Returns counts for the job log.
+
+    Existing segments with the same span keep their id, takes, pick and every field the user locked; characters
+    that already exist are never redescribed (their new facts arrive as dated notes with evidence).
+    """
+    source = part["text"]
+    stats = {"new_characters": add_characters(work, part, understanding.get("characters", [])), "updates": 0, "uncertain": 0}
+    proposals = understanding.get("characters", [])
+
+    def cast_id(reference: str | None) -> str | None:
+        if not reference:
+            return None
+        if not reference.startswith("new:"):
+            return reference
+        name = reference[4:]
+        existing = director.match_character(work["characters"], name)
+        if existing is None:
+            proposal = director.match_character(proposals, name) or {"name": name, "role": "character"}
+            created = add_characters(work, part, [proposal])
+            stats["new_characters"].extend(created)
+            existing = st.character(work, created[0]) if created else director.match_character(work["characters"], name)
+        return existing["id"] if existing else None
+
+    # scenes
+    starts = understanding.get("scenes") or [{"start": 0, "title": "", "mood": "", "direction": ""}]
+    scenes = [{"id": f"sc{k + 1:02d}", "title": s.get("title", ""), "mood": s.get("mood", ""), "direction": s.get("direction", ""), "start_atom": s["start"]}
+              for k, s in enumerate(starts)]
+
+    def scene_of(atom_index: int) -> str:
+        current = scenes[0]["id"]
+        for scene in scenes:
+            if scene["start_atom"] <= atom_index:
+                current = scene["id"]
+        return current
+
+    # atoms -> raw segments (neighbours of one voice inside a paragraph are joined again)
+    is_script = any(atom["kind"] == "line" for atom in atoms)
+    raw: list[dict] = []
+    for atom in atoms:
+        note = annotations.get(atom["index"]) or {}
+        role = note.get("role") or ("heading" if atom["kind"] == "heading" else "stage" if atom["kind"] == "direction"
+                                    else "speech" if atom["kind"] in {"quote", "line"} else "narration")
+        speaker = cast_id(note.get("speaker")) if role == "speech" else None
+        scene_title = role == "heading" and is_script  # "# Cold open" structures a script; nobody reads it out
+        if role in {"narration", "tag", "heading"} and not scene_title:
+            speaker = narrator_id(work)
+        entry = {
+            "kind": atom["kind"], "role": role, "start": atom["start"], "end": atom["end"], "paragraph": atom["paragraph"],
+            "scene": scene_of(atom["index"]), "speaker": speaker, "alt": cast_id(note.get("alt")) if role == "speech" else None,
+            "confidence": float(note.get("confidence", 1.0 if speaker else 0.0)),
+            "direction": {"emotion": note.get("emotion", ""), "intensity": int(note.get("intensity", 1)), "instruct": note.get("instruct", "")},
+            "say": note.get("say", ""), "atoms": 1, "silent": scene_title,
+        }
+        last = raw[-1] if raw else None
+        joinable = (
+            last is not None and last["paragraph"] == entry["paragraph"] and last["role"] == entry["role"] == "speech"
+            and last["speaker"] == entry["speaker"] and last["scene"] == entry["scene"]
+            and entry["end"] - last["start"] <= MERGE_LIMIT and not entry["say"] and not last["say"]
+        )
+        if joinable:
+            last["end"] = entry["end"]
+            last["atoms"] += 1
+            if entry["direction"]["intensity"] > last["direction"]["intensity"] or not last["direction"]["instruct"]:
+                last["direction"] = entry["direction"] if entry["direction"]["instruct"] else last["direction"]
+            last["confidence"] = min(last["confidence"], entry["confidence"])
+        else:
+            raw.append(entry)
+
+    # keep what exists
+    previous = {(s["start"], s["end"]): s for s in part.get("segments", []) if not s.get("edited")}
+    segments: list[dict] = []
+    for entry in raw:
+        old = previous.get((entry["start"], entry["end"]))
+        if old is not None:
+            seg = old
+            locked = set(seg.get("locked") or [])
+        else:
+            seg = {"id": f"s{part['next_segment']:04d}", "takes": [], "pick": None, "locked": [], "silent": entry["silent"]}
+            part["next_segment"] += 1
+            locked = set()
+        seg.update({"kind": entry["kind"], "start": entry["start"], "end": entry["end"], "paragraph": entry["paragraph"],
+                    "text": source[entry["start"]: entry["end"]]})
+        if "scene" not in locked:
+            seg["scene"] = entry["scene"]
+        if "speaker" not in locked:
+            seg.update({"role": entry["role"], "speaker": entry["speaker"], "alt_speaker": entry["alt"], "confidence": round(entry["confidence"], 2)})
+        if "direction" not in locked:
+            seg["direction"] = entry["direction"]
+        if "spoken" not in locked:
+            seg["spoken"] = entry["say"] or None
+        seg.setdefault("silent", False)
+        seg.setdefault("gap_ms", None)
+        if seg["role"] == "speech" and (seg["speaker"] is None or seg["confidence"] < 0.7):
+            stats["uncertain"] += 1
+        segments.append(seg)
+    part["segments"] = segments
+    part["scenes"] = [{k: v for k, v in scene.items() if k != "start_atom"} for scene in scenes]
+    used_scenes = {s["scene"] for s in segments}
+    part["scenes"] = [scene for scene in part["scenes"] if scene["id"] in used_scenes] or part["scenes"][:1]
+
+    # part and work memory
+    if understanding.get("summary"):
+        part["summary"] = understanding["summary"]
+    if understanding.get("arc"):
+        part["arc"] = understanding["arc"]
+    if understanding.get("title") and (not part.get("title") or part["title"].lower().startswith(("part ", "untitled", "new "))):
+        part["title"] = understanding["title"]
+    bible = work.setdefault("bible", {})
+    for key in ("premise", "style", "narration"):
+        if not (bible.get(key) or "").strip() and key not in (bible.get("locked") or []) and understanding.get("work", {}).get(key):
+            bible[key] = understanding["work"][key]
+    for update in understanding.get("updates", []):
+        target = st.character(work, update["id"])
+        if target is not None and not any(h.get("part") == part["id"] and h.get("note") == update["note"] for h in target.get("history", [])):
+            target.setdefault("history", []).append({"part": part["id"], "part_title": part.get("title", ""), "note": update["note"],
+                                                    "evidence": update["evidence"], "at": st.now()})
+            stats["updates"] += 1
+
+    # characters the model listed but that never speak are not part of the cast
+    speaking = {s["speaker"] for s in segments if s.get("speaker")} | {s.get("alt_speaker") for s in segments if s.get("alt_speaker")}
+    for character_id in list(part.get("new_characters", [])):
+        entry = st.character(work, character_id)
+        if entry is not None and character_id not in speaking and entry.get("first_part") == part["id"] and not entry.get("locked"):
+            work["characters"] = [c for c in work["characters"] if c["id"] != character_id]
+            part["new_characters"].remove(character_id)
+    stats["new_characters"] = list(part.get("new_characters", []))
+    part["paths"] = voice_paths(work, part, part.get("paths"))
+    part["coverage"] = tx.check_coverage(source, [(s["start"], s["end"]) for s in segments])
+    part["status"] = "analysed" if part.get("status") in {"draft", "analysed"} else part["status"]
+    return stats
+
+
+# ── routes and states ────────────────────────────────────────────────────
+
+
+def spoken(seg: dict) -> str:
+    return (seg.get("spoken") or tx.spoken_text(seg.get("text") or "", seg.get("kind") or "prose")).strip()
+
+
+def compiled_instruct(work: dict, seg: dict) -> str:
+    """The direction as it is sent to the speech model: the line's direction, shaped by the character's range."""
+    direction = seg.get("direction") or {}
+    instruct = (direction.get("instruct") or "").strip()
+    character = st.character(work, seg.get("speaker"))
+    if not instruct:
+        return ""
+    if character is not None and float(character.get("range") or 1.0) < 0.6:
+        return f"Flat, restrained affect with very little emotional variation. {instruct}"[: director.INSTRUCT_MAX + 80]
+    emphasis = tx.emphasised_words(seg.get("text") or "")
+    if emphasis and "stress" not in instruct.lower() and "emphas" not in instruct.lower():
+        instruct = f"{instruct.rstrip('.')}. Stress '{emphasis[0].lower()}'."
+    return instruct
+
+
+NEUTRAL_INSTRUCT = "Natural and conversational, in the character's normal tone."
+
+
+def voice_paths(work: dict, part: dict, previous: dict | None = None) -> dict[str, str]:
+    """One rendering path per voice and part (harvest 1.2.4: a character that changes paths between lines changes
+    a little with every change). A decision once made for a speaker is kept (``previous``), so a later edit of one
+    line never re-renders the speaker's other lines; only a recast is decided anew.
+
+    * ``directed``  most of the character's lines carry a direction: every line is rendered on the directed path
+                    (neutral lines with a neutral direction). For designed voices and built-in speakers.
+    * ``mixed``     mostly neutral: neutral lines are rendered faithfully, only directed lines leave that path.
+    * ``identity``  a clone of a real recording, and every narrator: faithful from the reference - the path that
+                    keeps the speaker best (harvest 2.1) - and directed only where the moment is strong
+                    (intensity 3 or more) or the user wrote the direction.
+    """
+    counts: dict[str, list[int]] = {}
+    for seg in part.get("segments", []):
+        if seg.get("speaker") and st.is_spoken(seg, work):
+            total = counts.setdefault(seg["speaker"], [0, 0])
+            total[0] += 1
+            total[1] += bool((seg.get("direction") or {}).get("instruct"))
+    paths = {}
+    for speaker, (total, directed) in counts.items():
+        character = st.character(work, speaker) or {}
+        voice = character.get("voice") or {}
+        keeps_identity = character.get("role") == "narrator" or voice.get("kind") == "cloned"
+        earlier = (previous or {}).get(speaker)
+        if keeps_identity:
+            paths[speaker] = "identity"
+        elif earlier in {"directed", "mixed"}:
+            paths[speaker] = earlier
+        else:
+            paths[speaker] = "directed" if directed * 2 >= total else "mixed"
+    return paths
+
+
+def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
+    """How a segment is rendered now: voice, engine, text, direction. ``None`` when it has no voice (or is silent)."""
+    if not st.is_spoken(seg, work):
+        return None
+    character = st.character(work, seg.get("speaker"))
+    voice = (character or {}).get("voice") or {}
+    if not voice.get("profile_id"):
+        return None
+    text = spoken(seg)
+    if not text:
+        return None
+    instruct = compiled_instruct(work, seg)
+    path = (paths or {}).get(seg.get("speaker") or "", "identity" if (character or {}).get("role") == "narrator" else "mixed")
+    if path in {"identity", "narration"} and instruct and "direction" not in (seg.get("locked") or []) and int((seg.get("direction") or {}).get("intensity") or 1) < 3:
+        instruct = ""  # light colour is not worth leaving the voice's own, most faithful rendering
+    if path == "directed" and not instruct:
+        instruct = NEUTRAL_INSTRUCT
+    preset = voice.get("kind") == "preset"
+    engine = DIRECTED_ENGINE if (instruct or preset) else FAITHFUL_ENGINE
+    return {"profile_id": voice["profile_id"], "engine": engine, "text": text, "instruct": instruct if engine == DIRECTED_ENGINE else "",
+            "language": work.get("language") or "en"}
+
+
+def route_fingerprint(plan: dict) -> str:
+    return st.fingerprint(plan["text"], plan["profile_id"], plan["engine"], plan["instruct"])
+
+
+def state(work: dict, seg: dict, paths: dict | None = None) -> dict:
+    """``silent`` | ``unvoiced`` (no speaker or no voice) | ``missing`` | ``pending`` | ``stale`` | ``ok``."""
+    if not st.is_spoken(seg, work):
+        return {"state": "silent"}
+    plan = route(work, seg, paths)
+    if plan is None:
+        return {"state": "unvoiced"}
+    wanted = route_fingerprint(plan)
+    info = {"engine": plan["engine"], "directed": plan["engine"] == DIRECTED_ENGINE, "fingerprint": wanted}
+    pick = st.take(seg, seg.get("pick"))
+    if pick is None:
+        pending = any(t.get("status") == "pending" for t in seg.get("takes", []))
+        return {**info, "state": "pending" if pending else "missing"}
+    if seg.get("retake"):
+        return {**info, "state": "stale", "why": "retake"}
+    if pick.get("fingerprint") != wanted and seg.get("accepted") != wanted:
+        return {**info, "state": "stale", "why": _why_stale(pick, plan)}
+    return {**info, "state": "ok", "level": (pick.get("screen") or {}).get("level", "ok")}
+
+
+def _why_stale(take: dict, plan: dict) -> str:
+    if take.get("profile_id") != plan["profile_id"]:
+        return "voice"
+    if (take.get("text") or "") != plan["text"]:
+        return "text"
+    return "direction"
+
+
+def hard(seg: dict) -> bool:
+    """Lines an automatic first pass renders twice: strong deliveries and very short lines (harvest 2.2.7, 4.2)."""
+    direction = seg.get("direction") or {}
+    letters = sum(ch.isalnum() for ch in seg.get("text") or "")
+    return int(direction.get("intensity") or 1) >= 4 or mx.register_of(direction) in {"whisper", "shout"} or (0 < letters < 14 and seg.get("role") == "speech")
+
+
+# ── edits ────────────────────────────────────────────────────────────────
+
+
+def split_segment(part: dict, segment_id: str, offsets: list[int]) -> list[dict]:
+    """Split a segment's text at character ``offsets`` (relative to its text). The first piece keeps the id."""
+    index = next((k for k, s in enumerate(part["segments"]) if s["id"] == segment_id), None)
+    if index is None:
+        raise st.CreatorError("This passage no longer exists.", 404)
+    seg = part["segments"][index]
+    text = seg["text"]
+    cuts = sorted({o for o in offsets if 0 < o < len(text)})
+    if not cuts:
+        return [seg]
+    bounds = [0, *cuts, len(text)]
+    pieces = []
+    for k in range(len(bounds) - 1):
+        piece = text[bounds[k]: bounds[k + 1]]
+        lead = len(piece) - len(piece.lstrip())
+        body = piece.strip()
+        if not body:
+            continue
+        pieces.append((bounds[k] + lead, body))
+    if len(pieces) < 2:
+        return [seg]
+    created = []
+    for k, (offset, body) in enumerate(pieces):
+        if k == 0:
+            target = seg
+        else:
+            target = {**{key: value for key, value in seg.items() if key not in {"takes", "pick", "previous_pick", "accepted", "retake", "spoken", "gap_ms"}},
+                      "id": f"s{part['next_segment']:04d}", "takes": [], "pick": None, "spoken": None, "gap_ms": None,
+                      "direction": dict(seg.get("direction") or {}), "locked": list(seg.get("locked") or [])}
+            part["next_segment"] += 1
+        target["text"] = body
+        if not seg.get("edited"):
+            target["start"], target["end"] = seg["start"] + offset, seg["start"] + offset + len(body)
+        if k == 0:
+            target["spoken"] = None
+        target["beat"] = k if len(pieces) > 1 else None
+        created.append(target)
+    part["segments"][index: index + 1] = created
+    return created
+
+
+def merge_with_next(part: dict, segment_id: str) -> dict:
+    index = next((k for k, s in enumerate(part["segments"]) if s["id"] == segment_id), None)
+    if index is None or index + 1 >= len(part["segments"]):
+        raise st.CreatorError("There is no following passage to join.", 400)
+    first, second = part["segments"][index], part["segments"][index + 1]
+    if first.get("edited") or second.get("edited") or first["end"] > second["start"]:
+        first["text"] = f"{first['text']} {second['text']}"
+        first["edited"] = True
+    else:
+        first["text"] = part["text"][first["start"]: second["end"]]
+        first["end"] = second["end"]
+    first["spoken"] = None
+    first["beat"] = None
+    del part["segments"][index + 1]
+    return first
+
+
+def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
+    """Apply a validated revision plan. Returns the ids of the segments whose audio has to be produced again."""
+    touched: list[str] = []
+    for change in plan.get("changes", []):
+        seg = st.segment(part, change["id"])
+        if seg is None:
+            continue
+        targets = [seg]
+        if change.get("beats"):
+            points = director.split_points(seg["text"], [beat["start"] for beat in change["beats"]])
+            if points is not None:
+                targets = split_segment(part, seg["id"], points[1:])
+                for target, beat in zip(targets, change["beats"]):
+                    target["direction"] = beat["direction"]
+                    _lock(target, "direction")
+        if change.get("text") and not part.get("text_locked"):
+            seg["text"], seg["edited"], seg["spoken"] = change["text"], True, None
+        if change.get("speaker"):
+            for target in targets:
+                target["speaker"], target["role"], target["confidence"], target["alt_speaker"] = change["speaker"], "speech", 1.0, None
+                _lock(target, "speaker")
+        if change.get("direction") and not change.get("beats"):
+            seg["direction"] = change["direction"]
+            _lock(seg, "direction")
+        if change.get("say"):
+            seg["spoken"] = change["say"]
+            _lock(seg, "spoken")
+        if change.get("gap_ms") is not None:
+            seg["gap_ms"] = change["gap_ms"]
+        if change.get("retake"):
+            seg["retake"] = True
+        touched.extend(target["id"] for target in targets)
+    if plan.get("scene") and plan.get("scene_id"):
+        scene = next((s for s in part["scenes"] if s["id"] == plan["scene_id"]), None)
+        if scene is not None:
+            scene.update({k: v for k, v in plan["scene"].items() if v})
+    for update in plan.get("characters", []):
+        target = st.character(work, update["id"])
+        if target is not None:
+            for key in ("delivery", "description"):
+                if update.get(key):
+                    target[key] = update[key]
+                    _lock(target, key)
+    return [segment_id for segment_id in dict.fromkeys(touched)
+            if state(work, st.segment(part, segment_id) or {}, part.get("paths")).get("state") in {"stale", "missing"}]
+
+
+def _lock(target: dict, field: str) -> None:
+    locked = target.setdefault("locked", [])
+    if field not in locked:
+        locked.append(field)
+
+
+# ── views ────────────────────────────────────────────────────────────────
+
+
+def cut_signature(work: dict, part: dict) -> str:
+    """What the current picks, pauses and trims would produce: a cut made from another signature is out of date."""
+    rows = [(s["id"], s.get("pick"), s.get("gap_ms"), s.get("trim_start_s"), s.get("trim_end_s"))
+            for s in part["segments"] if st.is_spoken(s, work) and s.get("pick")]
+    return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0))
+
+
+def view(work: dict, part: dict) -> dict:
+    """The part as the UI and agents see it: every segment with its derived state, plus production totals."""
+    counts = {"spoken": 0, "ok": 0, "missing": 0, "stale": 0, "unvoiced": 0, "pending": 0, "flagged": 0, "uncertain": 0}
+    segments = []
+    for seg in part["segments"]:
+        info = state(work, seg, part.get("paths"))
+        if info["state"] != "silent":
+            counts["spoken"] += 1
+            counts[info["state"]] = counts.get(info["state"], 0) + 1
+            if info["state"] == "ok" and info.get("level") in {"warn", "fail"}:
+                counts["flagged"] += 1
+            if seg.get("role") == "speech" and (seg.get("speaker") is None or float(seg.get("confidence") or 1.0) < 0.7) and "speaker" not in (seg.get("locked") or []):
+                counts["uncertain"] += 1
+        segments.append({**seg, "state": info, "spoken_text": spoken(seg) if info["state"] != "silent" else ""})
+    last_cut = part["cuts"][-1] if part.get("cuts") else None
+    return {**part, "segments": segments, "counts": counts,
+            "cut_current": bool(last_cut and last_cut.get("signature") == cut_signature(work, part)),
+            "complete": counts["spoken"] > 0 and counts["ok"] == counts["spoken"]}

@@ -287,7 +287,8 @@ class QwenBatchRequest(BaseModel):
     normalize: bool = True
     sort_by_length: bool = True
     source: Literal[
-        "qwen_batch", "studio_batch", "studio_podcast", "studio_research", "studio_voice_design", "studio_voice_lab"
+        "qwen_batch", "studio_batch", "studio_podcast", "studio_research", "studio_voice_design", "studio_voice_lab",
+        "studio_creator",
     ] = "qwen_batch"
 
 

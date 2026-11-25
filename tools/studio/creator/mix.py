@@ -1,0 +1,220 @@
+"""Montage: picked takes -> one piece, deterministically.
+
+The cut of the North-Star production as a function (harvest 2026-11-25, 1.1 "the montage" and idea I3): trim the
+silence around every take, level each take by its *active speech* towards a target for its register (raw take
+levels span 28 dB), place it after a gap that follows the text's structure, bring the whole piece to a loudness
+target and catch peaks with a soft-knee limiter instead of rescaling. Returns the audio and a cue sheet: the single
+source every export (manifest, subtitles, stems, video) is derived from, so they cannot disagree with the audio.
+
+numpy only (imported lazily); WAV files are written with the standard library.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import wave
+
+TARGET_DB = {"narration": -23.0, "speech": -22.5, "tag": -24.0, "heading": -22.5}
+REGISTER_DB = {"whisper": -6.5, "soft": -2.0, "sad": -1.0, "loud": 2.5, "shout": 3.5}
+PIECE_ACTIVE_DB = -19.0  # active-speech level of the finished piece (about -16 LUFS for mono speech)
+LEAD_IN_S = 0.25
+LEAD_OUT_S = 0.6
+
+
+def active_db(samples, rate: int) -> float:
+    import numpy as np
+
+    frame = max(1, int(rate * 0.02))
+    n = len(samples) // frame
+    if n < 2:
+        return -60.0
+    rms = np.sqrt(np.mean(samples[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-12)
+    active = rms[rms > max(1e-4, 0.1 * float(np.median(rms)))]
+    return float(20 * np.log10(np.sqrt(np.mean(active ** 2)) + 1e-9)) if active.size else -60.0
+
+
+def trim(samples, rate: int, pad_s: float = 0.05):
+    """Cut silence at both ends (38 dB below the loud parts, so breaths and soft endings stay); 8 ms edge fades."""
+    import numpy as np
+
+    hop = max(1, int(rate * 0.01))
+    n = len(samples) // hop
+    if n < 10:
+        return samples, 0.0
+    level = 20 * np.log10(np.sqrt(np.mean(samples[: n * hop].reshape(n, hop) ** 2, axis=1)) + 1e-9)
+    loud = np.where(level > np.percentile(level, 95) - 38.0)[0]
+    if loud.size == 0:
+        return samples, 0.0
+    start = max(int(loud[0]) * hop - int(pad_s * rate), 0)
+    stop = min((int(loud[-1]) + 1) * hop + int(pad_s * 2 * rate), len(samples))
+    out = samples[start:stop].copy()
+    fade = min(int(0.008 * rate), len(out) // 4)
+    if fade > 0:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        out[:fade] *= ramp
+        out[-fade:] *= ramp[::-1]
+    return out, start / rate
+
+
+def gap_ms(previous: dict | None, current: dict, pace: float = 1.0) -> int:
+    """The pause before ``current``. Items carry ``paragraph``, ``scene``, ``speaker``, ``role``, ``kind``, ``text``."""
+    if current.get("gap_ms") is not None:
+        return max(0, int(current["gap_ms"]))
+    if previous is None:
+        return 0
+    if current.get("scene") != previous.get("scene"):
+        gap = 1300
+    elif previous.get("role") == "heading" or current.get("role") == "heading":
+        gap = 950
+    elif current.get("paragraph") == previous.get("paragraph"):
+        if current.get("speaker") == previous.get("speaker"):
+            gap = 260  # one voice carrying on: a beat, not a turn
+        elif current.get("role") == "tag":
+            gap = 150  # "...," said Alice: the tag belongs to the line
+        elif previous.get("role") == "tag":
+            gap = 230
+        else:
+            gap = 300
+    else:
+        short = len(previous.get("text") or "") < 60 and len(current.get("text") or "") < 60
+        both_speech = previous.get("role") == "speech" and current.get("role") == "speech"
+        gap = 330 if (short and both_speech) else (430 if both_speech else 560)
+    tail = (previous.get("text") or "").rstrip("\"'”’»« ")
+    if tail.endswith(("—", "–", "-")) and previous.get("role") == "speech":
+        gap = min(gap, 120)  # cut off mid-sentence: the next voice comes in at once
+    elif tail.endswith(("…", "...")):
+        gap += 220
+    elif tail.endswith("?") and current.get("speaker") != previous.get("speaker"):
+        gap += 60
+    return int(gap * pace) + int(current.get("stage_pause_ms") or 0)
+
+
+_PAUSE_WORDS = re.compile(r"\b(pause|pauses|silence|silent|beat|waits?|stille|schweig\w*|z\u00f6gert|wartet)\b", re.IGNORECASE)
+_LONG_WORDS = re.compile(r"\b(long|longer|lange|l\u00e4ngere|uncomfortable|endless)\b", re.IGNORECASE)
+
+
+_BEAT_WORDS = re.compile(r"\b(settles?|hesitat\w*|moment|catches|considers?|thinks?|looks? (?:around|away|up|down)|sighs?|z\u00f6gernd|\u00fcberlegt|moment)\b", re.IGNORECASE)
+
+
+def stage_pause_ms(text: str) -> int:
+    """Extra silence a stage direction asks for: \"(A pause.)\" is a pause, \"(A longer pause.)\" a longer one."""
+    if not _PAUSE_WORDS.search(text):
+        return 600 if _BEAT_WORDS.search(text) else 0
+    return 1700 if _LONG_WORDS.search(text) else 1000
+
+
+def target_db(item: dict) -> float:
+    base = TARGET_DB.get(item.get("role") or "speech", -22.5)
+    return base + REGISTER_DB.get(item.get("register") or "", 0.0)
+
+
+def register_of(direction: dict | None) -> str:
+    """A coarse loudness register from a direction (for levelling only; the delivery itself is the model's)."""
+    if not direction:
+        return ""
+    words = f"{direction.get('emotion', '')} {direction.get('instruct', '')}".lower()
+    words = _NEGATED.sub(" ", words)  # "rather than a shout" is not a shout
+    if any(w in words for w in ("whisper", "under her breath", "under his breath", "hushed", "barely audible")):
+        return "whisper"
+    if any(w in words for w in ("scream", "shout", "yell", "bellow", "roar", "top of")):
+        return "shout"
+    if int(direction.get("intensity") or 0) >= 4 and any(w in words for w in ("angry", "furious", "loud", "outrage", "indignant", "excited", "triumphant", "panic")):
+        return "loud"
+    if any(w in words for w in ("soft", "gentle", "quiet", "murmur", "mutter", "sleepy", "drowsy", "tender")):
+        return "soft"
+    if any(w in words for w in ("sad", "mournful", "tearful", "sob", "grief", "weary")):
+        return "sad"
+    return ""
+
+
+_NEGATED = re.compile(r"\b(?:rather than|instead of|not|never|without|no|nor|less than|short of|stopping short of)\s+(?:(?:a|an|the|any|quite|really|to)\s+)*[\w-]+")
+
+
+def limit(samples, knee: float = 0.7, ceiling: float = 0.89):
+    """Soft-knee limiter: speech keeps its absolute level, only peaks are rounded (ceiling about -1 dBFS)."""
+    import numpy as np
+
+    out = samples.copy()
+    over = np.abs(out) > knee
+    out[over] = np.sign(out[over]) * (knee + (ceiling - knee) * np.tanh((np.abs(out[over]) - knee) / (ceiling - knee)))
+    return out
+
+
+def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, level: bool = True):
+    """Montage of ``items`` in order.
+
+    Each item: ``{"id", "samples", "rate", "speaker", "role", "paragraph", "scene", "text", "register"?, "gap_ms"?,
+    "trim_start_s"?, "trim_end_s"?}``. Returns ``(samples, rate, cues)``; a cue is
+    ``{"id", "start", "end", "gap_ms", "gain_db", "take_offset_s"}`` in seconds of the finished piece.
+    """
+    import numpy as np
+
+    rate = rate or (items[0]["rate"] if items else 24000)
+    pieces, cues = [], []
+    cursor = int(LEAD_IN_S * rate)
+    previous = None
+    for item in items:
+        samples = np.asarray(item["samples"], dtype=np.float32)
+        if item["rate"] != rate:
+            samples = _resample(samples, item["rate"], rate)
+        cut_start = int(float(item.get("trim_start_s") or 0.0) * rate)
+        cut_end = len(samples) - int(float(item.get("trim_end_s") or 0.0) * rate)
+        samples = samples[max(0, cut_start): max(cut_start, cut_end)]
+        trimmed, offset = trim(samples, rate)
+        if not len(trimmed):
+            continue
+        gain = 10 ** ((target_db(item) - active_db(trimmed, rate)) / 20) if level else 1.0
+        gain = float(min(gain, 10 ** (18 / 20)))  # never lift a near-silent take by more than 18 dB
+        gap = gap_ms(previous, item, pace)
+        cursor += int(gap / 1000 * rate)
+        pieces.append((cursor, trimmed * gain))
+        cues.append({"id": item["id"], "start": round(cursor / rate, 3), "end": round((cursor + len(trimmed)) / rate, 3),
+                     "gap_ms": gap, "gain_db": round(20 * float(np.log10(gain + 1e-9)), 1),
+                     "take_offset_s": round(cut_start / rate + offset, 3)})
+        cursor += len(trimmed)
+        previous = item
+    total = cursor + int(LEAD_OUT_S * rate)
+    out = np.zeros(total, dtype=np.float32)
+    for start, samples in pieces:
+        out[start: start + len(samples)] += samples
+    if level and pieces:
+        master = 10 ** ((PIECE_ACTIVE_DB - active_db(out, rate)) / 20)
+        out *= float(min(max(master, 0.25), 4.0))
+        for cue in cues:
+            cue["gain_db"] = round(cue["gain_db"] + 20 * float(np.log10(min(max(master, 0.25), 4.0))), 1)
+    return limit(out), rate, cues
+
+
+def _resample(samples, source: int, target: int):
+    import numpy as np
+
+    if source == target or not len(samples):
+        return samples
+    positions = np.arange(0, len(samples), source / target)
+    return np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
+
+
+def wav_bytes(samples, rate: int) -> bytes:
+    import numpy as np
+
+    pcm = (np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0) * 32767.0).astype("<i2")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(pcm.tobytes())
+    return buffer.getvalue()
+
+
+def envelope(samples, rate: int, points: int = 600) -> list[float]:
+    """A coarse peak envelope (0..1) for drawing the piece."""
+    import numpy as np
+
+    if not len(samples):
+        return []
+    size = max(1, len(samples) // points)
+    n = len(samples) // size
+    peaks = np.max(np.abs(samples[: n * size].reshape(n, size)), axis=1)
+    return [round(float(v), 3) for v in peaks / (float(peaks.max()) + 1e-9)]

@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:studio-contracts": "node --experimental-strip-types --test tests/studio-contracts.test.mjs",
+    "test:studio-contracts": "node --experimental-strip-types --test tests/studio-contracts.test.mjs tests/creator-contracts.test.mjs",
     "preview": "vite preview",
     "lint": "biome lint src",
     "lint:fix": "biome lint --write src",

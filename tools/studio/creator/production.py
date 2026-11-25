@@ -1,0 +1,838 @@
+"""Background jobs and the flows they run: interpret, cast, render with screening and retakes, cut.
+
+Jobs run in daemon threads of the companion and persist their state (``jobs/<id>.json``), so a reloaded page shows
+them and an interrupted production continues where it stopped: pending takes are written into the part before the
+wait, and "produce" only ever renders what the document still needs.
+
+Quality policy of a render (harvest 2026-11-25, sections 4 and 5):
+candidates only where they pay (strong or very short lines get two), every take is screened with reasons, a take
+that *fails* is retaken automatically (new sample, up to two rounds), a take that only *warns* or is a strong
+delivery is kept and marked for the user's ears. The screen removes failures; it never claims the best take.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import uuid
+import zlib
+from typing import Any
+
+from . import director
+from . import document as doc
+from . import mix as mx
+from . import screen as sc
+from . import store as st
+from . import text as tx
+from .voicebox import VoiceboxError
+
+MAX_ROWS_PER_REQUEST = 24
+RETAKE_ROUNDS = 2
+MIN_FREE_BYTES = 1_500_000_000
+DESIGN_CANDIDATES = 2
+
+
+# ── jobs ─────────────────────────────────────────────────────────────────
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Job:
+    """The handle a flow reports through."""
+
+    def __init__(self, runner: Jobs, data: dict) -> None:
+        self._runner = runner
+        self.data = data
+        self._saved = 0.0
+        self._cancel = threading.Event()
+
+    @property
+    def id(self) -> str:
+        return self.data["id"]
+
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
+    def check(self) -> None:
+        if self._cancel.is_set():
+            raise Cancelled()
+
+    def progress(self, phase: str | None = None, message: str | None = None, done: int | None = None, total: int | None = None) -> None:
+        if phase is not None and phase != self.data.get("phase"):
+            self.data["phase"] = phase
+            self.data["done"], self.data["total"] = 0, 0
+        if message is not None:
+            self.data["message"] = message
+        if done is not None:
+            self.data["done"] = done
+        if total is not None:
+            self.data["total"] = total
+        self.save()
+
+    def log(self, message: str) -> None:
+        self.data.setdefault("log", []).append({"at": time.strftime("%H:%M:%S"), "message": message})
+        del self.data["log"][:-80]
+        self.data["message"] = message
+        self.save(force=True)
+
+    def result(self, **values: Any) -> None:
+        self.data.setdefault("result", {}).update(values)
+        self.save(force=True)
+
+    def save(self, force: bool = False) -> None:
+        if force or time.time() - self._saved > 0.4:
+            self._saved = time.time()
+            self._runner.store.save_job(self.data)
+
+
+class Jobs:
+    def __init__(self, store: st.CreatorStore) -> None:
+        self.store = store
+        self._live: dict[str, Job] = {}
+        self._lock = threading.RLock()
+        self.render_lock = threading.Lock()  # one render flow at a time: the server has one GPU slot anyway
+        self._recover()
+
+    def _recover(self) -> None:
+        for job in self.store.jobs(limit=50):
+            if job.get("status") == "running":
+                job.update({"status": "interrupted", "message": "Studio was closed while this was running. Start it again to continue.",
+                            "finished_at": st.now()})
+                self.store.save_job(job)
+
+    def start(self, kind: str, title: str, flow, *, work_id: str | None = None, part_id: str | None = None) -> dict:
+        data = {"id": f"j{time.strftime('%y%m%d%H%M%S')}{uuid.uuid4().hex[:6]}", "kind": kind, "title": title, "work_id": work_id, "part_id": part_id,
+                "status": "running", "phase": "", "message": "Starting", "done": 0, "total": 0, "log": [], "result": {}, "error": None,
+                "started_at": st.now(), "finished_at": None}
+        job = Job(self, data)
+        with self._lock:
+            self._live[job.id] = job
+        self.store.save_job(data)
+
+        def run() -> None:
+            try:
+                flow(job)
+                data["status"] = "done"
+                if not data.get("message") or data["message"] == "Starting":
+                    data["message"] = "Done"
+            except Cancelled:
+                data.update({"status": "cancelled", "message": "Stopped."})
+            except Exception as error:  # noqa: BLE001 - a job must always end in a state the user can read
+                data.update({"status": "failed", "error": str(error) or type(error).__name__, "code": getattr(error, "code", "failed"),
+                             "message": str(error) or type(error).__name__})
+            finally:
+                data["finished_at"] = st.now()
+                self.store.save_job(data)
+                with self._lock:
+                    self._live.pop(job.id, None)
+
+        threading.Thread(target=run, name=f"creator-{kind}", daemon=True).start()
+        return data
+
+    def get(self, job_id: str) -> dict:
+        with self._lock:
+            live = self._live.get(job_id)
+        if live is not None:
+            return live.data
+        job = self.store.job(job_id)
+        if job is None:
+            raise st.CreatorError("This job does not exist.", 404)
+        return job
+
+    def cancel(self, job_id: str) -> dict:
+        with self._lock:
+            live = self._live.get(job_id)
+        if live is not None:
+            live._cancel.set()
+            live.data["message"] = "Stopping…"
+        return self.get(job_id)
+
+    def active(self, work_id: str | None = None) -> list[dict]:
+        with self._lock:
+            return [job.data for job in self._live.values() if work_id is None or job.data.get("work_id") == work_id]
+
+
+# ── flows ────────────────────────────────────────────────────────────────
+
+
+class Flows:
+    """The long-running operations. ``assistant`` is ``llm.Assistant``; ``voicebox`` is ``voicebox.Voicebox``."""
+
+    def __init__(self, store: st.CreatorStore, assistant, voicebox, jobs: Jobs) -> None:
+        self.store = store
+        self.assistant = assistant
+        self.vb = voicebox
+        self.jobs = jobs
+        self._asr_model: str | None = None
+
+    # ── write ────────────────────────────────────────────────────────────
+    def write(self, job: Job, work_id: str, part_id: str, premise: str, *, kind: str = "", minutes: float = 3.0, note: str = "") -> None:
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        job.progress("write", "Writing the script")
+        reply = self.assistant.json("write", director.WRITE_INSTRUCTIONS,
+                                    director.write_prompt(work, premise, kind=kind or work.get("kind", ""), minutes=minutes,
+                                                          language=work.get("language", "en"), existing=part.get("text", "") if note else "", note=note,
+                                                          revising=bool(note and part.get("text"))),
+                                    ("text",))
+        written = director.normalise_written(reply)
+        job.check()
+
+        def change(target: dict) -> None:
+            target.update({"text": written["text"], "origin": "written", "text_locked": False, "brief": premise, "status": "draft",
+                           "segments": [], "scenes": [], "writer_notes": written["notes"]})
+            if written["title"]:
+                target["title"] = written["title"]
+
+        self.store.update_part(work_id, part_id, change)
+        if written["kind"] and work.get("kind") == "other":
+            self.store.update_work(work_id, lambda w: w.update({"kind": written["kind"]}))
+        self.store.log(work_id, "part.written", {"part": part_id, "chars": len(written["text"])}, by="assistant")
+        job.log(f"Script written: {len(written['text'].split())} words.")
+        job.result(writer_notes=written["notes"])
+
+    # ── interpret ────────────────────────────────────────────────────────
+    def understand(self, job: Job, work_id: str, part_id: str, note: str = "") -> tuple[list[dict], dict]:
+        """Phase 1: read the part, add its new characters to the cast. Returns the atoms and the understanding."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        if not (part.get("text") or "").strip():
+            raise st.CreatorError("There is no text to interpret yet.", 400)
+        normalised, atoms = tx.atomize(part["text"])
+        atom_dicts = [atom.as_dict() for atom in atoms]
+        part["text"] = normalised
+        job.progress("interpret", f"Understanding {len(atom_dicts)} passages")
+        if not self.assistant.status()["ready"]:
+            understanding, annotations = _plain_interpretation(atom_dicts)
+            understanding["_annotations"] = annotations
+            job.log("No assistant connected: speakers come from the script's names only, without directions.")
+        else:
+            understanding = director.understand(self.assistant, work, part, atom_dicts, author_note=note or part.get("brief", ""),
+                                                progress=lambda message: job.progress(message=message))
+        job.check()
+        created: list[str] = []
+
+        def change(target_work: dict, target_part: dict) -> None:
+            target_part["text"] = normalised
+            target_part["new_characters"] = []
+            created.extend(doc.add_characters(target_work, target_part, understanding.get("characters", [])))
+
+        self.store.update_both(work_id, part_id, change)
+        if created:
+            names = [st.character(self.store.work(work_id), c)["name"] for c in created]
+            job.log("New in this part: " + ", ".join(names) + ".")
+        return atom_dicts, understanding
+
+    def direct(self, job: Job, work_id: str, part_id: str, atom_dicts: list[dict], understanding: dict, note: str = "") -> None:
+        """Phase 2: speaker and delivery for every passage, then write the interpretation into the documents."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        if "_annotations" in understanding:
+            annotations = understanding["_annotations"]
+        else:
+            annotations = director.direct(self.assistant, work, part, atom_dicts, understanding, author_note=note or part.get("brief", ""),
+                                          progress=lambda message: job.progress(message=message))
+        job.check()
+        stats: dict = {}
+
+        def change(target_work: dict, target_part: dict) -> None:
+            # cast and segments change under one lock so they can never disagree
+            stats.update(doc.apply_interpretation(target_work, target_part, atom_dicts, understanding, annotations))
+            target_part.pop("needs_interpretation", None)
+
+        self.store.update_both(work_id, part_id, change)
+        self.store.log(work_id, "part.interpreted", {"part": part_id, **{k: v for k, v in stats.items()}}, by="assistant")
+        new = stats.get("new_characters", [])
+        job.log(f"Interpreted: {len(self.store.part(work_id, part_id)['segments'])} passages, "
+                f"{len(new)} new character{'s' if len(new) != 1 else ''}"
+                + (f", {stats['uncertain']} speaker{'s' if stats['uncertain'] != 1 else ''} to check" if stats.get("uncertain") else "") + ".")
+        job.result(new_characters=new, uncertain=stats.get("uncertain", 0), memory_updates=stats.get("updates", 0))
+
+    def interpret(self, job: Job, work_id: str, part_id: str, note: str = "", cast: bool = False) -> None:
+        """Understand, then direct. With ``cast`` the voices are cast while the lines are being directed."""
+        atoms, understanding = self.understand(job, work_id, part_id, note)
+        caster, failure = None, []
+        if cast and any(not (c.get("voice") or {}).get("profile_id") for c in self.store.work(work_id)["characters"]):
+            def run() -> None:
+                try:
+                    self.cast(job, work_id, note=note)
+                except Exception as error:  # noqa: BLE001 - re-raised on the job's own thread below
+                    failure.append(error)
+
+            caster = threading.Thread(target=run, name="creator-cast", daemon=True)
+            caster.start()
+        try:
+            self.direct(job, work_id, part_id, atoms, understanding, note)
+        finally:
+            if caster is not None:
+                caster.join()
+        if failure:
+            raise failure[0]
+        if cast:
+            self.cast(job, work_id, note=note)  # anyone who only turned up in the lines
+
+    # ── cast ─────────────────────────────────────────────────────────────
+    def voices(self) -> list[dict]:
+        """Saved voices a production can use (drafts are not voices)."""
+        out = []
+        for profile in self.vb.profiles():
+            if profile.get("voice_type") not in {"cloned", "preset"}:
+                continue
+            if profile.get("voice_type") == "preset" and profile.get("preset_engine") != "qwen_custom_voice":
+                continue  # a built-in speaker of another engine cannot be rendered on the Creator's paths
+            origin = profile.get("origin") or {}
+            out.append({"id": profile["id"], "name": profile.get("name", ""), "language": profile.get("language", ""),
+                        "kind": "preset" if profile.get("voice_type") == "preset" else ("designed" if origin.get("kind") == "voice_design" else "cloned"),
+                        "description": (profile.get("description") or origin.get("instruct") or "")[:300]})
+        return out
+
+    def cast(self, job: Job, work_id: str, character_ids: list[str] | None = None, note: str = "", design_only: bool = False) -> None:
+        work = self.store.work(work_id)
+        wanted = [c for c in work["characters"] if (c["id"] in character_ids if character_ids else not (c.get("voice") or {}).get("profile_id"))]
+        if not wanted:
+            if character_ids:
+                job.log("Everyone already has a voice.")
+            return
+        voices = self.voices()
+        language = work.get("language") or "en"
+        candidates = [] if design_only else sorted((v for v in voices if v["language"] == language), key=lambda v: v["name"].lower())
+        taken = {(c.get("voice") or {}).get("profile_id") for c in work["characters"] if c not in wanted} - {None}
+        job.progress("cast", f"Casting {len(wanted)} voice{'s' if len(wanted) != 1 else ''}")
+        decisions: dict[str, dict] = {}
+        if self.assistant.status()["ready"]:
+            reply = self.assistant.json("cast", director.CAST_INSTRUCTIONS, director.cast_prompt(work, wanted, candidates, taken, note), ("cast",))
+            decisions = director.normalise_cast(reply, wanted, candidates, taken)
+        by_id = {v["id"]: v for v in voices}
+        designs = []
+        for character in wanted:
+            decision = decisions.get(character["id"])
+            if decision and decision.get("profile_id"):
+                voice = by_id[decision["profile_id"]]
+                self._assign(work_id, character["id"], {
+                    "profile_id": voice["id"], "profile_name": voice["name"], "kind": voice["kind"], "source": "library", "status": "proposed",
+                    "why": decision["why"], "alternatives": [{"profile_id": a, "profile_name": by_id[a]["name"]} for a in decision["alternatives"] if a in by_id],
+                }, by="assistant")
+                job.log(f"{character['name']}: {voice['name']}")
+            else:
+                design = (decision or {}).get("design") or {}
+                designs.append((character, design.get("brief") or director.fallback_brief(character, language),
+                                design.get("audition") or director.default_audition(character, language), (decision or {}).get("why", "")))
+        if designs:
+            self._design_voices(job, work_id, designs)
+
+    def _assign(self, work_id: str, character_id: str, voice: dict, by: str = "user") -> None:
+        def change(work: dict) -> None:
+            target = st.character(work, character_id)
+            if target is None:
+                return
+            previous = target.get("voice") or {}
+            if previous.get("profile_id") and previous["profile_id"] != voice.get("profile_id"):
+                voice.setdefault("replaced", previous.get("profile_name"))
+            voice["candidates"] = voice.get("candidates") or previous.get("candidates") or []
+            voice["brief"] = voice.get("brief") or previous.get("brief") or ""
+            voice["audition"] = voice.get("audition") or previous.get("audition") or ""
+            voice["assigned_at"] = st.now()
+            target["voice"] = voice
+
+        self.store.update_work(work_id, change)
+        self.store.log(work_id, "voice.assigned", {"character": character_id, "voice": voice.get("profile_name"), "source": voice.get("source")}, by=by)
+
+    def _design_draft(self, work: dict) -> str:
+        """The design draft that collects this work's voice candidates (a draft is a container, never a voice)."""
+        draft_id = (work.get("settings") or {}).get("design_draft_id")
+        if draft_id and self.vb.profile(draft_id) is not None:
+            return draft_id
+        name = f"Creator · {work['title']}"[:86]
+        try:
+            draft = self.vb.create_design_draft(name, work.get("language") or "en", "Voices designed for this production.")
+        except VoiceboxError:
+            draft = self.vb.create_design_draft(f"{name} {uuid.uuid4().hex[:4]}", work.get("language") or "en", "Voices designed for this production.")
+        self.store.update_work(work["id"], lambda w: w.setdefault("settings", {}).update({"design_draft_id": draft["id"]}))
+        return draft["id"]
+
+    def _design_voices(self, job: Job, work_id: str, designs: list[tuple[dict, str, str, str]], keep: bool = True, count: int = DESIGN_CANDIDATES) -> None:
+        work = self.store.work(work_id)
+        if not self.vb.capabilities().get("voice_design", True):
+            raise st.CreatorError("This Voicebox server cannot design voices. Choose saved voices for the remaining characters.", 409)
+        draft_id = self._design_draft(work)
+        language = work.get("language") or "en"
+        rows, owners = [], []
+        for character, brief, audition, _why in designs:
+            for _ in range(count):
+                rows.append({"profile_id": draft_id, "text": audition[:900], "language": language, "instruct": brief})
+                owners.append(character["id"])
+        job.progress("design", f"Designing {len(designs)} new voice{'s' if len(designs) != 1 else ''} ({len(rows)} candidates)", 0, len(rows))
+        with self.jobs.render_lock:
+            queued = self.vb.batch(rows, "qwen_voice_design", batch_size=4, seed=_seed(work_id, "design", str(time.time())))
+            ids = [g["id"] for g in queued["generations"]]
+            done = {"n": 0}
+
+            def tick(_record: dict) -> None:
+                done["n"] += 1
+                job.progress(done=done["n"])
+
+            try:
+                records = self.vb.wait(ids, cancelled=job.cancelled, on_progress=tick)
+            finally:
+                if job.cancelled():
+                    self.vb.cancel_batch(queued["batch_id"], ids)
+        job.check()
+        model = self._asr()
+        for character, brief, audition, why in designs:
+            candidates = []
+            for generation_id, owner in zip(ids, owners):
+                if owner != character["id"]:
+                    continue
+                record = records.get(generation_id) or {}
+                entry = {"id": generation_id, "at": st.now(), "status": "failed" if record.get("status") != "completed" else "ok", "brief": brief}
+                if entry["status"] == "ok":
+                    wav = self.vb.audio(generation_id)
+                    self.store.put_audio(work_id, generation_id, wav)
+                    samples, rate = sc.read_wav(wav)
+                    measures = sc.measure(samples, rate)
+                    verdict = sc.judge(measures, audition, self.vb.transcribe(wav, language, model) if model else None, language)
+                    analysis = self.vb.analysis(generation_id) or {}
+                    gender = analysis.get("gender") or {}
+                    if gender.get("flip_suspected"):
+                        verdict["reasons"].append({"level": "warn", "code": "gender", "message": "May not match the described gender."})
+                        verdict["level"] = "warn" if verdict["level"] == "ok" else verdict["level"]
+                    if not 3.0 <= measures["duration_s"] <= 29.5:
+                        verdict["reasons"].append({"level": "fail", "code": "reference_length", "message": "Too short or too long to become a voice."})
+                        verdict["level"] = "fail"
+                    entry.update({"screen": verdict, "duration": measures["duration_s"]})
+                else:
+                    entry["screen"] = {"level": "fail", "reasons": [{"level": "fail", "code": "render", "message": record.get("error") or "Rendering failed."}], "measures": {}}
+                candidates.append(entry)
+            usable = [c for c in sc.rank(candidates) if c["screen"]["level"] != "fail"]
+
+            def remember(target_work: dict, character_id=character["id"], new=candidates, brief=brief, audition=audition) -> None:
+                target = st.character(target_work, character_id)
+                if target is None:
+                    return
+                voice = target.get("voice") or {}
+                voice["candidates"] = (voice.get("candidates") or []) + new
+                voice["brief"], voice["audition"] = brief, audition
+                target["voice"] = voice if voice.get("profile_id") else {**voice, "profile_id": None, "status": "open"}
+
+            self.store.update_work(work_id, remember)
+            if not usable:
+                job.log(f"{character['name']}: no usable voice candidate - choose a voice or try again.")
+                continue
+            if keep:
+                self.keep_candidate(work_id, character["id"], usable[0]["id"], why=why, by="assistant", status="proposed")
+                job.log(f"{character['name']}: new voice designed ({len(usable)} of {len(candidates)} candidates usable).")
+            else:
+                job.log(f"{character['name']}: {len(usable)} more voice candidate{'s' if len(usable) != 1 else ''} to hear.")
+
+    def keep_candidate(self, work_id: str, character_id: str, generation_id: str, *, why: str = "", by: str = "user", status: str = "confirmed") -> dict:
+        """Turn a design candidate into a saved voice and give it to the character."""
+        work = self.store.work(work_id)
+        character = st.character(work, character_id)
+        if character is None:
+            raise st.CreatorError("This character does not exist.", 404)
+        candidate = next((c for c in ((character.get("voice") or {}).get("candidates") or []) if c["id"] == generation_id), None)
+        if candidate is None:
+            raise st.CreatorError("This voice candidate does not exist.", 404)
+        if candidate.get("profile_id") and self.vb.profile(candidate["profile_id"]) is not None:
+            profile = self.vb.profile(candidate["profile_id"])
+        else:
+            base = f"{character['name']} · {work['title']}"[:90]
+            profile = None
+            taken_names = {p.get("name") for p in self.vb.profiles()}
+            name, suffix = base, 2
+            while name in taken_names:  # voice names are unique on the server
+                name, suffix = f"{base} {suffix}", suffix + 1
+            profile = self.vb.keep_voice(generation_id, name, description=(candidate.get("brief") or "")[:480], language=work.get("language"))
+
+        def mark(target_work: dict) -> None:
+            target = st.character(target_work, character_id)
+            for entry in (target.get("voice") or {}).get("candidates") or []:
+                if entry["id"] == generation_id:
+                    entry["profile_id"] = profile["id"]
+
+        self.store.update_work(work_id, mark)
+        self._assign(work_id, character_id, {"profile_id": profile["id"], "profile_name": profile["name"], "kind": "designed", "source": "designed",
+                                             "status": status, "why": why, "generation_id": generation_id}, by=by)
+        return profile
+
+    def more_candidates(self, job: Job, work_id: str, character_id: str, brief: str = "", note: str = "") -> None:
+        work = self.store.work(work_id)
+        character = st.character(work, character_id)
+        if character is None:
+            raise st.CreatorError("This character does not exist.", 404)
+        voice = character.get("voice") or {}
+        language = work.get("language") or "en"
+        new_brief = brief.strip() or voice.get("brief") or ""
+        audition = voice.get("audition") or ""
+        if (note.strip() or not new_brief or not audition) and self.assistant.status()["ready"]:
+            wish = f"Design a new voice for this character. {note.strip()}".strip()
+            if new_brief:
+                wish += f" The previous brief was: {new_brief}"
+            reply = self.assistant.json("cast", director.CAST_INSTRUCTIONS, director.cast_prompt(work, [character], [], set(), wish), ("cast",))
+            design = (director.normalise_cast(reply, [character], [], set()).get(character_id) or {}).get("design") or {}
+            new_brief = design.get("brief") or new_brief
+            audition = design.get("audition") or audition
+        self._design_voices(job, work_id, [(character, new_brief or director.fallback_brief(character, language),
+                                            audition or director.default_audition(character, language), "")], keep=False)
+
+    # ── produce ──────────────────────────────────────────────────────────
+    def _asr(self) -> str | None:
+        """The recogniser used for the words check: the best Whisper model that is already downloaded."""
+        if self._asr_model is None:
+            downloaded = {str(m.get("model_name") or m.get("name") or ""): m for m in self.vb.model_status() if m.get("downloaded")}
+            self._asr_model = ""
+            for size in ("turbo", "large", "medium", "small", "base"):
+                if any(f"whisper-{size}" in name or name.endswith(f"-{size}") for name in downloaded):
+                    self._asr_model = size
+                    break
+        return self._asr_model or None
+
+    def produce(self, job: Job, work_id: str, part_id: str, *, segment_ids: list[str] | None = None, force: bool = False,
+                reason: str = "first", cut: bool = True) -> None:
+        """Render what the part still needs (or the given segments), screen, retake failures, pick, then cut."""
+        work = self.store.work(work_id)
+        free = self.store.usage(work_id)["free_bytes"]
+        if free < MIN_FREE_BYTES:
+            raise st.CreatorError(f"Only {free / 1e9:.1f} GB free on the Creator's drive. Free some space before rendering.", 507)
+        if not self.vb.healthy():
+            raise st.CreatorError("The Voicebox server is not running. Start the backend, then produce again.", 503)
+        language = work.get("language") or "en"
+        self.store.update_part(work_id, part_id, lambda p: p.update({"paths": doc.voice_paths(work, p, p.get("paths"))}))
+        if not force:
+            reused = self._reuse(work_id, part_id, segment_ids)
+            if reused:
+                job.log(f"{reused} passage{'s' if reused != 1 else ''} already had a matching take: reused, not rendered again.")
+        with self.jobs.render_lock:
+            for round_number in range(RETAKE_ROUNDS + 1):
+                job.check()
+                work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+                targets = []
+                for seg in part["segments"]:
+                    if segment_ids is not None and seg["id"] not in segment_ids:
+                        continue
+                    info = doc.state(work, seg, part.get("paths"))
+                    if round_number == 0:
+                        if info["state"] in {"missing", "stale"} or (force and info["state"] == "ok") or info["state"] == "pending":
+                            targets.append(seg)
+                    elif seg.get("auto_retake"):
+                        targets.append(seg)
+                unvoiced = [s for s in part["segments"] if doc.state(work, s, part.get("paths"))["state"] == "unvoiced"]
+                if round_number == 0 and not targets:
+                    job.log("Nothing to render: every passage is up to date." if not unvoiced else
+                            f"{len(unvoiced)} passage{'s' if len(unvoiced) != 1 else ''} without a voice - cast them first.")
+                    break
+                if not targets:
+                    break
+                label = "Rendering" if round_number == 0 else f"Checking again: {len(targets)} take{'s' if len(targets) != 1 else ''} did not pass"
+                self._render_round(job, work, part, targets, language, label, reason if round_number == 0 else "auto-retake", round_number)
+            self._coherence(work_id, part_id)
+        job.check()
+        part = self.store.part(work_id, part_id)
+        work = self.store.work(work_id)
+        view = doc.view(work, part)
+        counts = view["counts"]
+        if cut and counts["ok"] > 0 and not view["cut_current"] and counts["pending"] == 0:
+            # a cut is made from what is there: passages that are still missing are simply not in it yet
+            self.cut(job, work_id, part_id)
+        if counts["flagged"]:
+            job.log(f"{counts['flagged']} take{'s' if counts['flagged'] != 1 else ''} marked for your ears.")
+        job.result(counts=counts)
+
+    def _reuse(self, work_id: str, part_id: str, segment_ids: list[str] | None) -> int:
+        """Going back is free: a passage whose document asks again for something it was already recorded as (the
+        earlier voice, the earlier direction) gets that take back instead of a new render."""
+        work = self.store.work(work_id)
+        count = [0]
+
+        def change(part: dict) -> None:
+            for seg in part["segments"]:
+                if segment_ids is not None and seg["id"] not in segment_ids:
+                    continue
+                info = doc.state(work, seg, part.get("paths"))
+                if info["state"] != "stale" or info.get("why") == "retake":
+                    continue
+                matching = [t for t in seg.get("takes", []) if t.get("fingerprint") == info["fingerprint"] and t.get("status") == "ok"
+                            and (t.get("screen") or {}).get("level") != "fail"]
+                if matching:
+                    seg["previous_pick"] = seg.get("pick")
+                    seg["pick"] = sc.rank(matching)[0]["id"]
+                    seg.pop("accepted", None)
+                    count[0] += 1
+
+        self.store.update_part(work_id, part_id, change)
+        return count[0]
+
+    def _render_round(self, job: Job, work: dict, part: dict, targets: list[dict], language: str, label: str, reason: str, round_number: int) -> None:
+        work_id, part_id = work["id"], part["id"]
+        rows: list[dict] = []
+        for seg in targets:
+            plan = doc.route(work, seg, part.get("paths"))
+            if plan is None:
+                continue
+            resumed = [t["id"] for t in seg.get("takes", []) if t.get("status") == "pending" and t.get("fingerprint") == doc.route_fingerprint(plan)]
+            copies = 0 if resumed else (2 if ((doc.hard(seg) and round_number == 0) or seg.get("identity_retaken")) else 1)
+            rows.append({"segment": seg["id"], "plan": plan, "fingerprint": doc.route_fingerprint(plan), "copies": copies, "resumed": resumed})
+        total = sum(row["copies"] + len(row["resumed"]) for row in rows)
+        job.progress("render", f"{label}: {len(rows)} passage{'s' if len(rows) != 1 else ''}", 0, total)
+        finished = {"n": 0}
+        # fast mode is an explicit trade (AGENTS.md, engines): the first pass may drop words, so its words check is
+        # strict and every retake runs on the proven path
+        fast = (work.get("settings") or {}).get("render") == "fast" and round_number == 0
+        # one request per engine and window: neighbours render together, model switches stay rare
+        for engine in (doc.FAITHFUL_ENGINE, doc.DIRECTED_ENGINE):
+            engine_rows = [row for row in rows if row["plan"]["engine"] == engine]
+            for offset in range(0, len(engine_rows), MAX_ROWS_PER_REQUEST):
+                job.check()
+                window = engine_rows[offset: offset + MAX_ROWS_PER_REQUEST]
+                items, owners = [], []
+                for row in window:
+                    for _ in range(row["copies"]):
+                        items.append({"profile_id": row["plan"]["profile_id"], "text": row["plan"]["text"], "language": language,
+                                      "instruct": row["plan"]["instruct"] or None})
+                        owners.append(row)
+                queued_ids: list[str] = []
+                batch_id = None
+                if items:
+                    queued = self.vb.batch(items, engine, batch_size=4, mode="graph" if fast else "upstream",
+                                           seed=_seed(work_id, part_id, engine, str(round_number), str(time.time_ns())))
+                    batch_id = queued["batch_id"]
+                    queued_ids = [g["id"] for g in queued["generations"]]
+                    seed = (queued["generations"][0] or {}).get("seed") if queued["generations"] else None
+
+                    def remember(target: dict, owners=owners, queued_ids=queued_ids, engine=engine, seed=seed) -> None:
+                        for row, generation_id in zip(owners, queued_ids):
+                            seg = st.segment(target, row["segment"])
+                            if seg is not None:
+                                seg.setdefault("takes", []).append({
+                                    "id": generation_id, "at": st.now(), "status": "pending", "engine": engine, "profile_id": row["plan"]["profile_id"],
+                                    "text": row["plan"]["text"], "instruct": row["plan"]["instruct"], "fingerprint": row["fingerprint"],
+                                    "reason": reason, "seed": seed})
+
+                    self.store.update_part(work_id, part_id, remember)
+                waiting = queued_ids + [generation_id for row in window for generation_id in row["resumed"]]
+                owner_of = {generation_id: row for row, generation_id in zip(owners, queued_ids)}
+                owner_of.update({generation_id: row for row in window for generation_id in row["resumed"]})
+
+                def on_done(record: dict, owner_of=owner_of) -> None:
+                    self._finish_take(work, part_id, owner_of[record["id"]], record, language, strict_words=fast)
+                    finished["n"] += 1
+                    job.progress(done=finished["n"])
+
+                try:
+                    self.vb.wait(waiting, cancelled=job.cancelled, on_progress=on_done)
+                finally:
+                    if job.cancelled() and batch_id:
+                        self.vb.cancel_batch(batch_id, queued_ids)
+                job.check()
+                self._pick(work_id, part_id, [row["segment"] for row in window], reason, last_round=round_number == RETAKE_ROUNDS)
+
+    def _finish_take(self, work: dict, part_id: str, row: dict, record: dict, language: str, strict_words: bool = False) -> None:
+        """Fetch, cache and screen one finished take, then write the verdict into the part."""
+        generation_id = record["id"]
+        update: dict = {"status": "failed", "error": record.get("error") or "Rendering failed.",
+                        "screen": {"level": "fail", "reasons": [{"level": "fail", "code": "render", "message": record.get("error") or "Rendering failed."}], "measures": {}}}
+        if record.get("status") == "completed":
+            try:
+                wav = self.vb.audio(generation_id)
+                self.store.put_audio(work["id"], generation_id, wav)
+                samples, rate = sc.read_wav(wav)
+                measures = sc.measure(samples, rate)
+                seg = st.segment(self.store.part(work["id"], part_id), row["segment"]) or {}
+                direction = seg.get("direction") or {}
+                register = mx.register_of(direction)
+                model = self._asr()
+                transcript = self.vb.transcribe(wav, language, model) if model else None
+                directed = row["plan"]["engine"] == doc.DIRECTED_ENGINE
+                long_enough = measures["speech_s"] >= sc.SPEAKER_MIN_SPEECH_S  # the speaker measure means nothing on a short take
+                similarity = self.vb.similarity(generation_id, row["plan"]["profile_id"]) if (directed and long_enough) else None
+                truncated = any("frame cap" in str(event).lower() or "runaway" in str(event).lower() for event in record.get("runtime_events") or [])
+                verdict = sc.judge(measures, row["plan"]["text"], transcript, language, similarity=similarity,
+                                   strong=int(direction.get("intensity") or 1) >= 4 or register in {"whisper", "shout"},
+                                   quiet=register == "whisper", truncated=truncated, strict_words=strict_words)
+                if transcript is None:
+                    verdict["words_checked"] = False
+                update = {"status": "ok", "duration": measures["duration_s"], "screen": verdict, "transcript": transcript, "error": None}
+            except (VoiceboxError, OSError, ValueError) as error:
+                update["error"] = f"The take could not be read: {error}"
+
+        def change(target: dict) -> None:
+            seg = st.segment(target, row["segment"])
+            take = st.take(seg, generation_id) if seg else None
+            if take is not None:
+                take.update(update)
+
+        self.store.update_part(work["id"], part_id, change)
+
+    def _pick(self, work_id: str, part_id: str, segment_ids: list[str], reason: str, last_round: bool) -> None:
+        """Choose among the new takes of each segment; mark segments whose every new take failed for a retake."""
+        work = self.store.work(work_id)
+
+        def change(part: dict) -> None:
+            for segment_id in segment_ids:
+                seg = st.segment(part, segment_id)
+                if seg is None:
+                    continue
+                plan = doc.route(work, seg, part.get("paths"))
+                if plan is None:
+                    continue
+                wanted = doc.route_fingerprint(plan)
+                fresh = [t for t in seg.get("takes", []) if t.get("fingerprint") == wanted and t.get("status") in {"ok", "failed"}]
+                usable = [t for t in sc.rank([t for t in fresh if t.get("status") == "ok"]) if (t.get("screen") or {}).get("level") != "fail"]
+                newest_reason = max((t for t in fresh), key=lambda t: t.get("at", ""), default={}).get("reason")
+                drifted = bool(usable) and not last_round and not seg.get("identity_retaken") and all(
+                    any(r.get("code") == "speaker" for r in (t.get("screen") or {}).get("reasons", [])) for t in usable)
+                if drifted:
+                    # harvest H67: the spread between samples is larger than any setting - sample again and keep
+                    # the take that is most the speaker
+                    seg["identity_retaken"] = True
+                    seg["auto_retake"] = True
+                if usable:
+                    # after an explicit retake the newest usable take is the proposal; otherwise the best screened one
+                    explicit = seg.get("retake") or newest_reason in {"retake", "revise"}
+                    newest = [t for t in usable if t.get("reason") == newest_reason] if explicit else usable
+                    choice = (newest or usable)[0]
+                    if seg.get("pick") and seg["pick"] != choice["id"] and st.take(seg, seg["pick"]) is not None:
+                        seg["previous_pick"] = seg["pick"]
+                    seg["pick"] = choice["id"]
+                    if not drifted:
+                        seg.pop("auto_retake", None)
+                        seg.pop("identity_retaken", None)
+                    seg.pop("accepted", None)
+                    seg.pop("retake", None)
+                elif fresh and not last_round:
+                    seg["auto_retake"] = True
+                elif fresh:
+                    # nothing passed after every retake: keep the least bad take audible and say so
+                    seg.pop("auto_retake", None)
+                    seg.pop("retake", None)
+                    readable = sc.rank([t for t in fresh if t.get("status") == "ok"])
+                    if readable and not (seg.get("pick") and st.take(seg, seg["pick"]) and st.take(seg, seg["pick"]).get("fingerprint") == wanted):
+                        if seg.get("pick") and seg["pick"] != readable[0]["id"]:
+                            seg["previous_pick"] = seg["pick"]
+                        seg["pick"] = readable[0]["id"]
+                        seg.pop("accepted", None)
+
+        self.store.update_part(work_id, part_id, change)
+
+    def _coherence(self, work_id: str, part_id: str) -> None:
+        """Scene-level check the single-take screen cannot do: a pick far off its voice's usual pace is flagged."""
+        work = self.store.work(work_id)
+
+        def change(part: dict) -> None:
+            paces: dict[str, list[float]] = {}
+            for seg in part["segments"]:
+                take = st.take(seg, seg.get("pick"))
+                pace = ((take or {}).get("screen") or {}).get("measures", {}).get("pace_cps")
+                if take and pace and len(seg.get("text") or "") >= 30 and st.is_spoken(seg, work):
+                    paces.setdefault(seg.get("speaker") or "", []).append(pace)
+            for seg in part["segments"]:
+                take = st.take(seg, seg.get("pick"))
+                verdict = (take or {}).get("screen")
+                if not verdict:
+                    continue
+                verdict["reasons"] = [r for r in verdict.get("reasons", []) if r.get("code") != "pace_outlier"]
+                series = sorted(paces.get(seg.get("speaker") or "", []))
+                pace = verdict.get("measures", {}).get("pace_cps")
+                words = f"{(seg.get('direction') or {}).get('instruct', '')}".lower()
+                asked = any(w in words for w in ("slow", "fast", "quick", "hurr", "rush", "drawl", "pause", "linger", "sleep", "drows", "rapid"))
+                if pace and len(series) >= 5 and len(seg.get("text") or "") >= 30 and not asked:
+                    median = series[len(series) // 2]
+                    if pace > 1.6 * median or pace < 0.55 * median:
+                        verdict["reasons"].append({"level": "warn", "code": "pace_outlier",
+                                                   "message": "Noticeably " + ("faster" if pace > median else "slower") + " than this voice's other lines."})
+                        if verdict.get("level") == "ok":
+                            verdict["level"] = "warn"
+                    elif verdict.get("level") == "warn" and not any(r["level"] == "warn" for r in verdict["reasons"]):
+                        verdict["level"] = "ok"
+
+        self.store.update_part(work_id, part_id, change)
+
+    # ── cut ──────────────────────────────────────────────────────────────
+    def cut(self, job: Job | None, work_id: str, part_id: str) -> dict:
+        """Mix the picked takes into a new immutable cut. Returns the cut record."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        if job:
+            job.progress("cut", "Mixing the piece")
+        items, by_id = [], {}
+        stage_pause = 0
+        for seg in part["segments"]:
+            if seg.get("role") == "stage":
+                stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
+            if not st.is_spoken(seg, work) or not seg.get("pick"):
+                continue
+            take = st.take(seg, seg["pick"])
+            if take is None or take.get("status") != "ok":
+                continue
+            path = self.store.audio_path(work_id, take["id"])
+            if not path.is_file():
+                self.store.put_audio(work_id, take["id"], self.vb.audio(take["id"]))
+            samples, rate = sc.read_wav(path.read_bytes())
+            items.append({"id": seg["id"], "samples": samples, "rate": rate, "speaker": seg.get("speaker"), "role": seg.get("role"),
+                          "paragraph": seg.get("paragraph"), "scene": seg.get("scene"), "text": seg.get("text"),
+                          "register": mx.register_of(seg.get("direction")), "gap_ms": seg.get("gap_ms"),
+                          "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause})
+            stage_pause = 0
+            by_id[seg["id"]] = (seg, take)
+        if not items:
+            raise st.CreatorError("There is no audio to mix yet.", 400)
+        pace = float((work.get("settings") or {}).get("pace") or 1.0)
+        audio, rate, cues = mx.assemble(items, pace=pace)
+        cut_id, directory = self.store.new_cut_dir(work_id, part)
+        st.atomic_write_bytes(directory / "master.wav", mx.wav_bytes(audio, rate))
+        characters = {c["id"]: c for c in work["characters"]}
+        sheet = {
+            "schema": "voicebox-creator-cut/1", "cut": cut_id, "work": {"id": work["id"], "title": work["title"], "kind": work.get("kind"), "language": work.get("language")},
+            "part": {"id": part["id"], "title": part["title"], "kind": part.get("kind"), "revision": part.get("revision")},
+            "created_at": st.now(), "sample_rate": rate, "duration": round(len(audio) / rate, 3), "audio": "master.wav",
+            "speakers": {cid: {"name": characters[cid]["name"], "role": characters[cid].get("role"),
+                               "voice": (characters[cid].get("voice") or {}).get("profile_name"),
+                               "voice_id": (characters[cid].get("voice") or {}).get("profile_id"),
+                               "voice_kind": (characters[cid].get("voice") or {}).get("kind")}
+                         for cid in dict.fromkeys(i["speaker"] for i in items) if cid in characters},
+            "scenes": [{"id": s["id"], "title": s.get("title"), "mood": s.get("mood"), "direction": s.get("direction")} for s in part.get("scenes", [])],
+            "cues": [], "envelope": mx.envelope(audio, rate),
+        }
+        for cue in cues:
+            seg, take = by_id[cue["id"]]
+            sheet["cues"].append({
+                "segment": seg["id"], "scene": seg.get("scene"), "speaker": seg.get("speaker"), "role": seg.get("role"),
+                "start": cue["start"], "end": cue["end"], "text": seg["text"], "spoken": doc.spoken(seg),
+                "source_span": None if seg.get("edited") else [seg["start"], seg["end"]],
+                "direction": seg.get("direction") or {}, "gap_ms": cue["gap_ms"], "gain_db": cue["gain_db"],
+                "take": {"id": take["id"], "engine": take.get("engine"), "instruct": take.get("instruct"), "seed": take.get("seed"),
+                         "offset_s": cue["take_offset_s"], "duration": take.get("duration"), "reason": take.get("reason"),
+                         "screen": (take.get("screen") or {}).get("level")},
+            })
+        st.atomic_write(directory / "cut.json", json.dumps(sheet, ensure_ascii=False, indent=1))
+        record = {"id": cut_id, "at": sheet["created_at"], "duration": sheet["duration"], "segments": len(cues), "signature": doc.cut_signature(work, part)}
+
+        def change(target: dict) -> None:
+            target.setdefault("cuts", []).append(record)
+            target["next_cut"] = int(target.get("next_cut") or 1) + 1
+            target["status"] = "produced"
+
+        self.store.update_part(work_id, part_id, change)
+        self.store.log(work_id, "cut.made", {"part": part_id, "cut": cut_id, "duration": sheet["duration"], "segments": len(cues)}, by="system")
+        if job:
+            job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes.")
+            job.result(cut=cut_id, duration=sheet["duration"])
+        return record
+
+
+def _plain_interpretation(atoms: list[dict]) -> tuple[dict, dict[int, dict]]:
+    """Without an assistant: a script's speaker names are taken as written, prose is narrated. No directions."""
+    annotations = {}
+    for atom in atoms:
+        if atom["kind"] == "line" and atom.get("speaker_hint"):
+            annotations[atom["index"]] = {"role": "speech", "speaker": f"new:{atom['speaker_hint']}", "emotion": "", "intensity": 1, "instruct": "", "confidence": 1.0}
+        elif atom["kind"] == "quote":
+            annotations[atom["index"]] = {"role": "speech", "speaker": None, "emotion": "", "intensity": 1, "instruct": "", "confidence": 0.0}
+    names = list(dict.fromkeys(a["speaker_hint"] for a in atoms if a["kind"] == "line" and a.get("speaker_hint")))
+    understanding = {"title": "", "summary": "", "arc": "", "work": {}, "updates": [], "scenes": [{"start": 0, "title": "", "mood": "", "direction": ""}],
+                     "characters": [{"name": name, "aliases": [], "role": "character", "gender": "", "age": "", "description": "", "delivery": "",
+                                     "voice_brief": "", "range": 1.0, "evidence": ""} for name in names]}
+    return understanding, annotations
+
+
+def _seed(*parts: str) -> int:
+    return zlib.crc32("|".join(parts).encode("utf-8")) % 2_000_000_000

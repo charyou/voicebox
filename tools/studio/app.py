@@ -449,6 +449,29 @@ def _lab_module() -> Any:
     return _LAB_MODULE
 
 
+_CREATOR_PACKAGE: Any = None
+
+
+def _creator_package() -> Any:
+    """Load the Creator package beside this launcher (``tools/studio/creator``, ADR-0009)."""
+    global _CREATOR_PACKAGE
+    if _CREATOR_PACKAGE is None:
+        import importlib
+        import importlib.util
+
+        directory = Path(__file__).with_name("creator")
+        spec = importlib.util.spec_from_file_location(
+            "voicebox_studio_creator", directory / "__init__.py", submodule_search_locations=[str(directory)]
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        module.service = importlib.import_module("voicebox_studio_creator.service")
+        _CREATOR_PACKAGE = module
+    return _CREATOR_PACKAGE
+
+
 def _fetch_generation_audio(base_url: str, generation_id: str) -> bytes:
     try:
         response = httpx.get(f"{base_url.rstrip('/')}/audio/{generation_id}", timeout=30)
@@ -459,12 +482,19 @@ def _fetch_generation_audio(base_url: str, generation_id: str) -> bytes:
 
 
 def _backend_control_handler(
-    base_url: str, token: str, assistant: Any = None, lab_store: Any = None
+    base_url: str, token: str, assistant: Any = None, lab_store: Any = None, creator: Any = None
 ) -> type[BaseHTTPRequestHandler]:
     assist = _assist_module()
     assistant = assistant or assist.StudioAssistant(base_url)
     lab = _lab_module()
     store = lab_store or lab.LabStore()
+    creator_holder: dict[str, Any] = {"service": creator}
+
+    def creator_service() -> Any:
+        # built on first use: the Creator needs numpy for audio, the supervisor must start without it
+        if creator_holder["service"] is None:
+            creator_holder["service"] = _creator_package().service.build(assistant, assist, base_url)
+        return creator_holder["service"]
 
     class BackendControlHandler(BaseHTTPRequestHandler):
         def _send(self, status: int, payload: dict[str, Any]) -> None:
@@ -557,6 +587,171 @@ def _backend_control_handler(
                 self._send(status if isinstance(status, int) else 500, {"detail": str(error) or type(error).__name__})
             return True
 
+        def _send_file(self, path: Path, content_type: str, filename: str | None = None) -> None:
+            """A file with HTTP Range support, so the browser can seek in long audio."""
+            size = path.stat().st_size
+            start, end = 0, size - 1
+            header = self.headers.get("Range") or ""
+            partial = False
+            if header.startswith("bytes=") and "," not in header:
+                first, _, last = header[6:].partition("-")
+                try:
+                    if first:
+                        start = int(first)
+                        end = min(int(last), size - 1) if last else size - 1
+                    elif last:
+                        start = max(0, size - int(last))
+                    partial = True
+                except ValueError:
+                    partial = False
+                if partial and (start > end or start >= size):
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            length = end - start + 1
+            self.send_response(206 if partial else 200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(length))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-store")
+            if partial:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            if filename:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.end_headers()
+            with path.open("rb") as handle:
+                handle.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = handle.read(min(262_144, remaining))
+                    if not chunk:
+                        break
+                    try:
+                        self.wfile.write(chunk)
+                    except (BrokenPipeError, ConnectionError):
+                        return  # the player moved on
+                    remaining -= len(chunk)
+
+        def _creator(self, method: str) -> bool:
+            """Creator routes (/creator/*); returns False when the path is not a Creator route."""
+            from urllib.parse import parse_qs, unquote
+
+            parsed = urlparse(self.path)
+            parts = [unquote(part) for part in parsed.path.strip("/").split("/")]
+            if not parts or parts[0] != "creator":
+                return False
+            parts = parts[1:]
+            query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
+            body = (lambda: self._json_body(limit=6_000_000)) if method in {"POST", "PATCH", "PUT"} else dict
+            try:
+                service = creator_service()
+                count = len(parts)
+                if method == "GET" and parts == ["version"]:
+                    self._send(200, service.version())
+                elif method == "GET" and parts == ["overview"]:
+                    self._send(200, service.overview())
+                elif parts == ["assistant"] and method in {"GET", "POST"}:
+                    self._send(200, service.assistant_status() if method == "GET" else service.configure_assistant(body()))
+                elif method == "GET" and parts == ["voices"]:
+                    self._send(200, service.voices())
+                elif method == "POST" and parts == ["create"]:
+                    self._send(200, service.create(body()))
+                elif method == "GET" and parts == ["jobs"]:
+                    self._send(200, service.job_list(query.get("work")))
+                elif count == 2 and parts[0] == "jobs" and method == "GET":
+                    self._send(200, service.job(parts[1]))
+                elif count == 3 and parts[0] == "jobs" and parts[2] == "cancel" and method == "POST":
+                    self._send(200, service.cancel_job(parts[1]))
+                elif count >= 2 and parts[0] == "works":
+                    self._creator_work(service, method, parts[1], parts[2:], body, query)
+                else:
+                    self._send(404, {"detail": "Not found"})
+            except assist.AssistError as error:
+                self._send(error.status, {"detail": str(error), "code": error.code})
+            except Exception as error:  # noqa: BLE001 - every Creator failure must answer, never drop the socket
+                status = getattr(error, "status", None)
+                self._send(status if isinstance(status, int) and 400 <= status < 600 else 500,
+                           {"detail": str(error) or type(error).__name__, "code": getattr(error, "code", "error")})
+            return True
+
+        def _creator_work(self, service: Any, method: str, work: str, rest: list[str], body, query: dict[str, str]) -> None:
+            count = len(rest)
+            download = (lambda path: path.name) if query.get("download") else (lambda path: None)
+            if count == 0:
+                if method == "GET":
+                    self._send(200, service.work(work))
+                elif method == "PATCH":
+                    self._send(200, service.update_work(work, body()))
+                elif method == "DELETE":
+                    self._send(200, service.delete_work(work))
+                else:
+                    self._send(405, {"detail": "Method not allowed"})
+            elif method == "POST" and rest == ["parts"]:
+                self._send(200, service.add_part(work, body()))
+            elif method == "POST" and rest == ["cast"]:
+                self._send(200, service.cast(work, body()))
+            elif method == "POST" and rest == ["open"]:
+                self._send(200, service.open_folder(work))
+            elif method == "POST" and rest == ["characters"]:
+                self._send(200, service.add_character(work, body()))
+            elif count == 2 and rest[0] == "characters":
+                if method == "PATCH":
+                    self._send(200, service.update_character(work, rest[1], body()))
+                elif method == "DELETE":
+                    self._send(200, service.delete_character(work, rest[1]))
+                else:
+                    self._send(405, {"detail": "Method not allowed"})
+            elif count == 3 and rest[0] == "characters" and method == "POST" and rest[2] == "merge":
+                self._send(200, service.merge_characters(work, rest[1], str(body().get("into") or "")))
+            elif count == 3 and rest[0] == "characters" and method == "POST" and rest[2] == "candidates":
+                self._send(200, service.more_voice_candidates(work, rest[1], body()))
+            elif count == 5 and rest[0] == "characters" and rest[2] == "candidates" and rest[4] == "keep" and method == "POST":
+                self._send(200, service.keep_voice_candidate(work, rest[1], rest[3]))
+            elif count == 2 and rest[0] == "takes" and method == "GET":
+                self._send_file(service.take_path(work, rest[1].removesuffix(".wav")), "audio/wav")
+            elif count >= 2 and rest[0] == "parts":
+                part, tail = rest[1], rest[2:]
+                if not tail:
+                    if method == "GET":
+                        self._send(200, service.part(work, part))
+                    elif method == "PATCH":
+                        self._send(200, service.update_part(work, part, body()))
+                    elif method == "DELETE":
+                        self._send(200, service.delete_part(work, part))
+                    else:
+                        self._send(405, {"detail": "Method not allowed"})
+                elif len(tail) == 1 and method == "POST":
+                    actions = {
+                        "interpret": lambda: service.interpret(work, part, body()),
+                        "rewrite": lambda: service.rewrite(work, part, body()),
+                        "produce": lambda: service.produce(work, part, body()),
+                        "cut": lambda: service.recut(work, part),
+                        "revise": lambda: service.revise(work, part, body()),
+                        "apply": lambda: service.apply_revision(work, part, body()),
+                        "export": lambda: service.export(work, part, body()),
+                        "video": lambda: service.export_video(work, part, body()),
+                        "segments": lambda: service.update_segments(work, part, body()),
+                        "open": lambda: service.open_folder(work, part),
+                    }
+                    action = actions.get(tail[0])
+                    if action is None:
+                        self._send(404, {"detail": "Not found"})
+                    else:
+                        self._send(200, action())
+                elif len(tail) == 3 and tail[0] == "segments" and method == "POST" and tail[2] in {"split", "merge"}:
+                    self._send(200, service.split_segment(work, part, tail[1], body()) if tail[2] == "split" else service.merge_segment(work, part, tail[1]))
+                elif len(tail) == 2 and tail[0] == "cuts" and method == "GET":
+                    self._send(200, service.cut(work, part, tail[1]))
+                elif len(tail) == 4 and tail[0] == "cuts" and tail[2] == "files" and method == "GET":
+                    path = service.cut_file(work, part, tail[1], tail[3])
+                    self._send_file(path, mimetypes.guess_type(path.name)[0] or "application/octet-stream", download(path))
+                else:
+                    self._send(404, {"detail": "Not found"})
+            else:
+                self._send(404, {"detail": "Not found"})
+
         def _json_body(self, limit: int = 256_000) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length") or 0)
             if length > limit:
@@ -570,7 +765,7 @@ def _backend_control_handler(
         def do_GET(self) -> None:
             if not self._authorized():
                 return
-            if self._lab("GET"):
+            if self._lab("GET") or self._creator("GET"):
                 return
             path = self.path.rstrip("/")
             if path == "/assist/status":
@@ -582,21 +777,21 @@ def _backend_control_handler(
             self._send(200, backend_control_status(base_url))
 
         def do_PUT(self) -> None:
-            if self._authorized() and not self._lab("PUT"):
+            if self._authorized() and not self._lab("PUT") and not self._creator("PUT"):
                 self._send(404, {"detail": "Not found"})
 
         def do_PATCH(self) -> None:
-            if self._authorized() and not self._lab("PATCH"):
+            if self._authorized() and not self._lab("PATCH") and not self._creator("PATCH"):
                 self._send(404, {"detail": "Not found"})
 
         def do_DELETE(self) -> None:
-            if self._authorized() and not self._lab("DELETE"):
+            if self._authorized() and not self._lab("DELETE") and not self._creator("DELETE"):
                 self._send(404, {"detail": "Not found"})
 
         def do_POST(self) -> None:
             if not self._authorized():
                 return
-            if self._lab("POST"):
+            if self._lab("POST") or self._creator("POST"):
                 return
             action = self.path.rstrip("/")
             if action.startswith("/assist/"):

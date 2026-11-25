@@ -7,6 +7,7 @@ import {
   Boxes,
   ChevronRight,
   CircleUserRound,
+  Clapperboard,
   Dna,
   History,
   LoaderCircle,
@@ -35,6 +36,7 @@ import {
   ResearchPage,
   VoicesPage,
 } from './pages';
+import { CreatorPage } from './CreatorPage';
 import { DesignPage } from './DesignPage';
 import { ResearchWorkspace } from './ListeningLab';
 import { VoiceLabPage } from './VoiceLabPage';
@@ -51,13 +53,14 @@ import type {
 } from './types';
 import { isClonedVoice } from './voices';
 
-type PageId = 'create' | 'design' | 'lab' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
+type PageId = 'creator' | 'create' | 'design' | 'lab' | 'podcast' | 'batch' | 'research' | 'voices' | 'history' | 'mcp';
 
 const NAVIGATION = [
+  { id: 'creator' as const, label: 'Creator', icon: Clapperboard, badge: 'new' },
   { id: 'create' as const, label: 'Create', icon: Sparkles },
   { id: 'design' as const, label: 'Design', icon: WandSparkles },
   { id: 'lab' as const, label: 'Voice Lab', icon: Dna, badge: 'beta' },
-  { id: 'podcast' as const, label: 'Podcast', icon: Podcast },
+  { id: 'podcast' as const, label: 'Podcast', icon: Podcast, badge: 'legacy' },
   { id: 'batch' as const, label: 'Batch', icon: Boxes },
   { id: 'research' as const, label: 'Research', icon: Beaker },
   { id: 'voices' as const, label: 'Voices', icon: CircleUserRound },
@@ -68,7 +71,7 @@ const NAVIGATION = [
 function pageFromHash(): PageId {
   // Hash routes may carry parameters (#/research?experiment=…).
   const value = window.location.hash.replace('#/', '').split('?')[0] as PageId;
-  return NAVIGATION.some((item) => item.id === value) ? value : 'create';
+  return NAVIGATION.some((item) => item.id === value) ? value : 'creator';
 }
 
 function formatDuration(seconds: number): string {
@@ -367,6 +370,7 @@ export function StudioApp() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18, ease: 'easeOut' }}
             >
+              {page === 'creator' && <CreatorPage notify={notify} />}
               {page === 'create' && <CreatePage {...shared} />}
               {page === 'design' && <DesignPage profiles={profiles} models={models} capabilities={capabilities} notify={notify} refresh={refreshSlow} refreshModels={refreshModels} />}
               {page === 'podcast' && <PodcastPage {...shared} profiles={clonedProfiles} />}

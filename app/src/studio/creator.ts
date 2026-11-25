@@ -1,0 +1,501 @@
+/**
+ * Creator: types, the companion client and the pure helpers of the Creator workspace.
+ *
+ * The Studio companion owns works, interpretation, production and exports
+ * (`tools/studio/creator`, routes under `/studio-control/creator`). This module is the
+ * only place the UI talks to it. Everything here is free of React so the contract
+ * tests can load it.
+ */
+
+export type WorkKind = 'story' | 'book' | 'podcast' | 'drama' | 'other';
+export type SegmentRole = 'speech' | 'narration' | 'tag' | 'heading' | 'stage';
+export type SegmentStateName = 'silent' | 'unvoiced' | 'missing' | 'pending' | 'stale' | 'ok';
+
+export interface Direction {
+  emotion?: string;
+  intensity?: number;
+  instruct?: string;
+}
+
+export interface ScreenReason {
+  level: 'fail' | 'warn' | 'ear';
+  code: string;
+  message: string;
+}
+
+export interface Take {
+  id: string;
+  at: string;
+  status: 'pending' | 'ok' | 'failed';
+  engine?: string;
+  profile_id?: string;
+  text?: string;
+  instruct?: string;
+  reason?: string;
+  duration?: number;
+  error?: string | null;
+  transcript?: string | null;
+  screen?: { level: 'ok' | 'warn' | 'fail'; reasons: ScreenReason[]; measures?: Record<string, number>; words_checked?: boolean };
+}
+
+export interface Segment {
+  id: string;
+  kind: string;
+  role: SegmentRole;
+  text: string;
+  spoken?: string | null;
+  spoken_text: string;
+  speaker: string | null;
+  alt_speaker?: string | null;
+  confidence?: number;
+  scene: string;
+  paragraph: number;
+  direction?: Direction;
+  locked?: string[];
+  silent?: boolean;
+  gap_ms?: number | null;
+  edited?: boolean;
+  takes: Take[];
+  pick: string | null;
+  previous_pick?: string | null;
+  state: { state: SegmentStateName; engine?: string; directed?: boolean; level?: 'ok' | 'warn' | 'fail'; why?: string };
+}
+
+export interface Scene {
+  id: string;
+  title: string;
+  mood: string;
+  direction: string;
+}
+
+export interface CutRecord {
+  id: string;
+  at: string;
+  duration: number;
+  segments: number;
+}
+
+export interface PartCounts {
+  spoken: number;
+  ok: number;
+  missing: number;
+  stale: number;
+  unvoiced: number;
+  pending: number;
+  flagged: number;
+  uncertain: number;
+}
+
+export interface Part {
+  id: string;
+  work_id: string;
+  title: string;
+  kind: string;
+  origin: 'imported' | 'written';
+  text: string;
+  text_locked: boolean;
+  status: string;
+  summary: string;
+  arc: string;
+  brief?: string;
+  writer_notes?: string;
+  needs_interpretation?: boolean;
+  scenes: Scene[];
+  segments: Segment[];
+  cuts: CutRecord[];
+  counts: PartCounts;
+  cut_current: boolean;
+  complete: boolean;
+  coverage?: { ok: boolean; missing: string[]; overlap: number };
+  revision: number;
+}
+
+export interface VoiceCandidate {
+  id: string;
+  at: string;
+  status: string;
+  brief?: string;
+  duration?: number;
+  profile_id?: string;
+  screen?: Take['screen'];
+}
+
+export interface CastVoice {
+  profile_id: string | null;
+  profile_name?: string | null;
+  kind?: 'cloned' | 'designed' | 'preset';
+  source?: 'library' | 'designed' | 'manual';
+  status?: 'proposed' | 'confirmed' | 'open';
+  why?: string;
+  replaced?: string | null;
+  brief?: string;
+  audition?: string;
+  generation_id?: string;
+  alternatives?: Array<{ profile_id: string; profile_name: string }>;
+  candidates?: VoiceCandidate[];
+}
+
+export interface Character {
+  id: string;
+  name: string;
+  aliases: string[];
+  role: 'narrator' | 'character' | 'host' | 'guest';
+  description: string;
+  delivery: string;
+  range: number;
+  voice_brief: string;
+  gender: string;
+  age: string;
+  evidence?: string;
+  voice: CastVoice | null;
+  history: Array<{ part: string; part_title?: string; note: string; evidence: string; at?: string }>;
+  first_part?: string;
+  locked?: string[];
+}
+
+export interface WorkPartEntry {
+  id: string;
+  title: string;
+  status: string;
+  kind?: string;
+  summary?: string;
+  segments?: number;
+  duration?: number | null;
+}
+
+export interface Work {
+  id: string;
+  title: string;
+  kind: WorkKind;
+  language: string;
+  bible: { premise: string; style: string; narration: string; format: string; notes: string; locked?: string[] };
+  characters: Character[];
+  parts: WorkPartEntry[];
+  settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast' };
+  updated_at: string;
+  created_at: string;
+}
+
+export interface WorkSummary {
+  id: string;
+  title: string;
+  kind: WorkKind;
+  language: string;
+  updated_at: string;
+  parts: WorkPartEntry[];
+  characters: Array<{ id: string; name: string; voice?: string | null }>;
+}
+
+export interface CreatorJob {
+  id: string;
+  kind: string;
+  title: string;
+  work_id: string | null;
+  part_id: string | null;
+  status: 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
+  phase: string;
+  message: string;
+  done: number;
+  total: number;
+  log: Array<{ at: string; message: string }>;
+  result: Record<string, unknown> & { plan?: RevisionPlan };
+  error: string | null;
+  code?: string;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface PlanChange {
+  id: string;
+  speaker?: string;
+  direction?: Direction;
+  beats?: Array<{ start: string; direction: Direction }>;
+  retake?: boolean;
+  gap_ms?: number;
+  say?: string;
+  text?: string;
+}
+
+export interface RevisionPlan {
+  understanding: string;
+  changes: PlanChange[];
+  scene?: { mood: string; direction: string } | null;
+  scene_id?: string;
+  characters?: Array<{ id: string; delivery?: string; description?: string }>;
+  question?: string;
+  note?: string;
+}
+
+export interface SavedVoice {
+  id: string;
+  name: string;
+  language: string;
+  kind: 'cloned' | 'designed' | 'preset';
+  description: string;
+  cast_as: string[];
+}
+
+export interface AssistantStatus {
+  provider: 'auto' | 'chatgpt' | 'api';
+  active: 'chatgpt' | 'api' | null;
+  ready: boolean;
+  chatgpt: { signed_in: boolean; email?: string | null; models: string[]; default_model?: string | null; last_error?: string | null };
+  api: { base_url: string; model: string; key_stored: boolean; key_hint: string };
+  models: Record<string, string>;
+  tasks: string[];
+  sends: string;
+  recent: Array<{ at: string; task: string; provider: string; model: string; chars_in: number; chars_out: number; seconds: number }>;
+}
+
+export interface ExportFile {
+  kind: string;
+  name: string;
+  bytes: number;
+  mime: string;
+}
+
+export interface CueSheet {
+  cut: string;
+  duration: number;
+  created_at: string;
+  cues: Array<{ segment: string; speaker: string | null; start: number; end: number; text: string }>;
+  envelope: number[];
+}
+
+export interface Overview {
+  works: WorkSummary[];
+  assistant: { ready: boolean; active: string | null; chatgpt: boolean; email?: string | null };
+  jobs: CreatorJob[];
+  ffmpeg: boolean;
+}
+
+export class CreatorError extends Error {
+  code: string;
+  status: number;
+  constructor(message: string, code = 'error', status = 500) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const BASE = '/studio-control/creator';
+
+async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      method,
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new CreatorError('Studio is not reachable. Start it with tools/studio/app.py.', 'unreachable', 0);
+  }
+  const text = await response.text();
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    throw new CreatorError('The Creator needs the Studio companion. Start Studio with tools/studio/app.py.', 'no_companion', response.status);
+  }
+  if (!response.ok) {
+    const stale = response.status === 404 && path === '/version';
+    throw new CreatorError(
+      stale ? 'This Studio was started before the Creator existed. Restart Studio once to load it.' : String(payload.detail || `Request failed (${response.status})`),
+      stale ? 'stale_companion' : String(payload.code || 'error'),
+      response.status,
+    );
+  }
+  return payload as T;
+}
+
+const enc = encodeURIComponent;
+const workPath = (work: string) => `/works/${enc(work)}`;
+const partPath = (work: string, part: string) => `${workPath(work)}/parts/${enc(part)}`;
+
+export interface CreateRequest {
+  text?: string;
+  premise?: string;
+  work_id?: string;
+  title?: string;
+  part_title?: string;
+  kind?: WorkKind | '';
+  language?: string;
+  minutes?: number;
+  note?: string;
+  auto: boolean;
+}
+
+export const creatorApi = {
+  version: () => call<{ creator: number; features: string[]; ffmpeg: boolean }>('/version'),
+  overview: () => call<Overview>('/overview'),
+  assistant: () => call<AssistantStatus>('/assistant'),
+  configureAssistant: (payload: Record<string, unknown>) => call<AssistantStatus>('/assistant', 'POST', payload),
+  voices: () => call<{ voices: SavedVoice[] }>('/voices'),
+  create: (payload: CreateRequest) => call<{ work_id: string; part_id: string; job: CreatorJob }>('/create', 'POST', payload),
+  job: (id: string) => call<{ job: CreatorJob }>(`/jobs/${enc(id)}`),
+  cancelJob: (id: string) => call<{ job: CreatorJob }>(`/jobs/${enc(id)}/cancel`, 'POST', {}),
+
+  work: (work: string) => call<{ work: Work; usage: { bytes: number; free_bytes: number }; jobs: CreatorJob[] }>(workPath(work)),
+  updateWork: (work: string, patch: Record<string, unknown>) => call<{ work: Work }>(workPath(work), 'PATCH', patch),
+  deleteWork: (work: string) => call<{ deleted: string }>(workPath(work), 'DELETE'),
+  addPart: (work: string, payload: CreateRequest) => call<{ work_id: string; part_id: string; job: CreatorJob }>(`${workPath(work)}/parts`, 'POST', payload),
+  cast: (work: string, payload: { characters?: string[]; note?: string; design?: boolean }) => call<{ job: CreatorJob }>(`${workPath(work)}/cast`, 'POST', payload),
+  addCharacter: (work: string, payload: Record<string, unknown>) => call<{ work: Work }>(`${workPath(work)}/characters`, 'POST', payload),
+  updateCharacter: (work: string, character: string, patch: Record<string, unknown>) =>
+    call<{ work: Work }>(`${workPath(work)}/characters/${enc(character)}`, 'PATCH', patch),
+  deleteCharacter: (work: string, character: string) => call<{ work: Work }>(`${workPath(work)}/characters/${enc(character)}`, 'DELETE'),
+  mergeCharacter: (work: string, character: string, into: string) =>
+    call<{ work: Work }>(`${workPath(work)}/characters/${enc(character)}/merge`, 'POST', { into }),
+  voiceCandidates: (work: string, character: string, payload: { brief?: string; note?: string }) =>
+    call<{ job: CreatorJob }>(`${workPath(work)}/characters/${enc(character)}/candidates`, 'POST', payload),
+  keepVoiceCandidate: (work: string, character: string, generation: string) =>
+    call<{ work: Work }>(`${workPath(work)}/characters/${enc(character)}/candidates/${enc(generation)}/keep`, 'POST', {}),
+  openFolder: (work: string, part?: string) => call<{ opened: string }>(part ? `${partPath(work, part)}/open` : `${workPath(work)}/open`, 'POST', {}),
+
+  part: (work: string, part: string) => call<{ part: Part; jobs: CreatorJob[] }>(partPath(work, part)),
+  updatePart: (work: string, part: string, patch: Record<string, unknown>) => call<{ part: Part }>(partPath(work, part), 'PATCH', patch),
+  deletePart: (work: string, part: string) => call<{ work: Work }>(partPath(work, part), 'DELETE'),
+  interpret: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/interpret`, 'POST', { note }),
+  rewrite: (work: string, part: string, payload: { note?: string; premise?: string; minutes?: number }) =>
+    call<{ job: CreatorJob }>(`${partPath(work, part)}/rewrite`, 'POST', payload),
+  produce: (work: string, part: string, payload: { segments?: string[]; force?: boolean } = {}) =>
+    call<{ job: CreatorJob }>(`${partPath(work, part)}/produce`, 'POST', payload),
+  recut: (work: string, part: string) => call<{ job: CreatorJob }>(`${partPath(work, part)}/cut`, 'POST', {}),
+  revise: (work: string, part: string, payload: { note: string; segments: string[]; scope: 'selection' | 'scene' | 'part'; apply?: boolean }) =>
+    call<{ job: CreatorJob }>(`${partPath(work, part)}/revise`, 'POST', payload),
+  applyRevision: (work: string, part: string, plan: RevisionPlan) =>
+    call<{ part: Part; touched: string[]; job?: CreatorJob }>(`${partPath(work, part)}/apply`, 'POST', { plan }),
+  updateSegments: (work: string, part: string, ids: string[], patch: Record<string, unknown>) =>
+    call<{ part: Part }>(`${partPath(work, part)}/segments`, 'POST', { ids, patch }),
+  splitSegment: (work: string, part: string, segment: string, offset: number) =>
+    call<{ part: Part }>(`${partPath(work, part)}/segments/${enc(segment)}/split`, 'POST', { offset }),
+  mergeSegment: (work: string, part: string, segment: string) => call<{ part: Part }>(`${partPath(work, part)}/segments/${enc(segment)}/merge`, 'POST', {}),
+  cut: (work: string, part: string, cut = 'latest') => call<{ cut: CueSheet; files: ExportFile[]; folder: string }>(`${partPath(work, part)}/cuts/${enc(cut)}`),
+  exportFiles: (work: string, part: string, formats: string[], mp3Kbps = 192) =>
+    call<{ files: ExportFile[]; all: ExportFile[]; cut: string; folder: string }>(`${partPath(work, part)}/export`, 'POST', { formats, mp3_kbps: mp3Kbps }),
+  exportVideo: (work: string, part: string, format: string, disclosure: string) =>
+    call<{ job: CreatorJob }>(`${partPath(work, part)}/video`, 'POST', { format, disclosure }),
+};
+
+export const takeUrl = (work: string, take: string) => `${BASE}${workPath(work)}/takes/${enc(take)}.wav`;
+export const cutFileUrl = (work: string, part: string, cut: string, name: string, download = false) =>
+  `${BASE}${partPath(work, part)}/cuts/${enc(cut)}/files/${enc(name)}${download ? '?download=1' : ''}`;
+
+// ── pure helpers ─────────────────────────────────────────────────────────
+
+/** Speaker colours: distinct on the dark Studio surface; the narrator keeps a quiet neutral. */
+export const SPEAKER_COLOURS = ['#9b8cff', '#54d6ad', '#f3ba63', '#68a8ff', '#ff8fb1', '#7ee0e8', '#c9e265', '#ff9d6c', '#d39bff', '#8fd3a4'];
+export const NARRATOR_COLOUR = '#8d95a3';
+
+export function speakerColours(characters: Array<Pick<Character, 'id' | 'role'>>): Record<string, string> {
+  const colours: Record<string, string> = {};
+  let next = 0;
+  for (const character of characters) {
+    if (character.role === 'narrator') colours[character.id] = NARRATOR_COLOUR;
+    else {
+      colours[character.id] = SPEAKER_COLOURS[next % SPEAKER_COLOURS.length];
+      next += 1;
+    }
+  }
+  return colours;
+}
+
+export type EmotionFamily = 'calm' | 'warm' | 'bright' | 'tense' | 'hot' | 'low' | 'odd';
+
+const FAMILIES: Array<[EmotionFamily, RegExp]> = [
+  ['hot', /ang|furious|rage|indign|irritat|outrag|accus|contempt|scorn|defian|stern|reproach|sharp|cross|hostil|aggress/],
+  ['tense', /fear|afraid|anxi|uneas|nerv|panic|tense|worr|alarm|dread|urgent|suspici|flustered|defensive|threat|menac/],
+  ['low', /sad|sorrow|grief|mourn|weary|tired|gloom|disappoint|dismay|resign|melanch|tear|hurt|subdued|meek|crestfallen|drows|sleep/],
+  ['bright', /joy|delight|excit|eager|happy|cheer|triumph|playful|amus|glee|enthusias|thrill|bright|laugh/],
+  ['warm', /warm|tender|kind|gentle|affection|encourag|reassur|sympath|fond|loving|soothing|hope/],
+  ['odd', /dry|deadpan|iron|sarcas|wry|smug|sly|mock|teas|myster|conspir|whisper|puzzl|curious|bewilder|probing|corrective|pointed|blunt/],
+];
+
+/** A coarse colour family for an emotion word, so a scene's dramaturgy is visible at a glance. */
+export function emotionFamily(emotion: string | undefined): EmotionFamily {
+  const word = (emotion || '').toLowerCase();
+  for (const [family, pattern] of FAMILIES) if (pattern.test(word)) return family;
+  return 'calm';
+}
+
+export function formatClock(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds)) return '–';
+  const total = Math.max(0, Math.round(seconds));
+  const minutes = Math.floor(total / 60);
+  const hours = Math.floor(minutes / 60);
+  const rest = String(total % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes % 60).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} kB`;
+}
+
+/** Rough spoken length of a text (150 words per minute), for the estimate shown before producing. */
+export function estimateMinutes(text: string): number {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return words / 150;
+}
+
+/** Does this input read like a finished text, or like an idea to be developed? */
+export function guessIntent(input: string): 'text' | 'idea' {
+  const text = input.trim();
+  if (!text) return 'text';
+  const words = text.split(/\s+/).length;
+  const lines = text.split('\n').filter((line) => line.trim());
+  const scripted = lines.length >= 2 && lines.filter((line) => /^\s*\[?[\p{L}][\p{L}\d .'-]{0,38}\]?\s*(\([^)]*\))?\s*[:|]\s*\S/u.test(line)).length >= lines.length / 2;
+  const asks = /^(write|create|make|develop|imagine|an? (story|episode|podcast|dialogue|play|scene)|schreib|erstelle|entwickle|mach|eine? (geschichte|folge|episode|podcast|h[öo]rspiel|szene)|ein h[öo]rspiel)\b/i.test(text);
+  if (scripted) return 'text';
+  if (asks) return 'idea';
+  if (words >= 90 || lines.length >= 4) return 'text';
+  if (/["“„»'‘]/.test(text) && words >= 30) return 'text';
+  return words < 70 ? 'idea' : 'text';
+}
+
+export function stateLabel(segment: Pick<Segment, 'state'>): string {
+  const state = segment.state;
+  switch (state.state) {
+    case 'ok': return state.level === 'fail' ? 'Take has a defect' : state.level === 'warn' ? 'Take to check' : 'Ready';
+    case 'missing': return 'Not rendered yet';
+    case 'pending': return 'Rendering';
+    case 'stale': return state.why === 'voice' ? 'Voice changed' : state.why === 'text' ? 'Wording changed' : state.why === 'retake' ? 'Retake requested' : 'Direction changed';
+    case 'unvoiced': return 'No voice yet';
+    default: return 'Not spoken';
+  }
+}
+
+export function partProgress(counts: PartCounts): { toRender: number; label: string } {
+  const toRender = counts.missing + counts.stale;
+  if (!counts.spoken) return { toRender: 0, label: 'Nothing to voice yet' };
+  if (counts.unvoiced === counts.spoken) return { toRender: 0, label: `${counts.spoken} passages · no voices cast yet` };
+  const parts = [`${counts.spoken} passages`];
+  if (counts.ok) parts.push(`${counts.ok} ready`);
+  if (toRender) parts.push(`${toRender} to render`);
+  if (counts.unvoiced) parts.push(`${counts.unvoiced} without a voice`);
+  return { toRender, label: parts.join(' · ') };
+}
+
+/** The picked take of a segment, if any. */
+export function pickedTake(segment: Pick<Segment, 'takes' | 'pick'>): Take | undefined {
+  return segment.takes.find((take) => take.id === segment.pick);
+}
+
+/** What a plan change does, in words, for the review list. */
+export function describeChange(change: PlanChange, names: Record<string, string>): string {
+  const parts: string[] = [];
+  if (change.speaker) parts.push(`speaker → ${names[change.speaker] || change.speaker}`);
+  if (change.beats?.length) parts.push(`${change.beats.length} beats: ${change.beats.map((beat) => beat.direction.emotion || 'directed').join(' → ')}`);
+  if (change.direction) parts.push(change.direction.instruct ? `${change.direction.emotion || 'direction'}: ${change.direction.instruct}` : 'back to the natural delivery');
+  if (change.text) parts.push('new wording');
+  if (change.say) parts.push(`read as “${change.say}”`);
+  if (change.gap_ms != null) parts.push(`pause ${change.gap_ms} ms before`);
+  if (change.retake && !parts.length) parts.push('record again');
+  return parts.join(' · ');
+}
+
+export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };
+export const partNoun = (kind: WorkKind): string => (kind === 'podcast' || kind === 'drama' ? 'episode' : kind === 'book' ? 'chapter' : 'part');
