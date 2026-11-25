@@ -38,6 +38,12 @@ without guessing from GPU vendor or server version.
   how it was made and is marked for your ears; when the method cannot
   deliver, the line is spoken as ordinary directed speech and says so. Results
   vary from take to take and can be switched off per work.
+- **Creator: listen and decide.** *Listen* plays the takes that deserve your
+  ears one after the other, each after the end of the passage before it. One
+  key says what you hear: good, again, or the wrong feeling (with a note such
+  as "not angry, disappointed"). When you are through, one click records the
+  rejected passages again and applies your notes. A take you approved is no
+  longer flagged; a take you rejected is never offered again.
 - **Creator: text copied from PDFs and e-books is read correctly.** Lines
   broken in the middle of a sentence are joined into paragraphs, and speech
   is found even when opening and closing quotation marks do not match.

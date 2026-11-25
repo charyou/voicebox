@@ -22,6 +22,19 @@ from . import store as st
 from . import text as tx
 from .production import Flows, Job, Jobs
 
+FOLLOW_UP_NOTES = 12  # notes turned into direction by one follow-up job (the rest is simply recorded again)
+
+
+def _heard_record(seg: dict, take: dict) -> dict:
+    """A verdict with what is known about the take: the method, the event, the donor, the screen's opinion."""
+    screen = take.get("screen") or {}
+    how = take.get("method") or ("faithful" if take.get("engine") == doc.FAITHFUL_ENGINE else "directed")
+    if take.get("event"):
+        how = f"{how}:{take['event']}"
+    return {"segment": seg["id"], "take": take["id"], "verdict": take["heard"]["verdict"], "note": take["heard"].get("note", ""),
+            "how": how, "engine": take.get("engine"), "donor": (take.get("donor") or {}).get("kind"),
+            "screen": screen.get("level"), "reasons": [reason.get("code") for reason in screen.get("reasons", [])]}
+
 API_VERSION = 1
 
 
@@ -412,6 +425,116 @@ class Creator:
         title = "Retake" if force else "Produce"
         return {"job": self.jobs.start("produce", title, lambda job: self.flows.produce(job, work_id, part_id, segment_ids=ids, force=force, reason=reason),
                                        work_id=work_id, part_id=part_id)}
+
+    # ── listening ────────────────────────────────────────────────────────
+    def heard(self, work_id: str, part_id: str, payload: dict) -> dict:
+        """What the user's ears said: ``{"verdicts": [{"segment", "take"?, "verdict": "good"|"again"|"wrong"|null, "note"?}], "apply"?}``.
+
+        A verdict is stored on the take (default: the passage's pick) and written to the decision log together with
+        how the take was made and what the screen had said - the only evidence that can calibrate the screen.
+        ``good`` clears the passage's flag; ``again`` and ``wrong`` keep it open and the take is never proposed again.
+        ``apply`` starts one job: every passage heard as ``again`` is recorded once more, every ``wrong`` with a note
+        is directed by that note and recorded.
+        """
+        entries = payload.get("verdicts") if isinstance(payload.get("verdicts"), list) else []
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("verdict") not in {None, *doc.HEARD}:
+                raise st.CreatorError("A verdict is good, again or wrong.", 400)
+        logged: list[dict] = []
+
+        def change(part: dict) -> None:
+            for entry in entries:
+                seg = st.segment(part, str(entry.get("segment") or ""))
+                take = st.take(seg, str(entry.get("take") or seg.get("pick") or "")) if seg else None
+                if take is None:
+                    continue
+                if entry["verdict"] is None:
+                    take.pop("heard", None)
+                    continue
+                note = str(entry.get("note") or "").strip()[:400]
+                take["heard"] = {"verdict": entry["verdict"], "at": st.now(), **({"note": note} if note else {})}
+                logged.append({"part": part_id, **_heard_record(seg, take)})
+
+        if entries:
+            self.store.update_part(work_id, part_id, change)
+        for record in logged:
+            self.store.log(work_id, "take.heard", record)
+        result = self.part(work_id, part_id)
+        if payload.get("apply"):
+            result.update(self._follow_up(work_id, part_id))
+        return result
+
+    def _follow_up(self, work_id: str, part_id: str) -> dict:
+        """One job for everything the user heard and did not accept among the current picks."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        again: list[str] = []
+        notes: list[tuple[str, str]] = []
+        for seg in part["segments"]:
+            pick = st.take(seg, seg.get("pick"))
+            if doc.state(work, seg, part.get("paths")).get("state") != "ok" or not doc.rejected(pick):
+                continue
+            note = (pick["heard"].get("note") or "") if pick["heard"]["verdict"] == "wrong" else ""
+            if note:
+                notes.append((seg["id"], note))
+            else:
+                again.append(seg["id"])
+        if not again and not notes:
+            raise st.CreatorError("Nothing to follow up: no passage is marked 'again' or 'wrong feeling'.", 409, "nothing_to_follow_up")
+
+        def flow(job: Job) -> None:
+            retake, touched = list(again), []
+            if notes and not self.assistant.status()["ready"]:
+                job.log("Your notes need the assistant: these passages are recorded again as they are. The notes stay on the takes.")
+                retake += [segment_id for segment_id, _note in notes]
+            elif notes:
+                for index, (segment_id, note) in enumerate(notes[:FOLLOW_UP_NOTES]):
+                    job.check()
+                    job.progress("revise", f"Reading your note {index + 1} of {len(notes)}")
+                    current_work, current_part = self.store.work(work_id), self.store.part(work_id, part_id)
+                    reply = self.assistant.json("revise", director.REVISE_INSTRUCTIONS,
+                                                director.revise_prompt(current_work, current_part, note, [segment_id], "selection"), ("changes",))
+                    plan = director.normalise_revision(reply, current_work, current_part)
+                    plan["note"] = note
+                    changed = self._apply(work_id, part_id, plan) if plan["changes"] else []
+                    touched += [i for i in changed if i not in touched]
+                    if segment_id not in changed:
+                        retake.append(segment_id)  # the note changed nothing in the document: at least another take
+                retake += [segment_id for segment_id, _note in notes[FOLLOW_UP_NOTES:]]
+            retake = [i for i in dict.fromkeys(retake) if i not in touched]
+            job.result(retaken=retake, directed=touched)
+            if retake:
+                def mark(target: dict) -> None:
+                    for segment_id in retake:
+                        seg = st.segment(target, segment_id)
+                        if seg is not None:
+                            seg["retake"] = True
+
+                self.store.update_part(work_id, part_id, mark)
+                self.flows.produce(job, work_id, part_id, segment_ids=retake, force=True, reason="retake", cut=not touched)
+            if touched:
+                self.flows.produce(job, work_id, part_id, segment_ids=touched, reason="revise")
+
+        return {"job": self.jobs.start("listen", "After listening", flow, work_id=work_id, part_id=part_id)}
+
+    def heard_summary(self, work_id: str) -> dict:
+        """Every listening verdict of a work with how its take was made - for people and agents who calibrate the screen."""
+        work = self.store.work(work_id)
+        verdicts: list[dict] = []
+        for entry in work.get("parts", []):
+            try:
+                part = self.store.part(work_id, entry["id"])
+            except st.CreatorError:
+                continue
+            for seg in part["segments"]:
+                for take in seg.get("takes", []):
+                    if doc.heard_verdict(take):
+                        verdicts.append({"part": part["id"], **_heard_record(seg, take), "at": take["heard"].get("at"),
+                                         "picked": seg.get("pick") == take["id"], "measures": (take.get("screen") or {}).get("measures") or {}})
+        by_method: dict[str, dict[str, int]] = {}
+        for record in verdicts:
+            bucket = by_method.setdefault(record["how"], {verdict: 0 for verdict in doc.HEARD})
+            bucket[record["verdict"]] += 1
+        return {"verdicts": verdicts, "by_method": by_method, "total": len(verdicts)}
 
     def recut(self, work_id: str, part_id: str) -> dict:
         return {"job": self.jobs.start("cut", "Mix", lambda job: self.flows.cut(job, work_id, part_id) and None, work_id=work_id, part_id=part_id)}

@@ -105,6 +105,37 @@ Files (part 2): `backend/backends/qwen_expression.py`, `qwen_speaker.py`, `qwen_
 `docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`,
 `COMPATIBILITY-LEDGER.md`, `LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`, this file.
 
+### Part 3 — first listening verdict, retrospective, listening queue, a lost production
+
+Changes
+
+- **Listening queue with stored verdicts.** `service.heard` / `POST …/parts/<p>/heard` (verdict per take: good,
+  again, wrong + note; `apply` → one job "After listening" that retakes and directs), `GET works/<w>/heard`
+  (evidence by method), `document.state` (a verdict outranks the screen), rejected takes are never picked or
+  reused; UI `ListenQueue` in `CreatorPage.tsx` (context tail of the passage before, keys G/A/W/Space/arrows,
+  rounds *To check* and *Not heard yet*, summary with one follow-up button), `listenItems`/`listenQueue` in
+  `creator.ts`.
+- **Store robustness (Windows).** A write waits for a reader instead of failing (`store._replace`, read retry):
+  a production of the owner had failed with `WinError 5` after 2 of 14 passages (L-2026-11-56). Pick order no
+  longer depends on one-second timestamps.
+- **Retrospective** `docs/harvest/2026-11-25-creator-retrospective-and-bets.md` and L-2026-11-55: the owner's first
+  listening verdict ("outstanding", the expressive part), usage data of the first day, wrong assumptions,
+  hypotheses H1–H6, priorities. One claim of the part-2 harvest is withdrawn (flags are 6 % of picks, not a third).
+
+Validation
+
+- `backend/tests/test_studio_creator.py` 25 passed (verdicts and follow-up, notes without the assistant, the
+  waiting write); contract tests 51 passed (queue order, context, modes); typecheck clean; ruff clean on
+  `tools/studio` and the test.
+- Real stack, on a **copy** of one work (never the owner's store): the queue through keyboard and note field;
+  verdicts stored and summarised by method; one follow-up job retook a passage on the server in 14 s, kept the
+  rejected take with its verdict and picked the new one.
+
+Not done
+
+- Nobody has used the queue with ears yet. Calibration of the screen from verdicts, the single-writer guard for
+  the store, cut retention and every hypothesis of the retrospective are open.
+
 ## Session 25 — 2026-11-24 — Audio North-Star showcase "Achtzehn Sekunden" with a stock comparison
 
 Branch `research/unified-hybrid-expressive`. Research harness only: no

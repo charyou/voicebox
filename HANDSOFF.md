@@ -22,7 +22,28 @@
   performances transfer (H1, H2) → is direction audible (H3) → one production model (H4). **Not next:** more
   events, more exports, more controls, a rewrite.
 
-**Listening queue:** not built at this commit; see the next one.
+**Listening queue: built** (implemented · 25 Creator tests, 51 contract tests · exercised on the real stack on a
+copy of one work · **not used with ears yet**). *Listen* in the script toolbar; verdicts good / again / wrong
+feeling (+ note) per take with the keys G / A / W; rounds *To check* and *Not heard yet*; one follow-up job.
+Routes `POST …/parts/<p>/heard`, `GET works/<w>/heard` (`tools/studio/CREATOR.md`). The owner's Studio needs a
+restart to get it.
+
+**What the owner can do now (10 minutes, and it is the most valuable thing):** restart Studio, open a production,
+*Listen* → *Not heard yet*, and go through one of the ordinary productions with G / A / W. That is the first
+listening evidence for ordinary lines and the first calibration data.
+
+**Commits of part 3:** `6beac43` (store waits for readers), `55baa83` (retrospective), and the listening-queue
+commit after them.
+
+**Exact next action (needs no decision):** read `GET works/<w>/heard` for every work once the owner has given
+verdicts, and compare them with the screen: per reason code and per method, how often did the owner say *good*
+where the screen warned, and *again* / *wrong* where it passed? Start with the whisper gate (voiced share against
+verdict, hypothesis H6 of the retrospective). Write the table into `LEARNINGS.md`; change a threshold only where
+at least ten verdicts support it. If there are no verdicts yet, the next action is the single-writer guard for
+the store (a lock file in `data/studio-creator`; a second Studio opens read-only) — L-2026-11-56.
+
+**Dev loop, changed:** the development Studio on port 7861 must run on a **copy** of the store
+(`VOICEBOX_STUDIO_CREATOR_DIR=<scratch>\creator-store`), never on `data/studio-creator` while the owner uses it.
 
 ---
 

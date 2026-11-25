@@ -81,7 +81,9 @@ as tensor batches (one request per engine), screens every take (`screen.judge`: 
 retakes failures, picks, and `production.cut` mixes an immutable cut (`mix.assemble`) from which every export is
 derived (`exports`). Whether a take is current is derived from the route fingerprint (`document.route`), so a
 recast or a new direction re-renders exactly the affected segments. Notes in natural language become validated
-plans (`director.normalise_revision`, `document.apply_plan`). The server sees only `voicebox-http/1` calls with
+plans (`director.normalise_revision`, `document.apply_plan`). Listening verdicts (`service.heard`) are stored on
+takes and in the decision log with the take's method and the screen's opinion; they outrank the screen in
+`document.state` and are the calibration data for it (`GET works/<w>/heard`). The server sees only `voicebox-http/1` calls with
 `source: studio_creator`. A passage whose direction carries an `event` (whisper, laugh, cry; experimental,
 ADR-0010) is routed to `production._render_expressive`: donor takes on the Hybrid with kept codes, donor
 screening, then the best donor's first two codebooks replayed on the cast voice; directed speech with a visible

@@ -36,6 +36,7 @@ import { Button, Field, Modal, Notice, Pill, SectionTitle } from './components';
 import {
   CreatorError,
   EVENT_LABELS,
+  HEARD_LABELS,
   KIND_LABELS,
   creatorApi,
   cutFileUrl,
@@ -45,6 +46,9 @@ import {
   formatBytes,
   formatClock,
   guessIntent,
+  listenItems,
+  listenQueue,
+  listenSeconds,
   partNoun,
   partProgress,
   pickedTake,
@@ -59,6 +63,9 @@ import type {
   CreatorJob,
   CueSheet,
   ExportFile,
+  HeardVerdict,
+  ListenItem,
+  ListenMode,
   Overview,
   Part,
   PlanChange,
@@ -617,12 +624,13 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   const [cue, setCue] = useState<CueSheet | null>(null);
   const [nowPlaying, setNowPlaying] = useState<string | null>(null);
   const [editingText, setEditingText] = useState(false);
+  const [listening, setListening] = useState(false);
   const player = usePlayer();
   const master = useRef<HTMLAudioElement | null>(null);
   const names = useMemo(() => Object.fromEntries(work.characters.map((character) => [character.id, character.name])), [work.characters]);
   const lastCut = part.cuts[part.cuts.length - 1];
 
-  useEffect(() => { setSelected([]); setAnchor(null); setFilter('all'); setEditingText(false); }, [part.id]);
+  useEffect(() => { setSelected([]); setAnchor(null); setFilter('all'); setEditingText(false); setListening(false); }, [part.id]);
   useEffect(() => {
     setCue(null);
     if (lastCut) creatorApi.cut(work.id, part.id, lastCut.id).then((result) => setCue(result.cut)).catch(() => setCue(null));
@@ -663,6 +671,9 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
     const entry = cue?.cues.find((item) => time >= item.start - 0.05 && time < item.end + 0.15);
     setNowPlaying(entry && !master.current?.paused ? entry.segment : null);
   };
+  const toHear = useMemo(() => ({ check: listenQueue(part, 'check').length, unheard: listenQueue(part, 'unheard').length }), [part]);
+  const followUp = part.counts.follow_up ?? 0;
+  const openListening = () => { player.stop(); master.current?.pause(); setListening(true); };
   const single = selected.length === 1 ? part.segments.find((segment) => segment.id === selected[0]) : undefined;
   const sceneOf = (id: string) => part.scenes.find((scene) => scene.id === id);
   const empty = part.segments.length === 0;
@@ -716,7 +727,17 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
               </button>
             </div>
             {part.counts.uncertain > 0 && <span className="cr-flag warn"><AlertTriangle size={13} /> {part.counts.uncertain} speaker{part.counts.uncertain === 1 ? '' : 's'} unsure</span>}
-            {part.counts.flagged > 0 && <span className="cr-flag ear"><Ear size={13} /> {part.counts.flagged} take{part.counts.flagged === 1 ? '' : 's'} for your ears</span>}
+            {toHear.unheard > 0 && (
+              <Button onClick={openListening} title="Listen to takes one after the other and say what you hear: good, again, or the wrong feeling.">
+                <Ear size={14} /> Listen{toHear.check > 0 ? ` · ${toHear.check} to check` : ''}
+              </Button>
+            )}
+            {followUp > 0 && (
+              <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.heard(work.id, part.id, { apply: true }))}
+                title="Record the passages you marked 'again' once more and apply your notes.">
+                <RefreshCw size={14} /> Follow up {followUp} you heard
+              </Button>
+            )}
             <span className="cr-toolbar-hint">Click a passage to select it. Shift or Ctrl selects several.</span>
           </div>
         )}
@@ -771,6 +792,10 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
           />
         )}
       </div>
+
+      <Modal open={listening} onOpenChange={setListening} title="Listen" description="Say what you hear. Your verdicts are kept on the takes; nothing is recorded again until you ask for it.">
+        {listening && <ListenQueue work={work} part={part} colours={colours} names={names} act={act} busy={busy} assistantReady={assistantReady} onClose={() => setListening(false)} />}
+      </Modal>
 
       <aside className="cr-inspector">
         {single
@@ -828,6 +853,184 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
         ))}
         {state === 'ok' && reasons.length > 0 && reasons.every((reason) => reason.level === 'ear') && <span className="cr-flag ear" title={reasons[0].message}><Ear size={12} /></span>}
       </div>
+    </div>
+  );
+}
+
+// ── listening queue ──────────────────────────────────────────────────────
+
+const CONTEXT_TAIL_S = 3.5;  // how much of the passage before is played to arrive in the scene
+
+function startRound(part: Part, wanted?: ListenMode): { mode: ListenMode; ids: string[] } {
+  const mode: ListenMode = wanted ?? (listenQueue(part, 'check').length ? 'check' : 'unheard');
+  return { mode, ids: listenQueue(part, mode).map((item) => item.segment.id) };
+}
+
+/** Takes one after the other, each after the end of the passage before it, with a verdict per take. */
+function ListenQueue({ work, part, colours, names, act, busy, assistantReady, onClose }: {
+  work: Work; part: Part; colours: Record<string, string>; names: Record<string, string>; act: Act; busy: boolean; assistantReady: boolean; onClose: () => void;
+}) {
+  // The list is fixed when a round starts: a verdict must not reshuffle what comes next.
+  const [round, setRound] = useState(() => startRound(part));
+  const [index, setIndex] = useState(0);
+  const [given, setGiven] = useState<Record<string, HeardVerdict>>({});
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState('');
+  const [phase, setPhase] = useState<'idle' | 'context' | 'take'>('idle');
+  const audio = useRef<HTMLAudioElement | null>(null);
+
+  const items = useMemo(() => {
+    const all = new Map(listenItems(part).map((item) => [item.segment.id, item]));
+    return round.ids.map((id) => all.get(id)).filter((item): item is ListenItem => !!item);
+  }, [part, round]);
+  const current: ListenItem | undefined = items[index];
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const counts = useMemo(() => ({ check: listenQueue(part, 'check').length, unheard: listenQueue(part, 'unheard').length }), [part]);
+
+  const play = useCallback((item: ListenItem, withContext: boolean) => {
+    const element = audio.current ?? (audio.current = new Audio());
+    const playTake = () => {
+      element.onloadedmetadata = null;
+      element.onended = () => setPhase('idle');
+      element.src = takeUrl(work.id, item.take.id);
+      setPhase('take');
+      void element.play().catch(() => setPhase('idle'));
+    };
+    element.pause();
+    if (withContext && item.context) {
+      element.onloadedmetadata = () => { element.currentTime = Math.max(0, (element.duration || 0) - CONTEXT_TAIL_S); };
+      element.onended = playTake;
+      element.src = takeUrl(work.id, item.context.take.id);
+      setPhase('context');
+      void element.play().catch(playTake);
+    } else {
+      playTake();
+    }
+  }, [work.id]);
+  const stop = useCallback(() => { audio.current?.pause(); setPhase('idle'); }, []);
+  useEffect(() => () => { audio.current?.pause(); }, []);
+  const currentKey = current ? `${current.segment.id}:${current.take.id}` : '';
+  useEffect(() => {
+    setNoting(false);
+    setNote('');
+    if (currentRef.current) play(currentRef.current, true);
+    else stop();
+  }, [currentKey, play, stop]);
+
+  const give = (verdict: HeardVerdict, text = '') => {
+    const item = currentRef.current;
+    if (!item) return;
+    setGiven((before) => ({ ...before, [item.segment.id]: verdict }));
+    void act(() => creatorApi.heard(work.id, part.id, { verdicts: [{ segment: item.segment.id, take: item.take.id, verdict, note: text.trim() || undefined }] }));
+    setIndex((value) => value + 1);
+  };
+  const restart = (mode: ListenMode) => { setRound(startRound(part, mode)); setIndex(0); setGiven({}); };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!currentRef.current || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const key = event.key.toLowerCase();
+      if (key === 'g') give('good');
+      else if (key === 'a') give('again');
+      else if (key === 'w') { event.preventDefault(); setNoting(true); }
+      else if (key === ' ') { event.preventDefault(); play(currentRef.current, false); }
+      else if (key === 'arrowright') setIndex((value) => value + 1);
+      else if (key === 'arrowleft') setIndex((value) => Math.max(0, value - 1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const followUp = part.counts.follow_up ?? 0;
+  const tally = (verdict: HeardVerdict) => Object.values(given).filter((value) => value === verdict).length;
+  const head = (
+    <div className="cr-listen-head">
+      <div className="segmented">
+        <button type="button" className={round.mode === 'check' ? 'active' : ''} disabled={counts.check === 0 && round.mode !== 'check'} onClick={() => restart('check')}>To check {counts.check > 0 && <em>{counts.check}</em>}</button>
+        <button type="button" className={round.mode === 'unheard' ? 'active' : ''} disabled={counts.unheard === 0 && round.mode !== 'unheard'} onClick={() => restart('unheard')}>Not heard yet {counts.unheard > 0 && <em>{counts.unheard}</em>}</button>
+      </div>
+      {current && <span>{index + 1} of {items.length} · {formatClock(listenSeconds(items.slice(index)))} left</span>}
+    </div>
+  );
+
+  if (!current) {
+    const heardNow = Object.keys(given).length;
+    return (
+      <div className="cr-listen">
+        {head}
+        <div className="cr-listen-done">
+          {heardNow > 0
+            ? <p><strong>{heardNow} heard.</strong> {tally('good')} good · {tally('again')} to record again · {tally('wrong')} with the wrong feeling.</p>
+            : <p>{items.length === 0 ? (round.mode === 'check' ? 'Nothing is waiting for your ears.' : 'Everything here has been heard.') : 'That was the last one.'}</p>}
+          {followUp > 0 && !assistantReady && part.segments.some((segment) => segment.state.heard === 'wrong') && (
+            <Notice tone="warning">The assistant is not connected: passages with a note are recorded again as they are. Your notes stay on the takes.</Notice>
+          )}
+          <div className="cr-row-actions">
+            {followUp > 0 && (
+              <Button variant="primary" disabled={busy} onClick={() => { void act(() => creatorApi.heard(work.id, part.id, { apply: true })); onClose(); }}>
+                <RefreshCw size={14} /> Record {followUp} again{part.segments.some((segment) => segment.state.heard === 'wrong') ? ' and apply your notes' : ''}
+              </Button>
+            )}
+            {round.mode === 'check' && counts.unheard > 0 && <Button onClick={() => restart('unheard')}><Ear size={14} /> Listen to the other {counts.unheard}</Button>}
+            {index > 0 && items.length > 0 && <Button variant="ghost" onClick={() => setIndex(items.length - 1)}><ArrowLeft size={14} /> Back</Button>}
+            <Button variant="ghost" onClick={onClose}>Close</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const segment = current.segment;
+  const direction = segment.direction || {};
+  const before = current.context;
+  const speaker = (target: Segment) => (target.speaker ? names[target.speaker] : undefined) ?? 'Narrator';
+  return (
+    <div className="cr-listen">
+      {head}
+      {before && (
+        <p className={`cr-listen-context ${phase === 'context' ? 'playing' : ''}`}>
+          <em>{speaker(before.segment)}</em> {before.segment.text.length > 110 ? `…${before.segment.text.slice(-110)}` : before.segment.text}
+        </p>
+      )}
+      <div className={`cr-listen-line ${phase === 'take' ? 'playing' : ''}`} style={{ ['--speaker' as string]: (segment.speaker && colours[segment.speaker]) || '#8d95a3' }}>
+        <strong>{speaker(segment)}</strong>
+        <p>{segment.text}</p>
+        {(direction.event || direction.emotion || direction.instruct) && (
+          <span className={`cr-dir ${emotionFamily(direction.emotion)}`}>
+            {direction.event && segment.state.event && <i className="cr-event">{EVENT_LABELS[direction.event]}</i>}
+            {direction.emotion && <b>{direction.emotion}</b>}
+            {direction.instruct && <span>{direction.instruct}</span>}
+          </span>
+        )}
+      </div>
+      <div className="cr-listen-why">
+        {current.why.map((reason) => <span key={reason} className="cr-flag ear"><Ear size={11} /> {reason}</span>)}
+        <span className="cr-flag">{takeMethod(current.take)}</span>
+        {given[segment.id] && <span className={`cr-flag heard ${given[segment.id]}`}>You: {HEARD_LABELS[given[segment.id]]}</span>}
+      </div>
+      <div className="cr-row-actions">
+        <Button onClick={() => (phase === 'idle' ? play(current, false) : stop())}>{phase === 'idle' ? <Play size={14} /> : <Pause size={14} />} {phase === 'idle' ? 'Play again' : 'Stop'} <kbd>Space</kbd></Button>
+        {before && <Button variant="ghost" onClick={() => play(current, true)}>With the line before</Button>}
+      </div>
+      {noting ? (
+        <form className="cr-listen-note" onSubmit={(event) => { event.preventDefault(); give('wrong', note); }}>
+          <input autoFocus value={note} maxLength={400} onChange={(event) => setNote(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setNoting(false); } }}
+            placeholder={assistantReady ? 'What should be different? "not angry, disappointed" · "slower, tired"' : 'A note for yourself (the assistant is not connected)'} />
+          <Button variant="primary" type="submit"><Send size={14} /> Save and next</Button>
+          <Button variant="ghost" type="button" onClick={() => setNoting(false)}>Cancel</Button>
+        </form>
+      ) : (
+        <div className="cr-listen-verdicts">
+          <Button variant="primary" onClick={() => give('good')}><Check size={15} /> Good <kbd>G</kbd></Button>
+          <Button onClick={() => give('again')}><RefreshCw size={15} /> Again <kbd>A</kbd></Button>
+          <Button onClick={() => setNoting(true)}><PenLine size={15} /> Wrong feeling <kbd>W</kbd></Button>
+          <Button variant="ghost" onClick={() => setIndex((value) => value + 1)}>Skip <ChevronRight size={14} /></Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -1117,6 +1320,7 @@ function TakeItem({ take, segment, workId, player, onUse }: { take: Take; segmen
         {take.status === 'failed' && <span className="cr-flag fail">{take.error}</span>}
         {reasons.map((reason) => <span key={reason.code} className={`cr-flag ${reason.level}`}>{reason.level === 'ear' ? <Ear size={11} /> : <AlertTriangle size={11} />} {reason.message}</span>)}
         {take.status === 'ok' && reasons.length === 0 && <span className="cr-flag okay"><Check size={11} /> Passed the automatic checks{take.screen?.words_checked === false ? ' (words not checked)' : ''}</span>}
+        {take.heard && <span className={`cr-flag heard ${take.heard.verdict}`} title={take.heard.note || undefined}><Ear size={11} /> You: {HEARD_LABELS[take.heard.verdict]}{take.heard.note ? ` — ${take.heard.note}` : ''}</span>}
       </div>
       {!picked && take.status === 'ok' && <Button variant="ghost" onClick={onUse}>Use</Button>}
     </li>

@@ -709,6 +709,91 @@ def test_evidence_and_reading_forms_are_checked():
     assert director.split_points("Get out!", ["Get", "never said"]) is None
 
 
+# ── listening ────────────────────────────────────────────────────────────
+
+
+def test_what_the_user_hears_is_stored_and_followed_up(creator):
+    """Good clears a flag; again and wrong stay open, are never proposed again, and one job follows them up."""
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    part = creator.part(work_id, part_id)["part"]
+    speech = [s for s in part["segments"] if s["role"] == "speech" and s["state"]["state"] == "ok"]
+    good, again, wrong, untouched = speech[0], speech[1], next(s for s in speech if "civil of you to offer" in s["text"]), speech[-1]
+    assert len({good["id"], again["id"], wrong["id"], untouched["id"]}) == 4
+
+    def doubt(target: dict) -> None:  # the screen had a doubt about the first one
+        st.take(st.segment(target, good["id"]), good["pick"])["screen"] = {"level": "warn", "reasons": [{"level": "warn", "code": "speaker", "message": "x"}], "measures": {}}
+
+    creator.store.update_part(work_id, part_id, doubt)
+    doubted = creator.part(work_id, part_id)["part"]
+    assert next(s for s in doubted["segments"] if s["id"] == good["id"])["state"]["level"] == "warn"
+
+    rendered = creator.vb.counter
+    view = creator.heard(work_id, part_id, {"verdicts": [
+        {"segment": good["id"], "verdict": "good"},
+        {"segment": again["id"], "verdict": "again"},
+        {"segment": wrong["id"], "verdict": "wrong", "note": "She is not angry here, she is disappointed."}]})["part"]
+    assert creator.vb.counter == rendered  # a verdict renders nothing
+    states = {s["id"]: s["state"] for s in view["segments"]}
+    assert (states[good["id"]]["heard"], states[good["id"]]["level"]) == ("good", "ok")  # the ears outrank the screen
+    assert (states[again["id"]]["heard"], states[again["id"]]["level"]) == ("again", "warn")
+    assert (view["counts"]["heard"], view["counts"]["follow_up"]) == (3, 2)
+
+    logged = [e for e in creator.store.events(work_id) if e["kind"] == "take.heard"]
+    assert [e["verdict"] for e in logged] == ["good", "again", "wrong"]
+    assert (logged[0]["screen"], logged[0]["reasons"]) == ("warn", ["speaker"])  # what the screen had said goes into the evidence
+    assert logged[0]["how"] in {"faithful", "directed"}
+    summary = creator.heard_summary(work_id)
+    assert summary["total"] == 3
+    assert sum(sum(bucket.values()) for bucket in summary["by_method"].values()) == 3
+    assert all(record["picked"] for record in summary["verdicts"])
+
+    with pytest.raises(st.CreatorError):
+        creator.heard(work_id, part_id, {"verdicts": [{"segment": good["id"], "verdict": "meh"}]})
+
+    job = wait_for(creator, creator.heard(work_id, part_id, {"apply": True})["job"])
+    assert job["result"]["retaken"] == [again["id"]]
+    assert job["result"]["directed"] == [wrong["id"]]
+    after = {s["id"]: s for s in creator.part(work_id, part_id)["part"]["segments"]}
+    retaken = after[again["id"]]
+    assert retaken["pick"] != again["pick"]
+    assert st.take(retaken, retaken["pick"])["reason"] == "retake"
+    assert st.take(retaken, again["pick"])["heard"]["verdict"] == "again"  # the rejected take stays, with its verdict
+    directed = after[wrong["id"]]
+    assert directed["direction"]["emotion"] == "disappointed"
+    assert st.take(directed, directed["pick"])["reason"] == "revise"
+    assert after[good["id"]]["pick"] == good["pick"]
+    assert after[untouched["id"]]["pick"] == untouched["pick"]
+    counts = creator.part(work_id, part_id)["part"]["counts"]
+    assert (counts["heard"], counts["follow_up"]) == (1, 0)  # the new takes are unheard
+
+    # going back to the old direction does not bring the rejected take back
+    creator.update_segments(work_id, part_id, {"ids": [wrong["id"]], "patch": {"direction": wrong.get("direction") or {"emotion": "", "instruct": ""}}})
+    before = creator.vb.counter
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    back = next(s for s in creator.part(work_id, part_id)["part"]["segments"] if s["id"] == wrong["id"])
+    assert back["pick"] != wrong["pick"]
+    assert creator.vb.counter > before
+
+    with pytest.raises(st.CreatorError) as nothing:
+        creator.heard(work_id, part_id, {"apply": True})
+    assert nothing.value.code == "nothing_to_follow_up"
+
+
+def test_notes_without_the_assistant_become_another_take(creator):
+    made = creator.create({"title": "On air", "text": SCRIPT, "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    last = creator.part(work_id, part_id)["part"]["segments"][2]
+    creator.assistant.ready = False
+    job = wait_for(creator, creator.heard(work_id, part_id, {"verdicts": [{"segment": last["id"], "verdict": "wrong", "note": "more tired"}], "apply": True})["job"])
+    assert job["result"] == {**job["result"], "retaken": [last["id"]], "directed": []}
+    again = creator.part(work_id, part_id)["part"]["segments"][2]
+    assert again["pick"] != last["pick"]
+    assert st.take(again, last["pick"])["heard"]["note"] == "more tired"  # the note is kept on the take
+
+
 # ── expressive events (experimental) ─────────────────────────────────────
 
 SCRIPT = "ANNA (whispering): Is it on?\nBEN (laughing): It has been on for an hour, Anna.\nANNA: Oh no. Then they heard everything."

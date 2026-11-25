@@ -694,6 +694,8 @@ def _backend_control_handler(
                 self._send(200, service.cast(work, body()))
             elif method == "POST" and rest == ["open"]:
                 self._send(200, service.open_folder(work))
+            elif method == "GET" and rest == ["heard"]:
+                self._send(200, service.heard_summary(work))
             elif method == "POST" and rest == ["characters"]:
                 self._send(200, service.add_character(work, body()))
             elif count == 2 and rest[0] == "characters":
@@ -733,6 +735,7 @@ def _backend_control_handler(
                         "export": lambda: service.export(work, part, body()),
                         "video": lambda: service.export_video(work, part, body()),
                         "segments": lambda: service.update_segments(work, part, body()),
+                        "heard": lambda: service.heard(work, part, body()),
                         "open": lambda: service.open_folder(work, part),
                     }
                     action = actions.get(tail[0])

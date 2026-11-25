@@ -22,6 +22,7 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | An idea | *I have an idea* → premise, length, optional note ("cast Picard with the saved Patrick Stewart voice"). The assistant writes the script; it can be edited or rewritten with a note before or after producing. |
 | A recurring show | The work *is* the format: *Cast & world* holds premise, tone, format notes and "what happened so far". *Add an episode* with a one-line premise is enough. |
 | A note after production | Select passages (or none: the whole part) → type in the director bar ("not angry, disappointed", "slow escalation, then he shouts", "this is the Hatter"). The plan is shown; *Apply and record* re-renders only its passages; the previous take stays for comparison. |
+| Listening | *Listen* in the script toolbar: takes one after the other, each after the end of the passage before it. Say **Good** (G), **Again** (A) or **Wrong feeling** (W, with a note); Space replays, the arrow keys move. *To check* holds what the screen doubts or cannot judge and new takes; *Not heard yet* holds everything without a verdict. At the end one button records the "again" passages once more and turns the notes into direction. |
 | Manual control | Click a passage: speaker, feeling, intensity, direction, reading form, pause, split into beats, takes (play, use, another take). |
 | A whisper, a laugh, crying (experimental) | Three ways, all the same field: write it in a script (`MIRA (whispering): Is it on?`), say it in a note ("whisper this", "he laughs first"), or choose *Event* in a passage's inspector. The passage shows a chip; the take list says how each take was made ("performed · a designed donor, transferred"). *Cast & world* → *Whisper, laugh, crying* switches the method off for a work. |
 | Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. |
@@ -64,6 +65,8 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
 | `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`) · beats |
+| `POST …/parts/<p>/heard` `{verdicts: [{segment, take?, verdict: good|again|wrong|null, note?}], apply?}` | store listening verdicts on takes (default: the pick); `apply` starts one job that records "again" passages once more and applies the notes of "wrong" ones |
+| `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses) |
 | `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
 | `POST …/parts/<p>/export` `{formats, mp3_kbps?}` · `video` `{format, disclosure?}` | build exports · render a video (job) |
@@ -79,6 +82,11 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 4. **Scene:** a pick far off its voice's usual pace is flagged; levels follow registers (a whisper is mixed quieter,
    a shout louder); pauses follow structure and stage directions.
 5. **Ears:** strong deliveries are marked "for your ears" — no measure decides them.
+6. **Verdicts:** what the user hears is stored on the take (`heard: {verdict, note, at}`) and in the decision log
+   (`take.heard`, with the method, the donor, the screen's level and reasons). *Good* outranks the screen and
+   clears the flag; a take heard as *again* or *wrong* is never proposed again by itself. Only 6 % of picks carried
+   a flag in the first productions (L-2026-11-55): the absence of a flag is not a quality statement, which is why
+   the queue has a *Not heard yet* round.
 
 ## Whisper, laugh, crying (experimental)
 

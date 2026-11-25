@@ -21,6 +21,9 @@ export interface Direction {
   event?: ExpressiveEvent | null;
 }
 
+/** What the user said after listening to a take. */
+export type HeardVerdict = 'good' | 'again' | 'wrong';
+
 export interface ScreenReason {
   level: 'fail' | 'warn' | 'ear';
   code: string;
@@ -44,6 +47,7 @@ export interface Take {
   event?: ExpressiveEvent;
   donor?: { take: string; kind: 'designed' | 'event'; label: string; screen?: string };
   screen?: { level: 'ok' | 'warn' | 'fail'; reasons: ScreenReason[]; measures?: Record<string, number>; words_checked?: boolean };
+  heard?: { verdict: HeardVerdict; at: string; note?: string };
 }
 
 export interface Segment {
@@ -66,7 +70,7 @@ export interface Segment {
   takes: Take[];
   pick: string | null;
   previous_pick?: string | null;
-  state: { state: SegmentStateName; engine?: string; directed?: boolean; level?: 'ok' | 'warn' | 'fail'; why?: string; event?: string };
+  state: { state: SegmentStateName; engine?: string; directed?: boolean; level?: 'ok' | 'warn' | 'fail'; why?: string; event?: string; heard?: HeardVerdict };
 }
 
 export interface Scene {
@@ -92,6 +96,9 @@ export interface PartCounts {
   pending: number;
   flagged: number;
   uncertain: number;
+  /** Picks with a listening verdict; those of them that still wait for another take or a new direction. */
+  heard?: number;
+  follow_up?: number;
 }
 
 export interface Part {
@@ -377,6 +384,9 @@ export const creatorApi = {
     call<{ part: Part; touched: string[]; job?: CreatorJob }>(`${partPath(work, part)}/apply`, 'POST', { plan }),
   updateSegments: (work: string, part: string, ids: string[], patch: Record<string, unknown>) =>
     call<{ part: Part }>(`${partPath(work, part)}/segments`, 'POST', { ids, patch }),
+  /** Store listening verdicts; `apply` starts the one job that records "again" passages and applies the notes. */
+  heard: (work: string, part: string, payload: { verdicts?: Array<{ segment: string; take?: string; verdict: HeardVerdict | null; note?: string }>; apply?: boolean }) =>
+    call<{ part: Part; job?: CreatorJob }>(`${partPath(work, part)}/heard`, 'POST', payload),
   splitSegment: (work: string, part: string, segment: string, offset: number) =>
     call<{ part: Part }>(`${partPath(work, part)}/segments/${enc(segment)}/split`, 'POST', { offset }),
   mergeSegment: (work: string, part: string, segment: string) => call<{ part: Part }>(`${partPath(work, part)}/segments/${enc(segment)}/merge`, 'POST', {}),
@@ -467,7 +477,10 @@ export function guessIntent(input: string): 'text' | 'idea' {
 export function stateLabel(segment: Pick<Segment, 'state'>): string {
   const state = segment.state;
   switch (state.state) {
-    case 'ok': return state.level === 'fail' ? 'Take has a defect' : state.level === 'warn' ? 'Take to check' : 'Ready';
+    case 'ok':
+      if (state.heard === 'again') return 'To record again';
+      if (state.heard === 'wrong') return 'Wrong feeling';
+      return state.level === 'fail' ? 'Take has a defect' : state.level === 'warn' ? 'Take to check' : state.heard === 'good' ? 'Heard: good' : 'Ready';
     case 'missing': return 'Not rendered yet';
     case 'pending': return 'Rendering';
     case 'stale': return state.why === 'voice' ? 'Voice changed' : state.why === 'text' ? 'Wording changed' : state.why === 'retake' ? 'Retake requested' : 'Direction changed';
@@ -491,6 +504,52 @@ export function partProgress(counts: PartCounts): { toRender: number; label: str
 export function pickedTake(segment: Pick<Segment, 'takes' | 'pick'>): Take | undefined {
   return segment.takes.find((take) => take.id === segment.pick);
 }
+
+// ── listening queue ──────────────────────────────────────────────────────
+
+/** `check`: what the screen doubts or cannot judge, and new takes; `unheard`: everything without a verdict. */
+export type ListenMode = 'check' | 'unheard';
+
+export interface ListenItem {
+  segment: Segment;
+  take: Take;
+  /** The passage spoken just before, for the ear to arrive in the scene. */
+  context?: { segment: Segment; take: Take };
+  /** Why this take is worth hearing, in the screen's own words. */
+  why: string[];
+  /** The screen doubts it, cannot judge it, or it is a new take. */
+  doubtful: boolean;
+}
+
+const NEW_TAKE: Record<string, string> = { retake: 'A new take.', revise: 'A new take after your note.' };
+
+/** Every current pick of a part, in reading order, with the passage before it. */
+export function listenItems(part: Pick<Part, 'segments'>): ListenItem[] {
+  const items: ListenItem[] = [];
+  let context: ListenItem['context'];
+  for (const segment of part.segments) {
+    const take = segment.state.state === 'ok' ? pickedTake(segment) : undefined;
+    if (!take || take.status !== 'ok') continue;
+    const reasons = take.screen?.reasons ?? [];
+    const why = reasons.map((reason) => reason.message);
+    if (NEW_TAKE[take.reason ?? '']) why.push(NEW_TAKE[take.reason ?? '']);
+    const doubtful = take.screen?.level === 'warn' || take.screen?.level === 'fail' || reasons.some((reason) => reason.level === 'ear') || !!NEW_TAKE[take.reason ?? ''];
+    items.push({ segment, take, context, why, doubtful });
+    context = { segment, take };
+  }
+  return items;
+}
+
+/** The passages to listen to. A pick with a verdict has been heard and is left out. */
+export function listenQueue(part: Pick<Part, 'segments'>, mode: ListenMode): ListenItem[] {
+  return listenItems(part).filter((item) => !item.segment.state.heard && (mode === 'unheard' || item.doubtful));
+}
+
+export function listenSeconds(items: ListenItem[]): number {
+  return items.reduce((total, item) => total + (item.take.duration ?? 0), 0);
+}
+
+export const HEARD_LABELS: Record<HeardVerdict, string> = { good: 'good', again: 'record again', wrong: 'wrong feeling' };
 
 /** What a plan change does, in words, for the review list. */
 export function describeChange(change: PlanChange, names: Record<string, string>): string {

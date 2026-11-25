@@ -10,6 +10,8 @@ import {
   estimateMinutes,
   formatClock,
   guessIntent,
+  listenQueue,
+  listenSeconds,
   partProgress,
   pickedTake,
   speakerColours,
@@ -37,6 +39,7 @@ test('Creator calls go to the companion with the documented paths and bodies', a
     await creatorApi.updateSegments('w', 'p001', ['s0003'], { pick: 'take-1' });
     await creatorApi.keepVoiceCandidate('w', 'the hatter', 'gen/1');
     await creatorApi.exportFiles('w', 'p001', ['mp3', 'manifest'], 320);
+    await creatorApi.heard('w', 'p001', { verdicts: [{ segment: 's0003', verdict: 'again' }], apply: true });
   } finally {
     globalThis.fetch = original;
   }
@@ -48,10 +51,12 @@ test('Creator calls go to the companion with the documented paths and bodies', a
     'POST /studio-control/creator/works/w/parts/p001/segments',
     'POST /studio-control/creator/works/w/characters/the%20hatter/candidates/gen%2F1/keep',
     'POST /studio-control/creator/works/w/parts/p001/export',
+    'POST /studio-control/creator/works/w/parts/p001/heard',
   ]);
   assert.deepEqual(calls[0].body, { text: 'A text.', auto: true });
   assert.deepEqual(calls[4].body, { ids: ['s0003'], patch: { pick: 'take-1' } });
   assert.deepEqual(calls[6].body, { formats: ['mp3', 'manifest'], mp3_kbps: 320 });
+  assert.deepEqual(calls[7].body, { verdicts: [{ segment: 's0003', verdict: 'again' }], apply: true });
   assert.equal(takeUrl('w', 'abc'), '/studio-control/creator/works/w/takes/abc.wav');
   assert.equal(cutFileUrl('w', 'p001', 'c002', 'a b.mp3', true), '/studio-control/creator/works/w/parts/p001/cuts/c002/files/a%20b.mp3?download=1');
 });
@@ -120,4 +125,28 @@ test('A director plan is described the way the review list shows it', () => {
   assert.equal(takeMethod({ engine: 'qwen_hybrid', method: 'performance', donor: { take: 't', kind: 'event', label: 'x' } }), 'performed · a heard event, transferred');
   assert.equal(takeMethod({ engine: 'qwen_custom_voice', method: 'directed-fallback' }), 'directed · expressive method unavailable');
   assert.equal(takeMethod({ engine: 'qwen' }), 'faithful');
+});
+
+test('The listening queue holds what the screen cannot decide, in reading order, with the passage before it', () => {
+  const take = (id, extra = {}) => ({ id, at: '', status: 'ok', duration: 2, screen: { level: 'ok', reasons: [] }, ...extra });
+  const segment = (id, pick, state, takes) => ({ id, pick, takes, state: { state: 'ok', ...state } });
+  const part = { segments: [
+    segment('s1', 'a', {}, [take('a')]),
+    segment('s2', 'b', { level: 'warn' }, [take('b', { screen: { level: 'warn', reasons: [{ level: 'warn', code: 'speaker', message: 'Sounds unlike the voice.' }] } })]),
+    { id: 's3', pick: null, takes: [], state: { state: 'silent' } },
+    segment('s4', 'c', {}, [take('c', { screen: { level: 'ok', reasons: [{ level: 'ear', code: 'expressive', message: 'A whisper: listen.' }] } })]),
+    segment('s5', 'd', { heard: 'good' }, [take('d', { reason: 'retake', heard: { verdict: 'good', at: '' } })]),
+    segment('s6', 'e', {}, [take('old'), take('e', { reason: 'revise' })]),
+    { id: 's7', pick: 'f', takes: [take('f', { screen: { level: 'warn', reasons: [] } })], state: { state: 'stale', why: 'voice' } },
+  ] };
+  const check = listenQueue(part, 'check');
+  assert.deepEqual(check.map((item) => item.segment.id), ['s2', 's4', 's6']);
+  assert.equal(check[0].context.take.id, 'a');
+  assert.equal(check[1].context.segment.id, 's2'); // the silent passage between them is skipped
+  assert.deepEqual(check[0].why, ['Sounds unlike the voice.']);
+  assert.deepEqual(check[2].why, ['A new take after your note.']);
+  assert.equal(listenSeconds(check), 6);
+  assert.deepEqual(listenQueue(part, 'unheard').map((item) => item.segment.id), ['s1', 's2', 's4', 's6']); // heard and outdated picks are left out
+  assert.equal(stateLabel({ state: { state: 'ok', level: 'warn', heard: 'again' } }), 'To record again');
+  assert.equal(stateLabel({ state: { state: 'ok', level: 'ok', heard: 'good' } }), 'Heard: good');
 });

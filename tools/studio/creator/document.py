@@ -310,7 +310,27 @@ def state(work: dict, seg: dict, paths: dict | None = None) -> dict:
         return {**info, "state": "stale", "why": "retake"}
     if pick.get("fingerprint") != wanted and seg.get("accepted") != wanted:
         return {**info, "state": "stale", "why": _why_stale(pick, plan)}
-    return {**info, "state": "ok", "level": (pick.get("screen") or {}).get("level", "ok")}
+    level = (pick.get("screen") or {}).get("level", "ok")
+    heard = heard_verdict(pick)
+    if heard == "good":
+        level = "ok"  # the user's ears outrank the screen
+    elif heard:
+        level = "warn"  # heard and not accepted: still to do, whatever the screen said
+    return {**info, "state": "ok", "level": level, **({"heard": heard} if heard else {})}
+
+
+HEARD = ("good", "again", "wrong")
+
+
+def heard_verdict(take: dict | None) -> str:
+    """What the user said after listening to a take: ``good``, ``again``, ``wrong`` (the feeling is wrong) or ``""``."""
+    verdict = ((take or {}).get("heard") or {}).get("verdict")
+    return verdict if verdict in HEARD else ""
+
+
+def rejected(take: dict | None) -> bool:
+    """A take the user heard and did not want is never proposed again by itself."""
+    return heard_verdict(take) in {"again", "wrong"}
 
 
 def _why_stale(take: dict, plan: dict) -> str:
@@ -459,7 +479,8 @@ def cut_signature(work: dict, part: dict) -> str:
 
 def view(work: dict, part: dict) -> dict:
     """The part as the UI and agents see it: every segment with its derived state, plus production totals."""
-    counts = {"spoken": 0, "ok": 0, "missing": 0, "stale": 0, "unvoiced": 0, "pending": 0, "flagged": 0, "uncertain": 0}
+    counts = {"spoken": 0, "ok": 0, "missing": 0, "stale": 0, "unvoiced": 0, "pending": 0, "flagged": 0, "uncertain": 0,
+              "heard": 0, "follow_up": 0}
     segments = []
     for seg in part["segments"]:
         info = state(work, seg, part.get("paths"))
@@ -468,6 +489,9 @@ def view(work: dict, part: dict) -> dict:
             counts[info["state"]] = counts.get(info["state"], 0) + 1
             if info["state"] == "ok" and info.get("level") in {"warn", "fail"}:
                 counts["flagged"] += 1
+            if info["state"] == "ok" and info.get("heard"):
+                counts["heard"] += 1
+                counts["follow_up"] += info["heard"] != "good"
             if seg.get("role") == "speech" and (seg.get("speaker") is None or float(seg.get("confidence") or 1.0) < 0.7) and "speaker" not in (seg.get("locked") or []):
                 counts["uncertain"] += 1
         segments.append({**seg, "state": info, "spoken_text": spoken(seg) if info["state"] != "silent" else ""})
