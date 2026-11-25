@@ -9,7 +9,8 @@ afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-docume
 
 Maturity: **beta** (implemented · technically tested · two real productions run through the UI · not listened to
 by the owner yet). Whisper, laugh and crying are **experimental** (implemented · technically tested · one real part
-of four lines, run three times · not listened).
+of four lines, run three times · **heard by the owner once: "outstanding"**, one overall statement, no verdict per
+take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../docs/harvest/2026-11-25-creator-retrospective-and-bets.md).
 
 ## What a user does
 

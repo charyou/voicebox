@@ -1,6 +1,32 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 26, part 2 (2026-11-25): whisper, laugh and crying in the served engine and the Creator (experimental); fixed cost; pasted text
+## Current state — Session 26, part 3 (2026-11-25): first listening verdict, retrospective, listening queue
+
+**Read this block first, then part 2 below (it is still the description of what exists).**
+
+- **The owner listened to the expressive part and called it outstanding** ("klingt WAHNSINNIG gut"). One overall
+  statement on four lines, no verdict per take, **nothing yet on the three ordinary productions**. It is the first
+  listening evidence for the Creator and it contradicts the cautious reading of the measures (L-2026-11-55).
+- **Retrospective:** `docs/harvest/2026-11-25-creator-retrospective-and-bets.md` — what the first day's usage data
+  shows, which assumptions were wrong, what to keep, simplify and decide differently, structural risks with their
+  evidence, the idea "a take is a performance in a voice", six hypotheses with their cheapest tests, negative
+  results, moonshots, and the few next things. It withdraws one claim of the part-2 harvest ("a third of the
+  passages are flagged": it is 6 %).
+- **A production of the owner failed** on Windows with `WinError 5` while the part file was being read
+  (L-2026-11-56). Fixed by waiting (`6beac43`). The owner's Studio needs a restart to get the fix; *Produce* then
+  continues with what is missing.
+- **Standing rule from this:** while the owner produces, do not read the store with scripts, do not run a second
+  Studio on it, do not load the server.
+- **Priorities** (retrospective, section 6): listening queue with stored verdicts → first sound within a minute →
+  the floor (intake suite, meaning check, single-writer guard, cut retention). Research: do plain and recorded
+  performances transfer (H1, H2) → is direction audible (H3) → one production model (H4). **Not next:** more
+  events, more exports, more controls, a rewrite.
+
+**Listening queue:** not built at this commit; see the next one.
+
+---
+
+## Previous state — Session 26, part 2 (2026-11-25): whisper, laugh and crying in the served engine and the Creator (experimental); fixed cost; pasted text
 
 **Branch:** `feature/creator-expressive-engine`, cut from `research/unified-hybrid-expressive` after the Creator
 commits. Everything is committed locally; nothing is pushed.

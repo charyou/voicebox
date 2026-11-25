@@ -1800,6 +1800,10 @@ with the better measured yield and is not built into the served engine yet (stac
 
 **Status.** implemented · technically tested · measured on one part · not listened.
 
+*Note 2026-11-25, later the same day:* the owner listened to the part and called it outstanding (one overall
+statement, no verdict per take). The measures above stand; their reading as "not reliable" was too pessimistic
+for what is heard — see L-2026-11-55.
+
 ## L-2026-11-54 · Creator: pasted book text is hard-wrapped and its quotation marks do not pair
 
 **Finding.** The first text a user pasted on their own (a chapter opening copied from an e-book) had no blank
@@ -1825,6 +1829,56 @@ to try before a user does: PDF with hyphenation and page numbers, a web page wit
 »quotes« and dialogue dashes.
 
 **Status.** implemented · technically tested.
+
+## L-2026-11-55 · First listening verdict and the first day's usage data: measures were a pessimistic proxy, flags are rare, the wait is the product's largest cost
+
+**Finding.** (1) The owner listened to the expressive part (four lines, the picks of the third run) and called it
+outstanding. The pick for one whisper was a take measured as "half-voiced" (voiced share 0.22) that had lost a
+word. Signal measures therefore under-predicted what a listener hears, and a lost negation was not reported by the
+listener either. (2) The Creator store after one day (27 jobs, 180 passages, 267 takes, the owner's own
+productions included): time to first sound in a new work 5.5 min (203 s interpretation and voice design, 129 s
+rendering, for 46 s of audio); chapters and episodes at 4.0–5.8× their audio length; the owner's first pasted
+text took 15 min and was wrong; 7 % of takes were automatic retakes; **6 % of picks in ordinary parts carry a
+warning or an ear mark** (8 of 140) — not "a third", as the harvest of the same day claimed without counting;
+cuts take 197 MB against 72 MB of take audio for about ten minutes of final audio; the owner iterated by editing
+and producing again (four runs, twenty re-rendered passages) far more than by notes (one).
+
+**Evidence.** The owner's statement in the session; `data/studio-creator` (part files, jobs) read with a one-off
+report script; nothing of it is in git.
+
+**Scope.** One listener, one overall statement on four lines; no verdict per take; **no listening statement on the
+ordinary productions**. Usage data of one day, development changes mixed in (44 % of takes are re-renders after a
+change, not separable from fixes).
+
+**Implication.** Thresholds and rankings set from measures need calibration against stored listening verdicts
+(the listening queue stores them from now on). The absence of a flag says nothing about quality: 94 % of picks
+are unflagged and unheard. Time to first sound and robustness of the basics outrank new abilities. Details and
+the decisions I would change: `docs/harvest/2026-11-25-creator-retrospective-and-bets.md`.
+
+**Status.** observed once · one listener.
+
+## L-2026-11-56 · Windows: replacing a file that is being read fails — a store that polls and writes must wait
+
+**Finding.** A Creator production failed after 2 of 14 passages with `[WinError 5] Zugriff verweigert` on
+`os.replace(<part>.tmp, <part>.json)`. On Windows a file cannot be replaced while any handle has it open without
+delete sharing — and Python's `open` does not share. Readers at that moment: the page polling the part from
+another thread of the companion (reads were not under the store's lock), a second Studio instance on the same
+store (the development instance) and one-off scripts reading the store. The same collision made a read return
+"this part does not exist".
+
+**Change.** `store._replace` retries for about 2.8 s and removes its temporary file when it gives up;
+`store.read_json` retries briefly on `PermissionError` (commit `6beac43`).
+
+**Evidence.** The failed job record of the owner's production; `test_a_write_waits_for_a_reader_instead_of_failing`.
+
+**Scope.** Windows. The cause was not reproduced live; the reader that held the file was not identified (three
+candidates, see above).
+
+**Implication.** Do not read a live store from scripts or a second Studio while a production runs. A
+single-writer lock file (a second instance opens read-only) is the structural fix and is not built. Atomic
+replace-on-write is not atomic enough on Windows for anything that is also polled.
+
+**Status.** fixed by waiting · cause plausible, not reproduced.
 
 ## How to maintain this document
 
