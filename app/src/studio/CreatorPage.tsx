@@ -35,9 +35,12 @@ import { studioApi } from './api';
 import { Button, Field, Modal, Notice, Pill, SectionTitle } from './components';
 import {
   CreatorError,
+  ENTRY_LABELS,
   EVENT_LABELS,
   HEARD_LABELS,
   KIND_LABELS,
+  TELLING_LABELS,
+  TEMPO_LABELS,
   creatorApi,
   cutFileUrl,
   describeChange,
@@ -62,6 +65,7 @@ import type {
   Character,
   CreatorJob,
   CueSheet,
+  Entry,
   ExportFile,
   HeardVerdict,
   ListenItem,
@@ -73,6 +77,8 @@ import type {
   SavedVoice,
   Segment,
   Take,
+  Telling,
+  Tempo,
   Work,
   WorkKind,
 } from './creator';
@@ -757,6 +763,11 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                     <Clapperboard size={14} />
                     <InlineText value={scene.title} placeholder="Scene" className="cr-scene-title" onSave={(title) => void act(() => creatorApi.updatePart(work.id, part.id, { scenes: [{ id: scene.id, title }] }))} />
                     {scene.mood && <Pill>{scene.mood}</Pill>}
+                    <select className="cr-tempo" value={scene.tempo ?? ''} title="How quickly people answer each other in this scene"
+                      onChange={(event) => void act(() => creatorApi.updatePart(work.id, part.id, { scenes: [{ id: scene.id, tempo: event.target.value || null }] }))}>
+                      <option value="">tempo: auto</option>
+                      {(Object.keys(TEMPO_LABELS) as Tempo[]).map((tempo) => <option key={tempo} value={tempo}>{TEMPO_LABELS[tempo]}</option>)}
+                    </select>
                     <InlineText value={scene.direction} placeholder="Staging note for this scene" className="cr-scene-direction" onSave={(direction) => void act(() => creatorApi.updatePart(work.id, part.id, { scenes: [{ id: scene.id, direction }] }))} />
                   </div>
                 )}
@@ -842,6 +853,12 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
           </span>
         )}
         {segment.spoken && <span className="cr-say">read as: {segment.spoken}</span>}
+        {(segment.entry || segment.broken_off) && state !== 'silent' && (
+          <span className="cr-timing">
+            {segment.entry && <i title={ENTRY_LABELS[segment.entry].label}>↳ {ENTRY_LABELS[segment.entry].chip}</i>}
+            {segment.broken_off && <i title="Someone cuts in: this line is performed as broken off">breaks off</i>}
+          </span>
+        )}
       </div>
       <div className="cr-seg-flags">
         {unsure && <span className="cr-flag warn" title={segment.alt_speaker ? `Could also be ${segment.alt_speaker}` : 'The speaker is uncertain'}><AlertTriangle size={12} /> speaker?</span>}
@@ -1107,6 +1124,7 @@ function PlanCard({ plan, part, names, busy, onApply, onDiscard }: {
         </ul>
       )}
       {plan.scene && <p className="cr-plan-extra">Scene: {[plan.scene.mood, plan.scene.direction].filter(Boolean).join(' · ')}</p>}
+      {plan.telling && <p className="cr-plan-extra">The whole {partNoun('other')} is told {TELLING_LABELS[plan.telling].label.toLowerCase()} from now on.</p>}
       {plan.characters?.map((character) => <p key={character.id} className="cr-plan-extra">{names[character.id] ?? character.id} from now on: {character.delivery || character.description}</p>)}
       <div className="cr-row-actions">
         <Button variant="ghost" onClick={onDiscard}>Discard</Button>
@@ -1130,6 +1148,18 @@ function PartOverview({ work, part, act, busy, editingText, setEditingText, go }
       <span className="eyebrow">This {partNoun(work.kind)}</span>
       {part.summary ? <p>{part.summary}</p> : <p className="cr-muted">Not interpreted yet.</p>}
       {part.arc && <p className="cr-muted"><strong>Arc.</strong> {part.arc}</p>}
+      {part.segments.some((segment) => segment.role === 'narration') && (
+        <Field label="How it is told" hint={part.telling
+          ? `${TELLING_LABELS[part.telling as Telling].hint}${part.telling_why && !part.telling_locked ? ` The director chose it: ${part.telling_why}` : ''} A change takes effect when you interpret again.`
+          : 'Decided by the director when the text is interpreted.'}>
+          <div className="segmented cr-telling">
+            {(Object.keys(TELLING_LABELS) as Telling[]).map((telling) => (
+              <button key={telling} type="button" className={part.telling === telling ? 'active' : ''} disabled={busy}
+                onClick={() => void act(() => creatorApi.updatePart(work.id, part.id, { telling }))}>{TELLING_LABELS[telling].label}</button>
+            ))}
+          </div>
+        </Field>
+      )}
       {part.coverage && (part.coverage.ok
         ? <p className="cr-check ok"><Check size={13} /> Every word of the text is in exactly one passage.</p>
         : <p className="cr-check bad"><AlertTriangle size={13} /> Part of the text is not covered: “{part.coverage.missing[0]}”</p>)}
@@ -1240,6 +1270,22 @@ function SegmentInspector({ segment, work, part, colours, act, notify, busy, pla
                 <option value="cry">Crying</option>
               </select>
             </Field>
+          )}
+          {segment.role === 'speech' && index > 0 && (
+            <div className="cr-form-grid two">
+              <Field label="Comes in" hint="How this line follows the one before. Cutting in makes the line before break off.">
+                <select value={segment.entry ?? ''} onChange={(event) => void update({ entry: event.target.value || null })}>
+                  <option value="">After a natural pause</option>
+                  {(Object.keys(ENTRY_LABELS) as Entry[]).map((entry) => <option key={entry} value={entry}>{ENTRY_LABELS[entry].label}</option>)}
+                </select>
+              </Field>
+              {segment.entry && (
+                <Field label={ENTRY_LABELS[segment.entry].unit}>
+                  <input type="number" min={0} max={2500} step={20} value={segment.entry_ms ?? ''} placeholder={String(ENTRY_LABELS[segment.entry].ms)}
+                    onChange={(event) => void update({ entry_ms: event.target.value === '' ? null : Number(event.target.value) })} />
+                </Field>
+              )}
+            </div>
           )}
           <Field label="Direction for the voice" hint={segment.state.directed
             ? 'English, one or two short sentences: the feeling first, then pace, loudness, pitch.'

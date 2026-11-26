@@ -8,6 +8,8 @@ recast or a changed direction re-render exactly the affected segments and nothin
 
 from __future__ import annotations
 
+import itertools
+
 from . import director
 from . import mix as mx
 from . import store as st
@@ -85,7 +87,8 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
 
     # scenes
     starts = understanding.get("scenes") or [{"start": 0, "title": "", "mood": "", "direction": ""}]
-    scenes = [{"id": f"sc{k + 1:02d}", "title": s.get("title", ""), "mood": s.get("mood", ""), "direction": s.get("direction", ""), "start_atom": s["start"]}
+    scenes = [{"id": f"sc{k + 1:02d}", "title": s.get("title", ""), "mood": s.get("mood", ""), "direction": s.get("direction", ""), "start_atom": s["start"],
+               **({"tempo": s["tempo"]} if s.get("tempo") else {})}
               for k, s in enumerate(starts)]
 
     def scene_of(atom_index: int) -> str:
@@ -112,7 +115,7 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
             "confidence": float(note.get("confidence", 1.0 if speaker else 0.0)),
             "direction": {"emotion": note.get("emotion", ""), "intensity": int(note.get("intensity", 1)), "instruct": note.get("instruct", ""),
                           **({"event": note["event"]} if note.get("event") else {})},
-            "say": note.get("say", ""), "atoms": 1, "silent": scene_title,
+            "say": note.get("say", ""), "atoms": 1, "silent": scene_title, "entry": note.get("entry") if role == "speech" else None,
         }
         last = raw[-1] if raw else None
         joinable = (
@@ -151,12 +154,21 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
             seg["direction"] = entry["direction"]
         if "spoken" not in locked:
             seg["spoken"] = entry["say"] or None
+        if "entry" not in locked:
+            seg["entry"] = entry["entry"]
+            seg.pop("entry_ms", None)
         seg.setdefault("silent", False)
         seg.setdefault("gap_ms", None)
         if seg["role"] == "speech" and (seg["speaker"] is None or seg["confidence"] < 0.7):
             stats["uncertain"] += 1
         segments.append(seg)
     part["segments"] = segments
+    infer_interruptions(work, part)
+    part["timing"] = 1  # this part's lines carry entries: interrupted lines are performed as broken off (sync_timing)
+    sync_timing(work, part)
+    if not part.get("telling_locked"):
+        part["telling"] = understanding.get("telling") or part.get("telling") or ""
+        part["telling_why"] = understanding.get("telling_why") or ""
     part["scenes"] = [{k: v for k, v in scene.items() if k != "start_atom"} for scene in scenes]
     used_scenes = {s["scene"] for s in segments}
     part["scenes"] = [scene for scene in part["scenes"] if scene["id"] in used_scenes] or part["scenes"][:1]
@@ -200,11 +212,18 @@ def spoken(seg: dict) -> str:
     return (seg.get("spoken") or tx.spoken_text(seg.get("text") or "", seg.get("kind") or "prose")).strip()
 
 
+BROKEN_OFF = "Breaks off abruptly at the end, as if cut off mid-sentence: no falling cadence, no final pause."
+BROKEN_OFF_ONLY = "Natural, then breaks off abruptly at the end, as if cut off mid-sentence: no falling cadence."
+
+
 def compiled_instruct(work: dict, seg: dict) -> str:
-    """The direction as it is sent to the speech model: the line's direction, shaped by the character's range."""
+    """The direction as it is sent to the speech model: the line's direction, shaped by the character's range; a
+    line that someone interrupts is performed as broken off."""
     direction = seg.get("direction") or {}
     instruct = (direction.get("instruct") or "").strip()
     character = st.character(work, seg.get("speaker"))
+    if seg.get("broken_off") and "break" not in instruct.lower() and "cut off" not in instruct.lower():
+        instruct = f"{instruct.rstrip('.')}, then breaks off abruptly at the end as if cut off: no falling cadence." if instruct else BROKEN_OFF_ONLY
     if not instruct:
         return ""
     if character is not None and float(character.get("range") or 1.0) < 0.6:
@@ -229,6 +248,8 @@ def voice_paths(work: dict, part: dict, previous: dict | None = None) -> dict[st
     * ``identity``  a clone of a real recording, and every narrator: faithful from the reference - the path that
                     keeps the speaker best (harvest 2.1) - and directed only where the moment is strong
                     (intensity 3 or more) or the user wrote the direction.
+    * ``storyteller`` a designed or built-in narrator of a lively or performed telling: faithful where undirected,
+                    directed from intensity 2 - the narration has to move with the story (L-2026-11-57).
     """
     counts: dict[str, list[int]] = {}
     for seg in part.get("segments", []):
@@ -242,7 +263,9 @@ def voice_paths(work: dict, part: dict, previous: dict | None = None) -> dict[st
         voice = character.get("voice") or {}
         keeps_identity = character.get("role") == "narrator" or voice.get("kind") == "cloned"
         earlier = (previous or {}).get(speaker)
-        if keeps_identity:
+        if character.get("role") == "narrator" and voice.get("kind") != "cloned" and part.get("telling") in {"lively", "performed"}:
+            paths[speaker] = "storyteller"
+        elif keeps_identity:
             paths[speaker] = "identity"
         elif earlier in {"directed", "mixed"}:
             paths[speaker] = earlier
@@ -264,7 +287,9 @@ def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
         return None
     instruct = compiled_instruct(work, seg)
     path = (paths or {}).get(seg.get("speaker") or "", "identity" if (character or {}).get("role") == "narrator" else "mixed")
-    if path in {"identity", "narration"} and instruct and "direction" not in (seg.get("locked") or []) and int((seg.get("direction") or {}).get("intensity") or 1) < 3:
+    threshold = 2 if path == "storyteller" else 3
+    if path in {"identity", "narration", "storyteller"} and instruct and "direction" not in (seg.get("locked") or []) \
+            and int((seg.get("direction") or {}).get("intensity") or 1) < threshold and not seg.get("broken_off"):
         instruct = ""  # light colour is not worth leaving the voice's own, most faithful rendering
     if path == "directed" and not instruct:
         instruct = NEUTRAL_INSTRUCT
@@ -285,6 +310,41 @@ def event_of(work: dict, seg: dict) -> str:
         return ""
     event = (seg.get("direction") or {}).get("event") or ""
     return event if event in director.EVENTS and seg.get("role") == "speech" else ""
+
+
+_DASH_END = ("—", "–", "-", "--")
+
+
+def _spoken_neighbours(work: dict, part: dict) -> list[tuple[dict, dict]]:
+    """Consecutive pairs of voiced passages (silent ones and stage directions are skipped)."""
+    voiced = [s for s in part.get("segments", []) if st.is_spoken(s, work)]
+    return list(itertools.pairwise(voiced))
+
+
+def infer_interruptions(work: dict, part: dict) -> int:
+    """A line that the text breaks off with a dash, followed by someone else's line, is an interruption: the second
+    line cuts in. Only fills entries nobody decided (the director's "t", the user's choice). Returns how many."""
+    count = 0
+    for previous, current in _spoken_neighbours(work, part):
+        tail = (previous.get("text") or "").rstrip("\"'”’»«)] ")
+        if (current.get("entry") is None and "entry" not in (current.get("locked") or []) and previous.get("role") == "speech"
+                and current.get("role") == "speech" and previous.get("speaker") != current.get("speaker") and tail.endswith(_DASH_END)):
+            current["entry"] = "interrupt"
+            count += 1
+    return count
+
+
+def sync_timing(work: dict, part: dict) -> None:
+    """Derived from the entries: a passage that the next one interrupts is performed as broken off. Only parts that
+    were interpreted with timing (``part["timing"]``) or where the user set an entry carry it, so older productions keep
+    their takes."""
+    if not part.get("timing"):
+        return
+    for seg in part.get("segments", []):
+        seg.pop("broken_off", None)
+    for previous, current in _spoken_neighbours(work, part):
+        if current.get("entry") == "interrupt" and previous.get("role") == "speech" and previous.get("speaker") != current.get("speaker"):
+            previous["broken_off"] = True
 
 
 def route_fingerprint(plan: dict) -> str:
@@ -443,9 +503,20 @@ def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
             _lock(seg, "spoken")
         if change.get("gap_ms") is not None:
             seg["gap_ms"] = change["gap_ms"]
+        if "entry" in change:
+            seg["entry"] = change["entry"]
+            seg["entry_ms"] = change.get("entry_ms")
+            _lock(seg, "entry")
+            part["timing"] = 1
         if change.get("retake"):
             seg["retake"] = True
         touched.extend(target["id"] for target in targets)
+    if plan.get("telling") in director.TELLINGS:
+        part["telling"], part["telling_locked"] = plan["telling"], True
+        part["paths"] = voice_paths(work, part, part.get("paths"))
+    sync_timing(work, part)
+    # a line that is now interrupted is performed again as broken off
+    touched.extend(s["id"] for s in part["segments"] if s.get("broken_off") and state(work, s, part.get("paths")).get("state") == "stale")
     if plan.get("scene") and plan.get("scene_id"):
         scene = next((s for s in part["scenes"] if s["id"] == plan["scene_id"]), None)
         if scene is not None:
@@ -472,9 +543,31 @@ def _lock(target: dict, field: str) -> None:
 
 def cut_signature(work: dict, part: dict) -> str:
     """What the current picks, pauses and trims would produce: a cut made from another signature is out of date."""
-    rows = [(s["id"], s.get("pick"), s.get("gap_ms"), s.get("trim_start_s"), s.get("trim_end_s"))
-            for s in part["segments"] if st.is_spoken(s, work) and s.get("pick")]
+    rows = []
+    for s in part["segments"]:
+        if st.is_spoken(s, work) and s.get("pick"):
+            row = (s["id"], s.get("pick"), s.get("gap_ms"), s.get("trim_start_s"), s.get("trim_end_s"))
+            if s.get("entry") or s.get("entry_ms") is not None:  # only what is new: older cuts stay current
+                row = (*row, s.get("entry"), s.get("entry_ms"))
+            rows.append(row)
+    extra = [(s["id"], s["tempo"]) for s in part.get("scenes", []) if s.get("tempo")]
+    music = (part.get("score") or {}).get("cues") or []
+    if extra or music:
+        return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0), extra, music_signature(work, part))
     return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0))
+
+
+def music_signature(work: dict, part: dict) -> list:
+    """What the score adds to a mix: the cues and the files they use (a replaced track makes the mix outdated)."""
+    tracks = {t["id"]: t for t in work.get("music", [])}
+    out = []
+    for cue in (part.get("score") or {}).get("cues") or []:
+        track = tracks.get(cue.get("track") or "")
+        if track is None:
+            continue
+        out.append((cue.get("id"), track["id"], track.get("sha"), cue.get("from"), cue.get("to"), cue.get("level_db"), cue.get("fade_in_s"),
+                    cue.get("fade_out_s"), cue.get("lead_in_s"), cue.get("tail_s"), cue.get("offset_s"), cue.get("duck", True)))
+    return out
 
 
 def view(work: dict, part: dict) -> dict:

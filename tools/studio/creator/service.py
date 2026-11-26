@@ -303,6 +303,13 @@ class Creator:
                     part["needs_interpretation"] = True
             if "text_locked" in patch:
                 part["text_locked"] = bool(patch["text_locked"])
+            if "telling" in patch:
+                # the author's choice of how the part is told; it shapes the next interpretation and the narrator's path
+                if patch["telling"] in director.TELLINGS:
+                    part["telling"], part["telling_locked"] = patch["telling"], True
+                else:
+                    part["telling_locked"] = False
+                part["paths"] = doc.voice_paths(self.store.work(work_id), part, part.get("paths"))
             if isinstance(patch.get("scenes"), list):
                 for update in patch["scenes"]:
                     scene = next((s for s in part["scenes"] if s["id"] == update.get("id")), None)
@@ -310,6 +317,11 @@ class Creator:
                         for key, limit in (("title", 80), ("mood", 60), ("direction", 300)):
                             if isinstance(update.get(key), str):
                                 scene[key] = update[key].strip()[:limit]
+                        if "tempo" in update:
+                            if update["tempo"] in director.TEMPOS:
+                                scene["tempo"] = update["tempo"]
+                            else:
+                                scene.pop("tempo", None)
 
         self.store.update_part(work_id, part_id, change)
         return self.part(work_id, part_id)
@@ -377,6 +389,13 @@ class Creator:
                     seg["silent"] = bool(patch["silent"])
                 if "gap_ms" in patch:
                     seg["gap_ms"] = None if patch["gap_ms"] is None else min(6000, max(0, int(patch["gap_ms"])))
+                if "entry" in patch:
+                    seg["entry"] = patch["entry"] if patch["entry"] in director.ENTRIES else None
+                    seg["entry_ms"] = None
+                    doc._lock(seg, "entry")
+                    part["timing"] = 1
+                if "entry_ms" in patch:
+                    seg["entry_ms"] = None if patch["entry_ms"] is None else min(2500, max(0, int(patch["entry_ms"])))
                 if "confirm_speaker" in patch:
                     seg["confidence"] = 1.0
                     doc._lock(seg, "speaker")
@@ -394,6 +413,8 @@ class Creator:
                     seg.pop("retake", None)
                 if patch.get("settle"):  # the comparison is decided: keep what is picked
                     seg.pop("previous_pick", None)
+            if "entry" in patch:
+                doc.sync_timing(work, part)  # the line before an interruption is now performed as broken off
 
         self.store.update_part(work_id, part_id, change)
         if ids:

@@ -48,6 +48,25 @@ SPEECH_MODEL_NOTES = """How the speech models behave (write directions for them,
 
 INTENSITY = "Intensity n: 1 neutral, 2 light colour, 3 clearly emotional, 4 strong, 5 extreme (rare)."
 
+# How a part is told (L-2026-11-57): the same narrator voice sounded monotone without a note and "really good" with
+# "tell it lively" - the difference was whether narration was directed at all, not the voice. The telling is decided
+# once per part from genre and audience, shown to the user, and shapes how narration is directed and rendered.
+TELLINGS = {
+    "calm": ("A quiet, intimate telling: a story meant to calm or send to sleep, a meditation, a sombre or very literary text. "
+             "The narrator's own voice carries the narration; direct a narration atom only where the story clearly turns."),
+    "natural": ("A natural reading: the narrator tells the story attentively in their own voice. Direct narration where the "
+                "storytelling shifts audibly (intensity 3 or more): a hush before a reveal, a rush of action, a change of scene."),
+    "lively": ("A storyteller performing for listeners, as fairy tales, children's stories, fables, adventures and humour are read "
+               "aloud. The narration moves with the story: direct every narration atom whose content changes the energy - suspense "
+               "slows and hushes, action quickens, a joke gets a smile in the voice, wonder opens up, a character's feeling colours the "
+               "sentence that reports it (intensity 2-3, 4 at the climax). Leave only plain connecting narration undirected. "
+               "Neighbouring passages should differ in pace and energy so the telling never settles into one tone."),
+    "performed": ("A theatrical telling: the narrator acts the story out, as in a radio play for children or broad comedy. Nearly every "
+                  "narration atom is directed, with wide contrasts in pace, loudness and colour (intensity 2-4)."),
+}
+TEMPOS = ("relaxed", "natural", "brisk", "heated")
+ENTRIES = ("latch", "overlap", "interrupt", "together")  # how a line comes in after the one before (mix.ENTRY_MS)
+
 
 # ── context blocks ───────────────────────────────────────────────────────
 
@@ -59,6 +78,9 @@ def work_context(work: dict, part: dict | None = None, *, earlier: int = 6) -> s
     for key, label in (("premise", "Premise"), ("style", "Tone and style"), ("narration", "Narration"), ("format", "Format"), ("notes", "Notes from the author")):
         if (bible.get(key) or "").strip():
             lines.append(f"{label}: {bible[key].strip()}")
+    telling = (part or {}).get("telling") or bible.get("telling")
+    if telling in TELLINGS:
+        lines.append(f"Telling: {telling}")
     cast = work.get("characters") or []
     if cast:
         lines.append("CAST SO FAR (id | name | role | who they are | how they speak):")
@@ -102,23 +124,28 @@ def atoms_block(atoms: list[dict], first: int = 0, last: int | None = None) -> s
 _UNDERSTAND_SHAPE = """"title": a short title for this part if it has none in the text, else "",
 "summary": 2-4 sentences: what happens (facts from the text only),
 "arc": 1-2 sentences: how mood and tension move through the part,
+"telling": {"mode": "calm" | "natural" | "lively" | "performed", "why": "one short sentence"},
 "work": {"premise": "...", "style": "tone and narrative style in one or two sentences", "narration": "who narrates and how the narration should sound"},
 "characters": [{"name": "...", "known_id": the id from CAST SO FAR if this is that character, else null,
    "aliases": ["other names used for them"], "role": "narrator" | "character" | "host" | "guest",
    "gender": "f" | "m" | "n", "age": "child" | "teen" | "young adult" | "adult" | "middle-aged" | "elderly" | "ageless",
    "description": "who they are and their temperament, in one or two sentences, grounded in the text",
    "delivery": "how they typically speak: one English sentence a voice director would give",
-   "voice_brief": "a voice for a voice designer, 40-80 English words: gender, age in words and a number, native language or accent, pitch, timbre and texture, typical pace and energy, personality. Describe the voice, not the plot.",
+   "voice_brief": "a voice for a voice designer, 40-80 English words: gender, age in words and a number, native language or accent, pitch and how much it moves, timbre and texture, typical pace and energy, personality. Describe the voice, not the plot. Only a character who is flat by nature gets a flat voice.",
    "range": 1.0 for a normally expressive person, down to 0.3 for a deliberately flat one (an android, a bored clerk),
    "evidence": "an exact short quote from the text that shows them"}],
 "updates": [{"id": a known cast id, "note": "what this part adds or changes about them (a fact or a development)", "evidence": "an exact short quote from this part"}],
-"scenes": [{"start": the number of the first atom of the scene, "title": "...", "mood": "two or three words", "direction": "one sentence of staging: energy, tempo, what the scene should feel like"}]"""
+"scenes": [{"start": the number of the first atom of the scene, "title": "...", "mood": "two or three words", "direction": "one sentence of staging: energy, tempo, what the scene should feel like",
+   "tempo": "relaxed" | "natural" | "brisk" | "heated" (how quickly people answer each other in this scene)}]"""
 
 _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST SO FAR, or the exact "name" of a character from your own list; "narrator" for narration),
    "r": "speech" | "narration" | "tag" | "heading" | "stage",
    "e": "one or two words for the emotion or attitude", "n": intensity 1-5,
    "d": "the direction for the speech model" (omit for neutral lines),
    "x": "whisper" | "laugh" | "cry" (an event, only where the text calls for one; omit otherwise),
+   "t": how this line comes in after the line before, only when it is not an ordinary turn:
+        "latch" (right on the last word, no pause), "overlap" (starts over the last words of the other speaker, who
+        finishes), "interrupt" (cuts the other speaker off; they stop), "together" (both speak at the same time) - omit otherwise,
    "c": your confidence in the speaker, 0-1 (omit when certain), "alt": "second most likely speaker" (only when c < 0.7),
    "say": "reading form" (only when the written form would be read aloud wrongly)}]"""
 
@@ -127,13 +154,31 @@ _COMMON_RULES = """- Work only from the text and the context given. Do not inven
 _UNDERSTAND_RULES = """- Reuse the ids of CAST SO FAR for characters that are already known; never rename or redescribe them - put new information in "updates". List in "characters" only people who speak in this part and are not in the cast yet (plus a narrator if the text has narration and the cast has none).
 - Every "evidence" must be an exact, short quote copied from this part's text.
 - A scene changes when place, time, or the dramatic situation changes. A short text is one scene.
+- "telling" decides how the part is told, from its genre, its audience and the author's notes:
+  calm = """ + TELLINGS["calm"] + """
+  natural = """ + TELLINGS["natural"] + """
+  lively = """ + TELLINGS["lively"] + """
+  performed = """ + TELLINGS["performed"] + """
+  Fairy tales, fables, children's stories, adventures and humorous stories are lively unless the author or the text asks for
+  quiet. A dry or deadpan style is still told with life: the dryness is in the timing, not in a flat voice. When you hesitate
+  between natural and lively for a story, choose lively. An author's note about the telling always wins.
+- "tempo" of a scene: how fast turns follow each other - relaxed (people take their time), natural, brisk (quick exchange,
+  banter), heated (an argument, panic: people do not wait for each other).
 - Be brief: this is a working note for a director, not an essay."""
 
 _LINE_RULES = """- Speakers: quotations (Q) and script lines (L) are spoken by a character; narration (N) by the narrator. A thought in quotation marks belongs to the thinking character. In a script the name in <angle brackets> is the speaker. Name a speaker by a cast id, or by the character's name exactly as listed.
 - Roles: "tag" for narration that only attributes speech ("said Alice.", "he asked."); narration that also tells something is "narration". "heading" for titles. "stage" for stage directions and anything that must not be read aloud - use what they say for the directions of the lines around them.
 - Directions: interpret each line in its context - the work's tone, the scene's dramaturgy, who the character is and what they feel right now. A reserved character can still shout when the moment demands it; a flat character stays flat. Use the narration around a line ("said Alice indignantly", "meekly replied") as direction for that line. Keep neighbouring lines of a scene coherent in energy, and let a scene build.
 - Write a direction the way the speech model can use it: the emotion or attitude first, then the overall prosody (pace, loudness, pitch, energy), at most about 18 words - "Indignant and firm, a quick sharp retort." or "Drowsy and soft, slow, barely any pitch movement." Do not give word-by-word acting notes ("land on 'three'", "a beat after 'only'"); the model cannot place them. The one exception: a word the text sets in CAPITALS for stress may be named once ("Stress 'plenty'.").
-- Narration ("N") normally gets no direction: the narrator's own voice carries it. Direct a narration atom only when the storytelling itself has to shift clearly (n 3 or more): a hush before a reveal, a rush of action.
+- Narration ("N") follows the part's TELLING (given above, or the one you decide): it says how much the narrator performs. Without a telling,
+  narration gets a direction only where the storytelling shifts clearly (n 3 or more).
+- Say what a delivery IS, not only what it avoids: "level pitch", "no emphasis", "matter-of-fact" alone give a flat take.
+  Understatement is a choice for a character who is understated, not a default for everybody.
+- Timing ("t"): real conversations do not wait politely. Use "interrupt" where a line breaks off with a dash and someone
+  else goes on, or the text says someone cuts in; "latch" for quick comebacks, eager answers and banter; "overlap" for
+  short reactions over the end of a line ("Yes!", "Mhm", "Exactly") and for impatient speakers; "together" only when the
+  text says two speak at once. Choose by situation and relationship: an argument and a panic have many, a formal or
+  hesitant conversation has few. Most turns stay ordinary - omit "t" there.
 - "say" is a reading form, not an edit: the same words, written so they are read aloud correctly (a roman numeral as a number word, an abbreviation spelled out). Never use it to improve the text.
 - Give every atom exactly one entry in "lines", in order. Do not skip atoms."""
 
@@ -162,15 +207,22 @@ def interpret_prompt(work: dict, part: dict, atoms: list[dict], first: int = 0, 
     blocks = [work_context(work, part)]
     if author_note.strip():
         blocks.append(f"THE AUTHOR'S NOTE FOR THIS PART: {author_note.strip()}")
+    chosen = part.get("telling") if part.get("telling_locked") else None
+    if chosen in TELLINGS:
+        blocks.append(f"THE TELLING OF THIS PART (chosen by the author, keep it): {chosen} - {TELLINGS[chosen]}")
     if understanding:
         blocks.append("YOUR UNDERSTANDING OF THIS PART:")
         blocks.append(f"Summary: {understanding.get('summary', '')}\nArc: {understanding.get('arc', '')}")
+        telling = chosen or understanding.get("telling")
+        if telling in TELLINGS and not chosen:
+            blocks.append(f"Telling: {telling} - {TELLINGS[telling]}")
         if understanding.get("characters"):
             blocks.append("New characters in this part (name | who | how they speak):\n" + "\n".join(
                 f"- {c.get('name')} | {c.get('description', '')} | {c.get('delivery', '')}" for c in understanding["characters"]))
         if understanding.get("scenes"):
             blocks.append("Scenes:\n" + "\n".join(
-                f"- from atom {s.get('start')}: {s.get('title', '')} ({s.get('mood', '')}) - {s.get('direction', '')}" for s in understanding["scenes"]))
+                f"- from atom {s.get('start')}: {s.get('title', '')} ({s.get('mood', '')}{', ' + s['tempo'] + ' tempo' if s.get('tempo') else ''}) - {s.get('direction', '')}"
+                for s in understanding["scenes"]))
     context_from = max(0, first - WINDOW_OVERLAP)
     if first > 0:
         blocks.append("THE ATOMS JUST BEFORE (context only, do not annotate):\n" + atoms_block(atoms, context_from, first))
@@ -246,14 +298,18 @@ def normalise_understanding(reply: dict, work: dict, source: str) -> dict:
         except (TypeError, ValueError):
             continue
         scenes.append({"start": max(0, start), "title": _clip(raw.get("title"), 80), "mood": _clip(raw.get("mood"), 60),
-                       "direction": _clip(raw.get("direction"), 300)})
+                       "direction": _clip(raw.get("direction"), 300),
+                       **({"tempo": raw["tempo"]} if raw.get("tempo") in TEMPOS else {})})
     scenes.sort(key=lambda s: s["start"])
     if not scenes:
         scenes = [{"start": 0, "title": "", "mood": "", "direction": ""}]
     scenes[0]["start"] = 0  # the first scene always opens the part
     proposal = reply.get("work") if isinstance(reply.get("work"), dict) else {}
+    raw_telling = reply.get("telling") if isinstance(reply.get("telling"), dict) else {"mode": reply.get("telling")}
+    telling = raw_telling.get("mode") if raw_telling.get("mode") in TELLINGS else ""
     return {
         "title": _clip(reply.get("title"), 120), "summary": _clip(reply.get("summary"), 700), "arc": _clip(reply.get("arc"), 400),
+        "telling": telling, "telling_why": _clip(raw_telling.get("why"), 240) if telling else "",
         "work": {key: _clip(proposal.get(key), 400) for key in ("premise", "style", "narration")},
         "characters": characters, "updates": updates, "scenes": scenes,
     }
@@ -296,6 +352,8 @@ def normalise_lines(reply: dict, atoms: list[dict], resolve) -> dict[int, dict]:
             annotation["confidence"] = 0.0
         if raw.get("x") in EVENTS and role == "speech":
             annotation["event"] = raw["x"]
+        if raw.get("t") in ENTRIES and role == "speech":
+            annotation["entry"] = raw["t"]
         say = _clip(raw.get("say"), 600)
         if say and close_reading(atom["text"], say):
             annotation["say"] = say
@@ -407,11 +465,18 @@ Rules:
   then pitch, timbre and texture in concrete physical words, then typical pace, rhythm and energy, then personality.
   Describe a voice, not a plot. Make the voices of one ensemble clearly distinct from each other in pitch, texture and pace.
   Do not ask for an imitation of a real person.
+- How much a voice moves is part of the voice and cannot be added later by direction. Describe the expressive range:
+  a storyteller of a lively tale, a child, an excitable or warm character gets a mobile pitch range and lively, varied
+  energy. "Narrow pitch range", "level pitch", "steady volume", "contained energy" belong only to characters who are flat
+  by nature (range below 0.6). Quiet, dry or reserved people still have a living voice: describe their restraint as
+  timing and warmth, not as a flat pitch.
+- The narrator's voice fits the work's telling: an engaging, animated storyteller with a warm, mobile voice for a lively
+  telling; a clear, attentive voice for a natural one; a calm, soft voice only for a calm telling.
 - An audition is what the new voice says when it is created, in the production's language: 250-320 characters of
   natural, characterful speech in the character's typical register (not their most extreme moment), written for the ear,
-  no stage directions, numbers written out. It becomes the voice's reference recording, so keep it in the tone the
-  character mostly speaks in.
-- The narrator of a book is a calm, clear storytelling voice unless the work says otherwise.
+  no stage directions, numbers written out. It becomes the voice's reference recording and the voice keeps its melody, so
+  give it natural life: a narrator tells a few sentences of a story with a small turn in them (a moment of suspense, a
+  smile); a character says something they care about. Never a flat list of facts.
 
 Return a JSON object:
 {"cast": [{"character": character id,
@@ -426,10 +491,10 @@ def cast_prompt(work: dict, wanted: list[dict], voices: list[dict], taken: set[s
     lines = [work_context(work), ""]
     if author_note.strip():
         lines.append(f"THE AUTHOR'S CASTING WISHES: {author_note.strip()}\n")
-    lines.append("CHARACTERS THAT NEED A VOICE (id | name | role | gender | age | who | how they speak | voice idea):")
+    lines.append("CHARACTERS THAT NEED A VOICE (id | name | role | gender | age | who | how they speak | voice idea | expressive range):")
     for c in wanted:
         lines.append(f"- {c['id']} | {c.get('name')} | {c.get('role')} | {c.get('gender') or '?'} | {c.get('age') or '?'} | "
-                     f"{c.get('description') or '-'} | {c.get('delivery') or '-'} | {c.get('voice_brief') or '-'}")
+                     f"{c.get('description') or '-'} | {c.get('delivery') or '-'} | {c.get('voice_brief') or '-'} | {float(c.get('range') or 1.0):.1f}")
     lines.append("")
     lines.append(f"SAVED VOICES (number | name | language | kind | description). Production language: {work.get('language')}.")
     for number, voice in enumerate(voices, start=1):
@@ -572,6 +637,13 @@ What you can change:
   the beat copied exactly from the line; the first beat starts at the line's first word. Two or three beats at most.
 - "retake": true - record the line again without changing anything (the author just wants another take).
 - "gap_ms": the pause before a line in milliseconds (100-3000), for timing notes.
+- "entry": how a line comes in after the line before - "latch" (no pause), "overlap" (over the other's last words, who
+  finishes), "interrupt" (cuts the other off: they stop), "together" (both at once), "normal" (back to an ordinary turn).
+  Add "entry_ms" (50-2500) for how far a line reaches into the one before. For "interrupt" the interrupted line usually
+  needs a direction that it breaks off (e.g. "...then breaks off abruptly mid-sentence, no falling cadence"), and if
+  the author wants it cut off earlier than the text does, give it a "say" that stops where it is cut off.
+- "telling": "calm" | "natural" | "lively" | "performed" when the note is about how the whole part is narrated
+  ("tell it more lively"); the narration lines that need it then get directions in "changes".
 - "say": a reading form when a word is mispronounced (same words, respelled for the ear).
 - "text": new wording - ONLY if the passage is marked "text may be edited" and the author asks for different words.
 - "scene": {"mood": "...", "direction": "..."} when the note is about the whole scene.
@@ -591,7 +663,7 @@ Rules:
 Return a JSON object:
 {"understanding": "one or two sentences: what you understood and what you will change",
  "changes": [{"id": line id, ...only the fields that change...}],
- "scene": {...} (optional), "characters": [...] (optional), "question": "..." (optional)}"""
+ "scene": {...} (optional), "characters": [...] (optional), "telling": "..." (optional), "question": "..." (optional)}"""
 
 
 def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope: str) -> str:
@@ -621,13 +693,16 @@ def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope:
             lines.append(f"SCENE {scene_id}: {scene.get('title', '')} | mood: {scene.get('mood', '')} | staging: {scene.get('direction', '')}")
     editable = "text may be edited" if not part.get("text_locked") else "the wording is the author's and must not change"
     lines.append(f"\nPASSAGE ({editable}). Lines marked > are the ones the author selected; the others are context you may also change if continuity needs it.")
-    lines.append("id | speaker | role | current direction (emotion, intensity) | text")
+    if part.get("telling") in TELLINGS:
+        lines.append(f"TELLING OF THE PART: {part['telling']}")
+    lines.append("id | speaker | role | current direction (emotion, intensity) | comes in | text")
     for k in range(window_first, window_last + 1):
         seg = segments[k]
         direction = seg.get("direction") or {}
         mark = ">" if (first <= k <= last) else " "
         current = f"{direction.get('instruct') or 'undirected'} ({direction.get('emotion') or 'neutral'}, {direction.get('intensity') or 1})"
-        lines.append(f"{mark} {seg['id']} | {seg.get('speaker') or '-'} | {seg.get('role')} | {current} | {seg['text']}")
+        entry = seg.get("entry") or "normal"
+        lines.append(f"{mark} {seg['id']} | {seg.get('speaker') or '-'} | {seg.get('role')} | {current} | {entry} | {seg['text']}")
     lines.append(f"\nTHE AUTHOR'S NOTE: {note.strip()}")
     return "\n".join(lines)
 
@@ -656,6 +731,12 @@ def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
             change.pop("direction", None)
         if raw.get("retake"):
             change["retake"] = True
+        if raw.get("entry") in (*ENTRIES, "normal"):
+            change["entry"] = None if raw["entry"] == "normal" else raw["entry"]
+            try:
+                change["entry_ms"] = min(2500, max(0, int(raw["entry_ms"]))) if raw.get("entry_ms") is not None else None
+            except (TypeError, ValueError):
+                change["entry_ms"] = None
         if raw.get("gap_ms") is not None:
             try:
                 change["gap_ms"] = min(4000, max(0, int(raw["gap_ms"])))
@@ -683,6 +764,7 @@ def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
         "understanding": _clip(reply.get("understanding"), 500), "changes": changes,
         "scene": {"mood": _clip(scene.get("mood"), 60), "direction": _clip(scene.get("direction"), 300)} if scene else None,
         "characters": characters, "question": _clip(reply.get("question"), 300),
+        "telling": reply.get("telling") if reply.get("telling") in TELLINGS else "",
     }
 
 

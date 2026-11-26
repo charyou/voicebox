@@ -20,6 +20,13 @@ REGISTER_DB = {"whisper": -6.5, "soft": -2.0, "sad": -1.0, "loud": 2.5, "shout":
 PIECE_ACTIVE_DB = -19.0  # active-speech level of the finished piece (about -16 LUFS for mono speech)
 LEAD_IN_S = 0.25
 LEAD_OUT_S = 0.6
+TEMPO_FACTOR = {"relaxed": 1.3, "natural": 1.0, "brisk": 0.7, "heated": 0.45}
+# How a line comes in after the one before (director.ENTRIES). The number is the default ``entry_ms``:
+# latch - the pause; overlap and interrupt - how far the line reaches back into the end of the one before;
+# together - the delay after the other line starts.
+ENTRY_MS = {"latch": 40, "overlap": 380, "interrupt": 220, "together": 0}
+INTERRUPT_HOLD_S = 0.14  # an interrupted voice runs on this long under the one that cuts in, then stops
+INTERRUPT_FADE_S = 0.06
 
 
 def active_db(samples, rate: int) -> float:
@@ -80,6 +87,9 @@ def gap_ms(previous: dict | None, current: dict, pace: float = 1.0) -> int:
         short = len(previous.get("text") or "") < 60 and len(current.get("text") or "") < 60
         both_speech = previous.get("role") == "speech" and current.get("role") == "speech"
         gap = 330 if (short and both_speech) else (430 if both_speech else 560)
+    if current.get("speaker") != previous.get("speaker") and current.get("scene") == previous.get("scene") \
+            and current.get("role") == "speech" and previous.get("role") == "speech":
+        gap = int(gap * TEMPO_FACTOR.get(current.get("tempo") or "", 1.0))  # a heated scene does not wait
     tail = (previous.get("text") or "").rstrip("\"'”’»« ")
     if tail.endswith(("—", "–", "-")) and previous.get("role") == "speech":
         gap = min(gap, 120)  # cut off mid-sentence: the next voice comes in at once
@@ -156,6 +166,7 @@ def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, l
     pieces, cues = [], []
     cursor = int(LEAD_IN_S * rate)
     previous = None
+    fade = max(1, int(INTERRUPT_FADE_S * rate))
     for item in items:
         samples = np.asarray(item["samples"], dtype=np.float32)
         if item["rate"] != rate:
@@ -168,14 +179,39 @@ def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, l
             continue
         gain = 10 ** ((target_db(item) - active_db(trimmed, rate)) / 20) if level else 1.0
         gain = float(min(gain, 10 ** (18 / 20)))  # never lift a near-silent take by more than 18 dB
-        gap = gap_ms(previous, item, pace)
-        cursor += int(gap / 1000 * rate)
-        pieces.append((cursor, trimmed * gain))
-        cues.append({"id": item["id"], "start": round(cursor / rate, 3), "end": round((cursor + len(trimmed)) / rate, 3),
+        entry = item.get("entry") if (pieces and item.get("entry") in ENTRY_MS) else None
+        if entry is None:
+            gap = gap_ms(previous, item, pace)
+            start = cursor + int(gap / 1000 * rate)
+        else:
+            # a line that comes in on, over or into the one before (dialogue dynamics, ADR-0011)
+            ms = ENTRY_MS[entry] if item.get("entry_ms") is None else max(0, int(item["entry_ms"]))
+            prev_start, prev_samples = pieces[-1]
+            prev_end = prev_start + len(prev_samples)
+            if entry == "latch":
+                start = prev_end + int(ms / 1000 * rate)
+            elif entry == "together":
+                start = prev_start + int(ms / 1000 * rate)
+            else:
+                start = prev_end - min(int(ms / 1000 * rate), int(0.85 * len(prev_samples)))
+                stop = start + int(INTERRUPT_HOLD_S * rate)
+                if entry == "interrupt" and stop < prev_end:
+                    # the interrupted voice stops shortly after the other cuts in, with a short fade, never a click
+                    kept = prev_samples[: stop - prev_start].copy()
+                    ramp = min(fade, len(kept))
+                    kept[len(kept) - ramp:] *= np.linspace(1.0, 0.0, ramp, dtype=np.float32)
+                    pieces[-1] = (prev_start, kept)
+                    cues[-1]["end"] = round(stop / rate, 3)
+                    cues[-1]["cut_off"] = True
+                    cursor = max(int(LEAD_IN_S * rate), *(s + len(x) for s, x in pieces))
+            gap = round((start - prev_end) / rate * 1000)
+        pieces.append((start, trimmed * gain))
+        cues.append({"id": item["id"], "start": round(start / rate, 3), "end": round((start + len(trimmed)) / rate, 3),
                      "gap_ms": gap, "gain_db": round(20 * float(np.log10(gain + 1e-9)), 1),
-                     "take_offset_s": round(cut_start / rate + offset, 3)})
-        cursor += len(trimmed)
+                     "take_offset_s": round(cut_start / rate + offset, 3), **({"entry": entry} if entry else {})})
+        cursor = max(cursor, start + len(trimmed))
         previous = item
+    cursor = max([cursor, *(s + len(x) for s, x in pieces)])
     total = cursor + int(LEAD_OUT_S * rate)
     out = np.zeros(total, dtype=np.float32)
     for start, samples in pieces:

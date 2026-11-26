@@ -920,3 +920,115 @@ def test_whispers_are_told_from_quiet_speech():
     laughed = sc.judge({"speech_s": 3.0, "finite": True}, "It has been on for an hour.", "Haha, it has been on for an hour.", "en", event="laugh")
     assert not any(r["code"] == "added_sound" for r in laughed["reasons"])  # the laugh was asked for
     assert mx.register_of({"event": "whisper", "instruct": "Secretive."}) == "whisper"
+
+
+# ── telling and dialogue timing (ADR-0011) ───────────────────────────────
+
+
+def _timing_work(narrator_kind: str = "designed") -> dict:
+    return {"id": "w", "language": "en", "settings": {}, "bible": {}, "characters": [
+        {"id": "narrator", "name": "Narrator", "role": "narrator", "voice": {"profile_id": "pn", "kind": narrator_kind}},
+        {"id": "ann", "name": "Ann", "role": "character", "voice": {"profile_id": "pa", "kind": "designed"}},
+        {"id": "ben", "name": "Ben", "role": "character", "voice": {"profile_id": "pb", "kind": "designed"}}]}
+
+
+def _seg(sid: str, speaker: str, role: str, text: str, **extra) -> dict:
+    return {"id": sid, "kind": "quote" if role == "speech" else "prose", "role": role, "speaker": speaker, "text": text,
+            "scene": "sc01", "paragraph": int(sid[1:]), "takes": [], "pick": None, **extra}
+
+
+def test_a_lively_telling_lets_the_narration_move():
+    work = _timing_work()
+    narration = _seg("s1", "narrator", "narration", "The wolf crept closer and closer to the little house.",
+                     direction={"emotion": "suspense", "intensity": 2, "instruct": "Hushed and slow, holding the suspense."})
+    part = {"segments": [narration], "telling": ""}
+    part["paths"] = doc.voice_paths(work, part)
+    assert part["paths"]["narrator"] == "identity"
+    assert doc.route(work, narration, part["paths"])["engine"] == doc.FAITHFUL_ENGINE  # light colour stays faithful
+    part["telling"] = "lively"
+    part["paths"] = doc.voice_paths(work, part, part["paths"])
+    assert part["paths"]["narrator"] == "storyteller"
+    plan = doc.route(work, narration, part["paths"])
+    assert plan["engine"] == doc.DIRECTED_ENGINE
+    assert "suspense" in plan["instruct"]
+    # a clone of a real recording keeps its identity path whatever the telling
+    cloned = _timing_work("cloned")
+    assert doc.voice_paths(cloned, part)["narrator"] == "identity"
+
+
+def test_the_director_decides_the_telling_and_the_timing():
+    reply = {"summary": "A fairy tale.", "telling": {"mode": "lively", "why": "A fairy tale read aloud."},
+             "scenes": [{"start": 0, "title": "At the door", "mood": "tense", "direction": "", "tempo": "heated"},
+                        {"start": 2, "title": "", "tempo": "frantic"}]}
+    understanding = director.normalise_understanding(reply, {"characters": []}, "text")
+    assert understanding["telling"] == "lively"
+    assert understanding["telling_why"]
+    assert understanding["scenes"][0]["tempo"] == "heated"
+    assert "tempo" not in understanding["scenes"][1]
+    atoms = [{"index": 0, "kind": "quote", "text": "“I only wanted—”"}, {"index": 1, "kind": "quote", "text": "“No!”"}]
+    lines = director.normalise_lines({"lines": [{"i": 0, "s": "ann", "r": "speech"}, {"i": 1, "s": "ben", "r": "speech", "t": "interrupt"},
+                                                {"i": 0, "t": "bogus"}]}, atoms, lambda name: name or None)
+    assert lines[1]["entry"] == "interrupt"
+    assert "entry" not in lines[0]
+    assert "telling" in director.interpret_instructions(True, True)
+    assert "\"t\"" in director.interpret_instructions(True, False)
+
+
+def test_an_interrupted_line_is_performed_as_broken_off():
+    work = _timing_work()
+    first = _seg("s1", "ann", "speech", "I only wanted to tell you that—")
+    second = _seg("s2", "ben", "speech", "Not now!")
+    third = _seg("s3", "ann", "speech", "Fine.")
+    part = {"segments": [first, second, third], "paths": {"ann": "directed", "ben": "directed"}}
+    before = doc.route(work, first, part["paths"])["instruct"]
+    assert doc.infer_interruptions(work, part) == 1
+    assert second["entry"] == "interrupt"
+    doc.sync_timing(work, part)
+    assert "broken_off" not in first  # an older part without timing keeps its takes
+    part["timing"] = 1
+    doc.sync_timing(work, part)
+    assert first["broken_off"]
+    assert not second.get("broken_off")
+    plan = doc.route(work, first, part["paths"])
+    assert plan["instruct"] != before
+    assert "breaks off" in plan["instruct"]
+
+
+def test_lines_come_in_on_over_and_into_each_other():
+    rate = 24000
+    long_take, _ = sc.read_wav(speech("A fairly long line that somebody will cut off in the middle."))
+    short_take, _ = sc.read_wav(speech("Wait!"))
+
+    def items(entry=None, entry_ms=None, tempo=None):
+        return [{"id": "a", "samples": long_take, "rate": rate, "speaker": "ann", "role": "speech", "paragraph": 0, "scene": "sc01", "text": "x" * 80},
+                {"id": "b", "samples": short_take, "rate": rate, "speaker": "ben", "role": "speech", "paragraph": 1, "scene": "sc01", "text": "Wait!",
+                 "entry": entry, "entry_ms": entry_ms, "tempo": tempo}]
+
+    _, _, plain = mx.assemble(items())
+    assert plain[1]["gap_ms"] > 300
+    assert "entry" not in plain[1]
+    _, _, heated = mx.assemble(items(tempo="heated"))
+    assert heated[1]["gap_ms"] < plain[1]["gap_ms"]
+    _, _, latch = mx.assemble(items("latch"))
+    assert latch[1]["gap_ms"] == 40
+    _, _, overlap = mx.assemble(items("overlap"))
+    assert overlap[1]["start"] < overlap[0]["end"]
+    assert overlap[1]["gap_ms"] < 0
+    assert not overlap[0].get("cut_off")
+    audio_cut, _, interrupt = mx.assemble(items("interrupt", 900))
+    assert interrupt[0]["cut_off"]
+    assert interrupt[0]["end"] < plain[0]["end"]
+    assert abs(interrupt[0]["end"] - interrupt[1]["start"] - mx.INTERRUPT_HOLD_S) < 0.01
+    _, _, together = mx.assemble(items("together"))
+    assert together[1]["start"] == together[0]["start"]
+    assert len(audio_cut) < len(mx.assemble(items())[0])
+
+
+def test_older_parts_keep_their_mix_signature():
+    work = _timing_work()
+    seg = _seg("s1", "ann", "speech", "Hello.", pick="g1")
+    part = {"segments": [seg], "scenes": [{"id": "sc01"}]}
+    old = st.fingerprint([("s1", "g1", None, None, None)], 1.0)
+    assert doc.cut_signature(work, part) == old
+    seg["entry"] = "latch"
+    assert doc.cut_signature(work, part) != old

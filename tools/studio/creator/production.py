@@ -217,11 +217,19 @@ class Flows:
             target_part["text"] = normalised
             target_part["new_characters"] = []
             created.extend(doc.add_characters(target_work, target_part, understanding.get("characters", [])))
+            # the telling is known before the voices are cast: a lively tale needs a storyteller who can move
+            if understanding.get("telling") and not target_part.get("telling_locked"):
+                target_part["telling"], target_part["telling_why"] = understanding["telling"], understanding.get("telling_why", "")
+            bible = target_work.setdefault("bible", {})
+            if understanding.get("telling") and not bible.get("telling"):
+                bible["telling"] = target_part.get("telling") or understanding["telling"]
 
         self.store.update_both(work_id, part_id, change)
         if created:
             names = [st.character(self.store.work(work_id), c)["name"] for c in created]
             job.log("New in this part: " + ", ".join(names) + ".")
+        if understanding.get("telling"):
+            job.log(f"Told {understanding['telling']}" + (f": {understanding['telling_why']}" if understanding.get("telling_why") else "."))
         return atom_dicts, understanding
 
     def direct(self, job: Job, work_id: str, part_id: str, atom_dicts: list[dict], understanding: dict, note: str = "") -> None:
@@ -970,6 +978,7 @@ class Flows:
             job.progress("cut", "Mixing the piece")
         items, by_id = [], {}
         stage_pause = 0
+        tempo = {s["id"]: s.get("tempo") for s in part.get("scenes", [])}
         for seg in part["segments"]:
             if seg.get("role") == "stage":
                 stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
@@ -985,7 +994,8 @@ class Flows:
             items.append({"id": seg["id"], "samples": samples, "rate": rate, "speaker": seg.get("speaker"), "role": seg.get("role"),
                           "paragraph": seg.get("paragraph"), "scene": seg.get("scene"), "text": seg.get("text"),
                           "register": mx.register_of(seg.get("direction")), "gap_ms": seg.get("gap_ms"),
-                          "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause})
+                          "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause,
+                          "entry": seg.get("entry"), "entry_ms": seg.get("entry_ms"), "tempo": tempo.get(seg.get("scene"))})
             stage_pause = 0
             by_id[seg["id"]] = (seg, take)
         if not items:

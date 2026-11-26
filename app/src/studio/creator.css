@@ -324,3 +324,9 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
   .cr-director { bottom: -34px; }
   .cr-form-grid { grid-template-columns: 1fr; }
 }
+
+/* dialogue timing and telling (ADR-0011) */
+.cr-timing { display: inline-flex; gap: 6px; font-size: 10.5px; }
+.cr-timing i { font-style: normal; padding: 0 7px; border-radius: 999px; border: 1px solid var(--studio-border); color: var(--studio-muted); }
+.cr-tempo { font-size: 11px; padding: 1px 6px; height: auto; background: transparent; color: var(--studio-muted); border: 1px solid var(--studio-border); border-radius: 999px; }
+.cr-telling { flex-wrap: wrap; }

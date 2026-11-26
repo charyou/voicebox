@@ -12,6 +12,24 @@ export type SegmentRole = 'speech' | 'narration' | 'tag' | 'heading' | 'stage';
 export type SegmentStateName = 'silent' | 'unvoiced' | 'missing' | 'pending' | 'stale' | 'ok';
 
 export type ExpressiveEvent = 'whisper' | 'laugh' | 'cry';
+export type Telling = 'calm' | 'natural' | 'lively' | 'performed';
+export type Entry = 'latch' | 'overlap' | 'interrupt' | 'together';
+export type Tempo = 'relaxed' | 'natural' | 'brisk' | 'heated';
+
+export const TELLING_LABELS: Record<Telling, { label: string; hint: string }> = {
+  calm: { label: 'Calm', hint: 'Quiet and intimate: the narrator stays in their own voice.' },
+  natural: { label: 'Natural', hint: 'An attentive reading: direction where the story clearly shifts.' },
+  lively: { label: 'Lively', hint: 'A storyteller performing for listeners: the narration moves with the story.' },
+  performed: { label: 'Performed', hint: 'Theatrical: the narrator acts the story out.' },
+};
+/** How a line comes in, in the words of the inspector; `ms` is the default and what the number means. */
+export const ENTRY_LABELS: Record<Entry, { label: string; chip: string; ms: number; unit: string }> = {
+  latch: { label: 'Right on the last word', chip: 'right on', ms: 40, unit: 'pause (ms)' },
+  overlap: { label: 'Over the end of the line before', chip: 'overlaps', ms: 380, unit: 'overlap (ms)' },
+  interrupt: { label: 'Cuts the line before off', chip: 'cuts in', ms: 220, unit: 'cuts in (ms before its end)' },
+  together: { label: 'At the same time', chip: 'together', ms: 0, unit: 'delay (ms)' },
+};
+export const TEMPO_LABELS: Record<Tempo, string> = { relaxed: 'relaxed', natural: 'natural', brisk: 'brisk', heated: 'heated' };
 
 export interface Direction {
   emotion?: string;
@@ -66,6 +84,11 @@ export interface Segment {
   locked?: string[];
   silent?: boolean;
   gap_ms?: number | null;
+  /** How the line comes in after the one before (latch, overlap, interrupt, together); null: an ordinary turn. */
+  entry?: Entry | null;
+  entry_ms?: number | null;
+  /** Someone interrupts this line: it is performed as broken off. */
+  broken_off?: boolean;
   edited?: boolean;
   takes: Take[];
   pick: string | null;
@@ -78,6 +101,7 @@ export interface Scene {
   title: string;
   mood: string;
   direction: string;
+  tempo?: Tempo;
 }
 
 export interface CutRecord {
@@ -115,6 +139,10 @@ export interface Part {
   brief?: string;
   writer_notes?: string;
   needs_interpretation?: boolean;
+  /** How the part is told; decided by the assistant unless the author chose it (`telling_locked`). */
+  telling?: Telling | '';
+  telling_why?: string;
+  telling_locked?: boolean;
   scenes: Scene[];
   segments: Segment[];
   cuts: CutRecord[];
@@ -227,6 +255,8 @@ export interface PlanChange {
   beats?: Array<{ start: string; direction: Direction }>;
   retake?: boolean;
   gap_ms?: number;
+  entry?: Entry | null;
+  entry_ms?: number | null;
   say?: string;
   text?: string;
 }
@@ -239,6 +269,7 @@ export interface RevisionPlan {
   characters?: Array<{ id: string; delivery?: string; description?: string }>;
   question?: string;
   note?: string;
+  telling?: Telling | '';
 }
 
 export interface SavedVoice {
@@ -561,6 +592,7 @@ export function describeChange(change: PlanChange, names: Record<string, string>
   if (change.text) parts.push('new wording');
   if (change.say) parts.push(`read as “${change.say}”`);
   if (change.gap_ms != null) parts.push(`pause ${change.gap_ms} ms before`);
+  if (change.entry !== undefined) parts.push(change.entry ? ENTRY_LABELS[change.entry].label.toLowerCase() : 'an ordinary turn');
   if (change.retake && !parts.length) parts.push('record again');
   return parts.join(' · ');
 }
