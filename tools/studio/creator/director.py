@@ -59,8 +59,10 @@ TELLINGS = {
     "lively": ("A storyteller performing for listeners, as fairy tales, children's stories, fables, adventures and humour are read "
                "aloud. The narration moves with the story: direct every narration atom whose content changes the energy - suspense "
                "slows and hushes, action quickens, a joke gets a smile in the voice, wonder opens up, a character's feeling colours the "
-               "sentence that reports it (intensity 2-3, 4 at the climax). Leave only plain connecting narration undirected. "
-               "Neighbouring passages should differ in pace and energy so the telling never settles into one tone."),
+               "sentence that reports it (intensity 2-3, 4 at the climax). Leave plain connecting narration and short factual "
+               "sentences undirected. Neighbouring passages should differ in pace and energy so the telling never settles into one "
+               "tone. Direct attitude, tempo and energy, not melody: pitch shapes ('a downward finish', 'lilting', 'rising at the "
+               "end') come out as odd stress (L-2026-11-60)."),
     "performed": ("A theatrical telling: the narrator acts the story out, as in a radio play for children or broad comedy. Nearly every "
                   "narration atom is directed, with wide contrasts in pace, loudness and colour (intensity 2-4)."),
 }

@@ -1949,6 +1949,26 @@ available (his first pasted text is in L-2026-11-54).
 
 **Status.** implemented · technically tested.
 
+## L-2026-11-60 · The owner heard the lively telling: better as a whole, overdone in places — pitch shapes read as odd stress
+
+**Finding.** Blind A/B `creator-telling-lively` (the owner, 2026-11-26): the first minute as a whole went to the
+new *lively* interpretation; single narration passages 5 of 8 to *lively*. Overall verdict "promising — definitely
+better, partly a bit overdone". Notes: one lively take "seems broken, oddly stressed"; another "oddly stressed in
+places, much more dynamic, a bit too much, but the better direction". The three lost passages are short factual
+narration sentences directed at intensity 2 whose direction prescribed a melody ("easing into a plain downward
+finish", "lightly lilting, with the cadence of a fairy tale", "room at the end").
+
+**Change.** `TELLINGS["lively"]`: leave short factual sentences undirected; direct attitude, tempo and energy, not
+pitch shapes. The storyteller path and the decision for *lively* stay.
+
+**Evidence.** `data/studio-lab/feedback/creator-telling-lively.jsonl` (13 events, sides recorded);
+`backend/tests/results/expressive/creator-telling-20261126/experiment.json` (the directions of every take).
+
+**Scope.** One listener, one part, eight passages; the melody hypothesis is a reading of three losses, not tested.
+The change has not been rendered or heard yet.
+
+**Status.** heard once · direction kept · refinement not listened.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what
