@@ -330,3 +330,10 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 .cr-timing i { font-style: normal; padding: 0 7px; border-radius: 999px; border: 1px solid var(--studio-border); color: var(--studio-muted); }
 .cr-tempo { font-size: 11px; padding: 1px 6px; height: auto; background: transparent; color: var(--studio-muted); border: 1px solid var(--studio-border); border-radius: 999px; }
 .cr-telling { flex-wrap: wrap; }
+
+/* intake review */
+.cr-intake-items { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.cr-intake-items li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 12px; padding: 6px 8px; border: 1px solid var(--studio-border); border-radius: 8px; }
+.cr-intake-items li.kept { opacity: .7; }
+.cr-intake-items small { display: block; color: var(--studio-subtle); font-size: 10.5px; }
+.cr-intake-items q { font-family: var(--studio-mono, monospace); }

@@ -134,9 +134,20 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
 
     # keep what exists
     previous = {(s["start"], s["end"]): s for s in part.get("segments", []) if not s.get("edited")}
+    # a tidied or edited text moves the spans: a passage whose words are unchanged is still the same passage
+    by_text: dict[str, list[dict]] = {}
+    for s in part.get("segments", []):
+        if not s.get("edited") and s.get("takes"):
+            by_text.setdefault(" ".join((s.get("text") or "").split()), []).append(s)
+    used: set[str] = set()
     segments: list[dict] = []
     for entry in raw:
         old = previous.get((entry["start"], entry["end"]))
+        if old is None or old["id"] in used:
+            candidates = [s for s in by_text.get(" ".join(source[entry["start"]: entry["end"]].split()), []) if s["id"] not in used]
+            old = candidates[0] if candidates else None
+        if old is not None:
+            used.add(old["id"])
         if old is not None:
             seg = old
             locked = set(seg.get("locked") or [])

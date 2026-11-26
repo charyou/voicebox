@@ -727,6 +727,7 @@ def _backend_control_handler(
                 elif len(tail) == 1 and method == "POST":
                     actions = {
                         "interpret": lambda: service.interpret(work, part, body()),
+                        "tidy": lambda: service.tidy(work, part, body()),
                         "rewrite": lambda: service.rewrite(work, part, body()),
                         "produce": lambda: service.produce(work, part, body()),
                         "cut": lambda: service.recut(work, part),

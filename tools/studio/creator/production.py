@@ -21,6 +21,7 @@ from typing import Any
 
 from . import director
 from . import document as doc
+from . import intake as ik
 from . import mix as mx
 from . import screen as sc
 from . import store as st
@@ -193,13 +194,60 @@ class Flows:
         job.log(f"Script written: {len(written['text'].split())} words.")
         job.result(writer_notes=written["notes"])
 
+    # ── intake ───────────────────────────────────────────────────────────
+    def tidy(self, job: Job, work_id: str, part_id: str, *, note: str = "", keep: list[str] | None = None, recipe: list[dict] | None = None,
+             always: bool = False) -> dict:
+        """Tidy an imported text (``intake``): page furniture, split words, broken lines, other ways of writing speakers.
+        The words never change; what is not certain is listed for review. The raw text stays in ``part["source"]``.
+        Without ``always`` a text the diagnosis finds tidy is left alone and nobody is asked."""
+        part = self.store.part(work_id, part_id)
+        source = part.get("source") or part.get("text") or ""
+        if not source.strip():
+            return {}
+        previous = part.get("intake") or {}
+        if keep is None:
+            keep = list(previous.get("keep") or [])
+        if recipe is None and keep and previous.get("recipe") is not None and not note.strip():
+            recipe = previous["recipe"]  # a reverted item: the same recipe, one exception more
+        diagnosis = ik.diagnose(source)
+        if not always and not ik.needs_tidying(diagnosis) and recipe is None:
+            return {}
+        job.progress("tidy", "Tidying the imported text")
+        assistant = self.assistant if self.assistant.status()["ready"] else None
+        record = ik.tidy(source, assistant=assistant, note=note, keep=keep, recipe=recipe,
+                         shape=previous.get("shape") or "auto", ask=bool(note.strip()))
+        cleaned = record.pop("text")
+        changed = {"n": False}
+
+        def change(target: dict) -> None:
+            target.setdefault("source", source)
+            if cleaned != target.get("text"):
+                changed["n"] = True
+                target["text"] = cleaned
+                if target.get("segments"):
+                    target["needs_interpretation"] = True
+            target["intake"] = {**record, "at": st.now(), "note": note.strip()[:300]}
+
+        self.store.update_part(work_id, part_id, change)
+        summary = record.get("summary") or {}
+        words = {"drop_lines": "lines removed", "join_hyphenated": "split words joined", "unwrap": "line breaks joined",
+                 "speaker_lines": "speakers recognised", "clean_characters": "invisible characters removed", "replace": "layout fixes"}
+        done = ", ".join(f"{n} {words.get(op, op)}" for op, n in summary.items())
+        review = sum(1 for item in record.get("items", []) if not item.get("sure"))
+        job.log(f"Text tidied: {done or 'nothing to change'}" + (f"; {review} to check" if review else "") + "."
+                + (f" {len(record['rejected'])} rule{'s' if len(record['rejected']) != 1 else ''} rejected because it would change words." if record.get("rejected") else ""))
+        self.store.log(work_id, "part.tidied", {"part": part_id, "by": record.get("by"), "summary": summary, "review": review,
+                                                "rejected": len(record.get("rejected") or [])}, by="assistant" if record.get("by") == "assistant" else "system")
+        return {"changed": changed["n"], "summary": summary, "review": review}
+
     # ── interpret ────────────────────────────────────────────────────────
     def understand(self, job: Job, work_id: str, part_id: str, note: str = "") -> tuple[list[dict], dict]:
         """Phase 1: read the part, add its new characters to the cast. Returns the atoms and the understanding."""
         work, part = self.store.work(work_id), self.store.part(work_id, part_id)
         if not (part.get("text") or "").strip():
             raise st.CreatorError("There is no text to interpret yet.", 400)
-        normalised, atoms = tx.atomize(part["text"])
+        shape = (part.get("intake") or {}).get("shape")
+        normalised, atoms = tx.atomize(part["text"], shape if shape in {"script", "prose"} else "auto")
         atom_dicts = [atom.as_dict() for atom in atoms]
         part["text"] = normalised
         job.progress("interpret", f"Understanding {len(atom_dicts)} passages")

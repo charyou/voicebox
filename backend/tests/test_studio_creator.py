@@ -31,7 +31,7 @@ def _package():
         sys.modules[name] = module
         spec.loader.exec_module(module)
     return {part: importlib.import_module(f"{name}.{part}") for part in
-            ("text", "store", "document", "director", "screen", "mix", "exports", "service", "production", "llm", "voicebox")}
+            ("text", "store", "document", "director", "screen", "mix", "exports", "service", "production", "llm", "voicebox", "intake")}
 
 
 C = _package()
@@ -189,6 +189,13 @@ class FakeAssistant:
                     cast.append({"character": character, "use": None, "design": {"brief": f"A distinct voice for {character}, about forty, warm and dry.",
                                                                                  "audition": "Well now, this is a line long enough to become a voice, said with some character and a pause."}, "why": "new"})
             return {"cast": cast}
+        if task == "tidy":
+            self.tidy_prompts = [*getattr(self, "tidy_prompts", []), prompt]
+            if "PROBLEMS" in prompt:  # the repair round: the word-changing rule is gone
+                return {"recipe": [{"op": "drop_lines", "pattern": r"^\s*\d+\s*$", "why": "page numbers"}, {"op": "drop_lines", "pattern": "^The Queen's Garden$", "why": "running head"}, {"op": "join_hyphenated"},
+                                   {"op": "unwrap"}], "shape": "prose", "notes": "Removed page numbers and joined split words."}
+            return {"recipe": [{"op": "drop_lines", "pattern": r"^\s*\d+\s*$"}, {"op": "replace", "pattern": "Queen", "with": "King"},
+                               {"op": "join_hyphenated"}, {"op": "unwrap"}], "shape": "prose"}
         if task == "write":
             return {"title": "The Kettle", "kind": "podcast", "notes": "Kept it short.",
                     "text": "# Cold open\n\nHOST: Welcome back to Small Hours. Tonight, a kettle.\n(the kettle starts to whistle)\nMIRA: Is it supposed to do that?\nHOST: It has opinions, Mira. Let it speak."}
@@ -304,8 +311,8 @@ def test_long_narration_is_cut_at_sentences():
 def test_reading_form_keeps_the_words_and_drops_what_is_not_spoken():
     assert tx.spoken_text("'There's PLENTY of room!'", "quote") == "There's plenty of room!"
     assert tx.spoken_text("'Have some wine,'", "quote") == "Have some wine."
-    assert tx.spoken_text("a large arm–chair at one end", "prose") == "a large arm-chair at one end"  # noqa: RUF001 - the typographic character is the test input
-    assert tx.spoken_text("'I do,' at least—at least I mean", "prose").count("–") == 1  # noqa: RUF001 - the typographic character is the test input
+    assert tx.spoken_text("a large arm\u2013chair at one end", "prose") == "a large arm-chair at one end"
+    assert tx.spoken_text("'I do,' at least—at least I mean", "prose").count("\u2013") == 1
     assert tx.spoken_text("CHAPTER VII: A MAD TEA-PARTY", "heading") == "Chapter VII: A Mad Tea-Party"
     assert tx.emphasised_words("It was the BEST butter, said the BBC on TV") == ["BEST", "BBC"]
     assert tx.detect_language("Das ist nicht der Weg, und er weiß es.") == "de"
@@ -343,7 +350,7 @@ def test_hard_wrapped_text_with_untidy_quotes_is_read_as_paragraphs():
     import textwrap
 
     paragraphs = [
-        "Chapter 1 – The Lamp.",  # noqa: RUF001 (a book's own dash)
+        "Chapter 1 \u2013 The Lamp.",
         "Mr. Hale lived at number nine, and he was proud to say that nothing unusual had ever happened there, thank you very much.",
         'One evening the lamp in the hall went out. "Not again,” said Mr. Hale, who disliked surprises. "It was new in March.”',
         "“Then it is not the lamp,” said his wife. She had been waiting for this for some time, and she was not at all sorry.",
@@ -701,7 +708,7 @@ def test_json_replies_are_extracted_and_repaired():
 
 
 def test_evidence_and_reading_forms_are_checked():
-    assert director._quote_occurs("she sat down in a large arm", "and she sat down in a large arm–chair")  # noqa: RUF001 - the typographic character is the test input
+    assert director._quote_occurs("she sat down in a large arm", "and she sat down in a large arm\u2013chair")
     assert not director._quote_occurs("Alice flew away", "Alice sat down")
     assert director.close_reading("CHAPTER VII: A MAD TEA-PARTY", "Chapter seven: A Mad Tea-Party")
     assert not director.close_reading("'Have some wine,'", "Would you care for a glass of something stronger, my dear?")
@@ -1032,3 +1039,103 @@ def test_older_parts_keep_their_mix_signature():
     assert doc.cut_signature(work, part) == old
     seg["entry"] = "latch"
     assert doc.cut_signature(work, part) != old
+
+
+# ── intake: untidy imported text (ADR-0011) ──────────────────────────────
+
+ik = C["intake"]
+
+PDF_PASTE = """THE QUEEN'S GARDEN
+It was a fine morning in the garden, and the Queen had decided that every
+rose would be painted before noon, whatever the gardeners said about the weath-
+er or the paint. The gardeners, who had painted roses before, did not ar-
+gue. They had learned that arguing took longer than painting.
+12
+The Queen's Garden
+"Who planted white roses?" asked the Queen, and nobody answered her for a
+long time. Then the smallest gardener stepped forward.
+13
+The Queen's Garden
+"We did, Your Majesty," he said. "We meant well."
+"Meaning well," said the Queen, "is not a colour."
+14
+The Queen's Garden
+"""
+
+
+def test_an_untidy_paste_is_tidied_without_changing_a_word():
+    diagnosis = ik.diagnose(PDF_PASTE)
+    codes = {issue["code"] for issue in diagnosis["issues"]}
+    assert {"page_numbers", "running_lines", "hyphenation"} <= codes
+    record = ik.tidy(PDF_PASTE)
+    text = record["text"]
+    assert "weather" in text
+    assert "argue" in text
+    assert "12" not in text
+    assert text.count("The Queen's Garden") == 0
+    assert "every rose" in text  # a line broken mid-sentence runs on
+    assert text.startswith("THE QUEEN'S GARDEN\n\n")  # the title is its own paragraph
+    # the words of the text are exactly the words of the paste, minus the page furniture
+    furniture = {"12", "13", "14", "The Queen's Garden"}
+    kept_lines = "\n".join(line for line in PDF_PASTE.split("\n") if line.strip() not in furniture)
+    assert ik.letters(text) == ik.letters(kept_lines)
+    # running heads hold words: they are listed for review; a split word without evidence too
+    assert any(item["op"] == "drop_lines" and not item["sure"] for item in record["items"])
+    _, atoms = tx.atomize(text)
+    assert [a.text for a in atoms if a.kind == "quote"][:2] == ["\"Who planted white roses?\"", "\"We did, Your Majesty,\""]
+
+
+def test_a_rule_that_would_change_a_word_is_rejected():
+    result = ik.run("The Queen said no.\nThe King said yes.", [{"op": "replace", "pattern": "Queen", "with": "King"}])
+    assert result["text"] == "The Queen said no.\nThe King said yes."
+    assert "would change the words" in result["rejected"][0]["reason"]
+    greedy = ik.run("A line.\nAnother line of the story.\n", [{"op": "drop_lines", "pattern": "line"}])
+    assert greedy["rejected"]
+    assert "Another line" in greedy["text"]
+    recipe, problems = ik.normalise_recipe([{"op": "speaker_lines", "pattern": "^(\\w+):"}, {"op": "format_disk"}, {"op": "drop_lines", "pattern": "("}])
+    assert recipe == []
+    assert len(problems) == 3
+
+
+def test_speakers_written_another_way_become_script_lines():
+    screenplay = "ANNA\nDid you hear that?\n\nBEN (whispering)\nIt was the wind.\nOnly the wind.\n\nANNA\nThe wind does not knock.\n\nBEN\nSometimes it does.\n"
+    record = ik.tidy(screenplay)
+    assert record["shape"] == "script"
+    _, atoms = tx.atomize(record["text"], "script")
+    lines = [(a.speaker_hint, a.aside, a.text) for a in atoms if a.kind == "line"]
+    assert lines[1] == ("BEN", "whispering", "It was the wind. Only the wind.")
+    assert len(lines) == 4
+    dashed = ik.tidy("Anna \u2013 Where were you?\nBen \u2013 Outside.\nAnna \u2013 All night?\nBen \u2013 All night.\n")
+    assert dashed["text"].split("\n")[0] == "Anna: Where were you?"
+    # a hyphen before a new speaker is an interruption, not a split word
+    interrupted = ik.run("ANNA: I only wanted-\nBEN: No.", [{"op": "join_hyphenated"}])
+    assert interrupted["text"] == "ANNA: I only wanted-\nBEN: No."
+
+
+def test_the_assistant_writes_the_recipe_and_repairs_it(creator):
+    created = creator.create({"text": PDF_PASTE, "auto": False})
+    wait_for(creator, created["job"])
+    part = creator.part(created["work_id"], created["part_id"])["part"]
+    intake = part["intake"]
+    assert intake["by"] == "assistant"
+    assert intake["notes"]
+    assert part["source"] == PDF_PASTE
+    assert "PROBLEMS" in creator.assistant.tidy_prompts[-1]  # the rejected rule went back with the program's reason
+    assert "King" not in part["text"]
+    assert part["coverage"]["ok"]
+    assert "weath-" not in " ".join(s["text"] for s in part["segments"])
+    # the author keeps a removed line: the recipe runs again with that exception, words unchanged otherwise
+    item = next(i for i in intake["items"] if i["op"] == "drop_lines")
+    wait_for(creator, creator.tidy(created["work_id"], created["part_id"], {"keep": [item["key"]]})["job"])
+    again = creator.part(created["work_id"], created["part_id"])["part"]
+    assert again["text"].count("The Queen's Garden") == 1
+    assert again["needs_interpretation"]
+    assert any(i["kept"] for i in again["intake"]["items"])
+
+
+def test_a_tidy_text_is_left_alone(creator):
+    created = creator.create({"text": "ALICE: Hello there.\nHATTER: No room! No room!\nALICE: There's plenty of room.", "auto": False})
+    wait_for(creator, created["job"])
+    part = creator.part(created["work_id"], created["part_id"])["part"]
+    assert "intake" not in part
+    assert not getattr(creator.assistant, "tidy_prompts", [])

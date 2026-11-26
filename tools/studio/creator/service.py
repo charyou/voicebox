@@ -84,7 +84,8 @@ class Creator:
         ``{"text"? , "premise"?, "work_id"?, "title"?, "kind"?, "language"?, "minutes"?, "note"?, "auto": bool}``.
         ``auto`` produces audio without stopping for review; otherwise the pipeline stops after the casting proposal.
         """
-        text = tx.normalise(str(payload.get("text") or ""))
+        raw = str(payload.get("text") or "")
+        text = tx.normalise(raw)
         premise = str(payload.get("premise") or "").strip()
         if not text and not premise:
             raise st.CreatorError("Paste a text or describe an idea first.", 400)
@@ -110,6 +111,8 @@ class Creator:
         part = self.store.create_part(work["id"], part_title, text, origin="imported" if text else "written", kind=part_kind)
         if premise:
             self.store.update_part(work["id"], part["id"], lambda p: p.update({"brief": premise}))
+        if text:
+            self.store.update_part(work["id"], part["id"], lambda p: p.update({"source": raw.replace("\r\n", "\n")}))
         job = self.pipeline(work["id"], part["id"], write=bool(premise and not text), premise=premise, auto=bool(payload.get("auto")),
                             minutes=float(payload.get("minutes") or 3), note=str(payload.get("note") or ""), kind=kind)
         return {"work_id": work["id"], "part_id": part["id"], **job}
@@ -121,6 +124,9 @@ class Creator:
                 self.flows.write(job, work_id, part_id, premise, kind=kind, minutes=minutes, note=note)
                 job.check()
             if interpret:
+                if not write and self.store.part(work_id, part_id).get("origin") == "imported":
+                    self.flows.tidy(job, work_id, part_id)  # an untidy paste is tidied before anybody reads it
+                    job.check()
                 self.flows.interpret(job, work_id, part_id, note=note, cast=True)
             else:
                 self.flows.cast(job, work_id)
@@ -333,6 +339,16 @@ class Creator:
     def interpret(self, work_id: str, part_id: str, payload: dict) -> dict:
         note = str(payload.get("note") or "")
         return {"job": self.jobs.start("interpret", "Interpret", lambda job: self.flows.interpret(job, work_id, part_id, note), work_id=work_id, part_id=part_id)}
+
+    def tidy(self, work_id: str, part_id: str, payload: dict) -> dict:
+        """Tidy the imported text again: ``{"note"?, "keep"?: [item keys], "recipe"?: [...]}``. The words never change;
+        a part that was interpreted already is marked for interpretation when its text changed."""
+        keep = [str(k) for k in payload["keep"]] if isinstance(payload.get("keep"), list) else None
+        recipe = payload.get("recipe") if isinstance(payload.get("recipe"), list) else None
+        note = str(payload.get("note") or "")
+        return {"job": self.jobs.start("tidy", "Tidy the text", lambda job: job.result(**self.flows.tidy(job, work_id, part_id, note=note, keep=keep,
+                                                                                                          recipe=recipe, always=True)),
+                                       work_id=work_id, part_id=part_id)}
 
     def rewrite(self, work_id: str, part_id: str, payload: dict) -> dict:
         """Write again from the premise with a note ("shorter", "more banter"); the cast is kept, the audio is not."""

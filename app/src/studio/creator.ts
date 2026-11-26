@@ -125,6 +125,34 @@ export interface PartCounts {
   follow_up?: number;
 }
 
+/** A change the intake made that is not certain, or that removed words (`tools/studio/creator/intake.py`). */
+export interface IntakeItem {
+  key: string;
+  op: 'drop_lines' | 'join_hyphenated';
+  before: string;
+  after: string;
+  context: string;
+  sure: boolean;
+  /** The author chose the original (a removed line) or the other form (a split word). */
+  kept: boolean;
+  alternative?: string;
+  why?: string;
+}
+
+export interface IntakeRecord {
+  by: 'assistant' | 'default' | 'author';
+  notes: string;
+  note?: string;
+  at: string;
+  shape: 'script' | 'prose' | 'auto';
+  summary: Record<string, number>;
+  items: IntakeItem[];
+  keep: string[];
+  applied: Array<{ op: string; count: number; why?: string; pattern?: string }>;
+  rejected: Array<{ op: string; reason: string; pattern?: string }>;
+  diagnosis: { lines: number; issues: Array<{ code: string; count: number; examples: string[] }> };
+}
+
 export interface Part {
   id: string;
   work_id: string;
@@ -139,6 +167,9 @@ export interface Part {
   brief?: string;
   writer_notes?: string;
   needs_interpretation?: boolean;
+  /** The text as it was pasted, when the intake tidied it. */
+  source?: string;
+  intake?: IntakeRecord;
   /** How the part is told; decided by the assistant unless the author chose it (`telling_locked`). */
   telling?: Telling | '';
   telling_why?: string;
@@ -404,6 +435,8 @@ export const creatorApi = {
   updatePart: (work: string, part: string, patch: Record<string, unknown>) => call<{ part: Part }>(partPath(work, part), 'PATCH', patch),
   deletePart: (work: string, part: string) => call<{ work: Work }>(partPath(work, part), 'DELETE'),
   interpret: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/interpret`, 'POST', { note }),
+  /** Tidy the imported text again (a note for the assistant, items to keep as they were). Words never change. */
+  tidy: (work: string, part: string, payload: { note?: string; keep?: string[] }) => call<{ job: CreatorJob }>(`${partPath(work, part)}/tidy`, 'POST', payload),
   rewrite: (work: string, part: string, payload: { note?: string; premise?: string; minutes?: number }) =>
     call<{ job: CreatorJob }>(`${partPath(work, part)}/rewrite`, 'POST', payload),
   produce: (work: string, part: string, payload: { segments?: string[]; force?: boolean } = {}) =>
@@ -604,6 +637,16 @@ export function takeMethod(take: Pick<Take, 'engine' | 'method' | 'donor'>): str
   if (take.method === 'performance') return take.donor?.kind === 'event' ? 'performed · a heard event, transferred' : 'performed · a designed donor, transferred';
   if (take.method === 'directed-fallback') return 'directed · expressive method unavailable';
   return take.engine === 'qwen' ? 'faithful' : 'directed';
+}
+
+const INTAKE_WORDS: Record<string, string> = {
+  drop_lines: 'lines removed', join_hyphenated: 'split words joined', unwrap: 'line breaks joined', speaker_lines: 'speakers recognised',
+  clean_characters: 'invisible characters removed', replace: 'layout fixes',
+};
+
+/** What the intake did, in one line ("12 split words joined · 3 lines removed"). */
+export function intakeSummary(record: Pick<IntakeRecord, 'summary'>): string {
+  return Object.entries(record.summary).map(([op, count]) => `${count} ${INTAKE_WORDS[op] ?? op}`).join(' · ');
 }
 
 export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };

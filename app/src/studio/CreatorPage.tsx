@@ -49,6 +49,7 @@ import {
   formatBytes,
   formatClock,
   guessIntent,
+  intakeSummary,
   listenItems,
   listenQueue,
   listenSeconds,
@@ -1160,6 +1161,7 @@ function PartOverview({ work, part, act, busy, editingText, setEditingText, go }
           </div>
         </Field>
       )}
+      {(part.intake || part.origin === 'imported') && <IntakePanel work={work} part={part} act={act} busy={busy} />}
       {part.coverage && (part.coverage.ok
         ? <p className="cr-check ok"><Check size={13} /> Every word of the text is in exactly one passage.</p>
         : <p className="cr-check bad"><AlertTriangle size={13} /> Part of the text is not covered: “{part.coverage.missing[0]}”</p>)}
@@ -1190,6 +1192,59 @@ function PartOverview({ work, part, act, busy, editingText, setEditingText, go }
         }}><Trash2 size={14} /> Remove this {partNoun(work.kind)}</Button>
       </div>
     </div>
+  );
+}
+
+function IntakePanel({ work, part, act, busy }: { work: Work; part: Part; act: Act; busy: boolean }) {
+  const [note, setNote] = useState('');
+  const intake = part.intake;
+  const review = (intake?.items ?? []).filter((item) => !item.sure || item.kept);
+  const toggle = (key: string) => {
+    const keep = intake?.keep ?? [];
+    void act(() => creatorApi.tidy(work.id, part.id, { keep: keep.includes(key) ? keep.filter((item) => item !== key) : [...keep, key] }));
+  };
+  return (
+    <details className="cr-details cr-intake" open={review.length > 0 && !part.segments.length}>
+      <summary>
+        Imported text{intake && Object.keys(intake.summary).length ? ` · tidied${review.filter((item) => !item.kept).length ? ` · ${review.filter((item) => !item.kept).length} to check` : ''}` : ''}
+      </summary>
+      {intake && Object.keys(intake.summary).length > 0
+        ? <p className="cr-muted">{intakeSummary(intake)}. {intake.by === 'assistant' ? 'Rules written by the assistant' : 'Built-in rules'}; no word was changed.</p>
+        : <p className="cr-muted">The text was read as pasted.</p>}
+      {intake?.notes && <p className="cr-muted">{intake.notes}</p>}
+      {review.length > 0 && (
+        <ul className="cr-intake-items">
+          {review.map((item) => (
+            <li key={item.key} className={item.kept ? 'kept' : ''}>
+              <span>
+                {item.op === 'drop_lines'
+                  ? <>{item.kept ? 'Kept' : 'Removed'} the line <q>{item.before}</q>{item.why ? <small> ({item.why})</small> : null}</>
+                  : <><q>{item.before.replace('⏎', '')}</q> → <q>{item.after}</q></>}
+                <small>{item.context}</small>
+              </span>
+              <Button variant="ghost" disabled={busy} onClick={() => toggle(item.key)}>
+                {item.op === 'drop_lines' ? (item.kept ? 'Remove it' : 'Keep it') : `Use “${item.alternative}”`}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {intake && intake.rejected.length > 0 && (
+        <p className="cr-muted">{intake.rejected.length} rule{intake.rejected.length === 1 ? ' was' : 's were'} not applied because {intake.rejected.length === 1 ? 'it' : 'they'} would have changed words: {intake.rejected[0].reason}.</p>
+      )}
+      <Field label="Tidy again" hint="Describe what is off, e.g. “speakers are in square brackets”, “every page starts with the book title”. The words themselves never change.">
+        <input value={note} placeholder="optional note for the assistant" onChange={(event) => setNote(event.target.value)} />
+      </Field>
+      <div className="cr-row-actions">
+        <Button disabled={busy} onClick={() => void act(() => creatorApi.tidy(work.id, part.id, { note, keep: [] })).then(() => setNote(''))}><Sparkles size={14} /> Tidy</Button>
+      </div>
+      {part.source && part.source !== part.text && (
+        <details className="cr-details">
+          <summary>As pasted</summary>
+          <textarea className="cr-source" value={part.source} rows={10} readOnly />
+        </details>
+      )}
+    </details>
   );
 }
 
