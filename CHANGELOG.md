@@ -38,6 +38,28 @@ without guessing from GPU vendor or server version.
   how it was made and is marked for your ears; when the method cannot
   deliver, the line is spoken as ordinary directed speech and says so. Results
   vary from take to take and can be switched off per work.
+- **Creator: stories told with life.** The director now decides how a part is
+  told - calm, natural, lively or performed - and tells fairy tales and
+  children's stories lively without being asked. You see the choice in the part
+  overview and can change it with one click. New voices are designed with the
+  range a lively part needs.
+- **Creator: untidy texts from PDFs and e-books.** Page numbers, running heads,
+  words split at the end of a line, lines broken in mid-sentence and speakers
+  written in other ways are tidied before the text is read. The assistant can
+  write its own rules for unusual formats; every rule is checked and refused if
+  it would change a single word. Anything uncertain is listed and can be undone.
+- **Creator: people who interrupt each other.** Lines can follow without a
+  pause, come in over the end of the line before, cut it off, or be spoken at
+  the same time. The director sets this from the script and the situation, and
+  each scene has a tempo. An interrupted line is spoken as broken off, not
+  just cut.
+- **Creator: music.** The director develops a musical idea for a part and
+  writes ready-to-use prompts for a music generator such as Gemini, including
+  how long each piece must be. Import the result, or your own tracks. They
+  stay with the work for later episodes. Music is looped, faded and lowered
+  under the voices automatically. Changing it remixes in seconds without
+  recording any voice again, and the voices and music are also exported
+  separately.
 - **Creator: listen and decide.** *Listen* plays the takes that deserve your
   ears one after the other, each after the end of the passage before it. One
   key says what you hear: good, again, or the wrong feeling (with a note such

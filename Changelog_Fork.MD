@@ -6,6 +6,43 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 27 — 2026-11-26 — Creator after first use: lively tellings, untidy imports, dialogue timing, music
+
+Branch `feature/creator-expressive-engine`. Studio product code only (companion + UI); no server, engine or
+checkpoint change. Decision: ADR-0011. Reference: `tools/studio/CREATOR.md`.
+
+### Changes
+
+- **How a part is told** (L-2026-11-57). The director decides a telling (calm · natural · lively · performed) from
+  genre and audience before casting; narration is directed by it; a designed narrator of a lively part renders on a
+  new *storyteller* path (directed from intensity 2). Casting rules: expressive range is part of the voice, flat
+  briefs only for flat characters, auditions with life. Part overview: *How it is told*.
+- **Untidy imports** (`creator/intake.py`). Diagnosis, a recipe of six deterministic operations written by the
+  assistant (its own patterns) or derived without it, a word check per operation with one repair round, review
+  items that can be undone one by one, `part.source` kept. Takes survive spans that move.
+- **Dialogue timing.** `segment.entry` (latch, overlap, interrupt, together) by the director, a dash, a note or the
+  inspector; interrupted lines performed as broken off and cut in the mix; scene tempo scales turn gaps.
+- **Music** (`creator/music.py`, *Music* tab). Tracks per work; a score of cues anchored to passages; the music
+  director writes the idea and generator prompts (with the needed length); import into a cue; beds looped, faded,
+  ducked, with intro and tail; 48 kHz stereo master plus `voice.wav` and `music.wav`; a remix never renders a voice.
+- **Exports:** manifest gains `cut.channels`, `segments[].entry/cut_off`, `music` (additive, same schema id).
+
+### Validation
+
+- `backend/tests/test_studio_creator.py` 37 passed (12 new: telling path, director fields, broken-off lines, entries
+  in the mix, unchanged signatures of older parts, intake on a PDF paste, rejected rules, other speaker formats, the
+  assistant's recipe with repair and an undone item, a tidy text left alone, a score mixed without rendering,
+  anchors and bounds); contract tests 52 passed; typecheck and ruff clean.
+- Real stack on a **copy** of the owner's *Grand Slams* (never the live store): the real assistant chose *lively*
+  for "Rotkäppchen hat keine Zeit" without a note (narration directed 39 of 42 passages instead of 7), set latches
+  in the wolf's question-and-answer and a brisk tempo; the music director stopped the music before the punchline
+  once cues could end at a passage; a track imported through the raw-body route and a remix in seconds.
+
+### Not done
+
+- Listening by the owner (telling A/B, timing, music). Word-level cut points, sound effects, music generation in
+  Studio, MCP tools for the new routes.
+
 ## Session 26 — 2026-11-25 — Creator: from a text or an idea to a directed, exportable production
 
 Branch `research/unified-hybrid-expressive`. Studio product code (companion + UI) and one server enum value. No
@@ -216,96 +253,16 @@ done: backend suite and Studio typecheck (no product code changed).
 
 ## Session 24 — 2026-11-24 — Listening evidence merged; crying robust; the codebook split and events anywhere; age and accent at the listener's limit
 
-Branch `research/unified-hybrid-expressive`. Research only for inference: no
-production inference path changed.
+Research only for inference (branch `research/unified-hybrid-expressive`). Listening Lab answers joined with
+measurements (`listening_digest.py`, L-2026-11-33); probes for capabilities, laughs and sobs as code prefixes,
+crying (12/12 on new texts), age from real speakers, accent in pronunciation, the speaker in residual codebooks
+2–7 and events inside a sentence (L-2026-11-34…45); knowledge and bets harvest
+`docs/harvest/2026-11-24-knowledge-and-bets.md`. A machine freeze while two GPU processes ran (unattributed).
 
-### Changes
-
-- **Listening evidence joined with the measurements:** `listening_digest.py`
-  maps every Listening Lab answer and note to its take, arm, automated metrics
-  and the displayed A/B side. Reconciliation of 651 + 146 owner events with the
-  session-23 numbers: `LEARNINGS.md` L-2026-11-33, harvest
-  `docs/harvest/2026-11-24-session-24.md` (reconciliation table, hypothesis
-  register, capability map). Dated listening notes added to L-2026-11-27/29/30/32.
-- **Listening Lab:** events of A/B trials store the displayed sides
-  (`context.shown`); Voice Lab session experiments keep the identity reference
-  of refined takes (rounds are stored newest first; the parent was dropped) and
-  no longer ask for identity without a reference. Session-24 experiments are
-  level-matched.
-- **Probes with results** (L-2026-11-34…37): `capability_probe` (which
-  described attributes VoiceDesign realises; attribute steering from labelled
-  activations; an "apparent old age" score checked against 12 owner judgements;
-  a dosed age move), `laugh_probe` (owner-confirmed laughs replayed as code
-  prefixes, onset steering, onset-event screening, own-voice prefix mining, a
-  sob prefix), `capability_census` (whisper, cry, shout, sing, cold, slurred on
-  VoiceDesign and Hybrid).
-- **For the owner:** four listening experiments via
-  `research_experiments_s24.py` (`s24-laughter` and `s24-capability-census`
-  answered the same day; `s24b-own-laugh-and-sob`, `s24-age-dial` waiting);
-  `docs/research/expressive-reference-spec.md` rewritten as an Eleven v4 pilot
-  of 32 clips with verified v4 facts (L-2026-11-38) and the manifest template
-  `expressive-reference-pilot.csv`; the take he asked to keep saved as a voice.
-- **Afternoon, after the owner answered `s24-age-dial` and `s24b-own-laugh-and-sob`**
-  (L-2026-11-39…42, harvest section 7): crying rated 5/5 on four voices with a
-  sob prefix plus sad direction; own-voice laugh prefixes 4/4; the age dial
-  needs the direction (4 of 4) and the label score fails on the female voice.
-  `event_screen.py` (AudioSet classifier, evaluation only): usable for
-  whispering and breathy laughs, not for giggles or the sobbing the owner heard.
-  `real_speaker_probe.py` (Common Voice German, 1,676 speakers): accent is not
-  in the speaker vector but in pronunciation; an age regressor from real
-  speakers agrees with 7 of 9 owner verdicts and doses age in years; in-context
-  clones of accented speakers carry the accent by the meter; accent steering
-  shows nothing. `laugh_probe cry`: robustness takes for crying. Four new
-  listening experiments (`s24c-*`, 61 trials). Reference order reduced to 16
-  clips (version 3).
-- **Evening, after the owner answered three `s24c-*` experiments and asked for a
-  cautious reading** (L-2026-11-43/44, harvest section 8): crying holds on new
-  texts and seeds (12/12) but the male prefix turns the female voice male; age
-  steps beyond one notch and the gap between clone types are not decidable by
-  this listener. `research_lab.Control(prefix_books=k)` replays only the first
-  `k` codebooks of a prefix (per frame if wanted); `transfer_probe.py` shows the
-  speaker sits in residual codebooks 2–7, two replayed codebooks keep event and
-  voice (female 6/6 by the gender axis), events can be inserted inside a
-  sentence, and "own voice with an accent" stays inconclusive. One follow-up
-  listening experiment (`s24d-events-and-accent`, 15 trials). Reference order
-  version 4: nothing to generate now.
-- **Knowledge & hypothesis harvest** (`docs/harvest/2026-11-24-knowledge-and-bets.md`):
-  a working model of the model (control hierarchy, codebook roles), 21 items of
-  undocumented technical knowledge, failed approaches with causes, nine
-  assumptions to give up, an evaluation and strategy reflection (where the
-  owner's listening is reliable, when to experiment and when to build), ranked
-  bets B1–B7 and moonshots M1–M6, and the consolidated register. One grounding
-  probe: delivery by example in the own voice (L-2026-11-45). The classifier
-  experiment that was never visible in the Lab (invalid trial ids) was rebuilt.
-- **Reproducibility:** checkpoints and session-23 artefacts verified unchanged;
-  laugh/sob prefixes, the onset direction and the activation dataset registered
-  in `docs/research/model-artifacts.json`.
-
-### Verification
-
-- Lab-store tests 11 passed (one new); Studio typecheck and 44 contract tests
-  passed; Ruff clean on the new modules. Broad backend suite: 327 passed, 7 skipped,
-  2 failed (the two known environment-bound tests: `test_amd_gpu_detect::test_no_amd_via_wmi`,
-  `test_progress::test_hf_progress_tracker`).
-- Afternoon: Ruff clean on the new and touched benchmark modules;
-  `research_artifacts verify` VERIFIED before and after registering four new
-  artefacts and the two evaluation downloads. No Studio or backend product code
-  changed in the afternoon.
-- The machine froze and was restarted at 15:55 while two GPU processes ran at
-  once (IOMMU error in the system log at 15:43, Kernel-Power 41); unattributed.
-  Later GPU jobs ran one at a time; result files and checkpoints were intact.
-- Evening: Ruff clean on `research_lab.py`, `transfer_probe.py` and the
-  experiment builder; `research_artifacts verify` VERIFIED. `Control`'s default
-  (16 codebooks) is the unchanged exact replay.
-- Not run: served-path measurements, PyInstaller build, any performance claim.
-
-### Files changed
-
-- `backend/benchmarks/{listening_digest,capability_probe,capability_census,laugh_probe,event_screen,real_speaker_probe,transfer_probe,research_lab,research_experiments_s24,research_artifacts}.py`
-- `tools/studio/lab_store.py`, `tools/studio/LAB.md`, `app/src/studio/ListeningLab.tsx`,
-  `backend/tests/test_studio_lab_store.py`
-- `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`, `docs/harvest/2026-11-24-session-24.md`,
-  `docs/research/{expressive-reference-spec.md,expressive-reference-pilot.csv,model-artifacts.json}`
+Files: `backend/benchmarks/{listening_digest,capability_probe,capability_census,laugh_probe,event_screen,real_speaker_probe,transfer_probe,research_lab,research_experiments_s24,research_artifacts}.py`,
+`tools/studio/lab_store.py`, `tools/studio/LAB.md`, `app/src/studio/ListeningLab.tsx`,
+`backend/tests/test_studio_lab_store.py`, `LEARNINGS.md`, `HANDSOFF.md`, `docs/harvest/2026-11-24-*.md`,
+`docs/research/{expressive-reference-spec.md,expressive-reference-pilot.csv,model-artifacts.json}`.
 
 ## Session 23 — 2026-11-23 — One engine, sampling control, expressivity, text→vector, 0.6B, discoverable MCP
 

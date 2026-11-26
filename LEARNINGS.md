@@ -1880,6 +1880,75 @@ replace-on-write is not atomic enough on Windows for anything that is also polle
 
 **Status.** fixed by waiting · cause plausible, not reproduced.
 
+## L-2026-11-57 · Monotone stories: the narration was not directed — the voice is the smaller lever
+
+**Finding.** In the owner's fairy tale (*Die Frau, die für alle einen Platz fand*) the same narrator voice was
+directed in 5 of 28 narration passages without a note (part 1) and in 26 of 38 with the owner's note asking for a
+lively telling (part 2), which the owner heard as "really good". Measured on the picked takes (pyin F0, 16 kHz):
+the narration did **not** become more melodic inside a sentence (F0 standard deviation within a take 2.51 → 2.57
+semitones on the directed takes) — it moved **between** passages: the spread of the passages' median pitch rose
+from 1.43 to 1.81 semitones (+27 %), the mean pace fell from 12.5 to 10.4 characters per second (−17 %) and its
+variation rose (coefficient of variation 0.21 → 0.25). *Rotkäppchen hat keine Zeit* (no note) was the flattest
+narration in the store (between-passage spread 0.98 semitones, 13.8 characters per second). Three causes in the
+code, all deliberate at the time: narration was undirected by rule unless intensity ≥ 3; the narrator's identity
+path dropped every direction below intensity 3; the caster was told the narrator is "a calm, clear storytelling
+voice" and wrote briefs with "narrow pitch range", "nearly level pitch", "steady volume" for four of seven
+characters, with auditions "in the tone the character mostly speaks in". The voice matters too, but less: the
+manually chosen narrator of the fairy tale was the flattest narrator voice measured (2.5 against 3.2–3.5 semitones
+within a take for the other works' narrators), and the same voice became lively with direction.
+
+**Change.** A part has a telling (ADR-0011): the director decides it before casting; *lively* directs the
+narration that moves the story; a designed narrator of a lively part renders on a storyteller path (directed from
+intensity 2); casting describes expressive range and gives auditions life. Re-interpreting *Rotkäppchen* on a copy
+with the new director and **no note**: telling *lively* ("the slam rhythm and fairy-tale reversals need audible
+changes of pace, not bigger reactions"), narration directed in 39 of 42 passages (was 7), mean intensity 1.33 →
+2.19, latches in the wolf's question-and-answer, scene tempo *brisk*. Produced on the same copy (careful mode, about 25 min for 3:36 on the owner's server, idle at the time): the narration's between-passage pitch spread rose from 0.98 to 1.44 semitones (+47 %), its pace fell from 13.8 to 11.8 characters per second, the pitch variation inside a take rose from 3.44 to 3.70 semitones; words warnings on picks 7 (before: 8), all of them recogniser errors on names and numerals.
+
+**Evidence.** Store snapshot of 2026-11-26 (`data/studio-creator`, read once, copied); a one-off prosody script on
+the cached takes (not in git); the re-interpretation and production on a copy (`VOICEBOX_STUDIO_CREATOR_DIR`).
+
+**Scope.** One work per comparison; part 2 of the fairy tale also has other text, so the comparison is confounded
+by content; F0 and pace are proxies, not liveliness. **Not listened to by the owner yet** — a blind A/B experiment
+(`creator-telling-lively`) waits in the Listening Lab.
+
+**Status.** measured · cause attributed in code · effect of the change measured on one part · not listened.
+
+## L-2026-11-58 · A music director needs passage anchors, not scene anchors
+
+**Finding.** Asked for a musical idea for *Rotkäppchen hat keine Zeit* (one scene, 65 passages), the real assistant
+wrote "when Hedwig reveals the library-card number, the music is already gone … the last lines stay without
+music" — and then, limited to scenes, could only return one cue for the whole part, which contradicts its own idea.
+With passages as anchors the same assistant returned two cues that start and stop where the idea says (a pulse under
+Rike's checklist that stops before the phone rings, a thinner return in the kitchen that withdraws before the
+punchline) and generator prompts that follow the guide (genre, BPM, instruments, "instrumental, no vocals", sparse
+under speech, how it ends).
+
+**Evidence.** Two `score/idea` calls on a copy of the work (dev Studio, real ChatGPT).
+
+**Scope.** One part, two calls. Whether the music sounds right is untested (a synthetic test track was used).
+
+**Implication.** Musical decisions live at sentence level: the score anchors cues to passages (`from`/`to`), with
+scenes as a shortcut in the UI.
+
+**Status.** observed · implemented.
+
+## L-2026-11-59 · Tidying a paste: three heuristics that looked right and were not
+
+**Finding.** Writing `intake.py` against a constructed PDF paste: (1) joining a split word by merging the two lines
+destroyed the line lengths that tell a wrapped line from a paragraph end — the word moves up and the rest of the
+next line stays; (2) a compound split at the line end ("Nord-" / "Süd-Verkehr") needs the whole hyphenated
+continuation, or "-Verkehr" starts a new line; (3) a hyphen at the end of a script line followed by a new speaker is
+an interruption, not a split word ("ANNA: I only wanted-" / "BEN: No."). Running heads usually carry the page
+number, so lines are compared with digits masked. A bound on removed text must be relative for long texts and
+absolute-capped for short ones, or a greedy pattern can empty a short text.
+
+**Evidence.** `backend/tests/test_studio_creator.py` (intake tests); the constructed samples in the tests.
+
+**Scope.** Constructed texts and the owner's formats described in words; no real PDF paste of the owner was
+available (his first pasted text is in L-2026-11-54).
+
+**Status.** implemented · technically tested.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

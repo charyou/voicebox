@@ -156,7 +156,7 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
 |---|---|---|
 | Voicebox server (`backend/`, upstream-shaped) | engines, model residency, profiles/samples, generation + history, the serial GPU queue, capability reporting, engine-level batching, speaker conditioning, speaker space + voice recipes (`generations.conditioning`) | workflow drafts, editorial state, exports/mixing, cloud LLM calls |
 | ROCm acceleration (`backend/backends/qwen_*`, `benchmarks/`, runtimes) | CodePredictor/Talker modes, graph capture, runtime selection, qualification harnesses | product workflows, Studio state |
-| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, the Creator (works, interpretation, casting, production documents, cuts, exports; ADR-0009), Podcast jobs/mixing/export (legacy), assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
+| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, the Creator (works, interpretation, casting, production documents, cuts, music, exports; ADR-0009, ADR-0011), Podcast jobs/mixing/export (legacy), assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
 
 - The only Studio→server dependency is the versioned HTTP contract plus the
   capability document. Capability negotiation describes observable API
@@ -294,10 +294,12 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
 - Assistant prompts and model knowledge (prompting best practices per model
   version) are Studio-owned, data-driven and replaceable; the companion owns
   execution paths. Without ChatGPT every workflow keeps a local or manual path.
-- In the Creator the user's text is never retyped by a model (atoms annotated by number, coverage checked),
+- In the Creator the user's text is never retyped by a model (atoms annotated by number, coverage checked; an
+  untidy import is tidied only by recipe operations that are each checked against the words, ADR-0011),
   whether a take is current is derived from what it was rendered from (never a stored flag), a cut is
   immutable and the only source of exports, and every take or decision of the user survives a
-  re-interpretation, a recast and a retake (ADR-0009).
+  re-interpretation, a recast and a retake (ADR-0009). Music and dialogue timing are layers of the cut: changing
+  them makes a new cut from the same takes and never renders a voice again (ADR-0011).
 - Forced frames (`expression` on a batch row, ADR-0010) are experimental and opt-in per row: a batch without
   one must take the unchanged path, hooks never outlive a batch, no checkpoint is modified. In the Creator an
   expressive take always says how it was made, is always marked for the ear, and falls back to directed speech

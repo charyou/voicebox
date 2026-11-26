@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-11-15
+**Updated:** 2026-11-26
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,23 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-11-26 Creator: telling, intake, dialogue timing, music
+
+Decision: [ADR-0011](../../docs/adr/0011-creator-telling-intake-timing-music.md); routes and fields in
+[CREATOR.md](CREATOR.md). New HTTP surface: `POST …/parts/<p>/tidy`, `POST …/parts/<p>/score`,
+`POST …/parts/<p>/score/idea`, `PUT works/<w>/music` (raw file body, up to 300 MB — the JSON body limit is for
+documents), `PATCH/DELETE works/<w>/music/<t>`, `GET works/<w>/music/<t>/audio`. Lessons:
+
+- **Anchor to the document, never to seconds.** Music cues sit on passages, timing sits on segments; both follow
+  any retake, pause or re-interpretation, and the cut stays the only place where seconds exist.
+- **Ask the model for a recipe, execute it yourself.** The assistant may write regular expressions for an unknown
+  text format; the companion runs them and refuses any that change a word. Flexibility without trusting output.
+- **Give an assistant the granularity its own idea needs.** The music director's first ideas ended music "before
+  the punchline" but could only anchor to scenes (L-2026-11-58).
+- **An out-of-band change does not refresh the page.** A track imported through the API showed "No track yet"
+  until the work was reloaded; the UI path returns the new work and is current.
+- QA again on a second instance with `VOICEBOX_STUDIO_CREATOR_DIR` pointing at a **copy** of one work.
 
 ## 2026-11-25 Creator (first vertical slice)
 

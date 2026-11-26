@@ -2,7 +2,9 @@
 
 The Creator turns a text or an idea into a finished audio production and keeps every line open for direction
 afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-documents-and-production.md) (the Creator),
-[ADR-0010](../../docs/adr/0010-forced-frames-and-expressive-events.md) (whisper, laugh, crying). Export schema:
+[ADR-0010](../../docs/adr/0010-forced-frames-and-expressive-events.md) (whisper, laugh, crying),
+[ADR-0011](../../docs/adr/0011-creator-telling-intake-timing-music.md) (telling, untidy imports, dialogue timing,
+music). Export schema:
 [`docs/creator/export-format.md`](../../docs/creator/export-format.md). Field reports and open questions:
 [first slice](../../docs/harvest/2026-11-25-creator-first-slice.md),
 [expressive slice and product harvest](../../docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md).
@@ -25,20 +27,26 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | Listening | *Listen* in the script toolbar: takes one after the other, each after the end of the passage before it. Say **Good** (G), **Again** (A) or **Wrong feeling** (W, with a note); Space replays, the arrow keys move. *To check* holds what the screen doubts or cannot judge and new takes; *Not heard yet* holds everything without a verdict. At the end one button records the "again" passages once more and turns the notes into direction. |
 | Manual control | Click a passage: speaker, feeling, intensity, direction, reading form, pause, split into beats, takes (play, use, another take). |
 | A whisper, a laugh, crying (experimental) | Three ways, all the same field: write it in a script (`MIRA (whispering): Is it on?`), say it in a note ("whisper this", "he laughs first"), or choose *Event* in a passage's inspector. The passage shows a chip; the take list says how each take was made ("performed · a designed donor, transferred"). *Cast & world* → *Whisper, laugh, crying* switches the method off for a work. |
-| Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. |
+| An untidy paste (PDF, e-book) | Nothing to do: page numbers, running heads, split words, broken lines and speakers written as `ANNA` on its own line, `Anna – …` or `[Anna] …` are tidied before the text is read; no word changes. The part overview (*Imported text*) lists what was uncertain, each with a button to undo it, and *Tidy* takes a note ("speakers are in square brackets"). |
+| A story told with life | Nothing to do: the director decides how a part is told (*calm · natural · lively · performed*) and shows it in the part overview; fairy tales and children's stories are told lively. Choose another telling there and *Interpret* again to change it. |
+| People who interrupt each other | Nothing to do for scripts with dashes (`ANNA: I only wanted–`): the next line cuts in and the line before is performed as broken off. A note works too ("let them talk over each other here"), and the inspector has *Comes in*: after a pause, right on the last word, over the end, cuts the line before off, at the same time. Each scene has a tempo (relaxed · natural · brisk · heated). |
+| Music | *Music* tab → *Develop a musical idea*: cues that start and stop at passages, each with a prompt for a music generator (Gemini and others) and the length it needs. Generate the track elsewhere, *Import into this cue*. Or import your own tracks; they stay with the work for every episode. Level, fades, music alone before the first words and after the last are per cue. Changing music remixes in seconds; no voice is recorded again. |
+| Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. With music the mix is stereo and the voices and the music are also kept apart (`voice.wav`, `music.wav`). |
 
 ## Modules (`tools/studio/creator/`)
 
 | Module | Owns |
 |---|---|
 | `text.py` | verbatim text → atoms (script lines, quotes, narration, headings, stage directions); coverage check; reading form; language guess |
+| `intake.py` | an untidy paste → a tidy text: diagnosis, recipe of six operations (assistant-written or default), word check per operation, review items |
 | `store.py` | files under `data/studio-creator` (works, parts, audio cache, cuts, decision log, jobs); atomic writes, one lock |
 | `llm.py` | assistant access: ChatGPT session or an OpenAI-compatible API with a stored key; tolerant JSON with one repair round; call log |
 | `director.py` | prompts and validation: `understand`, `direct`, cast, write, revise; evidence and reading-form checks; name matching |
 | `document.py` | annotated atoms → segments; cast additions; rendering paths per voice; route + fingerprint → derived state; splits, merges, plans; the part view |
 | `voicebox.py` | HTTP client for the server (batches, history, audio, transcription, similarity, design drafts, keep voice) |
 | `screen.py` | take measures and verdicts with reasons; ranking |
-| `mix.py` | montage: trim, level, gaps, stage-direction pauses, loudness, limiter; cue sheet |
+| `mix.py` | montage: trim, level, gaps, stage-direction pauses, scene tempo, entries (latch, overlap, interrupt, together), loudness, limiter; cue sheet |
+| `music.py` | tracks of a work, the score of a part (cues anchored to passages), the music director's prompt and generator guide, beds (loop, fades, ducking) and the stereo master |
 | `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut; the expressive method (`_render_expressive`, `expressive_donor`) |
 | `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP; video through `tools/studio/audiogram.py` |
 | `service.py` | the operations behind the routes (the same ones the UI uses) |
@@ -62,9 +70,13 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST works/<w>/characters/<c>/candidates` · `…/candidates/<gen>/keep` | design two more voice candidates · make one the voice |
 | `GET/PATCH/DELETE works/<w>/parts/<p>` | the part with derived states and counts · title, text, scenes, `text_locked` · remove |
 | `POST …/parts/<p>/interpret` `{note?}` · `rewrite` `{note}` | interpret again (locked fields and takes of unchanged passages are kept) · write again |
+| `POST …/parts/<p>/tidy` `{note?, keep?: [item keys], recipe?}` | tidy the imported text again from `part.source` (job); a changed text marks the part for interpretation |
+| `PATCH …/parts/<p>` `{telling}` · `{scenes: [{id, tempo}]}` | the author's telling (`calm`, `natural`, `lively`, `performed`; anything else returns it to the director) · a scene's tempo |
+| `PUT works/<w>/music?name=&title=&cue=&part=` (raw file body) · `PATCH/DELETE works/<w>/music/<t>` · `GET …/music/<t>/audio` | import a track (into a cue when `cue` and `part` are given) · rename, describe, delete (not while used) · play |
+| `POST …/parts/<p>/score` `{cue, patch} | {add} | {remove} | {score} | {restore: true}` · `POST …/parts/<p>/score/idea` `{note?}` | edit the score · the director's musical idea (job; the previous score is kept for `restore`) |
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
-| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`) · beats |
+| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|null`, `entry_ms`) · beats |
 | `POST …/parts/<p>/heard` `{verdicts: [{segment, take?, verdict: good|again|wrong|null, note?}], apply?}` | store listening verdicts on takes (default: the pick); `apply` starts one job that records "again" passages once more and applies the notes of "wrong" ones |
 | `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses) |
@@ -113,6 +125,25 @@ Requirements on the server: capability `expressive_frames` (PyTorch backends), t
 events the asset library (`backend/benchmarks/export_expression_assets.py --data-dir <data dir>` imports the
 research events once). Without them every event falls back to directed speech.
 
+## Telling, timing, intake, music (2026-11-26)
+
+- **Telling.** `part.telling` (with `telling_why`; `telling_locked` when the author chose it). A designed or built-in
+  narrator of a lively or performed part renders on the *storyteller* path: undirected lines faithfully, directions
+  from intensity 2 on the directed engine. Clones of real recordings keep the identity path.
+- **Timing.** `segment.entry` / `entry_ms`; `segment.broken_off` is derived (the next line interrupts it) and adds
+  "breaks off abruptly … no falling cadence" to the line's direction. Defaults: latch 40 ms pause, overlap 380 ms,
+  interrupt 220 ms (the interrupted voice runs on 140 ms under the new one, then fades in 60 ms), together 0 ms.
+  Scene tempo multiplies turn gaps between speakers: relaxed 1.3, brisk 0.7, heated 0.45. Parts interpreted before
+  2026-11-26 have no entries and keep their mix until someone sets one.
+- **Intake.** `part.source` (the paste), `part.intake` (`recipe`, `shape`, `summary`, `items`, `rejected`, `keep`,
+  `by`, `notes`). Runs inside *Produce it* / *Propose first* only when the diagnosis finds something; a tidy text is
+  not touched and nobody is asked.
+- **Music.** `work.music` (tracks: `id`, `file`, `title`, `duration_s`, `active_db`, `sha`, `prompt` it was made
+  from, `mood`), `part.score` (`idea`, `cues`), `part.score_previous`. A cue: `from`/`to` (passages), `role`,
+  `mood`, `prompt`, `track`, `level_db` (bed under speech relative to the speech; low −21, medium −17, high −13),
+  `fade_in_s`, `fade_out_s`, `lead_in_s` (music alone before), `tail_s` (after), `offset_s`, `duck`. A cue without a
+  track does not change the mix. The view adds `seconds`: how long the music has to run.
+
 ## Known limits (2026-11-25)
 
 - **Expressive events are a draw, not a guarantee** (first real results, measured, not listened — L-2026-11-53):
@@ -133,3 +164,6 @@ research events once). Without them every event falls back to directed speech.
   unless the author asks; exports of works with cloned voices show a reminder.
 - One user, one companion process: the store has a process lock, not a multi-writer protocol.
 - Not yet exposed as MCP tools (the routes are the agent surface today).
+- (2026-11-26) Interruptions are cut at the end of the interrupted take, not at a chosen word (no word timings);
+  `entry_ms` moves the cut earlier. Music is mixed by the cue sheet, not by measured loudness; no sound effects; no
+  music generation inside Studio. Lively tellings and timing are **not listened to by the owner yet**.

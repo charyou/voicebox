@@ -1,6 +1,79 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 26, part 3 (2026-11-25): first listening verdict, retrospective, listening queue
+## Current state — Session 27 (2026-11-26): lively tellings, untidy imports, dialogue timing, music
+
+**Read this block first; the session-26 blocks below still describe the Creator as a whole.**
+
+The owner reported four observations after a day of use (untidy PDF imports; monotone stories unless asked for a
+lively telling; no music; no interruptions or overlaps). Decision record: `docs/adr/0011-creator-telling-intake-timing-music.md`.
+Reference: `tools/studio/CREATOR.md` (new rows, routes, section "Telling, timing, intake, music").
+Findings: `LEARNINGS.md` L-2026-11-57 (cause of monotone narration, measured), -58 (music needs passage anchors),
+-59 (intake heuristics).
+
+| Item | State | Label |
+|---|---|---|
+| Telling per part (calm · natural · lively · performed), storyteller path, casting for range | director decides before casting; part overview control | implemented · tested · **on a copy of *Rotkäppchen*: lively chosen without a note, narration directed 39/42 (was 7/42), between-passage pitch spread +47 %** · not listened |
+| Intake (`creator/intake.py`): diagnosis, assistant-written recipe, word check per operation, review items, `part.source` | runs inside *Produce it* only when the diagnosis finds something | implemented · 5 tests · constructed samples only (no real owner PDF) |
+| Dialogue timing: `segment.entry` latch / overlap / interrupt / together, broken-off performance, scene tempo | director (`t`), dashes, notes, inspector | implemented · tested · the real director set latches in the wolf dialogue · not listened |
+| Music (`creator/music.py`, *Music* tab): tracks per work, score per part anchored to passages, idea + generator prompts, beds with loop/fade/duck, 48 kHz stereo + stems | remix never renders a voice | implemented · tested · real assistant ideas on a copy · **mixed only with a synthetic test track** |
+
+**Commits:** `da4c86e` (telling, timing), `9f8a8b6` (intake), `24cd211` (music), the documentation commit after
+them. Branch `feature/creator-expressive-engine`; nothing pushed.
+
+### What the owner can do now
+
+1. **Restart Studio** (`start-studio.bat`) to load the new companion and UI. Existing works, takes and cuts are
+   unchanged: parts interpreted before today keep their takes and their mix; nothing was migrated.
+2. **Listen (10 minutes, the decision this session cannot make):** Research → Listening Lab → *Rotkäppchen: erzählt
+   der Creator jetzt von selbst lebendig?* — blind A/B, the first minute as a whole plus eight narration passages,
+   old production against the new interpretation made without any note.
+3. **Try music on a real piece:** open a produced part → *Music* → *Develop a musical idea* → copy a prompt into
+   Gemini → *Import into this cue* → *Update the mix*.
+4. **Paste an untidy PDF text** into *I have a text*; the part overview shows *Imported text* with what was tidied.
+
+### Working context
+
+- The copy used for the real-stack runs: `<scratchpad>\creator-store` (work *Grand Slams*), dev Studio on port 7861
+  with `VOICEBOX_STUDIO_CREATOR_DIR`. The owner's store was read once (JSON and the audio of two works, copied);
+  nothing in `data/studio-creator` was written. The re-interpretation of *Rotkäppchen* exists **only in the copy**;
+  its takes are in the server's history (65 generations, source `studio_creator`).
+- The A/B experiment's audio is under `backend/tests/results/expressive/creator-telling-20261126/` (ignored).
+- Real assistant calls on the copy: two musical ideas and one interpretation (an understanding and parallel
+  direction calls); text only.
+- **No backup was run this session** (no destructive migration; new fields are additive).
+
+### Commands run
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider   # 37 passed
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator.py   # clean
+cd app; npm run typecheck; npm run test:studio-contracts   # clean; 52 passed
+```
+
+Not run: the broad backend suite (no server code changed), any listening, a real PDF paste, music with a real
+generated track, MCP tools for the new routes.
+
+### Risks
+
+- A lively telling directs most narration; on a designed narrator that moves it to the directed engine. The owner
+  liked that with his note; whether it is too much by default is exactly the open A/B.
+- Interruptions are cut at the end of the interrupted take (no word timings); `entry_ms` moves the cut earlier.
+  A "broken off" performance depends on the model honouring the direction.
+- Music levels are set from the cue sheet and the track's measured level, not from perceived loudness; a very
+  dynamic track may sit too high or low under speech (per-cue `level_db` fixes it).
+- Intake patterns written by the assistant run per line in Python `re` (no timeout); a pathological pattern on a
+  very long line could be slow.
+
+### Exact next action (needs no decision)
+
+Read the owner's answers to `creator-telling-lively` (Lab feedback). If *lively* wins, keep it and look at the
+seven picks marked for the ear in the copy; if it is judged overdone, lower the storyteller path back to intensity 3
+and soften `TELLINGS["lively"]` in `director.py`, then re-run the same A/B. Independently: the single-writer guard
+for the store (L-2026-11-56) is still open.
+
+---
+
+## Previous state — Session 26, part 3 (2026-11-25): first listening verdict, retrospective, listening queue
 
 **Read this block first, then part 2 below (it is still the description of what exists).**
 
