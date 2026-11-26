@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Clapperboard,
+  Copy,
   Download,
   Ear,
   FileAudio,
@@ -13,6 +14,7 @@ import {
   LoaderCircle,
   Lock,
   Mic2,
+  Music,
   Pause,
   PenLine,
   Play,
@@ -34,11 +36,13 @@ import type { ReactNode } from 'react';
 import { studioApi } from './api';
 import { Button, Field, Modal, Notice, Pill, SectionTitle } from './components';
 import {
+  CUE_ROLES,
   CreatorError,
   ENTRY_LABELS,
   EVENT_LABELS,
   HEARD_LABELS,
   KIND_LABELS,
+  MUSIC_LEVELS,
   TELLING_LABELS,
   TEMPO_LABELS,
   creatorApi,
@@ -53,6 +57,7 @@ import {
   listenItems,
   listenQueue,
   listenSeconds,
+  musicUrl,
   partNoun,
   partProgress,
   pickedTake,
@@ -65,6 +70,7 @@ import type {
   AssistantStatus,
   Character,
   CreatorJob,
+  CueRole,
   CueSheet,
   Entry,
   ExportFile,
@@ -76,6 +82,7 @@ import type {
   PlanChange,
   RevisionPlan,
   SavedVoice,
+  ScoreCue,
   Segment,
   Take,
   Telling,
@@ -85,7 +92,7 @@ import type {
 } from './creator';
 import './creator.css';
 
-type Tab = 'script' | 'cast' | 'export';
+type Tab = 'script' | 'cast' | 'music' | 'export';
 interface Route { work: string | null; part: string | null; tab: Tab }
 
 const LAST_KEY = 'voicebox-studio-creator-last';
@@ -95,7 +102,7 @@ const LANGUAGES: Array<[string, string]> = [['', 'Detect'], ['en', 'English'], [
 function readRoute(): Route {
   const query = new URLSearchParams(window.location.hash.split('?')[1] || '');
   const tab = query.get('tab');
-  return { work: query.get('work'), part: query.get('part'), tab: tab === 'cast' || tab === 'export' ? tab : 'script' };
+  return { work: query.get('work'), part: query.get('part'), tab: tab === 'cast' || tab === 'export' || tab === 'music' ? tab : 'script' };
 }
 
 function writeRoute(route: Route): void {
@@ -551,7 +558,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
           <InlineText value={work.title} className="cr-title-input" onSave={(title) => void act(() => creatorApi.updateWork(workId, { title }))} />
         </div>
         <div className="segmented cr-tabs" role="tablist">
-          {([['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
+          {([['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['music', 'Music', Music], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={route.tab === id} className={route.tab === id ? 'active' : ''} onClick={() => go({ tab: id })}>
               <Icon size={14} /> {label}
               {id === 'cast' && (uncast + proposed > 0) && <em>{uncast + proposed}</em>}
@@ -579,6 +586,9 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
             ? <ScriptTab work={work} part={part} colours={colours} act={act} notify={notify} busy={partJobs.length > 0} plan={plan} setPlan={setPlan} go={go} assistantReady={assistantReady} />
             : <p className="cr-empty">{work.parts.length ? 'Opening…' : `This work has no ${noun}s yet.`}</p>)}
           {route.tab === 'cast' && <CastTab work={work} colours={colours} act={act} notify={notify} busy={running.length > 0} assistantReady={assistantReady} />}
+          {route.tab === 'music' && (part
+            ? <MusicTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady} go={go} />
+            : <p className="cr-empty">Add a {noun} first.</p>)}
           {route.tab === 'export' && (part ? <ExportTab work={work} part={part} act={act} notify={notify} jobs={Object.values(jobs)} /> : <p className="cr-empty">Nothing to export yet.</p>)}
         </div>
       </div>
@@ -1673,6 +1683,178 @@ const EXPORTS: Array<[string, string, string]> = [
   ['transcript', 'Transcript', 'Who says what, with time marks.'],
   ['stems', 'Raw takes (ZIP)', 'Every take as its own WAV plus the manifest, to remix elsewhere.'],
 ];
+
+// ── music ────────────────────────────────────────────────────────────────
+
+function sceneOfSegment(part: Part, segmentId: string | null): string | undefined {
+  if (!segmentId) return undefined;
+  return part.segments.find((segment) => segment.id === segmentId)?.scene;
+}
+
+/** Every passage as an option, grouped by scene: a cue may start and end anywhere, not only at scene borders. */
+function passageOptions(part: Part): ReactNode {
+  return part.scenes.map((scene, index) => (
+    <optgroup key={scene.id} label={`${index + 1}. ${scene.title || 'Scene'}`}>
+      {part.segments.filter((segment) => segment.scene === scene.id && segment.role !== 'stage').map((segment) => (
+        <option key={segment.id} value={segment.id}>{segment.text.replace(/\s+/g, ' ').slice(0, 48)}{segment.text.length > 48 ? '…' : ''}</option>
+      ))}
+    </optgroup>
+  ));
+}
+
+function sceneBounds(part: Part, sceneId: string): { first: string; last: string } | null {
+  const inside = part.segments.filter((segment) => segment.scene === sceneId);
+  return inside.length ? { first: inside[0].id, last: inside[inside.length - 1].id } : null;
+}
+
+function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
+  work: Work; part: Part; act: Act; notify: (message: string) => void; busy: boolean; assistantReady: boolean; go: (next: Partial<Route>) => void;
+}) {
+  const [note, setNote] = useState('');
+  const score = part.score;
+  const tracks = work.music ?? [];
+  const lastCut = part.cuts[part.cuts.length - 1];
+  const used = new Set((score?.cues ?? []).map((cue) => cue.track).filter(Boolean));
+  const importInto = (file: File | undefined, cue?: ScoreCue) => {
+    if (!file) return;
+    void act(() => creatorApi.importMusic(work.id, file, cue ? { cue: cue.id, part: part.id } : {}))
+      .then((result) => { if (result) notify(`“${result.track.title}” is in this work's music${cue ? ' and in the cue' : ''}.`); });
+  };
+  if (!part.segments.length) return <p className="cr-empty">Interpret the text first: the music follows its scenes.</p>;
+  return (
+    <div className="cr-export cr-music">
+      <section className="studio-card">
+        <div className="cr-section-head">
+          <div>
+            <h2>Music for “{part.title}”</h2>
+            <p>Cues sit on passages, not on seconds: they follow the voices when takes or pauses change. Changing music makes a new mix in seconds; no voice is recorded again.</p>
+          </div>
+          {lastCut && !part.cut_current && part.counts.ok > 0 && (
+            <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.recut(work.id, part.id))}><Scissors size={15} /> Update the mix</Button>
+          )}
+        </div>
+        {lastCut && <audio controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} className="cr-export-audio" />}
+        {lastCut && !part.cut_current && <p className="studio-hint">The mix above does not include your latest changes yet.</p>}
+        <div className="cr-row-actions cr-music-idea">
+          <Field label="Musical idea" className="cr-wide" hint={assistantReady ? 'The director develops music from the interpretation and writes a prompt for a music generator (e.g. Gemini) where a new track is needed.' : 'Connect the assistant for a musical idea; cues can always be added by hand.'}>
+            <input value={note} placeholder="optional: “sparse piano only”, “no music under the dialogue”" onChange={(event) => setNote(event.target.value)} disabled={!assistantReady} />
+          </Field>
+          <Button disabled={busy || !assistantReady} onClick={() => void act(() => creatorApi.scoreIdea(work.id, part.id, note)).then(() => setNote(''))}>
+            <Sparkles size={14} /> {score?.cues.length ? 'New idea' : 'Develop a musical idea'}
+          </Button>
+          {part.score_previous && <Button variant="ghost" disabled={busy} onClick={() => void act(() => creatorApi.updateScore(work.id, part.id, { restore: true }))}><Undo2 size={14} /> Previous idea</Button>}
+        </div>
+        {score?.idea && <p className="cr-music-concept"><Music size={14} /> {score.idea}</p>}
+        {score && score.cues.length === 0 && score.by === 'assistant' && <p className="cr-muted">The director suggests no music for this {partNoun(work.kind)}.</p>}
+        <div className="cr-cues">
+          {(score?.cues ?? []).map((cue) => (
+            <CueCard key={cue.id} cue={cue} work={work} part={part} tracks={tracks} busy={busy} notify={notify}
+              update={(patch) => void act(() => creatorApi.updateScore(work.id, part.id, { cue: cue.id, patch }))}
+              remove={() => void act(() => creatorApi.updateScore(work.id, part.id, { remove: cue.id }))}
+              importFile={(file) => importInto(file, cue)} />
+          ))}
+        </div>
+        <div className="cr-row-actions">
+          <Button disabled={busy} onClick={() => void act(() => creatorApi.updateScore(work.id, part.id, { add: { role: score?.cues.length ? 'underscore' : 'intro' } }))}><Plus size={14} /> Add a cue</Button>
+          {lastCut && <Button variant="ghost" onClick={() => go({ tab: 'export' })}><Download size={14} /> Export</Button>}
+        </div>
+      </section>
+
+      <section className="studio-card">
+        <div className="cr-section-head">
+          <div><h2>Music of this work</h2><p>Tracks stay with the work: a show keeps its theme from episode to episode.</p></div>
+          <label className="studio-button cr-file-button"><FileAudio size={14} /> Import a track<input type="file" accept="audio/*" onChange={(event) => { importInto(event.target.files?.[0]); event.target.value = ''; }} /></label>
+        </div>
+        {tracks.length === 0 && <p className="cr-muted">No tracks yet. Import a file you generated (Gemini, another tool) or one of your own.</p>}
+        <ul className="cr-tracks">
+          {tracks.map((track) => (
+            <li key={track.id}>
+              <div className="cr-track-head">
+                <InlineText value={track.title} className="cr-track-title" onSave={(title) => void act(() => creatorApi.updateMusic(work.id, track.id, { title }))} />
+                <span className="cr-muted">{formatClock(track.duration_s)}{used.has(track.id) ? ' · in this part' : ''}</span>
+                <Button variant="ghost" disabled={busy || used.has(track.id)} title={used.has(track.id) ? 'Take it out of the score first' : 'Remove from the work'}
+                  onClick={() => { if (window.confirm(`Remove “${track.title}” from this work? The file is deleted.`)) void act(() => creatorApi.deleteMusic(work.id, track.id)); }}><Trash2 size={13} /></Button>
+              </div>
+              <audio controls preload="none" src={musicUrl(work.id, track.id)} />
+              {track.prompt && <small className="cr-muted">Made for: {track.prompt}</small>}
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+function CueCard({ cue, work, part, tracks, busy, notify, update, remove, importFile }: {
+  cue: ScoreCue; work: Work; part: Part; tracks: NonNullable<Work['music']>; busy: boolean; notify: (message: string) => void;
+  update: (patch: Record<string, unknown>) => void; remove: () => void; importFile: (file: File | undefined) => void;
+}) {
+  const [prompt, setPrompt] = useState(cue.prompt);
+  useEffect(() => setPrompt(cue.prompt), [cue.prompt]);
+  const fromScene = sceneOfSegment(part, cue.from) ?? part.scenes[0]?.id;
+  const lastPassage = part.segments[part.segments.length - 1]?.id ?? '';
+  const sceneLabel = (id: string) => { const index = part.scenes.findIndex((scene) => scene.id === id); return `${index + 1}. ${part.scenes[index]?.title || 'Scene'}`; };
+  const number = (key: keyof ScoreCue, label: string, max: number) => (
+    <Field label={label}>
+      <input type="number" min={0} max={max} step={0.5} value={Number(cue[key])} onChange={(event) => update({ [key]: Number(event.target.value) })} />
+    </Field>
+  );
+  const track = tracks.find((item) => item.id === cue.track);
+  const level = MUSIC_LEVELS.reduce((best, entry) => (Math.abs(entry[0] - cue.level_db) < Math.abs(best[0] - cue.level_db) ? entry : best));
+  return (
+    <div className={`cr-cue ${cue.track ? '' : 'waiting'}`}>
+      <div className="cr-cue-head">
+        <select value={cue.role} onChange={(event) => update({ role: event.target.value })}>
+          {(Object.keys(CUE_ROLES) as CueRole[]).map((role) => <option key={role} value={role}>{CUE_ROLES[role]}</option>)}
+        </select>
+        <select className="cr-anchor" value={cue.from} title="The music starts with this passage" onChange={(event) => update({ from: event.target.value })}>
+          {passageOptions(part)}
+        </select>
+        <span className="cr-muted">to</span>
+        <select className="cr-anchor" value={cue.to ?? lastPassage} title="The music ends after this passage" onChange={(event) => update({ to: event.target.value })}>
+          {passageOptions(part)}
+        </select>
+        {part.scenes.length > 1 && (
+          <select value="" title="Whole scenes" onChange={(event) => { const [a, b] = [sceneBounds(part, fromScene ?? ''), sceneBounds(part, event.target.value)]; if (a && b) update({ to: b.last }); }}>
+            <option value="">to the end of scene…</option>
+            {part.scenes.map((scene) => <option key={scene.id} value={scene.id}>{sceneLabel(scene.id)}</option>)}
+          </select>
+        )}
+        <InlineText value={cue.mood} placeholder="mood" className="cr-cue-mood" onSave={(mood) => update({ mood })} />
+        <Button variant="ghost" disabled={busy} onClick={remove} title="Remove this cue"><X size={14} /></Button>
+      </div>
+      <div className="cr-cue-track">
+        <select value={cue.track ?? ''} onChange={(event) => update({ track: event.target.value || null })}>
+          <option value="">{tracks.length ? 'Waiting for a track…' : 'No track yet'}</option>
+          {tracks.map((item) => <option key={item.id} value={item.id}>{item.title} · {formatClock(item.duration_s)}</option>)}
+        </select>
+        <label className="studio-button cr-file-button"><FileAudio size={14} /> Import into this cue<input type="file" accept="audio/*" onChange={(event) => { importFile(event.target.files?.[0]); event.target.value = ''; }} /></label>
+        {track && <audio controls preload="none" src={musicUrl(work.id, track.id)} />}
+      </div>
+      <Field label="Prompt for a music generator" hint={`${cue.seconds ? `Needs about ${formatClock(cue.seconds)}. ` : ''}A shorter track is looped with a crossfade.`}>
+        <textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} onBlur={() => { if (prompt !== cue.prompt) update({ prompt }); }}
+          placeholder="e.g. Warm folk underscore, 80 BPM, fingerpicked guitar and soft cello, instrumental, no vocals, sparse and steady under a voice." />
+      </Field>
+      <div className="cr-row-actions">
+        <Button variant="ghost" disabled={!prompt} onClick={() => { void navigator.clipboard?.writeText(prompt).then(() => notify('Prompt copied. Generate the track, then import it into this cue.')); }}><Copy size={13} /> Copy the prompt</Button>
+      </div>
+      <details className="cr-details">
+        <summary>Level and fades · {level[1]} under the voices{cue.lead_in_s ? ` · ${cue.lead_in_s} s alone before` : ''}{cue.tail_s ? ` · ${cue.tail_s} s after` : ''}</summary>
+        <div className="cr-form-grid four">
+          <Field label={`Under the voices ${cue.level_db} dB`}>
+            <input type="range" min={-30} max={-6} step={1} value={cue.level_db} onChange={(event) => update({ level_db: Number(event.target.value) })} />
+          </Field>
+          {number('lead_in_s', 'Alone before (s)', 20)}
+          {number('tail_s', 'After the last words (s)', 20)}
+          {number('fade_in_s', 'Fade in (s)', 15)}
+          {number('fade_out_s', 'Fade out (s)', 20)}
+          {number('offset_s', 'Start in the track (s)', 1200)}
+        </div>
+        <label className="cr-check-row"><input type="checkbox" checked={cue.duck} onChange={(event) => update({ duck: event.target.checked })} /> Duck under speech, rise in the pauses</label>
+      </details>
+    </div>
+  );
+}
 
 function ExportTab({ work, part, act, notify, jobs }: { work: Work; part: Part; act: Act; notify: (message: string) => void; jobs: CreatorJob[] }) {
   const lastCut = part.cuts[part.cuts.length - 1];

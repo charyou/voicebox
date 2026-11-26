@@ -153,6 +153,48 @@ export interface IntakeRecord {
   diagnosis: { lines: number; issues: Array<{ code: string; count: number; examples: string[] }> };
 }
 
+/** A music track of the work (`tools/studio/creator/music.py`): imported, reusable across parts. */
+export interface MusicTrack {
+  id: string;
+  title: string;
+  file: string;
+  original_name?: string;
+  duration_s: number;
+  active_db?: number;
+  mood?: string;
+  /** The prompt the track was made from, when it was imported into a cue. */
+  prompt?: string;
+  added_at: string;
+}
+
+export type CueRole = 'intro' | 'underscore' | 'transition' | 'outro';
+
+/** A music cue, anchored to passages (not seconds), so it follows the speech. */
+export interface ScoreCue {
+  id: string;
+  from: string;
+  to: string | null;
+  role: CueRole;
+  mood: string;
+  prompt: string;
+  track: string | null;
+  level_db: number;
+  fade_in_s: number;
+  fade_out_s: number;
+  lead_in_s: number;
+  tail_s: number;
+  offset_s: number;
+  duck: boolean;
+  /** How long the music has to run (from the newest mix, or estimated from the text). */
+  seconds?: number;
+}
+
+export interface Score {
+  idea: string;
+  cues: ScoreCue[];
+  by: 'assistant' | 'author';
+}
+
 export interface Part {
   id: string;
   work_id: string;
@@ -170,6 +212,8 @@ export interface Part {
   /** The text as it was pasted, when the intake tidied it. */
   source?: string;
   intake?: IntakeRecord;
+  score?: Score;
+  score_previous?: Score;
   /** How the part is told; decided by the assistant unless the author chose it (`telling_locked`). */
   telling?: Telling | '';
   telling_why?: string;
@@ -245,6 +289,7 @@ export interface Work {
   bible: { premise: string; style: string; narration: string; format: string; notes: string; locked?: string[] };
   characters: Character[];
   parts: WorkPartEntry[];
+  music?: MusicTrack[];
   settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast'; expressive?: 'on' | 'off' };
   updated_at: string;
   created_at: string;
@@ -337,6 +382,7 @@ export interface CueSheet {
   created_at: string;
   cues: Array<{ segment: string; speaker: string | null; start: number; end: number; text: string }>;
   envelope: number[];
+  music?: Array<{ cue: string; track: string; title?: string; start: number; end: number }>;
 }
 
 export interface Overview {
@@ -435,6 +481,23 @@ export const creatorApi = {
   updatePart: (work: string, part: string, patch: Record<string, unknown>) => call<{ part: Part }>(partPath(work, part), 'PATCH', patch),
   deletePart: (work: string, part: string) => call<{ work: Work }>(partPath(work, part), 'DELETE'),
   interpret: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/interpret`, 'POST', { note }),
+  importMusic: async (work: string, file: File, options: { cue?: string; part?: string; title?: string } = {}) => {
+    const query = new URLSearchParams({ name: file.name, ...(options.cue ? { cue: options.cue } : {}), ...(options.part ? { part: options.part } : {}), ...(options.title ? { title: options.title } : {}) });
+    let response: Response;
+    try {
+      response = await fetch(`${BASE}${workPath(work)}/music?${query}`, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+    } catch {
+      throw new CreatorError('Studio is not reachable. Start it with tools/studio/app.py.', 'unreachable', 0);
+    }
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new CreatorError(String(payload.detail || `Import failed (${response.status})`), String(payload.code || 'error'), response.status);
+    return payload as { work: Work; track: MusicTrack };
+  },
+  updateMusic: (work: string, track: string, patch: Record<string, unknown>) => call<{ work: Work }>(`${workPath(work)}/music/${enc(track)}`, 'PATCH', patch),
+  deleteMusic: (work: string, track: string) => call<{ work: Work }>(`${workPath(work)}/music/${enc(track)}`, 'DELETE'),
+  /** Edit the score: one cue (`cue` + `patch`), `add`, `remove`, or `restore` the score before the last idea. */
+  updateScore: (work: string, part: string, payload: Record<string, unknown>) => call<{ part: Part }>(`${partPath(work, part)}/score`, 'POST', payload),
+  scoreIdea: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/score/idea`, 'POST', { note }),
   /** Tidy the imported text again (a note for the assistant, items to keep as they were). Words never change. */
   tidy: (work: string, part: string, payload: { note?: string; keep?: string[] }) => call<{ job: CreatorJob }>(`${partPath(work, part)}/tidy`, 'POST', payload),
   rewrite: (work: string, part: string, payload: { note?: string; premise?: string; minutes?: number }) =>
@@ -461,6 +524,7 @@ export const creatorApi = {
     call<{ job: CreatorJob }>(`${partPath(work, part)}/video`, 'POST', { format, disclosure }),
 };
 
+export const musicUrl = (work: string, track: string) => `${BASE}${workPath(work)}/music/${enc(track)}/audio`;
 export const takeUrl = (work: string, take: string) => `${BASE}${workPath(work)}/takes/${enc(take)}.wav`;
 export const cutFileUrl = (work: string, part: string, cut: string, name: string, download = false) =>
   `${BASE}${partPath(work, part)}/cuts/${enc(cut)}/files/${enc(name)}${download ? '?download=1' : ''}`;
@@ -648,6 +712,10 @@ const INTAKE_WORDS: Record<string, string> = {
 export function intakeSummary(record: Pick<IntakeRecord, 'summary'>): string {
   return Object.entries(record.summary).map(([op, count]) => `${count} ${INTAKE_WORDS[op] ?? op}`).join(' · ');
 }
+
+export const CUE_ROLES: Record<CueRole, string> = { intro: 'Intro', underscore: 'Underscore', transition: 'Transition', outro: 'Outro' };
+/** Bed levels under speech, as the assistant names them (music.LEVELS). */
+export const MUSIC_LEVELS: Array<[number, string]> = [[-21, 'low'], [-17, 'medium'], [-13, 'high']];
 
 export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };
 export const partNoun = (kind: WorkKind): string => (kind === 'podcast' || kind === 'drama' ? 'episode' : kind === 'book' ? 'chapter' : 'part');

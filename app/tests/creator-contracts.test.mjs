@@ -10,6 +10,8 @@ import {
   estimateMinutes,
   formatClock,
   guessIntent,
+  intakeSummary,
+  musicUrl,
   listenQueue,
   listenSeconds,
   partProgress,
@@ -149,4 +151,32 @@ test('The listening queue holds what the screen cannot decide, in reading order,
   assert.deepEqual(listenQueue(part, 'unheard').map((item) => item.segment.id), ['s1', 's2', 's4', 's6']); // heard and outdated picks are left out
   assert.equal(stateLabel({ state: { state: 'ok', level: 'warn', heard: 'again' } }), 'To record again');
   assert.equal(stateLabel({ state: { state: 'ok', level: 'ok', heard: 'good' } }), 'Heard: good');
+});
+
+test('Telling, timing, intake and music read the way the companion writes them', async () => {
+  assert.equal(describeChange({ id: 's1', entry: 'interrupt' }, {}), 'cuts the line before off');
+  assert.equal(describeChange({ id: 's1', entry: null }, {}), 'an ordinary turn');
+  assert.equal(intakeSummary({ summary: { join_hyphenated: 12, drop_lines: 3 } }), '12 split words joined · 3 lines removed');
+  assert.equal(musicUrl('w 1', 'm01'), '/studio-control/creator/works/w%201/music/m01/audio');
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method, body: init.body });
+    return new Response(JSON.stringify({ track: { id: 'm01' }, work: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    const file = new File([new Uint8Array([1, 2, 3])], 'Theme.mp3', { type: 'audio/mpeg' });
+    await creatorApi.importMusic('w', file, { cue: 'q01', part: 'p001' });
+    await creatorApi.updateScore('w', 'p001', { cue: 'q01', patch: { level_db: -13 } });
+    await creatorApi.scoreIdea('w', 'p001', 'piano only');
+    await creatorApi.tidy('w', 'p001', { keep: ['hyphen:abc'] });
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(calls[0].method, 'PUT');
+  assert.equal(calls[0].url, '/studio-control/creator/works/w/music?name=Theme.mp3&cue=q01&part=p001');
+  assert.ok(calls[0].body instanceof File); // the file is the raw body, not JSON
+  assert.equal(calls[1].url, '/studio-control/creator/works/w/parts/p001/score');
+  assert.equal(calls[2].url, '/studio-control/creator/works/w/parts/p001/score/idea');
+  assert.deepEqual(JSON.parse(calls[3].body), { keep: ['hyphen:abc'] });
 });

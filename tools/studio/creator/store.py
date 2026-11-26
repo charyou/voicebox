@@ -148,6 +148,12 @@ class CreatorStore:
     def audio_path(self, work_id: str, generation_id: str) -> Path:
         return self.work_dir(work_id) / "audio" / f"{check_id(generation_id, 'take id')}.wav"
 
+    def music_dir(self, work_id: str) -> Path:
+        return self.work_dir(work_id) / "music"
+
+    def music_path(self, work_id: str, track: dict) -> Path:
+        return self.music_dir(work_id) / Path(str(track.get("file") or "")).name
+
     def cut_dir(self, work_id: str, part_id: str, cut_id: str) -> Path:
         return self.work_dir(work_id) / "cuts" / check_id(part_id, "part id") / check_id(cut_id, "cut id")
 

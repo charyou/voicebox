@@ -153,18 +153,19 @@ def limit(samples, knee: float = 0.7, ceiling: float = 0.89):
     return out
 
 
-def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, level: bool = True):
+def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, level: bool = True, head_s: float = 0.0, tail_s: float = 0.0):
     """Montage of ``items`` in order.
 
     Each item: ``{"id", "samples", "rate", "speaker", "role", "paragraph", "scene", "text", "register"?, "gap_ms"?,
-    "trim_start_s"?, "trim_end_s"?}``. Returns ``(samples, rate, cues)``; a cue is
-    ``{"id", "start", "end", "gap_ms", "gain_db", "take_offset_s"}`` in seconds of the finished piece.
+    "trim_start_s"?, "trim_end_s"?, "entry"?, "entry_ms"?, "tempo"?, "music_pause_ms"?}``. ``head_s``/``tail_s``: room
+    for music before the first and after the last words. Returns ``(samples, rate, cues)``; a cue is
+    ``{"id", "start", "end", "gap_ms", "gain_db", "take_offset_s", "entry"?, "cut_off"?}`` in seconds of the piece.
     """
     import numpy as np
 
     rate = rate or (items[0]["rate"] if items else 24000)
     pieces, cues = [], []
-    cursor = int(LEAD_IN_S * rate)
+    cursor = int((LEAD_IN_S + head_s) * rate)
     previous = None
     fade = max(1, int(INTERRUPT_FADE_S * rate))
     for item in items:
@@ -181,7 +182,7 @@ def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, l
         gain = float(min(gain, 10 ** (18 / 20)))  # never lift a near-silent take by more than 18 dB
         entry = item.get("entry") if (pieces and item.get("entry") in ENTRY_MS) else None
         if entry is None:
-            gap = gap_ms(previous, item, pace)
+            gap = gap_ms(previous, item, pace) + int(item.get("music_pause_ms") or 0)
             start = cursor + int(gap / 1000 * rate)
         else:
             # a line that comes in on, over or into the one before (dialogue dynamics, ADR-0011)
@@ -203,7 +204,7 @@ def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, l
                     pieces[-1] = (prev_start, kept)
                     cues[-1]["end"] = round(stop / rate, 3)
                     cues[-1]["cut_off"] = True
-                    cursor = max(int(LEAD_IN_S * rate), *(s + len(x) for s, x in pieces))
+                    cursor = max(int((LEAD_IN_S + head_s) * rate), *(s + len(x) for s, x in pieces))
             gap = round((start - prev_end) / rate * 1000)
         pieces.append((start, trimmed * gain))
         cues.append({"id": item["id"], "start": round(start / rate, 3), "end": round((start + len(trimmed)) / rate, 3),
@@ -212,7 +213,7 @@ def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, l
         cursor = max(cursor, start + len(trimmed))
         previous = item
     cursor = max([cursor, *(s + len(x) for s, x in pieces)])
-    total = cursor + int(LEAD_OUT_S * rate)
+    total = cursor + int((LEAD_OUT_S + tail_s) * rate)
     out = np.zeros(total, dtype=np.float32)
     for start, samples in pieces:
         out[start: start + len(samples)] += samples

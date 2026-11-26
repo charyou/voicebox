@@ -31,7 +31,7 @@ def _package():
         sys.modules[name] = module
         spec.loader.exec_module(module)
     return {part: importlib.import_module(f"{name}.{part}") for part in
-            ("text", "store", "document", "director", "screen", "mix", "exports", "service", "production", "llm", "voicebox", "intake")}
+            ("text", "store", "document", "director", "screen", "mix", "exports", "service", "production", "llm", "voicebox", "intake", "music")}
 
 
 C = _package()
@@ -189,6 +189,12 @@ class FakeAssistant:
                     cast.append({"character": character, "use": None, "design": {"brief": f"A distinct voice for {character}, about forty, warm and dry.",
                                                                                  "audition": "Well now, this is a line long enough to become a voice, said with some character and a pause."}, "why": "new"})
             return {"cast": cast}
+        if task == "music":
+            scenes = re.findall(r"^- (sc\d+) \|", prompt, flags=re.M)
+            return {"idea": "A whimsical waltz that opens the table and fades with the last word.",
+                    "cues": [{"scenes": [scenes[0], scenes[-1]], "role": "intro", "mood": "whimsical, light", "track": None,
+                              "prompt": "Whimsical Victorian chamber waltz, 96 BPM, pizzicato strings and celesta, instrumental, no vocals.",
+                              "level": "medium", "lead_in_s": 3, "tail_s": 2, "fade_in_s": 0.5, "fade_out_s": 3}]}
         if task == "tidy":
             self.tidy_prompts = [*getattr(self, "tidy_prompts", []), prompt]
             if "PROBLEMS" in prompt:  # the repair round: the word-changing rule is gone
@@ -1139,3 +1145,109 @@ def test_a_tidy_text_is_left_alone(creator):
     part = creator.part(created["work_id"], created["part_id"])["part"]
     assert "intake" not in part
     assert not getattr(creator.assistant, "tidy_prompts", [])
+
+
+# ── music (ADR-0011) ─────────────────────────────────────────────────────
+
+mu = C["music"]
+
+
+def music_file(seconds: float = 6.0, rate: int = 44100) -> bytes:
+    """A stand-in track: a soft stereo chord, 16-bit WAV."""
+    t = np.arange(int(seconds * rate)) / rate
+    left = 0.2 * (np.sin(2 * np.pi * 220 * t) + 0.5 * np.sin(2 * np.pi * 330 * t))
+    right = 0.2 * (np.sin(2 * np.pi * 277 * t) + 0.5 * np.sin(2 * np.pi * 440 * t))
+    pcm = (np.clip(np.stack([left, right], axis=1), -1, 1) * 32767).astype("<i2")
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(2)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(pcm.tobytes())
+    return buffer.getvalue()
+
+
+def test_a_score_mixes_music_under_the_voices_without_rendering_them_again(creator, monkeypatch):
+    monkeypatch.setattr(mu, "ffmpeg", lambda: None)  # the plain WAV path; ffmpeg is not needed for WAV
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    renders = len(creator.vb.batches)
+    first_cut = creator.part(work_id, part_id)["part"]["cuts"][-1]["id"]
+
+    # the assistant develops the idea; the cue waits for a track and says what to ask a generator for
+    wait_for(creator, creator.score_idea(work_id, part_id, {})["job"])
+    part = creator.part(work_id, part_id)["part"]
+    cue = part["score"]["cues"][0]
+    assert cue["track"] is None
+    assert cue["prompt"]
+    assert cue["seconds"] > 10
+    assert part["cut_current"]  # a cue without a track changes nothing in the mix
+
+    # the author imports the generated file into the cue
+    result = creator.import_music(work_id, music_file(), "Tea Party Theme.wav", cue=cue["id"], part_id=part_id)
+    track = result["track"]
+    assert track["title"] == "Tea Party Theme"
+    assert track["prompt"] == cue["prompt"]
+    assert 5.9 < track["duration_s"] < 6.1
+    again = creator.import_music(work_id, music_file(), "copy.wav")
+    assert again["track"]["id"] == track["id"]  # the same file is one track
+    part = creator.part(work_id, part_id)["part"]
+    assert part["score"]["cues"][0]["track"] == track["id"]
+    assert not part["cut_current"]
+
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    assert len(creator.vb.batches) == renders  # not one voice rendered again
+    sheet = creator.cut(work_id, part_id)["cut"]
+    assert sheet["cut"] != first_cut
+    assert sheet["channels"] == 2
+    assert sheet["sample_rate"] == mu.MASTER_RATE
+    folder = Path(creator.cut(work_id, part_id)["folder"])
+    assert {"master.wav", "voice.wav", "music.wav"} <= {p.name for p in folder.iterdir()}
+    placed = sheet["music"][0]
+    assert placed["track"] == track["id"]
+    first_words = min(c["start"] for c in sheet["cues"])
+    assert first_words >= mu.DEFAULTS["lead_in_s"] + 2.9  # the intro plays alone before the first words (lead_in 3 s)
+
+    # the bed is ducked under speech and lifted where nobody speaks; the 6 s track is looped to cover the part
+    samples, rate = sc.read_wav((folder / "music.wav").read_bytes())
+    level = lambda a, b: float(np.sqrt(np.mean(samples[int(a * rate): int(b * rate)] ** 2)))  # noqa: E731
+    speech = sheet["cues"][len(sheet["cues"]) // 2]
+    assert level(1.0, 2.0) > 1.6 * level(speech["start"] + 0.5, max(speech["start"] + 0.6, speech["end"] - 0.5))
+    assert placed["end"] - placed["start"] > 6.0
+    assert level(placed["end"] - 1.0, placed["end"]) > 0
+
+    # the track is in use: it cannot be deleted; the cue can be taken out and the previous idea restored
+    with pytest.raises(st.CreatorError):
+        creator.delete_music(work_id, track["id"])
+    creator.update_score(work_id, part_id, {"cue": cue["id"], "patch": {"level": "high", "fade_out_s": 6}})
+    assert creator.part(work_id, part_id)["part"]["score"]["cues"][0]["level_db"] == mu.LEVELS["high"]
+    creator.update_score(work_id, part_id, {"remove": cue["id"]})
+    assert creator.part(work_id, part_id)["part"]["score"]["cues"] == []
+    creator.delete_music(work_id, track["id"])
+    assert creator.work(work_id)["work"]["music"] == []
+
+
+def test_music_cues_follow_their_passages_and_are_bounded():
+    part = {"segments": [{"id": "s1", "scene": "sc01", "text": "One."}, {"id": "s2", "scene": "sc01", "text": "Two."},
+                         {"id": "s3", "scene": "sc02", "text": "Three."}],
+            "scenes": [{"id": "sc01"}, {"id": "sc02"}]}
+    tracks = {"m01": {"id": "m01", "active_db": -20.0}}
+    score = mu.from_assistant({"idea": "x", "cues": [{"scenes": ["sc02", "sc01"], "role": "intro", "track": "m01", "level": "low", "lead_in_s": 99},
+                                                     {"scenes": ["sc09"], "role": "outro"}]}, part, tracks)
+    assert len(score["cues"]) == 1
+    cue = score["cues"][0]
+    assert (cue["from"], cue["to"]) == ("s1", "s3")
+    assert cue["lead_in_s"] == 20.0
+    assert cue["level_db"] == mu.LEVELS["low"]
+    extra, head, tail = mu.pauses(score, part, tracks)
+    assert head == 20.0
+    assert extra == {}
+    assert tail == 0.0
+    timeline = [{"id": "s1", "start": 20.25, "end": 21.0}, {"id": "s3", "start": 22.0, "end": 23.0}]
+    placed = mu.placements(score, part, tracks, timeline)[0]
+    assert placed["start"] == 0.25
+    assert placed["end"] == 23.0
+    up = mu.upsample(np.sin(np.arange(2400) / 10).astype(np.float32), 24000)
+    assert len(up) == 4800
+    assert abs(float(np.max(np.abs(up[200:-200]))) - 1.0) < 0.05

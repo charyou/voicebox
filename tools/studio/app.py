@@ -694,6 +694,18 @@ def _backend_control_handler(
                 self._send(200, service.cast(work, body()))
             elif method == "POST" and rest == ["open"]:
                 self._send(200, service.open_folder(work))
+            elif rest == ["music"] and method == "PUT":
+                # a music file as the raw body (the JSON body limit is for documents, not audio)
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > 300_000_000:
+                    raise assist.AssistError("invalid_request", "This file is too large (300 MB at most).", 413)
+                data = self.rfile.read(length) if length else b""
+                self._send(200, service.import_music(work, data, query.get("name", ""), query.get("title", ""), query.get("cue", ""), query.get("part", "")))
+            elif count == 2 and rest[0] == "music" and method in {"PATCH", "DELETE"}:
+                self._send(200, service.update_music(work, rest[1], body()) if method == "PATCH" else service.delete_music(work, rest[1]))
+            elif count == 3 and rest[0] == "music" and rest[2] == "audio" and method == "GET":
+                path = service.music_path(work, rest[1])
+                self._send_file(path, mimetypes.guess_type(path.name)[0] or "application/octet-stream")
             elif method == "GET" and rest == ["heard"]:
                 self._send(200, service.heard_summary(work))
             elif method == "POST" and rest == ["characters"]:
@@ -728,6 +740,7 @@ def _backend_control_handler(
                     actions = {
                         "interpret": lambda: service.interpret(work, part, body()),
                         "tidy": lambda: service.tidy(work, part, body()),
+                        "score": lambda: service.update_score(work, part, body()),
                         "rewrite": lambda: service.rewrite(work, part, body()),
                         "produce": lambda: service.produce(work, part, body()),
                         "cut": lambda: service.recut(work, part),
@@ -744,6 +757,8 @@ def _backend_control_handler(
                         self._send(404, {"detail": "Not found"})
                     else:
                         self._send(200, action())
+                elif tail == ["score", "idea"] and method == "POST":
+                    self._send(200, service.score_idea(work, part, body()))
                 elif len(tail) == 3 and tail[0] == "segments" and method == "POST" and tail[2] in {"split", "merge"}:
                     self._send(200, service.split_segment(work, part, tail[1], body()) if tail[2] == "split" else service.merge_segment(work, part, tail[1]))
                 elif len(tail) == 2 and tail[0] == "cuts" and method == "GET":

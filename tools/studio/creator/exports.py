@@ -135,7 +135,8 @@ def manifest(sheet: dict, files: dict[str, str]) -> dict:
     return {
         "schema": MANIFEST_SCHEMA,
         "work": sheet["work"], "part": sheet["part"],
-        "cut": {"id": sheet["cut"], "created_at": sheet["created_at"], "duration": sheet["duration"], "sample_rate": sheet["sample_rate"]},
+        "cut": {"id": sheet["cut"], "created_at": sheet["created_at"], "duration": sheet["duration"], "sample_rate": sheet["sample_rate"],
+                "channels": sheet.get("channels", 1)},
         "files": files,
         "speakers": [{"id": key, **value} for key, value in sheet["speakers"].items()],
         "scenes": sheet.get("scenes", []),
@@ -144,8 +145,10 @@ def manifest(sheet: dict, files: dict[str, str]) -> dict:
             "start": cue["start"], "end": cue["end"], "duration": round(cue["end"] - cue["start"], 3),
             "text": cue["text"], "spoken": cue["spoken"], "source_span": cue["source_span"],
             "direction": cue["direction"], "pause_before_ms": cue["gap_ms"], "gain_db": cue["gain_db"],
+            **({"entry": cue["entry"]} if cue.get("entry") else {}), **({"cut_off": True} if cue.get("cut_off") else {}),
             "take": {**cue["take"], "file": f"takes/{k + 1:04d}_{cue['segment']}_{st.slug(cue['speaker'] or 'voice', 'voice', 24)}.wav" if "stems" in files else None},
         } for k, cue in enumerate(sheet["cues"])],
+        "music": sheet.get("music", []),
         "timing": {"unit": "seconds", "segment_times": "measured (positions in the finished audio)",
                    "caption_times": "estimated inside a segment (shared out by characters)", "word_times": None,
                    "word_times_note": "not provided: no reliable word alignment is available on this installation"},
@@ -207,6 +210,9 @@ def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audi
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("production.json", json.dumps(document, ensure_ascii=False, indent=1))
             archive.write(directory / "master.wav", "master.wav")
+            for stem in ("voice.wav", "music.wav"):
+                if (directory / stem).is_file():
+                    archive.write(directory / stem, stem)
             archive.writestr("README.txt", STEMS_README)
             for segment in document["segments"]:
                 path = take_audio(segment["take"]["id"]) if take_audio else None
@@ -282,7 +288,9 @@ def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of
     spec = video_spec(sheet, disclosure=disclosure, register_of=register_of)
     progress(f"Rendering the {fmt} video ({sheet['duration'] / 60:.1f} min of audio; this takes a few minutes)")
     try:
-        gram = module.Audiogram(directory / "master.wav", spec, fmt=fmt)
+        # the picture follows the voices; with music the voice alone drives it, the sound is the full master
+        picture = directory / "voice.wav" if (directory / "voice.wav").is_file() else directory / "master.wav"
+        gram = module.Audiogram(picture, spec, fmt=fmt)
         gram.render(directory / "master.wav", target)
     except SystemExit as error:  # the tool is a CLI at heart: it exits on ffmpeg failures
         target.unlink(missing_ok=True)

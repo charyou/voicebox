@@ -7,7 +7,8 @@ A retake or a changed pause makes a *new* cut; earlier cuts and their exports st
 data/studio-creator/works/<work>/cuts/<part>/
   latest.json                      {"cut": "c003", "folder": "c003", "at": "...", "duration": 142.82}
   c003/
-    master.wav                     the finished mix (mono, 24 kHz, 16-bit)
+    master.wav                     the finished mix (mono, 24 kHz, 16-bit; with music: stereo, 48 kHz, 16-bit)
+    voice.wav, music.wav           only in a cut with music: the voices alone (mono 48 kHz) and the music bed (stereo)
     cut.json                       the cue sheet the exports are made from (internal; includes a draw envelope)
     exports/
       <work>_<part>_c003.wav       the mix again under a publishable name
@@ -16,7 +17,7 @@ data/studio-creator/works/<work>/cuts/<part>/
       <work>_<part>_c003.srt       subtitles (SubRip)
       <work>_<part>_c003.vtt       subtitles (WebVTT)
       <work>_<part>_c003_transcript.md
-      <work>_<part>_c003_takes.zip raw takes + production.json + master.wav + README.txt
+      <work>_<part>_c003_takes.zip raw takes + production.json + master.wav (+ voice.wav, music.wav) + README.txt
       <work>_<part>_c003_<format>.mp4 (+ .srt)   video: landscape | short | square
 ```
 
@@ -29,7 +30,7 @@ A pipeline that always wants the newest state reads `latest.json`, then the mani
   "schema": "voicebox-creator-production/1",
   "work":  {"id": "the-bliss-protocol", "title": "The Bliss Protocol", "kind": "drama", "language": "en"},
   "part":  {"id": "p001", "title": "The Bliss Protocol", "kind": "episode", "revision": 61},
-  "cut":   {"id": "c003", "created_at": "2026-11-25T13:55:10Z", "duration": 142.82, "sample_rate": 24000},
+  "cut":   {"id": "c003", "created_at": "2026-11-25T13:55:10Z", "duration": 142.82, "sample_rate": 24000, "channels": 1},
   "files": {"mp3": "..._192k.mp3", "wav": "....wav", "srt": "....srt", "manifest": "....json", "stems": "..._takes.zip"},
   "speakers": [
     {"id": "picard", "name": "Picard", "role": "character",
@@ -47,11 +48,17 @@ A pipeline that always wants the newest state reads `latest.json`, then the mani
       "spoken": "I am not trying.",  // what the speech model was given (reading form)
       "source_span": [1412, 1428],   // character span in the part's source text; null after a wording edit
       "direction": {"emotion": "icy restraint", "intensity": 2, "instruct": "Icy and barely audible ..."},
-      "pause_before_ms": 330, "gain_db": -5.4,
+      "pause_before_ms": 330, "gain_db": -5.4,   // negative when the line comes in over the one before
+      "entry": "interrupt",          // only when the line latches, overlaps, interrupts or comes in together (ADR-0011)
+      "cut_off": true,               // only on a line that the next one interrupts: its end in the audio is earlier than its take's
       "take": {"id": "<generation id>", "engine": "qwen_custom_voice", "instruct": "...", "seed": 123,
                "offset_s": 0.03, "duration": 1.84, "reason": "revise", "screen": "ok",
                "file": "takes/0028_s0029_picard.wav"}       // present when raw takes were exported
     }
+  ],
+  "music": [                         // empty without music (ADR-0011)
+    {"cue": "q01", "track": "m01", "title": "Puls", "role": "underscore", "start": 0.0, "end": 77.29,
+     "fade_in_s": 0.5, "fade_out_s": 1.5, "level_db": -21, "duck": true, "offset_s": 0}
   ],
   "timing": {
     "unit": "seconds",
@@ -65,8 +72,10 @@ A pipeline that always wants the newest state reads `latest.json`, then the mani
 
 Guarantees (tested in `backend/tests/test_studio_creator.py`):
 
-- segments are in playing order and never overlap; the last `end` is inside the audio; `cut.duration` equals the
-  length of `master.wav`;
+- segments are in playing order; they never overlap unless a segment carries an `entry` (`overlap`, `interrupt`,
+  `together`), which says so; the last `end` is inside the audio; `cut.duration` equals the length of `master.wav`;
+- a music cue's `level_db` is the bed's active level under speech relative to the speech; where nobody speaks for at
+  least 1.2 s a ducked bed rises by 7 dB; `end` is the end of its last passage plus its tail, the fade follows;
 - `text` equals `source[source_span]` for every unedited segment;
 - the manifest of an older cut never changes when a newer cut is made;
 - `take.reason` tells where a take came from: `first`, `update` (a change), `retake`, `revise` (a note),
@@ -78,5 +87,6 @@ and say so), the assistant's internal prompts, voice reference audio.
 ## Rebuilding the mix from raw takes
 
 For every segment: load `take.file`, skip `take.offset_s` seconds, trim trailing silence, apply `gain_db`, place it
-at `start`. The montage itself (`tools/studio/creator/mix.py`) also applies a soft-knee limiter (knee 0.7, ceiling
+at `start` (a `cut_off` segment ends at its `end`, with a 60 ms fade). With music, the voice and the bed are also
+exported separately (`voice.wav`, `music.wav`), so either can be replaced in another editor. The montage itself (`tools/studio/creator/mix.py`) also applies a soft-knee limiter (knee 0.7, ceiling
 0.89) to the summed signal.

@@ -23,6 +23,7 @@ from . import director
 from . import document as doc
 from . import intake as ik
 from . import mix as mx
+from . import music as mu
 from . import screen as sc
 from . import store as st
 from . import text as tx
@@ -1027,6 +1028,8 @@ class Flows:
         items, by_id = [], {}
         stage_pause = 0
         tempo = {s["id"]: s.get("tempo") for s in part.get("scenes", [])}
+        tracks = {t["id"]: t for t in work.get("music", []) if self.store.music_path(work_id, t).is_file()}
+        music_pause, head_s, tail_s = mu.pauses(part.get("score"), part, tracks)
         for seg in part["segments"]:
             if seg.get("role") == "stage":
                 stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
@@ -1043,20 +1046,39 @@ class Flows:
                           "paragraph": seg.get("paragraph"), "scene": seg.get("scene"), "text": seg.get("text"),
                           "register": mx.register_of(seg.get("direction")), "gap_ms": seg.get("gap_ms"),
                           "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause,
-                          "entry": seg.get("entry"), "entry_ms": seg.get("entry_ms"), "tempo": tempo.get(seg.get("scene"))})
+                          "entry": seg.get("entry"), "entry_ms": seg.get("entry_ms"), "tempo": tempo.get(seg.get("scene")),
+                          "music_pause_ms": music_pause.get(seg["id"], 0)})
             stage_pause = 0
             by_id[seg["id"]] = (seg, take)
         if not items:
             raise st.CreatorError("There is no audio to mix yet.", 400)
         pace = float((work.get("settings") or {}).get("pace") or 1.0)
-        audio, rate, cues = mx.assemble(items, pace=pace)
+        audio, rate, cues = mx.assemble(items, pace=pace, head_s=head_s, tail_s=tail_s)
         cut_id, directory = self.store.new_cut_dir(work_id, part)
-        st.atomic_write_bytes(directory / "master.wav", mx.wav_bytes(audio, rate))
+        timeline = [{"id": c["id"], "start": c["start"], "end": c["end"]} for c in cues]
+        placed = mu.placements(part.get("score"), part, tracks, timeline)
+        speech_rate, music_record = rate, []
+        if placed:
+            # music: the voice and the bed are kept apart beside the master, so either can be replaced later
+            if job:
+                job.progress("cut", "Mixing the music")
+            duration = max(len(audio) / rate, *(p["end"] + p["fade_out_s"] for p in placed))
+            bed = mu.render_bed(placed, tracks, lambda track: mu.decode(self.store.music_path(work_id, track)), duration)
+            stereo, voice = mu.master(audio, rate, bed)
+            st.atomic_write_bytes(directory / "voice.wav", mu.wav_bytes(voice, mu.MASTER_RATE))
+            st.atomic_write_bytes(directory / "music.wav", mu.wav_bytes(bed, mu.MASTER_RATE))
+            st.atomic_write_bytes(directory / "master.wav", mu.wav_bytes(stereo, mu.MASTER_RATE))
+            audio, rate = stereo.mean(axis=1), mu.MASTER_RATE
+            music_record = [{k: v for k, v in p.items() if k != "speech"} | {"title": tracks[p["track"]].get("title")} for p in placed]
+        else:
+            st.atomic_write_bytes(directory / "master.wav", mx.wav_bytes(audio, rate))
         characters = {c["id"]: c for c in work["characters"]}
         sheet = {
             "schema": "voicebox-creator-cut/1", "cut": cut_id, "work": {"id": work["id"], "title": work["title"], "kind": work.get("kind"), "language": work.get("language")},
             "part": {"id": part["id"], "title": part["title"], "kind": part.get("kind"), "revision": part.get("revision")},
             "created_at": st.now(), "sample_rate": rate, "duration": round(len(audio) / rate, 3), "audio": "master.wav",
+            "channels": 2 if music_record else 1, "speech_rate": speech_rate,
+            **({"music": music_record, "stems": {"voice": "voice.wav", "music": "music.wav"}} if music_record else {}),
             "speakers": {cid: {"name": characters[cid]["name"], "role": characters[cid].get("role"),
                                "voice": (characters[cid].get("voice") or {}).get("profile_name"),
                                "voice_id": (characters[cid].get("voice") or {}).get("profile_id"),
@@ -1072,6 +1094,7 @@ class Flows:
                 "start": cue["start"], "end": cue["end"], "text": seg["text"], "spoken": doc.spoken(seg),
                 "source_span": None if seg.get("edited") else [seg["start"], seg["end"]],
                 "direction": seg.get("direction") or {}, "gap_ms": cue["gap_ms"], "gain_db": cue["gain_db"],
+                **({"entry": cue["entry"]} if cue.get("entry") else {}), **({"cut_off": True} if cue.get("cut_off") else {}),
                 "take": {"id": take["id"], "engine": take.get("engine"), "instruct": take.get("instruct"), "seed": take.get("seed"),
                          "offset_s": cue["take_offset_s"], "duration": take.get("duration"), "reason": take.get("reason"),
                          "screen": (take.get("screen") or {}).get("level")},
@@ -1087,7 +1110,8 @@ class Flows:
         self.store.update_part(work_id, part_id, change)
         self.store.log(work_id, "cut.made", {"part": part_id, "cut": cut_id, "duration": sheet["duration"], "segments": len(cues)}, by="system")
         if job:
-            job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes.")
+            job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes"
+                    + (f" and {len(music_record)} music cue{'s' if len(music_record) != 1 else ''}." if music_record else "."))
             job.result(cut=cut_id, duration=sheet["duration"])
         return record
 

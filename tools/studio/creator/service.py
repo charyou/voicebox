@@ -18,6 +18,7 @@ from . import director
 from . import document as doc
 from . import exports as ex
 from . import mix as mx
+from . import music as mu
 from . import store as st
 from . import text as tx
 from .production import Flows, Job, Jobs
@@ -290,7 +291,17 @@ class Creator:
     # ── parts ────────────────────────────────────────────────────────────
     def part(self, work_id: str, part_id: str) -> dict:
         work = self.store.work(work_id)
-        return {"part": doc.view(work, self.store.part(work_id, part_id)), "jobs": [j for j in self.jobs.active(work_id) if j.get("part_id") in (None, part_id)]}
+        view = doc.view(work, self.store.part(work_id, part_id))
+        if (view.get("score") or {}).get("cues"):
+            sheet = None
+            if view.get("cuts"):
+                try:
+                    sheet = ex.load_cut(self.store.cut_dir(work_id, part_id, view["cuts"][-1]["id"]))
+                except (OSError, ValueError):
+                    sheet = None
+            # how long each cue's music has to run, from the newest cut (or the text): the length to ask a generator for
+            view["score"] = {**view["score"], "cues": [{**cue, "seconds": mu.estimate_seconds(view, cue, sheet)} for cue in view["score"]["cues"]]}
+        return {"part": view, "jobs": [j for j in self.jobs.active(work_id) if j.get("part_id") in (None, part_id)]}
 
     def add_part(self, work_id: str, payload: dict) -> dict:
         return self.create({**payload, "work_id": work_id})
@@ -575,6 +586,154 @@ class Creator:
 
     def recut(self, work_id: str, part_id: str) -> dict:
         return {"job": self.jobs.start("cut", "Mix", lambda job: self.flows.cut(job, work_id, part_id) and None, work_id=work_id, part_id=part_id)}
+
+    # ── music (ADR-0011) ─────────────────────────────────────────────────
+    def import_music(self, work_id: str, data: bytes, filename: str, title: str = "", cue: str = "", part_id: str = "") -> dict:
+        """A track for the work's library (a file the author generated elsewhere, or their own). With ``cue`` and
+        ``part_id`` it is also put into that cue of the part's score."""
+        suffix = Path(filename or "").suffix.lower()
+        if suffix not in mu.AUDIO_TYPES:
+            raise st.CreatorError("Import an audio file (WAV, MP3, M4A, OGG, FLAC).", 415)
+        if not data:
+            raise st.CreatorError("The file is empty.", 400)
+        work = self.store.work(work_id)
+        digest = mu.sha(data)
+        existing = next((t for t in work.get("music", []) if t.get("sha") == digest), None)
+        if existing is None:
+            number = int(work.get("next_track") or 1)
+            track = {"id": f"m{number:02d}", "file": f"m{number:02d}{suffix}", "title": title.strip()[:80] or mu.safe_title(filename),
+                     "original_name": Path(filename).name[:160], "sha": digest, "added_at": st.now(), "mood": "", "prompt": ""}
+            directory = self.store.music_dir(work_id)
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / track["file"]
+            st.atomic_write_bytes(path, data)
+            try:
+                track.update(mu.analyse(mu.decode(path)))
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                path.unlink(missing_ok=True)
+                raise st.CreatorError(f"This file could not be read as audio: {error}", 415) from error
+            if track["duration_s"] > mu.MAX_TRACK_S:
+                path.unlink(missing_ok=True)
+                raise st.CreatorError("This track is longer than 20 minutes.", 413)
+            if cue and part_id:  # the prompt the track was made from stays with it: the library says what each track is
+                score_cue = next((c for c in (self.store.part(work_id, part_id).get("score") or {}).get("cues", []) if c["id"] == cue), None)
+                if score_cue:
+                    track.update({"prompt": score_cue.get("prompt", ""), "mood": score_cue.get("mood", "")})
+
+            def add(target: dict) -> None:
+                target.setdefault("music", []).append(track)
+                target["next_track"] = number + 1
+
+            self.store.update_work(work_id, add)
+            self.store.log(work_id, "music.imported", {"track": track["id"], "title": track["title"], "seconds": track["duration_s"]})
+            existing = track
+        if cue and part_id:
+            self.update_score(work_id, part_id, {"cue": cue, "patch": {"track": existing["id"]}})
+        return {**self.work(work_id), "track": existing}
+
+    def update_music(self, work_id: str, track_id: str, patch: dict) -> dict:
+        def change(work: dict) -> None:
+            track = next((t for t in work.get("music", []) if t["id"] == track_id), None)
+            if track is None:
+                raise st.CreatorError("This track does not exist.", 404)
+            for key, limit in (("title", 80), ("mood", 60), ("prompt", 900)):
+                if isinstance(patch.get(key), str):
+                    track[key] = patch[key].strip()[:limit]
+
+        self.store.update_work(work_id, change)
+        return self.work(work_id)
+
+    def delete_music(self, work_id: str, track_id: str) -> dict:
+        work = self.store.work(work_id)
+        for entry in work.get("parts", []):
+            score = self.store.part(work_id, entry["id"]).get("score") or {}
+            if any(c.get("track") == track_id for c in score.get("cues", [])):
+                raise st.CreatorError(f"This track is used in “{entry.get('title')}”. Take it out of the score first.", 409)
+        track = next((t for t in work.get("music", []) if t["id"] == track_id), None)
+        if track is None:
+            raise st.CreatorError("This track does not exist.", 404)
+        self.store.update_work(work_id, lambda w: w.update({"music": [t for t in w.get("music", []) if t["id"] != track_id]}))
+        self.store.music_path(work_id, track).unlink(missing_ok=True)
+        return self.work(work_id)
+
+    def music_path(self, work_id: str, track_id: str) -> Path:
+        track = next((t for t in self.store.work(work_id).get("music", []) if t["id"] == st.check_id(track_id, "track")), None)
+        if track is None or not self.store.music_path(work_id, track).is_file():
+            raise st.CreatorError("This track does not exist.", 404)
+        return self.store.music_path(work_id, track)
+
+    def update_score(self, work_id: str, part_id: str, payload: dict) -> dict:
+        """Edit the score: ``{"cue": id, "patch": {...}}`` changes one cue, ``{"add": {...}}`` adds one, ``{"remove": id}``
+        removes one, ``{"score": {...}}`` replaces it, ``{"restore": true}`` brings back the score before the last idea."""
+        work = self.store.work(work_id)
+        tracks = {t["id"]: t for t in work.get("music", [])}
+
+        def change(part: dict) -> None:
+            score = dict(part.get("score") or {"idea": "", "cues": [], "by": "author"})
+            cues = [dict(c) for c in score.get("cues", [])]
+            if payload.get("restore") and part.get("score_previous"):
+                score, part["score_previous"] = part["score_previous"], score
+                part["score"] = score
+                return
+            if isinstance(payload.get("score"), dict):
+                score = {**payload["score"], "by": "author"}
+                cues = list(score.get("cues") or [])
+            if payload.get("cue") and isinstance(payload.get("patch"), dict):
+                target = next((c for c in cues if c["id"] == payload["cue"]), None)
+                if target is None:
+                    raise st.CreatorError("This music cue does not exist.", 404)
+                target.update({k: v for k, v in payload["patch"].items() if k != "id"})
+            if isinstance(payload.get("add"), dict):
+                taken = {c["id"] for c in cues}
+                number = len(cues) + 1
+                while f"q{number:02d}" in taken:
+                    number += 1
+                first = payload["add"].get("from") or (part["segments"][0]["id"] if part.get("segments") else None)
+                cues.append({"role": "underscore", **payload["add"], "id": f"q{number:02d}", "from": first})
+            if payload.get("remove"):
+                cues = [c for c in cues if c["id"] != payload["remove"]]
+            if isinstance(payload.get("idea"), str):
+                score["idea"] = payload["idea"]
+            part["score"] = mu.normalise_score({**score, "cues": cues, "by": score.get("by", "author")}, part, tracks)
+
+        self.store.update_part(work_id, part_id, change)
+        return self.part(work_id, part_id)
+
+    def score_idea(self, work_id: str, part_id: str, payload: dict) -> dict:
+        """The assistant develops a musical idea for the part: cues anchored to scenes, existing tracks reused, a prompt
+        for an external music generator where a new track is needed. The previous score is kept for ``restore``."""
+        if not self.assistant.status()["ready"]:
+            raise st.CreatorError("A musical idea needs the assistant. You can still add music cues by hand.", 401, "assistant_required")
+        note = str(payload.get("note") or "")
+
+        def flow(job: Job) -> None:
+            work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+            if not part.get("segments"):
+                raise st.CreatorError("Interpret the text first: the music follows its scenes.", 400)
+            job.progress("music", "Developing a musical idea")
+            sheet = None
+            if part.get("cuts"):
+                try:
+                    sheet = ex.load_cut(self._cut_dir(work_id, part_id, None))
+                except (st.CreatorError, OSError, ValueError):
+                    sheet = None
+            tracks = work.get("music", [])
+            reply = self.assistant.json("music", mu.SCORE_INSTRUCTIONS, mu.score_prompt(director.work_context(work, part), part, tracks, sheet, note), ("cues",))
+            score = mu.from_assistant(reply, part, {t["id"]: t for t in tracks})
+
+            def change(target: dict) -> None:
+                if target.get("score", {}).get("cues"):
+                    target["score_previous"] = target["score"]
+                target["score"] = score
+
+            self.store.update_part(work_id, part_id, change)
+            self.store.log(work_id, "score.proposed", {"part": part_id, "cues": len(score["cues"])}, by="assistant")
+            waiting = sum(1 for c in score["cues"] if not c.get("track"))
+            job.log(f"{len(score['cues'])} music cue{'s' if len(score['cues']) != 1 else ''}" + (f", {waiting} waiting for a track" if waiting else "")
+                    + "." if score["cues"] else "The director suggests no music for this part.")
+            job.result(cues=len(score["cues"]), waiting=waiting)
+
+        return {"job": self.jobs.start("music", "Music idea", flow, work_id=work_id, part_id=part_id)}
 
     # ── revise in natural language ───────────────────────────────────────
     def revise(self, work_id: str, part_id: str, payload: dict) -> dict:

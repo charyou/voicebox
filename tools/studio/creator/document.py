@@ -562,9 +562,9 @@ def cut_signature(work: dict, part: dict) -> str:
                 row = (*row, s.get("entry"), s.get("entry_ms"))
             rows.append(row)
     extra = [(s["id"], s["tempo"]) for s in part.get("scenes", []) if s.get("tempo")]
-    music = (part.get("score") or {}).get("cues") or []
+    music = music_signature(work, part)  # only cues that have a track change the mix
     if extra or music:
-        return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0), extra, music_signature(work, part))
+        return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0), extra, music)
     return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0))
 
 
