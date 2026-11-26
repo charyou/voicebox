@@ -577,7 +577,8 @@ def _backend_control_handler(
                     self._send_bytes(200, payload, "application/zip", name)
                 elif len(parts) == 4 and parts[0] == "experiments" and parts[2] == "audio" and method == "GET":
                     path = store.take_audio(parts[1], parts[3])
-                    self._send_bytes(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "audio/wav")
+                    # with HTTP Range, so a player can seek (a plain 200 makes Chromium jump back to the start)
+                    self._send_file(path, mimetypes.guess_type(path.name)[0] or "audio/wav")
                 else:
                     self._send(404, {"detail": "Not found"})
             except assist.AssistError as error:

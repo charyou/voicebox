@@ -220,6 +220,11 @@ def test_companion_serves_lab_routes_behind_the_token(lab, store, tmp_path: Path
         assert bad.status_code == 400
         audio = studio.httpx.get(f"{base}/lab/experiments/hypX-merge/audio/base", headers=headers)
         assert audio.status_code == 200 and audio.content[:4] == b"RIFF"
+        assert audio.headers["accept-ranges"] == "bytes"
+        # a player that seeks asks for a range: without 206 the browser jumps back to the start
+        part = studio.httpx.get(f"{base}/lab/experiments/hypX-merge/audio/base", headers={**headers, "Range": "bytes=4-11"})
+        assert part.status_code == 206
+        assert part.content == audio.content[4:12]
         saved = studio.httpx.put(f"{base}/lab/sessions/s9", headers=headers, json={"idea": "test"}).json()
         assert saved["revision"] == 1
         assert studio.httpx.put(f"{base}/lab/sessions/s9", headers=headers, json={"idea": "x"}).status_code == 409
