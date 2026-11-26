@@ -1029,7 +1029,8 @@ class Flows:
         stage_pause = 0
         tempo = {s["id"]: s.get("tempo") for s in part.get("scenes", [])}
         tracks = {t["id"]: t for t in work.get("music", []) if self.store.music_path(work_id, t).is_file()}
-        music_pause, head_s, tail_s = mu.pauses(part.get("score"), part, tracks)
+        score = mu.normalise_score(part.get("score") or {}, part, tracks)
+        music_pause, head_s, tail_s = mu.pauses(score, part, tracks)
         for seg in part["segments"]:
             if seg.get("role") == "stage":
                 stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
@@ -1056,7 +1057,7 @@ class Flows:
         audio, rate, cues = mx.assemble(items, pace=pace, head_s=head_s, tail_s=tail_s)
         cut_id, directory = self.store.new_cut_dir(work_id, part)
         timeline = [{"id": c["id"], "start": c["start"], "end": c["end"]} for c in cues]
-        placed = mu.placements(part.get("score"), part, tracks, timeline)
+        placed = mu.placements(score, part, tracks, timeline)
         speech_rate, music_record = rate, []
         if placed:
             # music: the voice and the bed are kept apart beside the master, so either can be replaced later
@@ -1111,7 +1112,7 @@ class Flows:
         self.store.log(work_id, "cut.made", {"part": part_id, "cut": cut_id, "duration": sheet["duration"], "segments": len(cues)}, by="system")
         if job:
             job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes"
-                    + (f" and {len(music_record)} music cue{'s' if len(music_record) != 1 else ''}." if music_record else "."))
+                    + (f" and {len(music_record)} stretch{'es' if len(music_record) != 1 else ''} of music." if music_record else "."))
             job.result(cut=cut_id, duration=sheet["duration"])
         return record
 

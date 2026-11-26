@@ -36,13 +36,13 @@ import type { ReactNode } from 'react';
 import { studioApi } from './api';
 import { Button, Field, Modal, Notice, Pill, SectionTitle } from './components';
 import {
-  CUE_ROLES,
   CreatorError,
   ENTRY_LABELS,
   EVENT_LABELS,
   HEARD_LABELS,
   KIND_LABELS,
-  MUSIC_LEVELS,
+  MIX_LEVELS,
+  SECTION_LEVEL_LABELS,
   TELLING_LABELS,
   TEMPO_LABELS,
   creatorApi,
@@ -70,7 +70,6 @@ import type {
   AssistantStatus,
   Character,
   CreatorJob,
-  CueRole,
   CueSheet,
   Entry,
   ExportFile,
@@ -82,7 +81,10 @@ import type {
   PlanChange,
   RevisionPlan,
   SavedVoice,
-  ScoreCue,
+  Score,
+  ScoreSection,
+  ScoreTheme,
+  SectionLevel,
   Segment,
   Take,
   Telling,
@@ -694,6 +696,8 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   const single = selected.length === 1 ? part.segments.find((segment) => segment.id === selected[0]) : undefined;
   const sceneOf = (id: string) => part.scenes.find((scene) => scene.id === id);
   const empty = part.segments.length === 0;
+  const musicStarts = useMemo(() => Object.fromEntries((part.score?.sections ?? []).map((section) => [section.from, section])), [part.score]);
+  const themeNames = useMemo(() => Object.fromEntries((part.score?.themes ?? []).map((theme) => [theme.id, theme.name])), [part.score]);
 
   return (
     <div className="cr-script-layout">
@@ -781,6 +785,14 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                     </select>
                     <InlineText value={scene.direction} placeholder="Staging note for this scene" className="cr-scene-direction" onSave={(direction) => void act(() => creatorApi.updatePart(work.id, part.id, { scenes: [{ id: scene.id, direction }] }))} />
                   </div>
+                )}
+                {musicStarts[segment.id] && filter === 'all' && (
+                  <button type="button" className={`cr-music-mark ${musicStarts[segment.id].music ? 'on' : 'off'}`} onClick={() => go({ tab: 'music' })}
+                    title={musicStarts[segment.id].function || 'Open the music'}>
+                    {musicStarts[segment.id].music ? <Music size={12} /> : <VolumeX size={12} />}
+                    <strong>{musicStarts[segment.id].title || (musicStarts[segment.id].music ? 'Music' : 'Without music')}</strong>
+                    <span>{musicStarts[segment.id].music ? `♪ ${themeNames[musicStarts[segment.id].theme ?? ''] ?? ''}` : 'no music'}{musicStarts[segment.id].function ? ` · ${musicStarts[segment.id].function}` : ''}</span>
+                  </button>
                 )}
                 <SegmentRow
                   segment={segment}
@@ -1686,27 +1698,28 @@ const EXPORTS: Array<[string, string, string]> = [
 
 // ── music ────────────────────────────────────────────────────────────────
 
-function sceneOfSegment(part: Part, segmentId: string | null): string | undefined {
-  if (!segmentId) return undefined;
-  return part.segments.find((segment) => segment.id === segmentId)?.scene;
+/** Every passage as an option, grouped by scene: a section may begin anywhere, not only at scene borders. */
+function passageOptions(part: Part, only?: (segment: Segment) => boolean): ReactNode {
+  return part.scenes.map((scene, index) => {
+    const inside = part.segments.filter((segment) => segment.scene === scene.id && segment.role !== 'stage' && (!only || only(segment)));
+    if (!inside.length) return null;
+    return (
+      <optgroup key={scene.id} label={`${index + 1}. ${scene.title || 'Scene'}`}>
+        {inside.map((segment) => (
+          <option key={segment.id} value={segment.id}>{segment.text.replace(/\s+/g, ' ').slice(0, 48)}{segment.text.length > 48 ? '…' : ''}</option>
+        ))}
+      </optgroup>
+    );
+  });
 }
 
-/** Every passage as an option, grouped by scene: a cue may start and end anywhere, not only at scene borders. */
-function passageOptions(part: Part): ReactNode {
-  return part.scenes.map((scene, index) => (
-    <optgroup key={scene.id} label={`${index + 1}. ${scene.title || 'Scene'}`}>
-      {part.segments.filter((segment) => segment.scene === scene.id && segment.role !== 'stage').map((segment) => (
-        <option key={segment.id} value={segment.id}>{segment.text.replace(/\s+/g, ' ').slice(0, 48)}{segment.text.length > 48 ? '…' : ''}</option>
-      ))}
-    </optgroup>
-  ));
-}
+const opening = (part: Part, segmentId: string) => {
+  const text = part.segments.find((segment) => segment.id === segmentId)?.text.replace(/\s+/g, ' ') ?? '';
+  return text.length > 44 ? `${text.slice(0, 44)}…` : text;
+};
 
-function sceneBounds(part: Part, sceneId: string): { first: string; last: string } | null {
-  const inside = part.segments.filter((segment) => segment.scene === sceneId);
-  return inside.length ? { first: inside[0].id, last: inside[inside.length - 1].id } : null;
-}
-
+/** The music of a part in three layers: the idea, sections (what the music does where, and why) and themes (the
+ * pieces the author generates or imports). Changing any of them makes a new mix from the same takes. */
 function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
   work: Work; part: Part; act: Act; notify: (message: string) => void; busy: boolean; assistantReady: boolean; go: (next: Partial<Route>) => void;
 }) {
@@ -1714,20 +1727,21 @@ function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
   const score = part.score;
   const tracks = work.music ?? [];
   const lastCut = part.cuts[part.cuts.length - 1];
-  const used = new Set((score?.cues ?? []).map((cue) => cue.track).filter(Boolean));
-  const importInto = (file: File | undefined, cue?: ScoreCue) => {
+  const edit = (payload: Record<string, unknown>) => void act(() => creatorApi.updateScore(work.id, part.id, payload));
+  const importInto = (file: File | undefined, theme?: ScoreTheme) => {
     if (!file) return;
-    void act(() => creatorApi.importMusic(work.id, file, cue ? { cue: cue.id, part: part.id } : {}))
-      .then((result) => { if (result) notify(`“${result.track.title}” is in this work's music${cue ? ' and in the cue' : ''}.`); });
+    void act(() => creatorApi.importMusic(work.id, file, theme ? { theme: theme.id, part: part.id } : {}))
+      .then((result) => { if (result) notify(`“${result.track.title}” is in this work's music${theme ? ` and plays as “${theme.name}”` : ''}.`); });
   };
-  if (!part.segments.length) return <p className="cr-empty">Interpret the text first: the music follows its scenes.</p>;
+  if (!part.segments.length) return <p className="cr-empty">Interpret the text first: the music follows its passages.</p>;
+  const level = score ? MIX_LEVELS.reduce((best, entry) => (Math.abs(entry[0] - score.mix.level_db) < Math.abs(best[0] - score.mix.level_db) ? entry : best)) : MIX_LEVELS[1];
   return (
     <div className="cr-export cr-music">
       <section className="studio-card">
         <div className="cr-section-head">
           <div>
             <h2>Music for “{part.title}”</h2>
-            <p>Cues sit on passages, not on seconds: they follow the voices when takes or pauses change. Changing music makes a new mix in seconds; no voice is recorded again.</p>
+            <p>The director lays the music out in <strong>sections</strong> (what the music does where, and why) and <strong>themes</strong> (the pieces you generate or import). Change either at any time: the mix follows in seconds, no voice is recorded again.</p>
           </div>
           {lastCut && !part.cut_current && part.counts.ok > 0 && (
             <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.recut(work.id, part.id))}><Scissors size={15} /> Update the mix</Button>
@@ -1736,29 +1750,73 @@ function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
         {lastCut && <audio controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} className="cr-export-audio" />}
         {lastCut && !part.cut_current && <p className="studio-hint">The mix above does not include your latest changes yet.</p>}
         <div className="cr-row-actions cr-music-idea">
-          <Field label="Musical idea" className="cr-wide" hint={assistantReady ? 'The director develops music from the interpretation and writes a prompt for a music generator (e.g. Gemini) where a new track is needed.' : 'Connect the assistant for a musical idea; cues can always be added by hand.'}>
-            <input value={note} placeholder="optional: “sparse piano only”, “no music under the dialogue”" onChange={(event) => setNote(event.target.value)} disabled={!assistantReady} />
+          <Field label="Musical idea" className="cr-wide" hint={assistantReady ? 'From the interpretation: the dramaturgy, the sections and a family of themes with prompts for a music generator (Gemini and others).' : 'Connect the assistant for a musical idea; sections and themes can always be laid out by hand.'}>
+            <input value={note} placeholder="optional: “one theme throughout”, “sparse piano only”, “no music under the dialogue”" onChange={(event) => setNote(event.target.value)} disabled={!assistantReady} />
           </Field>
           <Button disabled={busy || !assistantReady} onClick={() => void act(() => creatorApi.scoreIdea(work.id, part.id, note)).then(() => setNote(''))}>
-            <Sparkles size={14} /> {score?.cues.length ? 'New idea' : 'Develop a musical idea'}
+            <Sparkles size={14} /> {score?.sections.length ? 'New idea' : 'Develop a musical idea'}
           </Button>
-          {part.score_previous && <Button variant="ghost" disabled={busy} onClick={() => void act(() => creatorApi.updateScore(work.id, part.id, { restore: true }))}><Undo2 size={14} /> Previous idea</Button>}
+          {part.score_previous && <Button variant="ghost" disabled={busy} onClick={() => edit({ restore: true })}><Undo2 size={14} /> Previous idea</Button>}
         </div>
         {score?.idea && <p className="cr-music-concept"><Music size={14} /> {score.idea}</p>}
-        {score && score.cues.length === 0 && score.by === 'assistant' && <p className="cr-muted">The director suggests no music for this {partNoun(work.kind)}.</p>}
-        <div className="cr-cues">
-          {(score?.cues ?? []).map((cue) => (
-            <CueCard key={cue.id} cue={cue} work={work} part={part} tracks={tracks} busy={busy} notify={notify}
-              update={(patch) => void act(() => creatorApi.updateScore(work.id, part.id, { cue: cue.id, patch }))}
-              remove={() => void act(() => creatorApi.updateScore(work.id, part.id, { remove: cue.id }))}
-              importFile={(file) => importInto(file, cue)} />
-          ))}
-        </div>
-        <div className="cr-row-actions">
-          <Button disabled={busy} onClick={() => void act(() => creatorApi.updateScore(work.id, part.id, { add: { role: score?.cues.length ? 'underscore' : 'intro' } }))}><Plus size={14} /> Add a cue</Button>
-          {lastCut && <Button variant="ghost" onClick={() => go({ tab: 'export' })}><Download size={14} /> Export</Button>}
-        </div>
+        {!score?.sections.length && (
+          <div className="cr-row-actions">
+            <Button disabled={busy} onClick={() => edit({ add_theme: { name: 'Theme' }, quick: 'one' })}><Plus size={14} /> One theme for the whole {partNoun(work.kind)}</Button>
+          </div>
+        )}
       </section>
+
+      {score && score.sections.length > 0 && (
+        <>
+          <section className="studio-card">
+            <div className="cr-section-head"><div><h2>Under the voices</h2><p>For the whole {partNoun(work.kind)}; a section can be quieter or louder.</p></div></div>
+            <div className="cr-row-actions cr-mix-row">
+              <label className="cr-check-row strong">
+                <input type="checkbox" checked={score.mix.duck} onChange={(event) => edit({ mix: { duck: event.target.checked } })} />
+                Lower the music while someone speaks, let it rise in the pauses
+              </label>
+              <div className="segmented" role="group" aria-label="Music level under the voices">
+                {MIX_LEVELS.map(([value, label]) => (
+                  <button key={label} type="button" className={level[0] === value ? 'active' : ''} onClick={() => edit({ mix: { level_db: value } })}>{label}</button>
+                ))}
+              </div>
+            </div>
+            <div className="cr-row-actions cr-quick">
+              <span className="cr-muted">Try another layout - the sections stay:</span>
+              <Button variant="ghost" disabled={busy} onClick={() => edit({ quick: 'one' })}>One theme throughout</Button>
+              <Button variant="ghost" disabled={busy} onClick={() => edit({ quick: 'each' })}>A theme per section</Button>
+              {score.proposed && <Button variant="ghost" disabled={busy} onClick={() => edit({ quick: 'proposed' })}>As the director proposed</Button>}
+              <Button variant="ghost" disabled={busy} onClick={() => edit({ quick: 'none' })}>No music</Button>
+            </div>
+          </section>
+
+          <section className="studio-card">
+            <div className="cr-section-head"><div><h2>Sections</h2><p>Each lasts until the next one begins. The script shows where they start.</p></div></div>
+            <ol className="cr-sections">
+              {score.sections.map((section, index) => (
+                <SectionRow key={section.id} section={section} index={index} part={part} score={score} busy={busy}
+                  update={(patch) => edit({ section: section.id, patch })} edit={edit} />
+              ))}
+            </ol>
+          </section>
+
+          <section className="studio-card">
+            <div className="cr-section-head">
+              <div><h2>Themes</h2><p>The pieces of music. Generate one from its prompt, or import your own; a theme can play in several sections.</p></div>
+              <Button variant="ghost" disabled={busy} onClick={() => edit({ add_theme: {} })}><Plus size={14} /> Add a theme</Button>
+            </div>
+            <div className="cr-cues">
+              {score.themes.map((theme) => (
+                <ThemeCard key={theme.id} theme={theme} work={work} score={score} tracks={tracks} busy={busy} notify={notify}
+                  update={(patch) => edit({ theme: theme.id, patch })} remove={() => edit({ remove_theme: theme.id })}
+                  importFile={(file) => importInto(file, theme)} />
+              ))}
+              {score.themes.length === 0 && <p className="cr-muted">No themes yet.</p>}
+            </div>
+            {lastCut && <div className="cr-row-actions"><Button variant="ghost" onClick={() => go({ tab: 'export' })}><Download size={14} /> Export</Button></div>}
+          </section>
+        </>
+      )}
 
       <section className="studio-card">
         <div className="cr-section-head">
@@ -1767,91 +1825,131 @@ function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
         </div>
         {tracks.length === 0 && <p className="cr-muted">No tracks yet. Import a file you generated (Gemini, another tool) or one of your own.</p>}
         <ul className="cr-tracks">
-          {tracks.map((track) => (
-            <li key={track.id}>
-              <div className="cr-track-head">
-                <InlineText value={track.title} className="cr-track-title" onSave={(title) => void act(() => creatorApi.updateMusic(work.id, track.id, { title }))} />
-                <span className="cr-muted">{formatClock(track.duration_s)}{used.has(track.id) ? ' · in this part' : ''}</span>
-                <Button variant="ghost" disabled={busy || used.has(track.id)} title={used.has(track.id) ? 'Take it out of the score first' : 'Remove from the work'}
-                  onClick={() => { if (window.confirm(`Remove “${track.title}” from this work? The file is deleted.`)) void act(() => creatorApi.deleteMusic(work.id, track.id)); }}><Trash2 size={13} /></Button>
-              </div>
-              <audio controls preload="none" src={musicUrl(work.id, track.id)} />
-              {track.prompt && <small className="cr-muted">Made for: {track.prompt}</small>}
-            </li>
-          ))}
+          {tracks.map((track) => {
+            const used = !!score?.themes.some((theme) => theme.track === track.id);
+            return (
+              <li key={track.id}>
+                <div className="cr-track-head">
+                  <InlineText value={track.title} className="cr-track-title" onSave={(title) => void act(() => creatorApi.updateMusic(work.id, track.id, { title }))} />
+                  <span className="cr-muted">{formatClock(track.duration_s)}{used ? ' · in this part' : ''}</span>
+                  <Button variant="ghost" disabled={busy || used} title={used ? 'Take it out of the theme first' : 'Remove from the work'}
+                    onClick={() => { if (window.confirm(`Remove “${track.title}” from this work? The file is deleted.`)) void act(() => creatorApi.deleteMusic(work.id, track.id)); }}><Trash2 size={13} /></Button>
+                </div>
+                <audio controls preload="none" src={musicUrl(work.id, track.id)} />
+                {(track.theme_name || track.concept || track.prompt) && (
+                  <small className="cr-muted">{track.theme_name ? `Made as “${track.theme_name}”. ` : ''}{track.concept || track.prompt}</small>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </section>
     </div>
   );
 }
 
-function CueCard({ cue, work, part, tracks, busy, notify, update, remove, importFile }: {
-  cue: ScoreCue; work: Work; part: Part; tracks: NonNullable<Work['music']>; busy: boolean; notify: (message: string) => void;
+function SectionRow({ section, index, part, score, busy, update, edit }: {
+  section: ScoreSection; index: number; part: Part; score: Score; busy: boolean;
+  update: (patch: Record<string, unknown>) => void; edit: (payload: Record<string, unknown>) => void;
+}) {
+  const theme = score.themes.find((item) => item.id === section.theme);
+  const order = part.segments.map((segment) => segment.id);
+  const inside = (segment: Segment) => order.indexOf(segment.id) > order.indexOf(section.from) && order.indexOf(segment.id) <= order.indexOf(section.to ?? section.from);
+  return (
+    <li className={`cr-section ${section.music ? 'on' : 'off'}`}>
+      <label className="cr-switch" title={section.music ? 'Music plays here' : 'No music here'}>
+        <input type="checkbox" checked={section.music} disabled={busy} onChange={(event) => update({ music: event.target.checked })} />
+        <span>{section.music ? <Music size={13} /> : <VolumeX size={13} />}</span>
+      </label>
+      <div className="cr-section-body">
+        <div className="cr-section-title">
+          <span className="cr-section-number">{index + 1}</span>
+          <InlineText value={section.title} placeholder={section.music ? 'Section' : 'Without music'} className="cr-section-name" onSave={(title) => update({ title })} />
+          <span className="cr-muted">from “{opening(part, section.from)}” · {formatClock(section.seconds ?? 0)}</span>
+        </div>
+        <InlineText value={section.function} placeholder={section.music ? 'What the music does here' : 'Why there is no music here'} className="cr-section-function" multiline onSave={(fn) => update({ function: fn })} />
+        <div className="cr-row-actions">
+          <select value={section.music ? section.theme ?? '' : ''} disabled={busy} onChange={(event) => update(event.target.value ? { theme: event.target.value } : { music: false })}>
+            <option value="">No music</option>
+            {score.themes.map((item) => <option key={item.id} value={item.id}>♪ {item.name}{item.track ? '' : ' (no track yet)'}</option>)}
+            <option value="new">♪ A new theme…</option>
+          </select>
+          {section.music && (
+            <select value={section.level} disabled={busy} onChange={(event) => update({ level: event.target.value })} title="This section relative to the part's level">
+              {(Object.keys(SECTION_LEVEL_LABELS) as SectionLevel[]).map((value) => <option key={value} value={value}>{SECTION_LEVEL_LABELS[value]}</option>)}
+            </select>
+          )}
+          {section.music && theme && !theme.track && <span className="cr-flag warn">waiting for a track</span>}
+        </div>
+        <details className="cr-details">
+          <summary>Where it begins, timing</summary>
+          <div className="cr-form-grid four">
+            {index > 0 && (
+              <Field label="Begins with">
+                <select value={section.from} onChange={(event) => update({ from: event.target.value })}>{passageOptions(part)}</select>
+              </Field>
+            )}
+            <Field label="Music alone before (s)"><input type="number" min={0} max={20} step={0.5} value={section.lead_in_s} onChange={(event) => update({ lead_in_s: Number(event.target.value) })} /></Field>
+            <Field label="Music after the last words (s)"><input type="number" min={0} max={20} step={0.5} value={section.tail_s} onChange={(event) => update({ tail_s: Number(event.target.value) })} /></Field>
+            <Field label="Fade in (s)"><input type="number" min={0} max={15} step={0.5} value={section.fade_s} onChange={(event) => update({ fade_s: Number(event.target.value) })} /></Field>
+          </div>
+          <div className="cr-row-actions">
+            {part.segments.some(inside) && (
+              <select value="" onChange={(event) => { if (event.target.value) edit({ split: { section: section.id, at: event.target.value } }); }}>
+                <option value="">Split this section at…</option>
+                {passageOptions(part, inside)}
+              </select>
+            )}
+            {index > 0 && <Button variant="ghost" disabled={busy} onClick={() => edit({ merge: section.id })}>Join with the section before</Button>}
+          </div>
+        </details>
+      </div>
+    </li>
+  );
+}
+
+function ThemeCard({ theme, work, score, tracks, busy, notify, update, remove, importFile }: {
+  theme: ScoreTheme; work: Work; score: Score; tracks: NonNullable<Work['music']>; busy: boolean; notify: (message: string) => void;
   update: (patch: Record<string, unknown>) => void; remove: () => void; importFile: (file: File | undefined) => void;
 }) {
-  const [prompt, setPrompt] = useState(cue.prompt);
-  useEffect(() => setPrompt(cue.prompt), [cue.prompt]);
-  const fromScene = sceneOfSegment(part, cue.from) ?? part.scenes[0]?.id;
-  const lastPassage = part.segments[part.segments.length - 1]?.id ?? '';
-  const sceneLabel = (id: string) => { const index = part.scenes.findIndex((scene) => scene.id === id); return `${index + 1}. ${part.scenes[index]?.title || 'Scene'}`; };
-  const number = (key: keyof ScoreCue, label: string, max: number) => (
-    <Field label={label}>
-      <input type="number" min={0} max={max} step={0.5} value={Number(cue[key])} onChange={(event) => update({ [key]: Number(event.target.value) })} />
-    </Field>
-  );
-  const track = tracks.find((item) => item.id === cue.track);
-  const level = MUSIC_LEVELS.reduce((best, entry) => (Math.abs(entry[0] - cue.level_db) < Math.abs(best[0] - cue.level_db) ? entry : best));
+  const [prompt, setPrompt] = useState(theme.prompt);
+  const [concept, setConcept] = useState(theme.concept);
+  useEffect(() => setPrompt(theme.prompt), [theme.prompt]);
+  useEffect(() => setConcept(theme.concept), [theme.concept]);
+  const track = tracks.find((item) => item.id === theme.track);
+  const sections = score.sections.filter((section) => (theme.sections ?? []).includes(section.id));
   return (
-    <div className={`cr-cue ${cue.track ? '' : 'waiting'}`}>
+    <div className={`cr-cue ${theme.track ? '' : 'waiting'}`}>
       <div className="cr-cue-head">
-        <select value={cue.role} onChange={(event) => update({ role: event.target.value })}>
-          {(Object.keys(CUE_ROLES) as CueRole[]).map((role) => <option key={role} value={role}>{CUE_ROLES[role]}</option>)}
-        </select>
-        <select className="cr-anchor" value={cue.from} title="The music starts with this passage" onChange={(event) => update({ from: event.target.value })}>
-          {passageOptions(part)}
-        </select>
-        <span className="cr-muted">to</span>
-        <select className="cr-anchor" value={cue.to ?? lastPassage} title="The music ends after this passage" onChange={(event) => update({ to: event.target.value })}>
-          {passageOptions(part)}
-        </select>
-        {part.scenes.length > 1 && (
-          <select value="" title="Whole scenes" onChange={(event) => { const [a, b] = [sceneBounds(part, fromScene ?? ''), sceneBounds(part, event.target.value)]; if (a && b) update({ to: b.last }); }}>
-            <option value="">to the end of scene…</option>
-            {part.scenes.map((scene) => <option key={scene.id} value={scene.id}>{sceneLabel(scene.id)}</option>)}
-          </select>
-        )}
-        <InlineText value={cue.mood} placeholder="mood" className="cr-cue-mood" onSave={(mood) => update({ mood })} />
-        <Button variant="ghost" disabled={busy} onClick={remove} title="Remove this cue"><X size={14} /></Button>
+        <Music size={14} />
+        <InlineText value={theme.name} className="cr-track-title" onSave={(name) => update({ name })} />
+        <span className="cr-muted">
+          {sections.length
+            ? `plays in ${sections.map((section) => section.title || `section ${score.sections.indexOf(section) + 1}`).join(', ')} · needs about ${formatClock(theme.seconds ?? 0)}`
+            : 'not used at the moment'}
+        </span>
+        <Button variant="ghost" disabled={busy} onClick={remove} title="Remove this theme (its sections go without music)"><X size={14} /></Button>
       </div>
+      <textarea className="cr-concept" rows={2} value={concept} placeholder="Why this music, and how it relates to the other themes"
+        onChange={(event) => setConcept(event.target.value)} onBlur={() => { if (concept !== theme.concept) update({ concept }); }} />
       <div className="cr-cue-track">
-        <select value={cue.track ?? ''} onChange={(event) => update({ track: event.target.value || null })}>
+        <select value={theme.track ?? ''} onChange={(event) => update({ track: event.target.value || null })}>
           <option value="">{tracks.length ? 'Waiting for a track…' : 'No track yet'}</option>
           {tracks.map((item) => <option key={item.id} value={item.id}>{item.title} · {formatClock(item.duration_s)}</option>)}
         </select>
-        <label className="studio-button cr-file-button"><FileAudio size={14} /> Import into this cue<input type="file" accept="audio/*" onChange={(event) => { importFile(event.target.files?.[0]); event.target.value = ''; }} /></label>
+        <label className="studio-button cr-file-button"><FileAudio size={14} /> Import for this theme<input type="file" accept="audio/*" onChange={(event) => { importFile(event.target.files?.[0]); event.target.value = ''; }} /></label>
         {track && <audio controls preload="none" src={musicUrl(work.id, track.id)} />}
       </div>
-      <Field label="Prompt for a music generator" hint={`${cue.seconds ? `Needs about ${formatClock(cue.seconds)}. ` : ''}A shorter track is looped with a crossfade.`}>
-        <textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} onBlur={() => { if (prompt !== cue.prompt) update({ prompt }); }}
+      <Field label="Prompt for a music generator" hint="A shorter track is looped with a crossfade.">
+        <textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} onBlur={() => { if (prompt !== theme.prompt) update({ prompt }); }}
           placeholder="e.g. Warm folk underscore, 80 BPM, fingerpicked guitar and soft cello, instrumental, no vocals, sparse and steady under a voice." />
       </Field>
       <div className="cr-row-actions">
-        <Button variant="ghost" disabled={!prompt} onClick={() => { void navigator.clipboard?.writeText(prompt).then(() => notify('Prompt copied. Generate the track, then import it into this cue.')); }}><Copy size={13} /> Copy the prompt</Button>
+        <Button variant="ghost" disabled={!prompt} onClick={() => {
+          const text = theme.seconds ? `${prompt} Length: about ${formatClock(theme.seconds)}.` : prompt;
+          void navigator.clipboard?.writeText(text).then(() => notify('Prompt copied (with the length it needs). Generate the track, then import it for this theme.'));
+        }}><Copy size={13} /> Copy the prompt</Button>
       </div>
-      <details className="cr-details">
-        <summary>Level and fades · {level[1]} under the voices{cue.lead_in_s ? ` · ${cue.lead_in_s} s alone before` : ''}{cue.tail_s ? ` · ${cue.tail_s} s after` : ''}</summary>
-        <div className="cr-form-grid four">
-          <Field label={`Under the voices ${cue.level_db} dB`}>
-            <input type="range" min={-30} max={-6} step={1} value={cue.level_db} onChange={(event) => update({ level_db: Number(event.target.value) })} />
-          </Field>
-          {number('lead_in_s', 'Alone before (s)', 20)}
-          {number('tail_s', 'After the last words (s)', 20)}
-          {number('fade_in_s', 'Fade in (s)', 15)}
-          {number('fade_out_s', 'Fade out (s)', 20)}
-          {number('offset_s', 'Start in the track (s)', 1200)}
-        </div>
-        <label className="cr-check-row"><input type="checkbox" checked={cue.duck} onChange={(event) => update({ duck: event.target.checked })} /> Duck under speech, rise in the pauses</label>
-      </details>
     </div>
   );
 }

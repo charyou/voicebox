@@ -38,6 +38,13 @@ checkpoint change. Decision: ADR-0011. Reference: `tools/studio/CREATOR.md`.
   in the wolf's question-and-answer and a brisk tempo; the music director stopped the music before the punchline
   once cues could end at a passage; a track imported through the raw-body route and a remix in seconds.
 
+### Later the same day
+
+- The owner's blind A/B: *lively* won the first minute and 5 of 8 passages; *lively* no longer prescribes melody
+  (L-2026-11-60). Listening Lab audio served with HTTP Range (seekable).
+- **Music as sections and themes** (ADR-0012): the cue model replaced after the owner's feedback; script markers,
+  visible ducking, quick layouts, themes as a family; first-format scores are read.
+
 ### Not done
 
 - Listening by the owner (telling A/B, timing, music). Word-level cut points, sound effects, music generation in

@@ -53,11 +53,14 @@ without guessing from GPU vendor or server version.
   the same time. The director sets this from the script and the situation, and
   each scene has a tempo. An interrupted line is spoken as broken off, not
   just cut.
-- **Creator: music.** The director develops a musical idea for a part and
-  writes ready-to-use prompts for a music generator such as Gemini, including
-  how long each piece must be. Import the result, or your own tracks. They
-  stay with the work for later episodes. Music is looped, faded and lowered
-  under the voices automatically. Changing it remixes in seconds without
+- **Creator: music.** The director lays out the music of a part in sections,
+  saying what the music does in each and where it is better left out, and
+  shows them in the script. It also writes themes that belong together, with
+  ready-to-use prompts for a music generator such as Gemini, including how long
+  each piece must be. Import the results or your own tracks. They stay with
+  the work for later episodes. You can lower the music while someone speaks
+  with one switch. Trying "one theme throughout", "a theme per section" or "no
+  music" keeps the structure. Changing music remixes in seconds without
   recording any voice again, and the voices and music are also exported
   separately.
 - **Creator: listen and decide.** *Listen* plays the takes that deserve your

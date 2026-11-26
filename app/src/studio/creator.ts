@@ -162,37 +162,53 @@ export interface MusicTrack {
   duration_s: number;
   active_db?: number;
   mood?: string;
-  /** The prompt the track was made from, when it was imported into a cue. */
+  /** What the track was made for, when it was imported for a theme: the prompt, the theme's name and concept. */
   prompt?: string;
+  theme_name?: string;
+  concept?: string;
   added_at: string;
 }
 
-export type CueRole = 'intro' | 'underscore' | 'transition' | 'outro';
+export type SectionLevel = 'quieter' | 'normal' | 'louder';
 
-/** A music cue, anchored to passages (not seconds), so it follows the speech. */
-export interface ScoreCue {
+/** A musical section: consecutive passages and what the music does there - or why there is none. It lasts until
+ * the next section begins; `to` and `seconds` are filled in by the companion. */
+export interface ScoreSection {
   id: string;
   from: string;
-  to: string | null;
-  role: CueRole;
+  to?: string;
+  title: string;
+  function: string;
   mood: string;
-  prompt: string;
-  track: string | null;
-  level_db: number;
-  fade_in_s: number;
-  fade_out_s: number;
+  music: boolean;
+  theme: string | null;
+  level: SectionLevel;
   lead_in_s: number;
   tail_s: number;
+  fade_s: number;
+  seconds?: number;
+}
+
+/** A piece of music the author generates or imports; several sections may use it. */
+export interface ScoreTheme {
+  id: string;
+  name: string;
+  concept: string;
+  prompt: string;
+  track: string | null;
   offset_s: number;
-  duck: boolean;
-  /** How long the music has to run (from the newest mix, or estimated from the text). */
+  /** The sections that play it and how long its music has to run (companion). */
+  sections?: string[];
   seconds?: number;
 }
 
 export interface Score {
   idea: string;
-  cues: ScoreCue[];
+  sections: ScoreSection[];
+  themes: ScoreTheme[];
+  mix: { duck: boolean; level_db: number; swell_db: number };
   by: 'assistant' | 'author';
+  proposed?: Record<string, { music: boolean; theme: string | null }>;
 }
 
 export interface Part {
@@ -481,8 +497,8 @@ export const creatorApi = {
   updatePart: (work: string, part: string, patch: Record<string, unknown>) => call<{ part: Part }>(partPath(work, part), 'PATCH', patch),
   deletePart: (work: string, part: string) => call<{ work: Work }>(partPath(work, part), 'DELETE'),
   interpret: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/interpret`, 'POST', { note }),
-  importMusic: async (work: string, file: File, options: { cue?: string; part?: string; title?: string } = {}) => {
-    const query = new URLSearchParams({ name: file.name, ...(options.cue ? { cue: options.cue } : {}), ...(options.part ? { part: options.part } : {}), ...(options.title ? { title: options.title } : {}) });
+  importMusic: async (work: string, file: File, options: { theme?: string; part?: string; title?: string } = {}) => {
+    const query = new URLSearchParams({ name: file.name, ...(options.theme ? { theme: options.theme } : {}), ...(options.part ? { part: options.part } : {}), ...(options.title ? { title: options.title } : {}) });
     let response: Response;
     try {
       response = await fetch(`${BASE}${workPath(work)}/music?${query}`, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
@@ -495,7 +511,8 @@ export const creatorApi = {
   },
   updateMusic: (work: string, track: string, patch: Record<string, unknown>) => call<{ work: Work }>(`${workPath(work)}/music/${enc(track)}`, 'PATCH', patch),
   deleteMusic: (work: string, track: string) => call<{ work: Work }>(`${workPath(work)}/music/${enc(track)}`, 'DELETE'),
-  /** Edit the score: one cue (`cue` + `patch`), `add`, `remove`, or `restore` the score before the last idea. */
+  /** Edit the score: a `section` or `theme` (+ `patch`), `split`, `merge`, `add_theme`, `remove_theme`, `mix`,
+   * `quick` (one | each | proposed | none), or `restore` the score before the last idea. */
   updateScore: (work: string, part: string, payload: Record<string, unknown>) => call<{ part: Part }>(`${partPath(work, part)}/score`, 'POST', payload),
   scoreIdea: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/score/idea`, 'POST', { note }),
   /** Tidy the imported text again (a note for the assistant, items to keep as they were). Words never change. */
@@ -713,9 +730,9 @@ export function intakeSummary(record: Pick<IntakeRecord, 'summary'>): string {
   return Object.entries(record.summary).map(([op, count]) => `${count} ${INTAKE_WORDS[op] ?? op}`).join(' · ');
 }
 
-export const CUE_ROLES: Record<CueRole, string> = { intro: 'Intro', underscore: 'Underscore', transition: 'Transition', outro: 'Outro' };
-/** Bed levels under speech, as the assistant names them (music.LEVELS). */
-export const MUSIC_LEVELS: Array<[number, string]> = [[-21, 'low'], [-17, 'medium'], [-13, 'high']];
+/** The music's level under the voices, as the companion names it (music.MIX_LEVELS). */
+export const MIX_LEVELS: Array<[number, string]> = [[-21, 'Low'], [-17, 'Medium'], [-13, 'High']];
+export const SECTION_LEVEL_LABELS: Record<SectionLevel, string> = { quieter: 'quieter', normal: 'normal', louder: 'louder' };
 
 export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };
 export const partNoun = (kind: WorkKind): string => (kind === 'podcast' || kind === 'drama' ? 'episode' : kind === 'book' ? 'chapter' : 'part');

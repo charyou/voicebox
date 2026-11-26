@@ -701,7 +701,7 @@ def _backend_control_handler(
                 if length > 300_000_000:
                     raise assist.AssistError("invalid_request", "This file is too large (300 MB at most).", 413)
                 data = self.rfile.read(length) if length else b""
-                self._send(200, service.import_music(work, data, query.get("name", ""), query.get("title", ""), query.get("cue", ""), query.get("part", "")))
+                self._send(200, service.import_music(work, data, query.get("name", ""), query.get("title", ""), query.get("theme") or query.get("cue", ""), query.get("part", "")))
             elif count == 2 and rest[0] == "music" and method in {"PATCH", "DELETE"}:
                 self._send(200, service.update_music(work, rest[1], body()) if method == "PATCH" else service.delete_music(work, rest[1]))
             elif count == 3 and rest[0] == "music" and rest[2] == "audio" and method == "GET":

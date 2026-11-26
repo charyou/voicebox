@@ -28,8 +28,10 @@ from typing import Any
 from . import mix as mx
 
 MASTER_RATE = 48000
-ROLES = ("intro", "underscore", "transition", "outro")
-LEVELS = {"low": -21.0, "medium": -17.0, "high": -13.0}  # active level of a bed under speech, relative to the speech
+MIX_LEVELS = {"low": -21.0, "medium": -17.0, "high": -13.0}  # active level of a bed under speech, relative to the speech
+LEVELS = MIX_LEVELS
+SECTION_LEVELS = {"quieter": -4.0, "normal": 0.0, "louder": 4.0}  # a section relative to the part's level
+MAX_SECTIONS = 24
 DEFAULTS = {"level_db": -17.0, "fade_in_s": 2.5, "fade_out_s": 3.5, "lead_in_s": 0.0, "tail_s": 0.0, "offset_s": 0.0, "duck": True}
 SWELL_DB = 7.0           # how much a ducked bed rises where nobody speaks
 SWELL_MIN_GAP_S = 1.2    # shorter gaps stay ducked: no pumping between sentences
@@ -52,32 +54,41 @@ GENERATOR_GUIDE = """How to write a prompt for a text-to-music generator (Gemini
 - For a sting or transition: 5-15 seconds, one clear gesture (a swell, a chime, a resolving chord).
 - Never ask for the style of a named living artist or a copyrighted piece."""
 
-SCORE_INSTRUCTIONS = """You are the music supervisor of an audio production: a narrated story, an audio play or a podcast episode. Develop a
-musical idea for this part from its interpretation, and turn it into a few music cues that make the production
-atmospheric without competing with the voices.
+SCORE_INSTRUCTIONS = """You are the music supervisor of an audio production: a narrated story, an audio play or a podcast episode. Develop the
+music for this part in three layers, from the interpretation of the text:
+
+1. "idea": the musical dramaturgy of the whole part - what the music does over time and why.
+2. "sections": the part cut into consecutive musical sections that cover it completely, from the first passage to the
+   last. A section begins at a passage ("from") and lasts until the next section begins. For each section say what the
+   music does there and why ("function") - and where the story is better without music, make that a section with
+   "music": false and say why (a punchline that must land dry, an intimate confession, dense dialogue). Cut where the
+   story asks for it, not only at scene borders: music may stop right before a reveal.
+3. "themes": the pieces of music the author will generate or import. A theme can serve several sections (a motif
+   that returns, one bed under a whole chapter). Decide deliberately: one theme throughout (it loops), a theme that
+   returns, related themes that develop (then write their prompts as a family: same instruments and key, the energy
+   changing), or contrasting pieces. Say in each theme's "concept" why it fits and how it relates to the others.
+   Reuse a track of the work where it fits ("track"): a recurring show keeps its opening theme.
 
 Principles:
-- Music serves the words. Most stories need one or two beds, not one per scene. Silence is a valid choice: a quiet,
-  intimate or very dialogue-heavy part may get only an intro and an outro, or no music at all (return no cues).
-- Shape a dramaturgy across the whole part: where the music opens the world, where it holds back, where it carries a
-  change of scene, where it resolves. A cue spans consecutive passages: name its first and last passage ("from", "to")
-  so that it starts and stops exactly where the story asks for it (it may stop before a reveal and leave the punchline
-  dry); "scenes" is a shortcut for whole scenes.
-- A recurring show reuses its theme: if the work already has a track for an intro or outro, use that track again.
-  Reuse any existing track that fits; ask for a new one only where nothing fits.
-- Roles: "intro" (opens the part; music alone for a few seconds before the first words), "underscore" (a bed under a
-  stretch of speech), "transition" (a short bridge between scenes), "outro" (closes the part after the last words).
-- Level under speech: "low" for dense or delicate speech, "medium" by default, "high" only for sparse moments.
+- Music serves the words. Most stories need two to five sections and one to three themes. Very short pieces may need
+  one section. A part may also be better entirely without music.
+- An opening section may let the music play alone for a few seconds before the first words ("lead_in_s"); the last
+  section may let it ring after the last words ("tail_s"). Use them where the story breathes; elsewhere 0.
+- "level" of a section relative to the part: "quieter" under delicate or dense speech, "louder" in sparse moments,
+  otherwise "normal". "mix": whether the music is lowered while someone speaks ("duck", normally true for stories and
+  podcasts) and its overall level under the voices ("low" for dense speech, "medium" by default).
+- Write "title", "function", "concept" and "idea" in the language of the work; prompts in English.
 
 """ + GENERATOR_GUIDE + """
 
 Return a JSON object:
-{"idea": "two or three sentences in the language of the work: the musical idea and how it develops across the part",
- "cues": [{"from": "first passage id", "to": "last passage id", "role": "intro" | "underscore" | "transition" | "outro",
-           "mood": "three or four words", "track": "id of an existing track to reuse, or null",
-           "prompt": "the prompt for the music generator (only when no existing track is used)",
-           "level": "low" | "medium" | "high", "lead_in_s": seconds of music alone before the first words of the cue (0-8),
-           "tail_s": seconds of music after its last words (0-8), "fade_in_s": 0.5-8, "fade_out_s": 0.5-10}]}"""
+{"idea": "two or three sentences",
+ "sections": [{"from": "passage id", "title": "two to four words", "function": "one sentence: what the music does here, or why there is none",
+               "mood": "three or four words", "music": true | false, "theme": "theme key or null", "level": "quieter" | "normal" | "louder",
+               "lead_in_s": 0-8, "tail_s": 0-8}],
+ "themes": [{"key": "A", "name": "two or three words", "concept": "one or two sentences", "prompt": "the prompt for the music generator",
+             "track": "id of an existing track to reuse, or null"}],
+ "mix": {"duck": true | false, "level": "low" | "medium" | "high"}}"""
 
 
 # ── tracks ───────────────────────────────────────────────────────────────
@@ -129,7 +140,7 @@ def safe_title(name: str) -> str:
     return re.sub(r"[_]+", " ", stem).strip()[:80] or "Track"
 
 
-# ── score ────────────────────────────────────────────────────────────────
+# ── score: sections, themes, mix ─────────────────────────────────────────
 
 
 def _number(value: Any, low: float, high: float, default: float) -> float:
@@ -139,122 +150,209 @@ def _number(value: Any, low: float, high: float, default: float) -> float:
         return default
 
 
-def normalise_cue(raw: dict, part: dict, tracks: dict[str, dict], number: int) -> dict | None:
-    """A cue as stored: anchors that exist, bounded numbers, a known track or none."""
-    order = [s["id"] for s in part.get("segments", [])]
-    first, last = raw.get("from"), raw.get("to")
-    if first not in order:
-        return None
-    if last is not None and (last not in order or order.index(last) < order.index(first)):
-        last = None
-    level = raw.get("level")
-    cue = {
-        "id": str(raw.get("id") or f"q{number:02d}")[:12], "from": first, "to": last,
-        "role": raw.get("role") if raw.get("role") in ROLES else "underscore",
-        "mood": str(raw.get("mood") or "")[:60], "prompt": str(raw.get("prompt") or "")[:900],
-        "track": raw.get("track") if raw.get("track") in tracks else None,
-        "level_db": LEVELS[level] if level in LEVELS else _number(raw.get("level_db"), -36.0, -4.0, DEFAULTS["level_db"]),
-        "fade_in_s": _number(raw.get("fade_in_s"), 0.0, 15.0, DEFAULTS["fade_in_s"]),
-        "fade_out_s": _number(raw.get("fade_out_s"), 0.0, 20.0, DEFAULTS["fade_out_s"]),
-        "lead_in_s": _number(raw.get("lead_in_s"), 0.0, 20.0, DEFAULTS["lead_in_s"]),
-        "tail_s": _number(raw.get("tail_s"), 0.0, 20.0, DEFAULTS["tail_s"]),
-        "offset_s": _number(raw.get("offset_s"), 0.0, MAX_TRACK_S, 0.0),
-        "duck": raw.get("duck", True) is not False,
-    }
-    return cue
+def _order(part: dict) -> list[str]:
+    return [s["id"] for s in part.get("segments", [])]
+
+
+def section_spans(score: dict, part: dict) -> list[tuple[dict, str, str]]:
+    """Every section with its first and last passage (a section lasts until the next one begins)."""
+    order = _order(part)
+    sections = score.get("sections") or []
+    out = []
+    for k, section in enumerate(sections):
+        start = order.index(section["from"])
+        end = order.index(sections[k + 1]["from"]) - 1 if k + 1 < len(sections) else len(order) - 1
+        out.append((section, order[start], order[max(start, end)]))
+    return out
+
+
+def _legacy(raw: dict, part: dict) -> dict:
+    """A score of the first day (cues with their own track, prompt and level) as sections and themes."""
+    order = _order(part)
+    sections, themes = [], []
+    cues = sorted((c for c in raw.get("cues") or [] if isinstance(c, dict) and c.get("from") in order), key=lambda c: order.index(c["from"]))
+    cursor = 0
+    for number, cue in enumerate(cues, start=1):
+        start = order.index(cue["from"])
+        end = order.index(cue["to"]) if cue.get("to") in order else len(order) - 1
+        if start < cursor:
+            continue
+        if start > cursor:
+            sections.append({"from": order[cursor], "music": False, "title": ""})
+        key = f"t{number:02d}"
+        themes.append({"id": key, "name": cue.get("mood") or cue.get("role") or f"Theme {number}", "prompt": cue.get("prompt", ""),
+                       "track": cue.get("track"), "offset_s": cue.get("offset_s", 0), "concept": ""})
+        sections.append({"from": cue["from"], "music": True, "theme": key, "title": (cue.get("role") or "").capitalize(), "mood": cue.get("mood", ""),
+                         "lead_in_s": cue.get("lead_in_s", 0), "tail_s": cue.get("tail_s", 0), "fade_s": cue.get("fade_in_s", DEFAULTS["fade_in_s"])})
+        cursor = end + 1
+    if cursor < len(order) and sections:
+        sections.append({"from": order[cursor], "music": False, "title": ""})
+    level = next((c.get("level_db") for c in cues if c.get("level_db") is not None), DEFAULTS["level_db"])
+    duck = all(c.get("duck", True) is not False for c in cues)
+    return {"idea": raw.get("idea", ""), "sections": sections, "themes": themes, "mix": {"duck": duck, "level_db": level}, "by": raw.get("by", "author")}
 
 
 def normalise_score(raw: dict, part: dict, tracks: dict[str, dict]) -> dict:
-    cues, seen = [], set()
-    for number, entry in enumerate((raw.get("cues") or [])[:MAX_CUES], start=1):
-        cue = normalise_cue(entry, part, tracks, number) if isinstance(entry, dict) else None
-        if cue is None:
+    """A score as stored: sections that start at passages, sorted and covering the part from its first passage; themes
+    with a known track or none; one mix setting. Accepts the cue format of the first version."""
+    if raw.get("cues") and not raw.get("sections"):
+        raw = _legacy(raw, part)
+    order = _order(part)
+    themes, theme_ids = [], set()
+    for number, entry in enumerate((raw.get("themes") or [])[:MAX_CUES], start=1):
+        if not isinstance(entry, dict):
             continue
-        while cue["id"] in seen:
-            cue["id"] = f"{cue['id']}b"
-        seen.add(cue["id"])
-        cues.append(cue)
-    order = {s["id"]: k for k, s in enumerate(part.get("segments", []))}
-    cues.sort(key=lambda c: order[c["from"]])
-    return {"idea": str(raw.get("idea") or "")[:800], "cues": cues, "by": raw.get("by") if raw.get("by") in {"assistant", "author"} else "author"}
-
-
-def scene_span(part: dict, scene_ids: list[str]) -> tuple[str, str] | None:
-    """First and last passage of a run of scenes."""
-    segments = part.get("segments", [])
-    ids = [s for s in scene_ids if any(seg.get("scene") == s for seg in segments)]
-    if not ids:
-        return None
-    positions = [k for k, seg in enumerate(segments) if seg.get("scene") in ids]
-    return segments[min(positions)]["id"], segments[max(positions)]["id"]
+        theme_id = str(entry.get("id") or f"t{number:02d}")[:12]
+        while theme_id in theme_ids:
+            theme_id = f"{theme_id}b"
+        theme_ids.add(theme_id)
+        themes.append({"id": theme_id, "name": str(entry.get("name") or f"Theme {number}")[:60], "concept": str(entry.get("concept") or "")[:500],
+                       "prompt": str(entry.get("prompt") or "")[:900], "track": entry.get("track") if entry.get("track") in tracks else None,
+                       "offset_s": _number(entry.get("offset_s"), 0.0, MAX_TRACK_S, 0.0)})
+    sections, starts = [], set()
+    for entry in sorted((s for s in raw.get("sections") or [] if isinstance(s, dict) and s.get("from") in order),
+                        key=lambda s: order.index(s["from"]))[:MAX_SECTIONS]:
+        if entry["from"] in starts:
+            continue
+        starts.add(entry["from"])
+        theme = entry.get("theme") if entry.get("theme") in theme_ids else None
+        sections.append({"id": str(entry.get("id") or "")[:12], "from": entry["from"], "title": str(entry.get("title") or "")[:60],
+                         "function": str(entry.get("function") or "")[:300], "mood": str(entry.get("mood") or "")[:60],
+                         "music": bool(entry.get("music", True)) and theme is not None, "theme": theme,
+                         "level": entry.get("level") if entry.get("level") in SECTION_LEVELS else "normal",
+                         "lead_in_s": _number(entry.get("lead_in_s"), 0.0, 20.0, 0.0), "tail_s": _number(entry.get("tail_s"), 0.0, 20.0, 0.0),
+                         "fade_s": _number(entry.get("fade_s"), 0.0, 15.0, DEFAULTS["fade_in_s"])})
+    if sections and order and sections[0]["from"] != order[0]:
+        sections.insert(0, {"id": "", "from": order[0], "title": "", "function": "", "mood": "", "music": False, "theme": None, "level": "normal",
+                            "lead_in_s": 0.0, "tail_s": 0.0, "fade_s": DEFAULTS["fade_in_s"]})
+    taken = {s["id"] for s in sections if s["id"]}
+    seen: set[str] = set()
+    number = 1
+    for section in sections:
+        if not section["id"] or section["id"] in seen:
+            while f"a{number:02d}" in taken:
+                number += 1
+            section["id"] = f"a{number:02d}"
+            taken.add(section["id"])
+        seen.add(section["id"])
+    mix = raw.get("mix") if isinstance(raw.get("mix"), dict) else {}
+    level = MIX_LEVELS[mix["level"]] if mix.get("level") in MIX_LEVELS else _number(mix.get("level_db"), -36.0, -4.0, DEFAULTS["level_db"])
+    score = {"idea": str(raw.get("idea") or "")[:800], "sections": sections, "themes": themes,
+             "mix": {"duck": mix.get("duck", True) is not False, "level_db": level, "swell_db": _number(mix.get("swell_db"), 0.0, 15.0, SWELL_DB)},
+             "by": raw.get("by") if raw.get("by") in {"assistant", "author"} else "author"}
+    if isinstance(raw.get("proposed"), dict):
+        score["proposed"] = {k: v for k, v in raw["proposed"].items() if isinstance(v, dict)}
+    return score
 
 
 def from_assistant(reply: dict, part: dict, tracks: dict[str, dict]) -> dict:
-    """The assistant names scenes; the score stores passages."""
-    cues = []
-    scene_ids = [s["id"] for s in part.get("scenes", [])]
-    order = [s["id"] for s in part.get("segments", [])]
-    for entry in reply.get("cues") or []:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("from") in order:
-            last = entry.get("to") if entry.get("to") in order and order.index(entry["to"]) >= order.index(entry["from"]) else None
-            cues.append({**entry, "to": last})
-            continue
-        wanted = [s for s in (entry.get("scenes") or []) if s in scene_ids]
-        if len(wanted) >= 2:
-            a, b = sorted((scene_ids.index(wanted[0]), scene_ids.index(wanted[-1])))
-            wanted = scene_ids[a: b + 1]
-        span = scene_span(part, wanted)
-        if span is None:
-            continue
-        cues.append({**entry, "from": span[0], "to": span[1]})
-    return normalise_score({"idea": reply.get("idea"), "cues": cues, "by": "assistant"}, part, tracks)
+    """The director's answer: theme keys become theme ids; what it proposed is kept, so the author can go back to it."""
+    keys = {}
+    themes = []
+    for number, entry in enumerate(reply.get("themes") or [], start=1):
+        if isinstance(entry, dict):
+            keys[str(entry.get("key") or entry.get("id") or number)] = f"t{number:02d}"
+            themes.append({**entry, "id": f"t{number:02d}"})
+    sections = [{**s, "theme": keys.get(str(s.get("theme")))} for s in reply.get("sections") or [] if isinstance(s, dict)]
+    score = normalise_score({"idea": reply.get("idea"), "sections": sections, "themes": themes, "mix": reply.get("mix"), "by": "assistant"},
+                            part, tracks)
+    score["proposed"] = {s["id"]: {"music": s["music"], "theme": s["theme"]} for s in score["sections"]}
+    return score
 
 
-def estimate_seconds(part: dict, cue: dict, sheet: dict | None) -> float:
-    """How long a cue's music has to run: from the cut when there is one, else from the text (about 14 characters a second)."""
-    order = [s["id"] for s in part.get("segments", [])]
-    first = order.index(cue["from"]) if cue["from"] in order else 0
-    last = order.index(cue["to"]) if cue.get("to") in order else len(order) - 1
+def quick(score: dict, how: str) -> dict:
+    """Try another way of laying music over the same structure: ``one`` theme throughout, a theme ``each`` section,
+    back to the ``proposed`` assignment, or ``none``. Sections, their functions and the themes stay."""
+    sections, themes = score["sections"], score["themes"]
+    if how == "none":
+        for section in sections:
+            section["music"] = False
+    elif how == "proposed":
+        for section in sections:
+            proposal = (score.get("proposed") or {}).get(section["id"])
+            if proposal is not None:
+                section["music"], section["theme"] = bool(proposal.get("music")), proposal.get("theme")
+    elif how == "one":
+        if not themes:
+            themes.append({"id": "t01", "name": "Theme", "concept": "", "prompt": "", "track": None, "offset_s": 0.0})
+        main = next((t for t in themes if t.get("track")), themes[0])
+        playing = [s for s in sections if s["music"]] or sections
+        for section in playing:
+            section["music"], section["theme"] = True, main["id"]
+    elif how == "each":
+        used: set[str] = set()
+        for section in sections:
+            if not section["music"]:
+                continue
+            theme = next((t for t in themes if t["id"] == section.get("theme")), None)
+            if theme is None or theme["id"] in used:
+                copy_from = theme or {"name": "Theme", "concept": "", "prompt": ""}
+                new_id = next(f"t{n:02d}" for n in range(1, 99) if f"t{n:02d}" not in {t["id"] for t in themes})
+                theme = {"id": new_id, "name": f"{copy_from['name']} · {section.get('title') or len(themes) + 1}"[:60], "concept": copy_from.get("concept", ""),
+                         "prompt": copy_from.get("prompt", ""), "track": None, "offset_s": 0.0}
+                themes.append(theme)
+            section["theme"] = theme["id"]
+            used.add(theme["id"])
+    return score
+
+
+def estimate_seconds(part: dict, span: dict, sheet: dict | None) -> float:
+    """How long the music of a span (``from``, ``to``) has to run: from the cut when there is one, else from the text
+    (about 14 characters a second); lead-in and tail included."""
+    order = _order(part)
+    first = order.index(span["from"]) if span.get("from") in order else 0
+    last = order.index(span["to"]) if span.get("to") in order else len(order) - 1
     span_ids = set(order[first: last + 1])
     timed = [c for c in (sheet or {}).get("cues", []) if c.get("segment") in span_ids]
     if timed:
         speech = max(c["end"] for c in timed) - min(c["start"] for c in timed)
     else:
         speech = sum(len(s.get("text") or "") for s in part.get("segments", []) if s["id"] in span_ids) / 14.0
-    return round(speech + cue.get("lead_in_s", 0) + cue.get("tail_s", 0) + cue.get("fade_out_s", 0), 1)
+    return round(speech + span.get("lead_in_s", 0) + span.get("tail_s", 0), 1)
+
+
+def annotate(score: dict, part: dict, sheet: dict | None) -> dict:
+    """The score as the UI shows it: each section's last passage and length, each theme's sections and how long its
+    music has to run (the length to ask a generator for)."""
+    out = {**score, "sections": [], "themes": []}
+    seconds: dict[str, float] = {}
+    for section, first, last in section_spans(score, part):
+        length = estimate_seconds(part, {"from": first, "to": last, "lead_in_s": section["lead_in_s"], "tail_s": section["tail_s"]}, sheet)
+        out["sections"].append({**section, "to": last, "seconds": length})
+        if section["music"] and section["theme"]:
+            seconds[section["theme"]] = seconds.get(section["theme"], 0.0) + length
+    for theme in score.get("themes", []):
+        used = [s["id"] for s in out["sections"] if s["music"] and s["theme"] == theme["id"]]
+        out["themes"].append({**theme, "sections": used, "seconds": round(seconds.get(theme["id"], 0.0), 1)})
+    return out
 
 
 def score_prompt(work_context: str, part: dict, tracks: list[dict], sheet: dict | None, note: str = "") -> str:
     lines = [work_context, "", f"PART: {part.get('title')}", f"Summary: {part.get('summary') or '-'}", f"Arc: {part.get('arc') or '-'}"]
     if part.get("telling"):
         lines.append(f"Telling: {part['telling']}")
-    lines.append("\nSCENES (id | title | mood | staging | about how long | how it begins):")
+    lines.append("\nSCENES (id | title | mood | staging):")
     for scene in part.get("scenes", []):
-        span = scene_span(part, [scene["id"]])
-        if span is None:
-            continue
-        seconds = estimate_seconds(part, {"from": span[0], "to": span[1]}, sheet)
-        opening = next((s.get("text") or "" for s in part["segments"] if s["id"] == span[0]), "")
-        lines.append(f"- {scene['id']} | {scene.get('title') or '-'} | {scene.get('mood') or '-'} | {scene.get('direction') or '-'} | "
-                     f"{int(seconds // 60)}:{int(seconds % 60):02d} | {opening[:90]}")
+        lines.append(f"- {scene['id']} | {scene.get('title') or '-'} | {scene.get('mood') or '-'} | {scene.get('direction') or '-'}")
+    total = estimate_seconds(part, {}, sheet)
     segments = part.get("segments", [])
     width = 70 if len(segments) <= 250 else 36
-    lines.append("\nPASSAGES (id | scene | who | beginning):")
+    lines.append(f"\nPASSAGES (id | scene | who | beginning), about {int(total // 60)}:{int(total % 60):02d} in all:")
     for seg in segments:
         if (seg.get("text") or "").strip() and seg.get("role") != "stage":
             lines.append(f"{seg['id']} | {seg.get('scene')} | {seg.get('speaker') or '-'} | {' '.join((seg.get('text') or '').split())[:width]}")
-    lines.append("\nTRACKS OF THIS WORK (id | title | mood | length | made for):")
+    lines.append("\nTRACKS OF THIS WORK (id | title | length | made as | concept):")
     for track in tracks:
-        lines.append(f"- {track['id']} | {track.get('title')} | {track.get('mood') or '-'} | {track.get('duration_s', 0):.0f} s | {(track.get('prompt') or '-')[:120]}")
+        lines.append(f"- {track['id']} | {track.get('title')} | {track.get('duration_s', 0):.0f} s | {track.get('theme_name') or '-'} | "
+                     f"{(track.get('concept') or track.get('prompt') or '-')[:140]}")
     if not tracks:
         lines.append("(none yet)")
     current = part.get("score") or {}
-    if current.get("cues"):
-        lines.append("\nTHE CURRENT SCORE (the author may have chosen tracks for it):")
-        for cue in current["cues"]:
-            lines.append(f"- {cue['role']} from {cue['from']} to {cue.get('to') or 'the end'}: {cue.get('mood')} | track {cue.get('track') or 'none'}")
+    if current.get("sections"):
+        lines.append("\nTHE CURRENT SCORE (the author may have chosen tracks; keep what works):")
+        names = {t["id"]: f"{t['name']} (track {t.get('track') or 'none'})" for t in current.get("themes", [])}
+        for section, first, _last in section_spans(current, part):
+            lines.append(f"- from {first}: {section.get('title') or '-'} | {'music: ' + names.get(section.get('theme'), '-') if section['music'] else 'no music'}")
     if note.strip():
         lines.append(f"\nTHE AUTHOR'S NOTE: {note.strip()}")
     return "\n".join(lines)
@@ -263,30 +361,64 @@ def score_prompt(work_context: str, part: dict, tracks: list[dict], sheet: dict 
 # ── the mix ──────────────────────────────────────────────────────────────
 
 
-def playable(score: dict | None, tracks: dict[str, dict]) -> list[dict]:
-    return [c for c in (score or {}).get("cues", []) if c.get("track") in tracks]
+def beds(score: dict | None, part: dict, tracks: dict[str, dict]) -> list[dict]:
+    """What actually plays: consecutive sections with music and the same theme (with a track) are one continuous bed,
+    so a theme does not restart at a section border; a change of theme crossfades."""
+    if not score or not score.get("sections"):
+        return []
+    themes = {t["id"]: t for t in score.get("themes", [])}
+    mix = score.get("mix") or {}
+    spans = section_spans(score, part)
+    out: list[dict] = []
+    for k, (section, first, last) in enumerate(spans):
+        theme = themes.get(section.get("theme") or "")
+        playing = section["music"] and theme is not None and theme.get("track") in tracks
+        previous = out[-1] if out and out[-1]["_open"] else None
+        if previous is not None and (not playing or previous["theme"] != theme["id"]):
+            previous["_open"] = False
+            previous["fade_out_s"] = section.get("fade_s", DEFAULTS["fade_out_s"]) if playing else DEFAULTS["fade_out_s"]
+            previous = None
+        if not playing:
+            continue
+        offset = SECTION_LEVELS.get(section.get("level") or "normal", 0.0)
+        if previous is not None:
+            previous["to"], previous["tail_s"] = last, section["tail_s"]
+            previous["levels"].append((first, last, offset))
+            continue
+        out.append({"id": f"b{len(out) + 1:02d}", "_open": True, "theme": theme["id"], "name": theme.get("name"), "track": theme["track"],
+                    "from": first, "to": last, "lead_in_s": section["lead_in_s"], "tail_s": section["tail_s"],
+                    # music alone before the first words should be heard, not spent fading in
+                    "fade_in_s": min(section.get("fade_s", DEFAULTS["fade_in_s"]), max(0.5, 0.4 * section["lead_in_s"])) if section["lead_in_s"]
+                    else section.get("fade_s", DEFAULTS["fade_in_s"]), "fade_out_s": DEFAULTS["fade_out_s"],
+                    "level_db": float(mix.get("level_db", DEFAULTS["level_db"])), "duck": mix.get("duck", True) is not False,
+                    "swell_db": float(mix.get("swell_db", SWELL_DB)), "offset_s": float(theme.get("offset_s") or 0.0),
+                    "levels": [(first, last, offset)], "sections": [section["id"]]})
+        if k + 1 == len(spans):
+            out[-1]["_open"] = False
+    for bed in out:
+        bed.pop("_open", None)
+    return out
 
 
 def pauses(score: dict | None, part: dict, tracks: dict[str, dict]) -> tuple[dict[str, int], float, float]:
     """Room the music asks for in the speech: ``({segment id: extra ms before it}, extra seconds at the start, at the
-    end)``. An intro plays alone before the first words; a cue's tail plays before the next passage."""
+    end)``. Music alone before a section's first words; a tail before the next passage."""
     extra: dict[str, int] = {}
     spoken = [s["id"] for s in part.get("segments", []) if (s.get("text") or "").strip() and not s.get("silent") and s.get("role") != "stage"]
     head, tail = 0.0, 0.0
-    for cue in playable(score, tracks):
-        if cue.get("lead_in_s"):
-            anchor = next((sid for sid in spoken if _index(part, sid) >= _index(part, cue["from"])), None)
+    for bed in beds(score, part, tracks):
+        if bed.get("lead_in_s"):
+            anchor = next((sid for sid in spoken if _index(part, sid) >= _index(part, bed["from"])), None)
             if anchor == (spoken[0] if spoken else None):
-                head = max(head, cue["lead_in_s"])
+                head = max(head, bed["lead_in_s"])
             elif anchor:
-                extra[anchor] = extra.get(anchor, 0) + int(cue["lead_in_s"] * 1000)
-        if cue.get("tail_s"):
-            end = cue.get("to") or (spoken[-1] if spoken else None)
-            following = next((sid for sid in spoken if _index(part, sid) > _index(part, end)), None) if end else None
+                extra[anchor] = extra.get(anchor, 0) + int(bed["lead_in_s"] * 1000)
+        if bed.get("tail_s"):
+            following = next((sid for sid in spoken if _index(part, sid) > _index(part, bed["to"])), None)
             if following:
-                extra[following] = extra.get(following, 0) + int(cue["tail_s"] * 1000)
+                extra[following] = extra.get(following, 0) + int(bed["tail_s"] * 1000)
             else:
-                tail = max(tail, cue["tail_s"])
+                tail = max(tail, bed["tail_s"])
     return extra, head, tail
 
 
@@ -298,21 +430,30 @@ def _index(part: dict, segment_id: str | None) -> int:
 
 
 def placements(score: dict | None, part: dict, tracks: dict[str, dict], cues: list[dict]) -> list[dict]:
-    """Where each playable cue sits in the cut: seconds, from the speech cues it is anchored to."""
+    """Where each bed sits in the cut: seconds, from the speech it is anchored to."""
     timed = {c["id"]: c for c in cues}
-    order = [s["id"] for s in part.get("segments", [])]
+    order = _order(part)
+
+    def span_time(first: str, last: str) -> tuple[float, float] | None:
+        inside = [timed[sid] for sid in order[order.index(first): order.index(last) + 1] if sid in timed]
+        return (min(c["start"] for c in inside), max(c["end"] for c in inside)) if inside else None
+
     out = []
-    for cue in playable(score, tracks):
-        first = order.index(cue["from"])
-        last = order.index(cue["to"]) if cue.get("to") in order else len(order) - 1
-        inside = [timed[sid] for sid in order[first: last + 1] if sid in timed]
-        if not inside:
+    for bed in beds(score, part, tracks):
+        span = span_time(bed["from"], bed["to"])
+        if span is None:
             continue
-        start = max(0.0, min(c["start"] for c in inside) - cue["lead_in_s"] - (0.0 if cue["lead_in_s"] else cue["fade_in_s"] * 0.5))
-        end = max(c["end"] for c in inside) + cue["tail_s"]
-        out.append({"cue": cue["id"], "track": cue["track"], "role": cue["role"], "start": round(start, 3), "end": round(end, 3),
-                    "fade_in_s": cue["fade_in_s"], "fade_out_s": cue["fade_out_s"], "level_db": cue["level_db"], "duck": cue["duck"],
-                    "offset_s": cue["offset_s"], "speech": [(c["start"], c["end"]) for c in cues]})
+        start = max(0.0, span[0] - bed["lead_in_s"] - (0.0 if bed["lead_in_s"] else bed["fade_in_s"] * 0.5))
+        end = span[1] + bed["tail_s"]
+        levels = []
+        for first, last, offset in bed["levels"]:
+            inner = span_time(first, last)
+            if inner is not None and offset:
+                levels.append((inner[0], inner[1], offset))
+        out.append({"cue": bed["id"], "theme": bed["theme"], "title": bed.get("name"), "track": bed["track"], "sections": bed["sections"],
+                    "start": round(start, 3), "end": round(end, 3), "fade_in_s": bed["fade_in_s"], "fade_out_s": bed["fade_out_s"],
+                    "level_db": bed["level_db"], "duck": bed["duck"], "swell_db": bed["swell_db"], "offset_s": bed["offset_s"],
+                    "levels": levels, "speech": [(c["start"], c["end"]) for c in cues]})
     return out
 
 
@@ -336,7 +477,7 @@ def _looped(track, frames: int, offset: int, rate: int):
     return out[:frames]
 
 
-def _duck_envelope(start: float, frames: int, rate: int, speech: list[tuple[float, float]]):
+def _duck_envelope(start: float, frames: int, rate: int, speech: list[tuple[float, float]], swell_db: float = SWELL_DB):
     """Gain in dB over the bed: 0 under speech, +SWELL_DB in gaps of at least SWELL_MIN_GAP_S; smooth ramps."""
     import numpy as np
 
@@ -352,7 +493,7 @@ def _duck_envelope(start: float, frames: int, rate: int, speech: list[tuple[floa
             merged.append([a, b])
     for a, b in merged:
         busy |= (times >= a - 0.25) & (times <= b + 0.35)  # duck a little before the voice, release a little after
-    target = np.where(busy, 0.0, SWELL_DB)
+    target = np.where(busy, 0.0, swell_db)
     smooth = np.empty(n)
     level = target[0]
     down, up = 1 - np.exp(-1 / (0.18 * control)), 1 - np.exp(-1 / (0.9 * control))
@@ -384,7 +525,18 @@ def render_bed(items: list[dict], tracks: dict[str, dict], load, duration_s: flo
         base = speech_level_db + item["level_db"] - float(track.get("active_db") or -20.0)
         gain = np.full(frames, 10 ** (base / 20), dtype=np.float32)
         if item["duck"]:
-            gain *= _duck_envelope(item["start"], frames, rate, item["speech"])
+            gain *= _duck_envelope(item["start"], frames, rate, item["speech"], item.get("swell_db", SWELL_DB))
+        for first, last, offset in item.get("levels") or []:
+            # a section that is quieter or louder than the part: a step with one-second ramps
+            a, b = int((first - item["start"]) * rate), int((last - item["start"]) * rate)
+            ramp = int(rate)
+            curve = np.zeros(frames, dtype=np.float32)
+            lo, hi = max(0, a - ramp), min(frames, b + ramp)
+            if hi <= lo:
+                continue
+            t = np.arange(lo, hi)
+            curve[lo:hi] = np.clip(np.minimum((t - (a - ramp)) / ramp, ((b + ramp) - t) / ramp), 0.0, 1.0)
+            gain *= (10 ** (offset * curve / 20)).astype(np.float32)
         fade_in = min(int(item["fade_in_s"] * rate), frames)
         if fade_in:
             gain[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32) ** 2

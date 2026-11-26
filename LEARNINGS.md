@@ -1969,6 +1969,26 @@ The change has not been rendered or heard yet.
 
 **Status.** heard once · direction kept · refinement not listened.
 
+## L-2026-11-61 · Music in the Creator: one object for four things confused the owner — structure, pieces and mix are separate
+
+**Finding.** After using the first music workflow (cues) the owner could not tell how the idea, its roles (intro,
+underscore, transition, outro), the cues, the tracks and the mix fit together, felt he set similar things in
+several places, missed the structure in the script, wanted several themes that develop as a whole and could not find
+ducking (it was on by default, hidden in each cue's details). The cause: a cue was a stretch of the story, a role, a
+piece of music and a mix setting at once.
+
+**Change.** ADR-0012: sections (dramaturgy, covering the part, with a reason, shown in the script), themes (pieces,
+written as a family, reused across sections and episodes), one visible mix setting, quick layouts that keep the
+structure. With the new prompt the real assistant laid *Rotkäppchen hat keine Zeit* out in four sections — music,
+none before the phone rings, the same pulse returning quieter, none from Grandma's reply to the end — with one theme,
+reusing the work's track and explaining why in the theme's concept.
+
+**Evidence.** The owner's written feedback (2026-11-26); one `score/idea` call and a remix on a copy of the work.
+
+**Scope.** One part, one call; the new layout is not used by the owner yet; no real generated track.
+
+**Status.** implemented · technically tested · exercised on a copy.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

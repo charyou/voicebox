@@ -56,9 +56,10 @@ A pipeline that always wants the newest state reads `latest.json`, then the mani
                "file": "takes/0028_s0029_picard.wav"}       // present when raw takes were exported
     }
   ],
-  "music": [                         // empty without music (ADR-0011)
-    {"cue": "q01", "track": "m01", "title": "Puls", "role": "underscore", "start": 0.0, "end": 77.29,
-     "fade_in_s": 0.5, "fade_out_s": 1.5, "level_db": -21, "duck": true, "offset_s": 0}
+  "music": [                         // empty without music (ADR-0011, ADR-0012): one entry per continuous bed
+    {"cue": "b01", "theme": "t01", "sections": ["a01"], "track": "m01", "title": "Puls", "start": 0.0, "end": 83.49,
+     "fade_in_s": 2.5, "fade_out_s": 3.5, "level_db": -21, "duck": true, "swell_db": 7, "offset_s": 0,
+     "levels": [[122.47, 147.87, -4]]}   // stretches where a section is quieter or louder (seconds, dB)
   ],
   "timing": {
     "unit": "seconds",

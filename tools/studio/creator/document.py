@@ -569,16 +569,17 @@ def cut_signature(work: dict, part: dict) -> str:
 
 
 def music_signature(work: dict, part: dict) -> list:
-    """What the score adds to a mix: the cues and the files they use (a replaced track makes the mix outdated)."""
+    """What the score adds to a mix: the beds that play and the files they use (a replaced track makes the mix
+    outdated). Sections without music and themes without a track change nothing."""
+    from . import music as mu
+
+    if not (part.get("score") or {}):
+        return []
     tracks = {t["id"]: t for t in work.get("music", [])}
-    out = []
-    for cue in (part.get("score") or {}).get("cues") or []:
-        track = tracks.get(cue.get("track") or "")
-        if track is None:
-            continue
-        out.append((cue.get("id"), track["id"], track.get("sha"), cue.get("from"), cue.get("to"), cue.get("level_db"), cue.get("fade_in_s"),
-                    cue.get("fade_out_s"), cue.get("lead_in_s"), cue.get("tail_s"), cue.get("offset_s"), cue.get("duck", True)))
-    return out
+    score = mu.normalise_score(part["score"], part, tracks)
+    return [(b["theme"], b["track"], tracks[b["track"]].get("sha"), b["from"], b["to"], b["level_db"], b["fade_in_s"], b["fade_out_s"],
+             b["lead_in_s"], b["tail_s"], b["offset_s"], b["duck"], b["swell_db"], [list(level) for level in b["levels"]])
+            for b in mu.beds(score, part, tracks)]
 
 
 def view(work: dict, part: dict) -> dict:

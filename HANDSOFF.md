@@ -4,6 +4,19 @@
 
 **Read this block first; the session-26 blocks below still describe the Creator as a whole.**
 
+**Later the same day (after the owner's feedback):**
+- **The owner listened** to `creator-telling-lively`: the first minute and 5 of 8 passages went to *lively*,
+  verdict "promising — definitely better, partly a bit overdone"; losses were short factual sentences whose
+  direction prescribed a melody. *Lively* now directs attitude and tempo, not pitch shapes, and leaves short factual
+  sentences undirected (L-2026-11-60, commit `703d3f5`; not rendered or heard since).
+- **Listening Lab audio can be scrubbed** (HTTP Range on the Lab file route; it always answered 200 before).
+- **Music rebuilt as sections and themes** (ADR-0012, L-2026-11-61) after the owner found the cue workflow confusing:
+  sections with a reason (shown in the script), themes written as a family, one visible ducking switch and level,
+  quick layouts that keep the structure. Scores of the first format are read as sections and themes; a mix made with
+  them shows *Update the mix* once.
+- **Exact next action:** let the owner use the new Music tab on a real piece with a real generated track; then
+  render *Rotkäppchen* again on the copy with the refined *lively* rule and give him the same blind A/B.
+
 The owner reported four observations after a day of use (untidy PDF imports; monotone stories unless asked for a
 lively telling; no music; no interruptions or overlaps). Decision record: `docs/adr/0011-creator-telling-intake-timing-music.md`.
 Reference: `tools/studio/CREATOR.md` (new rows, routes, section "Telling, timing, intake, music").

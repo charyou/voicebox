@@ -358,3 +358,28 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 .cr-check-row { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--studio-muted); }
 @media (max-width: 760px) { .cr-form-grid.four { grid-template-columns: 1fr 1fr; } }
 .cr-anchor { max-width: 240px; }
+
+/* music: sections and themes */
+.cr-mix-row { align-items: center; justify-content: space-between; }
+.cr-check-row.strong { color: inherit; font-size: 13px; }
+.cr-quick { align-items: center; flex-wrap: wrap; }
+.cr-sections { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.cr-section { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--studio-border); border-radius: 10px; }
+.cr-section.off { opacity: .78; border-style: dashed; }
+.cr-section-body { flex: 1; display: grid; gap: 6px; min-width: 0; }
+.cr-section-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cr-section-number { font-size: 11px; color: var(--studio-subtle); min-width: 16px; }
+.cr-section-name { font-weight: 600; min-width: 140px; }
+.cr-section-function { font-size: 12px; color: var(--studio-muted); font-style: italic; }
+.cr-switch { display: inline-flex; align-items: flex-start; padding-top: 2px; cursor: pointer; }
+.cr-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.cr-switch span { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 999px; border: 1px solid var(--studio-border); color: var(--studio-muted); }
+.cr-section.on .cr-switch span { background: rgba(155,140,255,.18); border-color: rgba(155,140,255,.55); color: #c9c0ff; }
+.cr-concept { width: 100%; font-size: 12px; }
+.cr-music-mark { display: flex; align-items: center; gap: 8px; width: 100%; margin: 8px 0 4px; padding: 4px 10px; border: 0; border-left: 2px solid rgba(155,140,255,.6); background: rgba(155,140,255,.07); color: var(--studio-muted); font-size: 11.5px; text-align: left; cursor: pointer; border-radius: 0 6px 6px 0; }
+.cr-music-mark.off { border-left-color: var(--studio-border); background: transparent; }
+.cr-music-mark strong { color: #c9c0ff; font-weight: 600; }
+.cr-music-mark.off strong { color: var(--studio-muted); }
+.cr-music-mark span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-section-title .cr-inline { width: auto; flex: 0 1 260px; min-width: 120px; }
+.cr-section-function.cr-inline { width: 100%; resize: vertical; min-height: 38px; }

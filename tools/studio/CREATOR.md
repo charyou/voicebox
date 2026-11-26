@@ -4,7 +4,7 @@ The Creator turns a text or an idea into a finished audio production and keeps e
 afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-documents-and-production.md) (the Creator),
 [ADR-0010](../../docs/adr/0010-forced-frames-and-expressive-events.md) (whisper, laugh, crying),
 [ADR-0011](../../docs/adr/0011-creator-telling-intake-timing-music.md) (telling, untidy imports, dialogue timing,
-music). Export schema:
+music), [ADR-0012](../../docs/adr/0012-creator-music-sections-and-themes.md) (music as sections and themes). Export schema:
 [`docs/creator/export-format.md`](../../docs/creator/export-format.md). Field reports and open questions:
 [first slice](../../docs/harvest/2026-11-25-creator-first-slice.md),
 [expressive slice and product harvest](../../docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md).
@@ -30,7 +30,7 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | An untidy paste (PDF, e-book) | Nothing to do: page numbers, running heads, split words, broken lines and speakers written as `ANNA` on its own line, `Anna – …` or `[Anna] …` are tidied before the text is read; no word changes. The part overview (*Imported text*) lists what was uncertain, each with a button to undo it, and *Tidy* takes a note ("speakers are in square brackets"). |
 | A story told with life | Nothing to do: the director decides how a part is told (*calm · natural · lively · performed*) and shows it in the part overview; fairy tales and children's stories are told lively. Choose another telling there and *Interpret* again to change it. |
 | People who interrupt each other | Nothing to do for scripts with dashes (`ANNA: I only wanted–`): the next line cuts in and the line before is performed as broken off. A note works too ("let them talk over each other here"), and the inspector has *Comes in*: after a pause, right on the last word, over the end, cuts the line before off, at the same time. Each scene has a tempo (relaxed · natural · brisk · heated). |
-| Music | *Music* tab → *Develop a musical idea*: cues that start and stop at passages, each with a prompt for a music generator (Gemini and others) and the length it needs. Generate the track elsewhere, *Import into this cue*. Or import your own tracks; they stay with the work for every episode. Level, fades, music alone before the first words and after the last are per cue. Changing music remixes in seconds; no voice is recorded again. |
+| Music | *Music* tab → *Develop a musical idea*. The director lays the part out in **sections** (what the music does where, and why — or why there is none; the script shows where each starts) and **themes** (the pieces of music, written as a family, each with a prompt for a generator such as Gemini and the length it needs). Generate a theme elsewhere and *Import for this theme*, or import your own tracks; they stay with the work for every episode. *Under the voices*: lower the music while someone speaks (on by default) and its level. Try another layout without losing the sections: *One theme throughout*, *A theme per section*, *As the director proposed*, *No music*. Changing music remixes in seconds; no voice is recorded again. |
 | Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. With music the mix is stereo and the voices and the music are also kept apart (`voice.wav`, `music.wav`). |
 
 ## Modules (`tools/studio/creator/`)
@@ -46,7 +46,7 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | `voicebox.py` | HTTP client for the server (batches, history, audio, transcription, similarity, design drafts, keep voice) |
 | `screen.py` | take measures and verdicts with reasons; ranking |
 | `mix.py` | montage: trim, level, gaps, stage-direction pauses, scene tempo, entries (latch, overlap, interrupt, together), loudness, limiter; cue sheet |
-| `music.py` | tracks of a work, the score of a part (cues anchored to passages), the music director's prompt and generator guide, beds (loop, fades, ducking) and the stereo master |
+| `music.py` | tracks of a work, the score of a part (sections, themes, mix; the first cue format is read too), quick layouts, the music director's prompt and generator guide, beds (one per run of sections with the same theme: loop, fades, crossfades, ducking, section levels) and the stereo master |
 | `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut; the expressive method (`_render_expressive`, `expressive_donor`) |
 | `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP; video through `tools/studio/audiogram.py` |
 | `service.py` | the operations behind the routes (the same ones the UI uses) |
@@ -72,8 +72,8 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST …/parts/<p>/interpret` `{note?}` · `rewrite` `{note}` | interpret again (locked fields and takes of unchanged passages are kept) · write again |
 | `POST …/parts/<p>/tidy` `{note?, keep?: [item keys], recipe?}` | tidy the imported text again from `part.source` (job); a changed text marks the part for interpretation |
 | `PATCH …/parts/<p>` `{telling}` · `{scenes: [{id, tempo}]}` | the author's telling (`calm`, `natural`, `lively`, `performed`; anything else returns it to the director) · a scene's tempo |
-| `PUT works/<w>/music?name=&title=&cue=&part=` (raw file body) · `PATCH/DELETE works/<w>/music/<t>` · `GET …/music/<t>/audio` | import a track (into a cue when `cue` and `part` are given) · rename, describe, delete (not while used) · play |
-| `POST …/parts/<p>/score` `{cue, patch} | {add} | {remove} | {score} | {restore: true}` · `POST …/parts/<p>/score/idea` `{note?}` | edit the score · the director's musical idea (job; the previous score is kept for `restore`) |
+| `PUT works/<w>/music?name=&title=&theme=&part=` (raw file body) · `PATCH/DELETE works/<w>/music/<t>` · `GET …/music/<t>/audio` | import a track (as that theme's track when `theme` and `part` are given) · rename, describe, delete (not while a theme uses it) · play |
+| `POST …/parts/<p>/score` `{section, patch} | {split: {section, at}} | {merge: section} | {theme, patch} | {add_theme} | {remove_theme} | {mix: {duck, level}} | {quick: one|each|proposed|none} | {score} | {restore: true}` · `POST …/parts/<p>/score/idea` `{note?}` | edit the score without losing its structure · the director's musical idea (job; the previous score is kept for `restore`) |
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
 | `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|null`, `entry_ms`) · beats |
@@ -138,11 +138,14 @@ research events once). Without them every event falls back to directed speech.
 - **Intake.** `part.source` (the paste), `part.intake` (`recipe`, `shape`, `summary`, `items`, `rejected`, `keep`,
   `by`, `notes`). Runs inside *Produce it* / *Propose first* only when the diagnosis finds something; a tidy text is
   not touched and nobody is asked.
-- **Music.** `work.music` (tracks: `id`, `file`, `title`, `duration_s`, `active_db`, `sha`, `prompt` it was made
-  from, `mood`), `part.score` (`idea`, `cues`), `part.score_previous`. A cue: `from`/`to` (passages), `role`,
-  `mood`, `prompt`, `track`, `level_db` (bed under speech relative to the speech; low −21, medium −17, high −13),
-  `fade_in_s`, `fade_out_s`, `lead_in_s` (music alone before), `tail_s` (after), `offset_s`, `duck`. A cue without a
-  track does not change the mix. The view adds `seconds`: how long the music has to run.
+- **Music** (ADR-0012). `work.music` (tracks: `id`, `file`, `title`, `duration_s`, `active_db`, `sha`; for a track
+  imported for a theme also `prompt`, `concept`, `theme_name`, `made_for`). `part.score`: `idea`; `sections` (`id`,
+  `from` — a section lasts until the next begins —, `title`, `function`, `mood`, `music`, `theme`, `level`
+  quieter/normal/louder = −4/0/+4 dB, `lead_in_s` music alone before, `tail_s` after, `fade_s`); `themes` (`id`,
+  `name`, `concept`, `prompt`, `track`, `offset_s`); `mix` (`duck`, `level_db` low −21 / medium −17 / high −13 relative
+  to the speech, `swell_db` 7); `proposed` (the director's assignment). `part.score_previous` for *Previous idea*. The
+  view adds `to` and `seconds` to sections and `sections` and `seconds` (how long its music has to run) to themes.
+  Consecutive sections with the same theme are one bed; a theme without a track changes nothing in the mix.
 
 ## Known limits (2026-11-25)
 

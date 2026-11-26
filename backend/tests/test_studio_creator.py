@@ -190,11 +190,15 @@ class FakeAssistant:
                                                                                  "audition": "Well now, this is a line long enough to become a voice, said with some character and a pause."}, "why": "new"})
             return {"cast": cast}
         if task == "music":
-            scenes = re.findall(r"^- (sc\d+) \|", prompt, flags=re.M)
-            return {"idea": "A whimsical waltz that opens the table and fades with the last word.",
-                    "cues": [{"scenes": [scenes[0], scenes[-1]], "role": "intro", "mood": "whimsical, light", "track": None,
-                              "prompt": "Whimsical Victorian chamber waltz, 96 BPM, pizzicato strings and celesta, instrumental, no vocals.",
-                              "level": "medium", "lead_in_s": 3, "tail_s": 2, "fade_in_s": 0.5, "fade_out_s": 3}]}
+            passages = re.findall(r"^(s\d{4}) \|", prompt, flags=re.M)
+            return {"idea": "A whimsical waltz opens the table; the quarrel at the end stays dry.",
+                    "sections": [{"from": passages[0], "title": "At the table", "function": "Opens the world before the first words.",
+                                  "mood": "whimsical, light", "music": True, "theme": "A", "level": "normal", "lead_in_s": 3},
+                                 {"from": passages[len(passages) // 2], "title": "The quarrel", "function": "No music: the rudeness lands dry.",
+                                  "music": False, "theme": None}],
+                    "themes": [{"key": "A", "name": "Tea waltz", "concept": "A light waltz for the endless tea.",
+                                "prompt": "Whimsical Victorian chamber waltz, 96 BPM, pizzicato strings and celesta, instrumental, no vocals.", "track": None}],
+                    "mix": {"duck": True, "level": "medium"}}
         if task == "tidy":
             self.tidy_prompts = [*getattr(self, "tidy_prompts", []), prompt]
             if "PROBLEMS" in prompt:  # the repair round: the word-changing rule is gone
@@ -1175,25 +1179,32 @@ def test_a_score_mixes_music_under_the_voices_without_rendering_them_again(creat
     renders = len(creator.vb.batches)
     first_cut = creator.part(work_id, part_id)["part"]["cuts"][-1]["id"]
 
-    # the assistant develops the idea; the cue waits for a track and says what to ask a generator for
+    # the director lays out the dramaturgy: sections over the whole part (one without music) and a theme with a prompt
     wait_for(creator, creator.score_idea(work_id, part_id, {})["job"])
     part = creator.part(work_id, part_id)["part"]
-    cue = part["score"]["cues"][0]
-    assert cue["track"] is None
-    assert cue["prompt"]
-    assert cue["seconds"] > 10
-    assert part["cut_current"]  # a cue without a track changes nothing in the mix
+    score = part["score"]
+    sections, theme = score["sections"], score["themes"][0]
+    assert sections[0]["from"] == part["segments"][0]["id"]
+    assert [s["music"] for s in sections] == [True, False]
+    assert sections[1]["function"]  # why there is no music here
+    assert theme["prompt"]
+    assert theme["track"] is None
+    assert theme["sections"] == [sections[0]["id"]]
+    assert theme["seconds"] > 5
+    assert score["mix"]["duck"] is True
+    assert part["cut_current"]  # a theme without a track changes nothing in the mix
 
-    # the author imports the generated file into the cue
-    result = creator.import_music(work_id, music_file(), "Tea Party Theme.wav", cue=cue["id"], part_id=part_id)
+    # the author imports the generated file into the theme
+    result = creator.import_music(work_id, music_file(), "Tea Party Theme.wav", theme=theme["id"], part_id=part_id)
     track = result["track"]
     assert track["title"] == "Tea Party Theme"
-    assert track["prompt"] == cue["prompt"]
+    assert track["prompt"] == theme["prompt"]
+    assert track["theme_name"] == theme["name"]
     assert 5.9 < track["duration_s"] < 6.1
     again = creator.import_music(work_id, music_file(), "copy.wav")
     assert again["track"]["id"] == track["id"]  # the same file is one track
     part = creator.part(work_id, part_id)["part"]
-    assert part["score"]["cues"][0]["track"] == track["id"]
+    assert part["score"]["themes"][0]["track"] == track["id"]
     assert not part["cut_current"]
 
     wait_for(creator, creator.recut(work_id, part_id)["job"])
@@ -1204,50 +1215,80 @@ def test_a_score_mixes_music_under_the_voices_without_rendering_them_again(creat
     assert sheet["sample_rate"] == mu.MASTER_RATE
     folder = Path(creator.cut(work_id, part_id)["folder"])
     assert {"master.wav", "voice.wav", "music.wav"} <= {p.name for p in folder.iterdir()}
-    placed = sheet["music"][0]
+    [placed] = sheet["music"]
     assert placed["track"] == track["id"]
     first_words = min(c["start"] for c in sheet["cues"])
-    assert first_words >= mu.DEFAULTS["lead_in_s"] + 2.9  # the intro plays alone before the first words (lead_in 3 s)
+    assert first_words >= 3.2  # the opening plays alone before the first words (lead_in 3 s)
+    silent_from = next(c["start"] for c in sheet["cues"] if c["segment"] == sections[1]["from"])
+    assert placed["end"] <= silent_from  # the music stops where the section without music begins
 
-    # the bed is ducked under speech and lifted where nobody speaks; the 6 s track is looped to cover the part
+    # the bed is ducked under speech and lifted where nobody speaks; the 6 s track is looped to cover its section
     samples, rate = sc.read_wav((folder / "music.wav").read_bytes())
     level = lambda a, b: float(np.sqrt(np.mean(samples[int(a * rate): int(b * rate)] ** 2)))  # noqa: E731
-    speech = sheet["cues"][len(sheet["cues"]) // 2]
+    speech = next(c for c in sheet["cues"] if c["start"] > 4 and c["end"] - c["start"] > 1.5 and c["end"] < placed["end"] - 1)
     assert level(1.0, 2.0) > 1.6 * level(speech["start"] + 0.5, max(speech["start"] + 0.6, speech["end"] - 0.5))
     assert placed["end"] - placed["start"] > 6.0
-    assert level(placed["end"] - 1.0, placed["end"]) > 0
 
-    # the track is in use: it cannot be deleted; the cue can be taken out and the previous idea restored
+    # ducking off: one switch for the part, and the bed stays at one level
+    creator.update_score(work_id, part_id, {"mix": {"duck": False, "level": "low"}})
+    assert creator.part(work_id, part_id)["part"]["score"]["mix"]["level_db"] == mu.MIX_LEVELS["low"]
+    assert not creator.part(work_id, part_id)["part"]["cut_current"]
+
+    # quick changes keep the structure: no music, back to the proposal, one theme throughout
+    creator.update_score(work_id, part_id, {"quick": "none"})
+    assert not any(s["music"] for s in creator.part(work_id, part_id)["part"]["score"]["sections"])
+    creator.update_score(work_id, part_id, {"quick": "proposed"})
+    assert [s["music"] for s in creator.part(work_id, part_id)["part"]["score"]["sections"]] == [True, False]
+    creator.update_score(work_id, part_id, {"section": sections[1]["id"], "patch": {"music": True}})
+    after = creator.part(work_id, part_id)["part"]["score"]
+    assert after["sections"][1]["theme"] == theme["id"]  # music on: the part's theme, no new structure
+    assert after["themes"][0]["sections"] == [s["id"] for s in after["sections"]]
+    creator.update_score(work_id, part_id, {"quick": "each"})
+    each = creator.part(work_id, part_id)["part"]["score"]
+    assert len({s["theme"] for s in each["sections"]}) == 2
+    assert len(each["themes"]) == 2
+
+    # the track is in use: it cannot be deleted until no theme uses it
     with pytest.raises(st.CreatorError):
         creator.delete_music(work_id, track["id"])
-    creator.update_score(work_id, part_id, {"cue": cue["id"], "patch": {"level": "high", "fade_out_s": 6}})
-    assert creator.part(work_id, part_id)["part"]["score"]["cues"][0]["level_db"] == mu.LEVELS["high"]
-    creator.update_score(work_id, part_id, {"remove": cue["id"]})
-    assert creator.part(work_id, part_id)["part"]["score"]["cues"] == []
+    creator.update_score(work_id, part_id, {"theme": theme["id"], "patch": {"track": None}})
     creator.delete_music(work_id, track["id"])
     assert creator.work(work_id)["work"]["music"] == []
 
 
-def test_music_cues_follow_their_passages_and_are_bounded():
+def test_score_sections_cover_the_part_and_older_scores_are_read():
     part = {"segments": [{"id": "s1", "scene": "sc01", "text": "One."}, {"id": "s2", "scene": "sc01", "text": "Two."},
-                         {"id": "s3", "scene": "sc02", "text": "Three."}],
+                         {"id": "s3", "scene": "sc02", "text": "Three."}, {"id": "s4", "scene": "sc02", "text": "Four."}],
             "scenes": [{"id": "sc01"}, {"id": "sc02"}]}
     tracks = {"m01": {"id": "m01", "active_db": -20.0}}
-    score = mu.from_assistant({"idea": "x", "cues": [{"scenes": ["sc02", "sc01"], "role": "intro", "track": "m01", "level": "low", "lead_in_s": 99},
-                                                     {"scenes": ["sc09"], "role": "outro"}]}, part, tracks)
-    assert len(score["cues"]) == 1
-    cue = score["cues"][0]
-    assert (cue["from"], cue["to"]) == ("s1", "s3")
-    assert cue["lead_in_s"] == 20.0
-    assert cue["level_db"] == mu.LEVELS["low"]
+    score = mu.from_assistant({"idea": "x", "sections": [
+        {"from": "s2", "title": "Pulse", "music": True, "theme": "A", "lead_in_s": 99, "level": "quieter"},
+        {"from": "s3", "title": "Same pulse", "music": True, "theme": "A"},
+        {"from": "s9", "title": "nowhere", "music": True, "theme": "A"}],
+        "themes": [{"key": "A", "name": "Pulse", "track": "m01", "prompt": "p"}], "mix": {"level": "low"}}, part, tracks)
+    sections = score["sections"]
+    assert [s["from"] for s in sections] == ["s1", "s2", "s3"]  # the gap before the first section is a section without music
+    assert sections[0]["music"] is False
+    assert sections[1]["lead_in_s"] == 20.0
+    assert score["mix"]["level_db"] == mu.MIX_LEVELS["low"]
+    assert score["proposed"][sections[1]["id"]] == {"music": True, "theme": "t01"}
+    [bed] = mu.beds(score, part, tracks)  # one theme over two sections is one continuous bed
+    assert (bed["from"], bed["to"]) == ("s2", "s4")
+    assert bed["levels"][0][2] == mu.SECTION_LEVELS["quieter"]
     extra, head, tail = mu.pauses(score, part, tracks)
-    assert head == 20.0
-    assert extra == {}
+    assert extra == {"s2": 20000}
+    assert head == 0.0
     assert tail == 0.0
-    timeline = [{"id": "s1", "start": 20.25, "end": 21.0}, {"id": "s3", "start": 22.0, "end": 23.0}]
-    placed = mu.placements(score, part, tracks, timeline)[0]
-    assert placed["start"] == 0.25
-    assert placed["end"] == 23.0
+    timeline = [{"id": "s1", "start": 0.25, "end": 1.0}, {"id": "s2", "start": 21.0, "end": 22.0}, {"id": "s4", "start": 23.0, "end": 24.0}]
+    [placed] = mu.placements(score, part, tracks, timeline)
+    assert placed["start"] == 1.0
+    assert placed["end"] == 24.0
+    # the cue format of the first version is read as sections and themes
+    legacy = mu.normalise_score({"cues": [{"from": "s2", "to": "s3", "role": "underscore", "mood": "dry", "track": "m01", "prompt": "p",
+                                           "level_db": -21, "duck": True}]}, part, tracks)
+    assert [(s["from"], s["music"]) for s in legacy["sections"]] == [("s1", False), ("s2", True), ("s4", False)]
+    assert legacy["themes"][0]["track"] == "m01"
+    assert legacy["mix"]["level_db"] == -21
     up = mu.upsample(np.sin(np.arange(2400) / 10).astype(np.float32), 24000)
     assert len(up) == 4800
     assert abs(float(np.max(np.abs(up[200:-200]))) - 1.0) < 0.05

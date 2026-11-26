@@ -166,15 +166,15 @@ test('Telling, timing, intake and music read the way the companion writes them',
   };
   try {
     const file = new File([new Uint8Array([1, 2, 3])], 'Theme.mp3', { type: 'audio/mpeg' });
-    await creatorApi.importMusic('w', file, { cue: 'q01', part: 'p001' });
-    await creatorApi.updateScore('w', 'p001', { cue: 'q01', patch: { level_db: -13 } });
+    await creatorApi.importMusic('w', file, { theme: 't01', part: 'p001' });
+    await creatorApi.updateScore('w', 'p001', { section: 'a01', patch: { music: false } });
     await creatorApi.scoreIdea('w', 'p001', 'piano only');
     await creatorApi.tidy('w', 'p001', { keep: ['hyphen:abc'] });
   } finally {
     globalThis.fetch = original;
   }
   assert.equal(calls[0].method, 'PUT');
-  assert.equal(calls[0].url, '/studio-control/creator/works/w/music?name=Theme.mp3&cue=q01&part=p001');
+  assert.equal(calls[0].url, '/studio-control/creator/works/w/music?name=Theme.mp3&theme=t01&part=p001');
   assert.ok(calls[0].body instanceof File); // the file is the raw body, not JSON
   assert.equal(calls[1].url, '/studio-control/creator/works/w/parts/p001/score');
   assert.equal(calls[2].url, '/studio-control/creator/works/w/parts/p001/score/idea');
