@@ -12,7 +12,8 @@
 - **Listening Lab audio can be scrubbed** (HTTP Range on the Lab file route; it always answered 200 before).
 - **Music rebuilt as sections and themes** (ADR-0012, L-2026-11-61) after the owner found the cue workflow confusing:
   sections with a reason (shown in the script), themes written as a family, one visible ducking switch and level,
-  quick layouts that keep the structure. Scores of the first format are read as sections and themes; a mix made with
+  quick layouts that keep the structure; the part's music level is a dB slider, themes and sections have
+  quieter/normal/louder on top. Scores of the first format are read as sections and themes; a mix made with
   them shows *Update the mix* once.
 - **Exact next action:** let the owner use the new Music tab on a real piece with a real generated track; then
   render *Rotkäppchen* again on the copy with the refined *lively* rule and give him the same blind A/B.

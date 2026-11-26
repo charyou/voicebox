@@ -1275,6 +1275,10 @@ def test_score_sections_cover_the_part_and_older_scores_are_read():
     [bed] = mu.beds(score, part, tracks)  # one theme over two sections is one continuous bed
     assert (bed["from"], bed["to"]) == ("s2", "s4")
     assert bed["levels"][0][2] == mu.SECTION_LEVELS["quieter"]
+    assert bed["level_db"] == mu.MIX_LEVELS["low"]
+    score["themes"][0]["level"] = "louder"  # a track that sits too low: the theme is raised, the sections keep their steps
+    assert mu.beds(score, part, tracks)[0]["level_db"] == mu.MIX_LEVELS["low"] + mu.SECTION_LEVELS["louder"]
+    assert mu.normalise_score(score, part, tracks)["themes"][0]["level"] == "louder"
     extra, head, tail = mu.pauses(score, part, tracks)
     assert extra == {"s2": 20000}
     assert head == 0.0

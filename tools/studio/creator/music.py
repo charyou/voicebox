@@ -75,7 +75,7 @@ Principles:
 - An opening section may let the music play alone for a few seconds before the first words ("lead_in_s"); the last
   section may let it ring after the last words ("tail_s"). Use them where the story breathes; elsewhere 0.
 - "level" of a section relative to the part: "quieter" under delicate or dense speech, "louder" in sparse moments,
-  otherwise "normal". "mix": whether the music is lowered while someone speaks ("duck", normally true for stories and
+  otherwise "normal". A theme may also have a "level" when it should sit lower or higher than the others. "mix": whether the music is lowered while someone speaks ("duck", normally true for stories and
   podcasts) and its overall level under the voices ("low" for dense speech, "medium" by default).
 - Write "title", "function", "concept" and "idea" in the language of the work; prompts in English.
 
@@ -208,7 +208,8 @@ def normalise_score(raw: dict, part: dict, tracks: dict[str, dict]) -> dict:
         theme_ids.add(theme_id)
         themes.append({"id": theme_id, "name": str(entry.get("name") or f"Theme {number}")[:60], "concept": str(entry.get("concept") or "")[:500],
                        "prompt": str(entry.get("prompt") or "")[:900], "track": entry.get("track") if entry.get("track") in tracks else None,
-                       "offset_s": _number(entry.get("offset_s"), 0.0, MAX_TRACK_S, 0.0)})
+                       "offset_s": _number(entry.get("offset_s"), 0.0, MAX_TRACK_S, 0.0),
+                       "level": entry.get("level") if entry.get("level") in SECTION_LEVELS else "normal"})
     sections, starts = [], set()
     for entry in sorted((s for s in raw.get("sections") or [] if isinstance(s, dict) and s.get("from") in order),
                         key=lambda s: order.index(s["from"]))[:MAX_SECTIONS]:
@@ -390,7 +391,9 @@ def beds(score: dict | None, part: dict, tracks: dict[str, dict]) -> list[dict]:
                     # music alone before the first words should be heard, not spent fading in
                     "fade_in_s": min(section.get("fade_s", DEFAULTS["fade_in_s"]), max(0.5, 0.4 * section["lead_in_s"])) if section["lead_in_s"]
                     else section.get("fade_s", DEFAULTS["fade_in_s"]), "fade_out_s": DEFAULTS["fade_out_s"],
-                    "level_db": float(mix.get("level_db", DEFAULTS["level_db"])), "duck": mix.get("duck", True) is not False,
+                    # the part's level, then the theme's own (a generated track may be more present than its level says)
+                    "level_db": float(mix.get("level_db", DEFAULTS["level_db"])) + SECTION_LEVELS.get(theme.get("level") or "normal", 0.0),
+                    "duck": mix.get("duck", True) is not False,
                     "swell_db": float(mix.get("swell_db", SWELL_DB)), "offset_s": float(theme.get("offset_s") or 0.0),
                     "levels": [(first, last, offset)], "sections": [section["id"]]})
         if k + 1 == len(spans):

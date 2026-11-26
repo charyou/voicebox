@@ -43,7 +43,8 @@ checkpoint change. Decision: ADR-0011. Reference: `tools/studio/CREATOR.md`.
 - The owner's blind A/B: *lively* won the first minute and 5 of 8 passages; *lively* no longer prescribes melody
   (L-2026-11-60). Listening Lab audio served with HTTP Range (seekable).
 - **Music as sections and themes** (ADR-0012): the cue model replaced after the owner's feedback; script markers,
-  visible ducking, quick layouts, themes as a family; first-format scores are read.
+  visible ducking, quick layouts, themes as a family; first-format scores are read. After the owner's note the
+  part's music level is a dB slider again (it writes when released), and each theme has quieter/normal/louder.
 
 ### Not done
 

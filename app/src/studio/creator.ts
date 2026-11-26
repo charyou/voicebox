@@ -197,6 +197,8 @@ export interface ScoreTheme {
   prompt: string;
   track: string | null;
   offset_s: number;
+  /** This theme relative to the part's music level (−4 / 0 / +4 dB). */
+  level?: SectionLevel;
   /** The sections that play it and how long its music has to run (companion). */
   sections?: string[];
   seconds?: number;

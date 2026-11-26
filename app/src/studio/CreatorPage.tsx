@@ -1769,17 +1769,13 @@ function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
       {score && score.sections.length > 0 && (
         <>
           <section className="studio-card">
-            <div className="cr-section-head"><div><h2>Under the voices</h2><p>For the whole {partNoun(work.kind)}; a section can be quieter or louder.</p></div></div>
+            <div className="cr-section-head"><div><h2>Under the voices</h2><p>For the whole {partNoun(work.kind)}. Each theme and each section can be quieter or louder on top of it.</p></div></div>
             <div className="cr-row-actions cr-mix-row">
               <label className="cr-check-row strong">
                 <input type="checkbox" checked={score.mix.duck} onChange={(event) => edit({ mix: { duck: event.target.checked } })} />
                 Lower the music while someone speaks, let it rise in the pauses
               </label>
-              <div className="segmented" role="group" aria-label="Music level under the voices">
-                {MIX_LEVELS.map(([value, label]) => (
-                  <button key={label} type="button" className={level[0] === value ? 'active' : ''} onClick={() => edit({ mix: { level_db: value } })}>{label}</button>
-                ))}
-              </div>
+              <MixLevel value={score.mix.level_db} label={level[1]} onCommit={(value) => edit({ mix: { level_db: value } })} />
             </div>
             <div className="cr-row-actions cr-quick">
               <span className="cr-muted">Try another layout - the sections stay:</span>
@@ -1845,6 +1841,23 @@ function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
         </ul>
       </section>
     </div>
+  );
+}
+
+/** The music's level under the voices, in dB relative to the speech: a fine slider that writes when it is let go
+ * (not on every step), with the coarse name next to it. */
+function MixLevel({ value, label, onCommit }: { value: number; label: string; onCommit: (value: number) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => { if (draft !== value) onCommit(draft); };
+  return (
+    <label className="cr-mix-level">
+      <span>Music level</span>
+      <input type="range" min={-32} max={-6} step={1} value={draft} aria-label="Music level under the voices"
+        onChange={(event) => setDraft(Number(event.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+      <strong>{draft} dB</strong>
+      <small>{draft === value ? label.toLowerCase() : ''}</small>
+    </label>
   );
 }
 
@@ -1939,6 +1952,10 @@ function ThemeCard({ theme, work, score, tracks, busy, notify, update, remove, i
         </select>
         <label className="studio-button cr-file-button"><FileAudio size={14} /> Import for this theme<input type="file" accept="audio/*" onChange={(event) => { importFile(event.target.files?.[0]); event.target.value = ''; }} /></label>
         {track && <audio controls preload="none" src={musicUrl(work.id, track.id)} />}
+        <select value={theme.level ?? 'normal'} disabled={busy} title="This theme relative to the music level of the part"
+          onChange={(event) => update({ level: event.target.value })}>
+          {(Object.keys(SECTION_LEVEL_LABELS) as SectionLevel[]).map((value) => <option key={value} value={value}>{SECTION_LEVEL_LABELS[value]}</option>)}
+        </select>
       </div>
       <Field label="Prompt for a music generator" hint="A shorter track is looped with a crossfade.">
         <textarea rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} onBlur={() => { if (prompt !== theme.prompt) update({ prompt }); }}
