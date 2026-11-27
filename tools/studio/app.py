@@ -688,9 +688,15 @@ def _backend_control_handler(
                 elif method == "PATCH":
                     self._send(200, service.update_work(work, body()))
                 elif method == "DELETE":
-                    self._send(200, service.delete_work(work))
+                    self._send(200, service.delete_work(work, query))
                 else:
                     self._send(405, {"detail": "Method not allowed"})
+            elif rest and rest[0] == "history":
+                self._creator_history(service, method, work, rest[1:], body)
+            elif method == "GET" and rest == ["inventory"]:
+                self._send(200, service.inventory(work, query.get("part") or None))
+            elif method == "POST" and rest == ["duplicate"]:
+                self._send(200, service.duplicate_work(work, body()))
             elif method == "POST" and rest == ["parts"]:
                 self._send(200, service.add_part(work, body()))
             elif method == "POST" and rest == ["cast"]:
@@ -736,7 +742,7 @@ def _backend_control_handler(
                     elif method == "PATCH":
                         self._send(200, service.update_part(work, part, body()))
                     elif method == "DELETE":
-                        self._send(200, service.delete_part(work, part))
+                        self._send(200, service.delete_part(work, part, query))
                     else:
                         self._send(405, {"detail": "Method not allowed"})
                 elif len(tail) == 1 and method == "POST":
@@ -771,8 +777,29 @@ def _backend_control_handler(
                 elif len(tail) == 4 and tail[0] == "cuts" and tail[2] == "files" and method == "GET":
                     path = service.cut_file(work, part, tail[1], tail[3])
                     self._send_file(path, mimetypes.guess_type(path.name)[0] or "application/octet-stream", download(path))
+                elif len(tail) == 4 and tail[0] == "cuts" and tail[2] == "files" and method == "DELETE":
+                    self._send(200, service.delete_export(work, part, tail[1], tail[3]))
                 else:
                     self._send(404, {"detail": "Not found"})
+            else:
+                self._send(404, {"detail": "Not found"})
+
+        def _creator_history(self, service: Any, method: str, work: str, rest: list[str], body) -> None:
+            """Versions, undo/redo and selective restore of a work (ADR-0014)."""
+            if method == "GET" and not rest:
+                self._send(200, service.history_view(work))
+            elif method == "GET" and rest == ["voices"]:
+                self._send(200, service.earlier_voices(work))
+            elif method == "POST" and rest == ["versions"]:
+                self._send(200, service.save_version(work, body()))
+            elif len(rest) == 2 and rest[0] == "versions" and method in {"PATCH", "DELETE"}:
+                self._send(200, service.update_version(work, rest[1], body()) if method == "PATCH" else service.delete_version(work, rest[1]))
+            elif len(rest) == 3 and rest[0] == "versions" and rest[2] == "diff" and method == "GET":
+                self._send(200, service.version_diff(work, rest[1]))
+            elif method == "POST" and rest == ["restore"]:
+                self._send(200, service.restore(work, body()))
+            elif method == "POST" and rest in (["undo"], ["redo"]):
+                self._send(200, service.undo(work, rest[0]))
             else:
                 self._send(404, {"detail": "Not found"})
 

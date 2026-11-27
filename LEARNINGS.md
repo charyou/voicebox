@@ -2103,6 +2103,45 @@ backend venvs); otherwise videos keep today's speed and the job log says `numpy`
 
 **Status.** implemented · technically tested · measured (CPU; TTS on ROCm).
 
+## L-2026-11-66 · Creator history: whole-work JSON states cost kilobytes, mixes were the space problem, and "restore" must re-pick takes the screen had rejected
+
+**Change.** Versions, logical undo and restore by aspect for Creator works (ADR-0014, `creator/history.py`).
+
+**Evidence** (owner's store read only; UI run on a copy of *Die Frau, die für alle einen Platz fand*, 2 episodes,
+music, 25 earlier mixes; audio hard-linked into the copy, documents copied):
+
+- Where the space was: one part had 25 mixes = 832 MB (`master.wav` 38 MB + `music.wav` 38 MB + `voice.wav` 19 MB per
+  mix); its part document is 243 KB, the work's documents together ~360 KB. A whole-work state gzipped is a few tens
+  of KB, and an unchanged episode is shared between states. Snapshotting documents is cheap; keeping every mix is not.
+- The acceptance run on the copy: save, recast one character (6 lines), redirect one narration line, render 7 takes
+  on ROCm, retake one line, move the music slider 5 times, change a pause twice, mix 5 times. Afterwards **one**
+  undo step "Music level" (5 changes) and one "Pause" (2), **two** mixes of that part on disk instead of six
+  (c026-c029 were drafts and were replaced; c025 kept: exported and saved). Restore of the saved state: voice,
+  takes, pause and level back, 30/30 passages current, the exported mix c025 current again — **no job, no render**.
+  Switching to the second saved version and back: the same, mix c030. Bringing back only the earlier voice: 6
+  passages took their earlier takes back, the new direction, pause and level stayed, 0 renders, one quick mix due.
+  After a companion restart Ctrl+Z / Ctrl+Shift+Z undid and redid that step (and made the matching mix current).
+  The owner's store was unchanged afterwards (document timestamps from before the session).
+- The same state mixes to byte-identical `master.wav` (test): a replaced draft mix can always be made again.
+
+**Negative / surprises.**
+- A selective voice restore first left 8 of a character's lines out of date in the test production: those passages'
+  only takes had *failed* the (fake) screen and were the least-bad picks; the generic "reuse a matching take" skips
+  failed takes. A restore now first re-picks the exact take the restored state had picked when it fits the current
+  route, then falls back to any matching take.
+- The first interpretation of a new episode was recorded as an undo step — undoing it emptied the episode. Jobs are
+  steps only when there was something before.
+- An automatic safety point duplicated a saved version of the same state (only the newest version was compared).
+  Any version holding the exact state now counts.
+- A dialog effect that depended on a callback created on every render reset the user's checkbox at once (the "also
+  remove from versions" option could not be ticked). Found only by clicking through the real UI.
+- "146 MB freed" after deleting a duplicate counted files the original still held through hard links; only files
+  with no other link are counted now (`st_nlink` works on Windows/NTFS).
+- An open page does not notice a change made by an agent or a second window until reload (seen when a restore was
+  made through the API during the UI test).
+
+**Status.** implemented · technically tested · exercised through the UI on a real copy · not used by the owner.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

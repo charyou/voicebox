@@ -2,26 +2,33 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  Bookmark,
   Check,
   ChevronRight,
   Clapperboard,
   Copy,
+  CopyPlus,
   Download,
   Ear,
   FileAudio,
   FolderOpen,
+  History,
   Lightbulb,
   LoaderCircle,
   Lock,
   Mic2,
+  MoreHorizontal,
   Music,
   Pause,
   PenLine,
+  Pin,
   Play,
   Plus,
+  Redo2,
   RefreshCw,
   Scissors,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -46,9 +53,12 @@ import {
   SECTION_LEVEL_LABELS,
   TELLING_LABELS,
   TEMPO_LABELS,
+  VERSION_KINDS,
   creatorApi,
   cutFileUrl,
   describeChange,
+  foldVersions,
+  groupDiff,
   emotionFamily,
   estimateMinutes,
   formatBytes,
@@ -62,10 +72,14 @@ import {
   partNoun,
   partProgress,
   pickedTake,
+  relativeTime,
+  restoreMessage,
   speakerColours,
   stateLabel,
+  stepTitle,
   takeMethod,
   takeUrl,
+  versionTitle,
   videoLinePreview,
 } from './creator';
 import type {
@@ -75,9 +89,14 @@ import type {
   CreatorSettings,
   CueSheet,
   CutWithFiles,
+  DiffItem,
+  EarlierVoice,
   Entry,
   ExportFile,
   HeardVerdict,
+  HistoryBrief,
+  HistoryView,
+  Inventory,
   ListenItem,
   ListenMode,
   Overview,
@@ -93,6 +112,8 @@ import type {
   Take,
   Telling,
   Tempo,
+  Version,
+  VersionDiff,
   Work,
   WorkKind,
 } from './creator';
@@ -103,6 +124,7 @@ interface Route { work: string | null; part: string | null; tab: Tab }
 
 const LAST_KEY = 'voicebox-studio-creator-last';
 const DRAFT_KEY = 'voicebox-studio-creator-draft';
+const VERSIONS_KEY = 'voicebox-studio-creator-versions-open';  // a preference: the panel stays where the user left it
 const LANGUAGES: Array<[string, string]> = [['', 'Detect'], ['en', 'English'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['it', 'Italian'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['ja', 'Japanese'], ['zh', 'Chinese']];
 
 function readRoute(): Route {
@@ -461,8 +483,23 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
   const [adding, setAdding] = useState(false);
   const [missing, setMissing] = useState(false);
   const [assistantReady, setAssistantReady] = useState(true);
+  const [history, setHistory] = useState<HistoryBrief | null>(null);
+  const [versionsOpen, setVersionsOpen] = useState(() => {
+    try { return localStorage.getItem(VERSIONS_KEY) === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(VERSIONS_KEY, versionsOpen ? '1' : '0'); } catch { /* a preference only */ }
+  }, [versionsOpen]);
+  const [historyStamp, setHistoryStamp] = useState(0);  // bumped after every history change: the panel reloads
+  const [manage, setManage] = useState<'duplicate' | 'delete' | null>(null);
+  const [menu, setMenu] = useState(false);
   const seen = useRef<Set<string>>(new Set());
   const partId = route.part ?? work?.parts[work.parts.length - 1]?.id ?? null;
+  const loadHistory = useCallback(() => {
+    creatorApi.history(workId).then((view) => setHistory({ undo: view.undo, redo: view.redo })).catch(() => setHistory(null));
+    setHistoryStamp((stamp) => stamp + 1);
+  }, [workId]);
+  useEffect(() => { loadHistory(); }, [loadHistory]);
 
   const loadWork = useCallback(async () => {
     try {
@@ -517,11 +554,12 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
       seen.current.add(job.id);
       void loadWork();
       void loadPart();
+      loadHistory();
       if (job.status === 'failed') notify(job.error || 'That did not work.');
       else if (job.kind === 'revise' && job.result.plan && !job.result.applied) setPlan(job.result.plan);
       else if (job.status === 'done') notify(job.message || `${job.title} finished.`);
     }
-  }, [jobs, loadWork, loadPart, notify]);
+  }, [jobs, loadWork, loadPart, loadHistory, notify]);
 
   const track = useCallback((job: CreatorJob | undefined) => {
     if (job) setJobs((current) => ({ ...current, [job.id]: job }));
@@ -529,16 +567,42 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
   const act = useCallback(async <T,>(operation: () => Promise<T>): Promise<T | null> => {
     try {
       const result = await operation();
-      const record = result as { job?: CreatorJob; work?: Work; part?: Part };
+      const record = result as { job?: CreatorJob; work?: Work; part?: Part; history?: HistoryBrief };
       if (record?.job) track(record.job);
       if (record?.work) setWork(record.work);
       if (record?.part) setPart(record.part);
+      if (record?.history) { setHistory(record.history); setHistoryStamp((stamp) => stamp + 1); }
       return result;
     } catch (error) {
       notify((error as Error).message);
       return null;
     }
   }, [notify, track]);
+
+  // undo and redo: one logical edit at a time (a burst of slider moves is one); takes are never lost
+  const editingJobs = Object.values(jobs).some((job) => job.status === 'running' && !JOBS_READING_A_CUT.has(job.kind));
+  const step = useCallback(async (direction: 'undo' | 'redo') => {
+    const result = await act(() => (direction === 'undo' ? creatorApi.undo(workId) : creatorApi.redo(workId)));
+    if (!result) return;
+    void loadPart();
+    notify(`${direction === 'undo' ? 'Undone' : 'Redone'}: ${result.step.label}.${result.report.outdated ? ` ${result.report.outdated} passage${result.report.outdated === 1 ? ' needs' : 's need'} a new take.` : ''}`);
+  }, [act, workId, loadPart, notify]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.closest('input, textarea, select, [contenteditable="true"]'))) return;  // the field's own undo
+      const key = event.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      const redo = key === 'y' || event.shiftKey;
+      if (editingJobs || !(redo ? history?.redo : history?.undo)) return;
+      event.preventDefault();
+      void step(redo ? 'redo' : 'undo');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingJobs, history, step]);
+  const restored = useCallback(() => { void loadWork(); void loadPart(); loadHistory(); }, [loadWork, loadPart, loadHistory]);
 
   if (missing) {
     return (
@@ -573,10 +637,27 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
             </button>
           ))}
         </div>
+        <div className="cr-history-buttons">
+          <button type="button" className="cr-icon-button" disabled={!history?.undo || editingJobs} title={`${stepTitle(history?.undo ?? null, 'Undo')} (Ctrl+Z)`}
+            aria-label="Undo" onClick={() => void step('undo')}><Undo2 size={15} /></button>
+          <button type="button" className="cr-icon-button" disabled={!history?.redo || editingJobs} title={`${stepTitle(history?.redo ?? null, 'Redo')} (Ctrl+Shift+Z)`}
+            aria-label="Redo" onClick={() => void step('redo')}><Redo2 size={15} /></button>
+          <button type="button" className={`cr-versions-button ${versionsOpen ? 'active' : ''}`} onClick={() => setVersionsOpen((open) => !open)}
+            title="Saved versions, safety points and what changed"><History size={14} /> Versions</button>
+          <div className="cr-menu-anchor">
+            <button type="button" className="cr-icon-button" aria-label="More" title="Duplicate or delete" onClick={() => setMenu((open) => !open)}><MoreHorizontal size={16} /></button>
+            {menu && (
+              <div className="cr-menu" role="menu" onMouseLeave={() => setMenu(false)}>
+                <button type="button" role="menuitem" onClick={() => { setMenu(false); setManage('duplicate'); }}><CopyPlus size={14} /> Duplicate…</button>
+                <button type="button" role="menuitem" className="danger" onClick={() => { setMenu(false); setManage('delete'); }}><Trash2 size={14} /> Delete this work…</button>
+              </div>
+            )}
+          </div>
+        </div>
         <AssistantChip notify={notify} onChange={setAssistantReady} />
       </header>
 
-      <div className="cr-work-body">
+      <div className={`cr-work-body ${versionsOpen ? "with-versions" : ""}`}>
         <aside className="cr-parts">
           <span className="eyebrow">{noun}s</span>
           {work.parts.map((entry, index) => (
@@ -599,7 +680,17 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
             : <p className="cr-empty">Add a {noun} first.</p>)}
           {route.tab === 'export' && (part ? <ExportTab work={work} part={part} act={act} notify={notify} jobs={Object.values(jobs)} /> : <p className="cr-empty">Nothing to export yet.</p>)}
         </div>
+        {versionsOpen && (
+          <VersionsPanel work={work} partId={partId} busy={editingJobs} stamp={historyStamp} act={act} notify={notify} onRestored={restored}
+            onUndo={() => void step('undo')} canUndo={!!history?.undo && !editingJobs} undoTitle={stepTitle(history?.undo ?? null, 'Undo')}
+            onClose={() => setVersionsOpen(false)} />
+        )}
       </div>
+
+      <DuplicateDialog open={manage === 'duplicate'} work={work} partId={partId} onClose={() => setManage(null)} notify={notify}
+        onDone={(newWork) => { setManage(null); go({ work: newWork, part: null, tab: 'script' }); }} />
+      <DeleteDialog open={manage === 'delete'} work={work} part={null} onClose={() => setManage(null)} notify={notify}
+        onDone={() => { setManage(null); go({ work: null, part: null }); }} />
 
       <Modal open={adding} onOpenChange={setAdding} title={`Add ${noun === 'episode' ? 'an' : 'a'} ${noun} to “${work.title}”`} description="The cast, their voices and what happened so far are kept and used.">
         <Composer works={[]} fixedWork={work} notify={notify} assistantReady={assistantReady} onStarted={(_, newPart) => { setAdding(false); void loadWork(); go({ part: newPart, tab: 'script' }); }} />
@@ -843,7 +934,7 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
             player={player} canPlayFrom={!!cue?.cues.some((item) => item.segment === single.id)} onPlayFrom={() => playFrom(single.id)} />
           : selected.length > 1
             ? <BulkInspector ids={selected} work={work} part={part} act={act} />
-            : <PartOverview work={work} part={part} act={act} busy={busy} editingText={editingText} setEditingText={setEditingText} go={go} />}
+            : <PartOverview work={work} part={part} act={act} busy={busy} editingText={editingText} setEditingText={setEditingText} go={go} notify={notify} />}
       </aside>
     </div>
   );
@@ -1166,11 +1257,13 @@ function PlanCard({ plan, part, names, busy, onApply, onDiscard }: {
   );
 }
 
-function PartOverview({ work, part, act, busy, editingText, setEditingText, go }: {
+function PartOverview({ work, part, act, busy, editingText, setEditingText, go, notify }: {
   work: Work; part: Part; act: Act; busy: boolean; editingText: boolean; setEditingText: (value: boolean) => void; go: (next: Partial<Route>) => void;
+  notify: (message: string) => void;
 }) {
   const [note, setNote] = useState('');
   const [text, setText] = useState(part.text);
+  const [removing, setRemoving] = useState(false);
   useEffect(() => setText(part.text), [part.text]);
   return (
     <div className="cr-panel">
@@ -1200,7 +1293,7 @@ function PartOverview({ work, part, act, busy, editingText, setEditingText, go }
         <Button disabled={busy} onClick={() => void act(() => creatorApi.interpret(work.id, part.id, note)).then(() => setNote(''))}><Sparkles size={14} /> Interpret</Button>
         {part.origin === 'written' && (
           <Button disabled={busy || !note.trim()} title="Write the script again with this note. The cast is kept; the audio is produced anew."
-            onClick={() => { if (window.confirm('Write this part again? Its current takes will no longer be used.')) void act(() => creatorApi.rewrite(work.id, part.id, { note })).then(() => setNote('')); }}>
+            onClick={() => { if (window.confirm('Write this part again? The current script and its takes stay in Versions (a safety point is made first).')) void act(() => creatorApi.rewrite(work.id, part.id, { note })).then(() => setNote('')); }}>
             <PenLine size={14} /> Rewrite with this note
           </Button>
         )}
@@ -1214,11 +1307,10 @@ function PartOverview({ work, part, act, busy, editingText, setEditingText, go }
       </details>
       <div className="cr-panel-foot">
         <Button variant="ghost" onClick={() => void act(() => creatorApi.openFolder(work.id))}><FolderOpen size={14} /> Open the work folder</Button>
-        <Button variant="ghost" onClick={() => {
-          if (!window.confirm(`Remove “${part.title}” from this work? Its files stay on disk.`)) return;
-          void act(() => creatorApi.deletePart(work.id, part.id)).then(() => go({ part: null }));
-        }}><Trash2 size={14} /> Remove this {partNoun(work.kind)}</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => setRemoving(true)}><Trash2 size={14} /> Remove this {partNoun(work.kind)}…</Button>
       </div>
+      <DeleteDialog open={removing} work={work} part={part} act={act} onClose={() => setRemoving(false)} notify={notify}
+        onDone={() => { setRemoving(false); go({ part: null }); }} />
     </div>
   );
 }
@@ -1466,8 +1558,10 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
   const [adding, setAdding] = useState('');
   const [note, setNote] = useState('');
   const player = usePlayer();
+  const [earlier, setEarlier] = useState<Record<string, EarlierVoice[]>>({});
   const loadVoices = useCallback(() => creatorApi.voices().then((result) => setVoices(result.voices)).catch(() => setVoices([])), []);
   useEffect(() => { void loadVoices(); }, [loadVoices, work.updated_at]);
+  useEffect(() => { creatorApi.earlierVoices(work.id).then((result) => setEarlier(result.voices)).catch(() => setEarlier({})); }, [work.id, work.updated_at]);
   const open = work.characters.filter((character) => !character.voice?.profile_id);
   const saveBible = (key: string, value: string) => void act(() => creatorApi.updateWork(work.id, { bible: { [key]: value } }));
   const pickingNow = picking ? work.characters.find((character) => character.id === picking.id) ?? null : null;
@@ -1490,7 +1584,8 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
         {!assistantReady && open.length > 0 && <Notice>Without the assistant, new voices are designed from each character's notes. Choose saved voices by hand for more control.</Notice>}
         <div className="cr-cast-grid">
           {work.characters.map((character) => (
-            <CharacterCard key={character.id} character={character} work={work} colour={colours[character.id]} act={act} busy={busy} player={player} onPick={() => setPicking(character)} />
+            <CharacterCard key={character.id} character={character} work={work} colour={colours[character.id]} act={act} busy={busy} player={player} onPick={() => setPicking(character)}
+              earlier={earlier[character.id] ?? []} notify={notify} />
           ))}
           <div className="cr-character add">
             <strong>Someone is missing?</strong>
@@ -1554,8 +1649,9 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
   );
 }
 
-function CharacterCard({ character, work, colour, act, busy, player, onPick }: {
+function CharacterCard({ character, work, colour, act, busy, player, onPick, earlier, notify }: {
   character: Character; work: Work; colour: string; act: Act; busy: boolean; player: ReturnType<typeof usePlayer>; onPick: () => void;
+  earlier: EarlierVoice[]; notify: (message: string) => void;
 }) {
   const voice = character.voice;
   const update = (patch: Record<string, unknown>) => void act(() => creatorApi.updateCharacter(work.id, character.id, patch));
@@ -1597,6 +1693,19 @@ function CharacterCard({ character, work, colour, act, busy, player, onPick }: {
           <Button disabled={busy} onClick={onPick}>{voice?.profile_id ? 'Change' : 'Choose'}</Button>
         </div>
       </div>
+      {earlier.length > 0 && (
+        <div className="cr-earlier-voices">
+          <span>Earlier</span>
+          {earlier.map((entry) => (
+            <button key={entry.profile_id} type="button" className="cr-chip" disabled={busy}
+              title={`Bring back ${entry.profile_name ?? 'this voice'} (${entry.label ? `${entry.label}, ` : ''}${relativeTime(entry.at)}). Only the voice changes; lines it already spoke with the same direction need no new take.`}
+              onClick={() => void act(() => creatorApi.restore(work.id, { ...(entry.version ? { version: entry.version } : { step: entry.step }), aspects: [`voice:${character.id}`] }))
+                .then((result) => { if (result) notify(restoreMessage(result.report, `${character.name} speaks with ${entry.profile_name ?? 'the earlier voice'} again`)); })}>
+              <Undo2 size={11} /> {entry.profile_name ?? 'earlier voice'}
+            </button>
+          ))}
+        </div>
+      )}
       <Field label="Who they are"><InlineText multiline value={character.description} placeholder="Temperament, role in the story." onSave={(description) => update({ description })} /></Field>
       <Field label="How they speak"><InlineText multiline value={character.delivery} placeholder="One sentence a director would give." onSave={(delivery) => update({ delivery })} /></Field>
       <Field label={`Expressive range · ${character.range >= 0.8 ? 'full' : character.range >= 0.6 ? 'restrained' : 'flat'}`} hint="How far this character's voice moves with emotion. A deliberately flat character stays flat even in strong moments.">
@@ -1835,7 +1944,7 @@ function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
                   <InlineText value={track.title} className="cr-track-title" onSave={(title) => void act(() => creatorApi.updateMusic(work.id, track.id, { title }))} />
                   <span className="cr-muted">{formatClock(track.duration_s)}{used ? ' · in this part' : ''}</span>
                   <Button variant="ghost" disabled={busy || used} title={used ? 'Take it out of the theme first' : 'Remove from the work'}
-                    onClick={() => { if (window.confirm(`Remove “${track.title}” from this work? The file is deleted.`)) void act(() => creatorApi.deleteMusic(work.id, track.id)); }}><Trash2 size={13} /></Button>
+                    onClick={() => { if (window.confirm(`Remove “${track.title}” from this work's music? The file stays, so earlier versions can still use it.`)) void act(() => creatorApi.deleteMusic(work.id, track.id)); }}><Trash2 size={13} /></Button>
                 </div>
                 <audio controls preload="none" src={musicUrl(work.id, track.id)} />
                 {(track.theme_name || track.concept || track.prompt) && (
@@ -2064,7 +2173,7 @@ function ExportTab({ work, part, act, notify, jobs }: { work: Work; part: Part; 
           <Button disabled={working || chosen.length === 0} onClick={() => void run(chosen, false)}><Download size={14} /> Prepare {chosen.length} file{chosen.length === 1 ? '' : 's'}</Button>
           <Button variant="ghost" onClick={() => void act(() => creatorApi.openFolder(work.id, part.id))}><FolderOpen size={14} /> Open the folder</Button>
         </div>
-        <FileList work={work} part={part} cut={shown.id} files={files} />
+        <FileList work={work} part={part} cut={shown.id} files={files} onDeleted={load} />
       </section>
 
       <section className="studio-card">
@@ -2094,7 +2203,7 @@ function ExportTab({ work, part, act, notify, jobs }: { work: Work; part: Part; 
                 <span>{label(cut.id)} · {new Date(cut.at).toLocaleString()} · {formatClock(cut.duration)}</span>
                 <button type="button" className="cr-link" onClick={() => setCutId(cut.id === newest.id ? null : cut.id)}>Open this mix</button>
               </div>
-              <FileList work={work} part={part} cut={cut.id} files={cut.files} />
+              <FileList work={work} part={part} cut={cut.id} files={cut.files} onDeleted={load} />
             </div>
           ))}
         </details>
@@ -2103,14 +2212,22 @@ function ExportTab({ work, part, act, notify, jobs }: { work: Work; part: Part; 
   );
 }
 
-function FileList({ work, part, cut, files }: { work: Work; part: Part; cut: string; files: ExportFile[] }) {
+function FileList({ work, part, cut, files, onDeleted }: { work: Work; part: Part; cut: string; files: ExportFile[]; onDeleted?: () => void }) {
   if (files.length === 0) return null;
+  const remove = async (file: ExportFile) => {
+    if (!window.confirm(`Delete “${file.name}”? The mix, its other files and every version stay.`)) return;
+    try {
+      await creatorApi.deleteExport(work.id, part.id, cut, file.name);
+    } catch { /* already gone */ }
+    onDeleted?.();
+  };
   return (
     <ul className="cr-files">
       {files.map((file) => (
         <li key={file.name}>
           <a href={cutFileUrl(work.id, part.id, cut, file.name, true)}><Download size={13} /> {file.name}</a>
           <span>{file.kind} · {formatBytes(file.bytes)}</span>
+          {onDeleted && <button type="button" className="cr-file-delete" title="Delete this file" aria-label={`Delete ${file.name}`} onClick={() => void remove(file)}><Trash2 size={12} /></button>}
         </li>
       ))}
     </ul>
@@ -2159,5 +2276,305 @@ function VideoLine({ work, part, at, act }: { work: Work; part: Part; at: string
         {' '}<code>{'{date}'}</code> is the mix's date, <code>{'{work}'}</code> and <code>{'{part}'}</code> the titles. The file itself always notes that the voices are AI-generated.
       </p>
     </div>
+  );
+}
+
+// ── versions (ADR-0014) ──────────────────────────────────────────────────
+
+const VERSION_ICONS = { saved: Bookmark, auto: ShieldCheck, export: Download, initial: CopyPlus } as const;
+
+/** The safety net beside the work: undo for the last step, versions for whole states, and per version what differs
+ * from now - each difference can be brought back on its own. Restoring never deletes anything. */
+function VersionsPanel({ work, partId, busy, stamp, act, notify, onRestored, onUndo, canUndo, undoTitle, onClose }: {
+  work: Work; partId: string | null; busy: boolean; stamp: number; act: Act; notify: (message: string) => void; onRestored: () => void;
+  onUndo: () => void; canUndo: boolean; undoTitle: string; onClose: () => void;
+}) {
+  const [view, setView] = useState<HistoryView | null>(null);
+  const [name, setName] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [diff, setDiff] = useState<VersionDiff | null>(null);
+  const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
+  const load = useCallback(() => creatorApi.history(work.id).then(setView).catch((error: Error) => notify(error.message)), [work.id, notify]);
+  useEffect(() => { void load(); }, [load, stamp]);
+  useEffect(() => {
+    if (!openId) { setDiff(null); return; }
+    creatorApi.versionDiff(work.id, openId).then(setDiff).catch((error: Error) => { notify(error.message); setDiff(null); });
+  }, [openId, work.id, notify, stamp]);
+  const changed = async (operation: () => Promise<HistoryView>) => {
+    const result = await act(operation);
+    if (result) setView(result);
+    return result;
+  };
+  const restore = async (version: Version, aspects?: string[]) => {
+    const result = await act(() => creatorApi.restore(work.id, { version: version.id, ...(aspects ? { aspects } : {}) }));
+    if (!result) return;
+    notify(restoreMessage(result.report, result.label ?? `Restored “${versionTitle(version)}”`));
+    onRestored();
+  };
+  const save = async () => {
+    const result = await changed(() => creatorApi.saveVersion(work.id, { name, part: partId ?? undefined }));
+    if (result) { setName(''); notify('Version saved.'); }
+  };
+  const rows = view ? foldVersions(view.versions) : [];
+  return (
+    <aside className="cr-versions" aria-label="Versions">
+      <div className="cr-versions-head">
+        <div><h2>Versions</h2><p>Every change can be undone. Versions keep whole states of this work: the ones you save, and safety points made before big changes. Restoring never deletes anything.</p></div>
+        <button type="button" className="cr-icon-button" aria-label="Close" onClick={onClose}><X size={16} /></button>
+      </div>
+      <div className="cr-versions-save">
+        <input value={name} placeholder="Name (optional), e.g. “Before the new narrator”" onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') void save(); }} />
+        <Button variant="primary" onClick={() => void save()}><Bookmark size={14} /> Save this version</Button>
+      </div>
+      <div className="cr-version now">
+        <div className="cr-version-head">
+          <i className="cr-version-kind now"><PenLine size={13} /></i>
+          <div>
+            <strong>Now</strong>
+            <small>{view?.steps.length ? `${view.steps.length} recent change${view.steps.length === 1 ? '' : 's'} · last: ${view.steps[0].label}, ${relativeTime(view.steps[0].until)}` : 'No changes yet'}</small>
+          </div>
+          <Button variant="ghost" disabled={!canUndo} title={undoTitle} onClick={onUndo}><Undo2 size={13} /> Undo</Button>
+        </div>
+        {view && view.steps.length > 1 && (
+          <details className="cr-details cr-steps">
+            <summary>Recent changes</summary>
+            <ol>{view.steps.slice(0, 12).map((step) => <li key={step.id}>{step.label}{step.count > 1 ? ` (${step.count}×)` : ''}<span>{relativeTime(step.until)}</span></li>)}</ol>
+          </details>
+        )}
+      </div>
+      {!view && <div className="cr-loading"><LoaderCircle className="spin" size={16} /> Loading versions…</div>}
+      {view && view.versions.length === 0 && <p className="cr-empty">No versions yet. Your first change keeps the state before it; save one yourself whenever something sounds right.</p>}
+      {rows.map((row) => {
+        if (row.kind === 'folded' && !unfolded.has(row.versions[0].id)) {
+          return (
+            <button key={row.versions[0].id} type="button" className="cr-version-folded" onClick={() => setUnfolded((set) => new Set(set).add(row.versions[0].id))}>
+              <ShieldCheck size={13} /> {row.versions.length} safety points · {relativeTime(row.versions[row.versions.length - 1].at)} – {relativeTime(row.versions[0].at)}
+            </button>
+          );
+        }
+        const versions = row.kind === 'one' ? [row.version] : row.versions;
+        return versions.map((version) => (
+          <VersionCard key={version.id} version={version} work={work} busy={busy} open={openId === version.id} diff={openId === version.id ? diff : null}
+            onToggle={() => setOpenId((id) => (id === version.id ? null : version.id))} onRestore={(aspects) => void restore(version, aspects)}
+            onRename={(value) => void changed(() => creatorApi.updateVersion(work.id, version.id, { name: value }))}
+            onPin={() => void changed(() => creatorApi.updateVersion(work.id, version.id, { pinned: !version.pinned }))}
+            onDelete={() => {
+              if (!window.confirm(`Delete the version “${versionTitle(version)}”? Your working state and every other version stay; its mix and files are not deleted now.`)) return;
+              void changed(() => creatorApi.deleteVersion(work.id, version.id));
+            }} />
+        ));
+      })}
+    </aside>
+  );
+}
+
+function VersionCard({ version, work, busy, open, diff, onToggle, onRestore, onRename, onPin, onDelete }: {
+  version: Version; work: Work; busy: boolean; open: boolean; diff: VersionDiff | null; onToggle: () => void; onRestore: (aspects?: string[]) => void;
+  onRename: (name: string) => void; onPin: () => void; onDelete: () => void;
+}) {
+  const [renaming, setRenaming] = useState(false);
+  const Icon = VERSION_ICONS[version.kind] ?? ShieldCheck;
+  const mixes = version.mixes.map((mix) => {
+    const kinds = [...new Set(mix.files.map((file) => file.kind.toUpperCase()))].join(', ');
+    return `${work.parts.length > 1 && mix.part_title ? `${mix.part_title}: ` : ''}mix ${mix.cut.replace('c', '#')}${kinds ? ` · ${kinds}` : ''}${mix.exists ? '' : ' (removed)'}`;
+  });
+  return (
+    <div className={`cr-version ${version.current ? 'current' : ''} ${open ? 'open' : ''}`}>
+      <div className="cr-version-head">
+        <i className={`cr-version-kind ${version.kind}`}><Icon size={13} /></i>
+        <div>
+          {renaming
+            ? <input className="cr-inline" autoFocus defaultValue={version.name} placeholder="Name this version"
+              onBlur={(event) => { setRenaming(false); if (event.target.value.trim() !== version.name) onRename(event.target.value); }}
+              onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); if (event.key === 'Escape') setRenaming(false); }} />
+            : <strong onDoubleClick={() => setRenaming(true)}>{versionTitle(version)}{version.pinned && <Pin size={11} className="cr-pinned" />}{version.current && <span className="cr-now">= now</span>}</strong>}
+          <small>{relativeTime(version.at)} · {VERSION_KINDS[version.kind]}{version.name && version.label !== version.name && version.kind !== 'saved' ? ` · ${version.label}` : ''}</small>
+          {mixes.map((line) => <small key={line} className="cr-version-mix">{line}</small>)}
+        </div>
+      </div>
+      <div className="cr-version-actions">
+        <Button disabled={busy || version.current} title={busy ? 'Wait until the running job is done' : 'Make this the working state again (your current state is kept as a version)'}
+          onClick={() => onRestore()}><Undo2 size={13} /> Restore</Button>
+        <Button variant="ghost" onClick={onToggle}>{open ? 'Hide' : 'What differs'}</Button>
+        <span className="cr-version-tools">
+          <button type="button" className="cr-icon-button" title="Rename" aria-label="Rename" onClick={() => setRenaming(true)}><PenLine size={13} /></button>
+          <button type="button" className={`cr-icon-button ${version.pinned ? 'on' : ''}`} title={version.pinned ? 'Unpin (allows deleting)' : 'Pin: protect from deleting'} aria-label="Pin" onClick={onPin}><Pin size={13} /></button>
+          <button type="button" className="cr-icon-button" disabled={version.pinned} title={version.pinned ? 'Pinned versions cannot be deleted' : 'Delete this version'} aria-label="Delete version" onClick={onDelete}><Trash2 size={13} /></button>
+        </span>
+      </div>
+      {open && <DiffList diff={diff} busy={busy} onBring={(keys) => onRestore(keys)} />}
+    </div>
+  );
+}
+
+function DiffList({ diff, busy, onBring }: { diff: VersionDiff | null; busy: boolean; onBring: (keys: string[]) => void }) {
+  const [showPassages, setShowPassages] = useState<Set<string>>(new Set());
+  if (!diff) return <div className="cr-loading"><LoaderCircle className="spin" size={14} /> Comparing…</div>;
+  if (diff.same) return <p className="cr-muted cr-diff-empty">Same as your working state.</p>;
+  const groups = groupDiff(diff.items);
+  const toggle = (part: string) => setShowPassages((set) => {
+    const next = new Set(set);
+    if (next.has(part)) next.delete(part); else next.add(part);
+    return next;
+  });
+  const row = (item: DiffItem) => (
+    <li key={item.key} className="cr-diff-item">
+      <div><strong>{item.title}</strong><span><em>then</em> {item.then || '—'} <em>now</em> {item.now || '—'}</span></div>
+      <Button variant="ghost" disabled={busy} title="Bring back only this; everything else stays as it is now" onClick={() => onBring([item.key])}>Bring back</Button>
+    </li>
+  );
+  return (
+    <div className="cr-diff">
+      {groups.cast.length > 0 && <><span className="eyebrow">Cast</span><ul>{groups.cast.map(row)}</ul></>}
+      {groups.work.length > 0 && <><span className="eyebrow">Work</span><ul>{groups.work.map(row)}</ul></>}
+      {groups.parts.map((group) => (
+        <div key={group.part}>
+          <span className="eyebrow">{group.title}</span>
+          <ul>
+            {group.items.map(row)}
+            {group.segments.length > 0 && (
+              <li className="cr-diff-item">
+                <div>
+                  <strong>{group.segments.length} passage{group.segments.length === 1 ? '' : 's'} differ</strong>
+                  <span>{[...new Set(group.segments.flatMap((item) => item.fields ?? []))].join(', ')}{' '}
+                    <button type="button" className="cr-link" onClick={() => toggle(group.part)}>{showPassages.has(group.part) ? 'hide' : 'show'}</button>
+                  </span>
+                </div>
+                <Button variant="ghost" disabled={busy} onClick={() => onBring(group.segments.map((item) => item.key))}>Bring back all</Button>
+              </li>
+            )}
+          </ul>
+          {showPassages.has(group.part) && <ul className="cr-diff-passages">{group.segments.map(row)}</ul>}
+        </div>
+      ))}
+      {(diff.kept.parts.length > 0 || diff.kept.characters.length > 0) && (
+        <p className="cr-muted">Kept either way: {[...diff.kept.parts, ...diff.kept.characters].join(', ')} (added since).</p>
+      )}
+    </div>
+  );
+}
+
+/** A deliberate copy: an independent work from the current state, every take and the current mix included. */
+function DuplicateDialog({ open, work, partId, onClose, onDone, notify }: {
+  open: boolean; work: Work; partId: string | null; onClose: () => void; onDone: (work: string) => void; notify: (message: string) => void;
+}) {
+  const noun = partNoun(work.kind);
+  const current = work.parts.find((entry) => entry.id === partId);
+  const [title, setTitle] = useState('');
+  const [only, setOnly] = useState(false);
+  const [working, setWorking] = useState(false);
+  useEffect(() => { if (open) { setTitle(`${work.title} (copy)`); setOnly(false); } }, [open, work.title]);
+  const run = async () => {
+    setWorking(true);
+    try {
+      const result = await creatorApi.duplicateWork(work.id, { title, ...(only && current ? { parts: [current.id] } : {}) });
+      notify(`“${result.work.title}” is ready: same cast, every take, the current mix. Change it freely; the original stays as it is.`);
+      onDone(result.work_id);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
+  return (
+    <Modal open={open} onOpenChange={(value) => { if (!value) onClose(); }} title={`Duplicate “${work.title}”`}
+      description="A new, independent work: the cast, the world, the music, every take and the current mix come along; nothing is rendered again. Recast it, direct it differently, delete either one - the other stays. Its version history starts fresh.">
+      <div className="cr-modal-body">
+        <Field label="Title of the copy"><input value={title} onChange={(event) => setTitle(event.target.value)} /></Field>
+        {work.parts.length > 1 && current && (
+          <div className="segmented">
+            <button type="button" className={!only ? 'active' : ''} onClick={() => setOnly(false)}>All {work.parts.length} {noun}s</button>
+            <button type="button" className={only ? 'active' : ''} onClick={() => setOnly(true)}>Only “{current.title}”</button>
+          </div>
+        )}
+        <p className="studio-hint">Files are shared on disk where Windows allows it (hard links): the copy costs almost no space, and deleting the original never touches it.</p>
+        <div className="cr-row-actions">
+          <Button variant="primary" disabled={working || !title.trim()} onClick={() => void run()}>{working ? <LoaderCircle className="spin" size={14} /> : <CopyPlus size={14} />} Duplicate</Button>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Deleting a work or an episode says exactly what goes and what stays, and keeps exported files unless asked. */
+function DeleteDialog({ open, work, part, act, onClose, onDone, notify }: {
+  open: boolean; work: Work; part: Part | null; act?: Act; onClose: () => void; onDone: () => void; notify: (message: string) => void;
+}) {
+  const [inventory, setInventory] = useState<Inventory | null>(null);
+  const [exports, setExports] = useState<'keep' | 'delete'>('keep');
+  const [forget, setForget] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [working, setWorking] = useState(false);
+  const tell = useRef(notify);
+  tell.current = notify;
+  useEffect(() => {  // only when the dialog opens: a re-render must not reset the user's choices
+    if (!open) return;
+    setInventory(null); setExports('keep'); setForget(false); setSure(false);
+    creatorApi.inventory(work.id, part?.id).then(setInventory).catch((error: Error) => tell.current(error.message));
+  }, [open, work.id, part?.id]);
+  const noun = partNoun(work.kind);
+  const final = !part || forget;  // nothing keeps a copy: ask once more
+  const run = async () => {
+    setWorking(true);
+    try {
+      const result = part
+        ? await (act ? act(() => creatorApi.purgePart(work.id, part.id, { exports, versions: forget })) : creatorApi.purgePart(work.id, part.id, { exports, versions: forget }))
+        : await creatorApi.purgeWork(work.id, exports);
+      if (!result) return;
+      const kept = result.kept_exports ? ` Exported files are in ${result.kept_exports}.` : '';
+      notify(`${part ? `“${part.title}” was removed` : `“${work.title}” was deleted`}; ${formatBytes(result.freed_bytes)} freed.${kept}`);
+      onDone();
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
+  return (
+    <Modal open={open} onOpenChange={(value) => { if (!value) onClose(); }} title={part ? `Remove “${part.title}”?` : `Delete “${work.title}”?`}
+      description={part ? `The ${noun}'s script, its mixes and its place in this work go. The cast and the other ${noun}s stay.` : 'The whole work goes: every episode, take, mix, version and music file in it. Saved voices stay in Voices.'}>
+      <div className="cr-modal-body">
+        {!inventory ? <div className="cr-loading"><LoaderCircle className="spin" size={16} /> Counting what is there…</div> : (
+          <>
+            <ul className="cr-inventory">
+              {!part && <li><strong>{inventory.parts.length}</strong> {noun}{inventory.parts.length === 1 ? '' : 's'}</li>}
+              <li><strong>{inventory.takes.count}</strong> takes · {formatBytes(inventory.takes.bytes)}{part && !forget && inventory.in_versions ? ` · they stay while versions hold this ${noun}` : ''}</li>
+              <li><strong>{inventory.mixes.count}</strong> mix{inventory.mixes.count === 1 ? '' : 'es'} · {formatBytes(inventory.mixes.bytes)}</li>
+              {!part && <li><strong>{inventory.versions}</strong> version{inventory.versions === 1 ? '' : 's'}{inventory.music?.count ? ` · ${inventory.music.count} music track${inventory.music.count === 1 ? '' : 's'}` : ''}</li>}
+              <li><strong>{inventory.exports.length}</strong> exported file{inventory.exports.length === 1 ? '' : 's'}{inventory.exports.length ? ` · ${formatBytes(inventory.exports_bytes)}` : ''}</li>
+            </ul>
+            {inventory.exports.length > 0 && (
+              <Field label="Exported files" hint={inventory.exports.slice(0, 4).map((file) => file.name).join(', ') + (inventory.exports.length > 4 ? ` and ${inventory.exports.length - 4} more` : '')}>
+                <div className="segmented">
+                  <button type="button" className={exports === 'keep' ? 'active' : ''} onClick={() => setExports('keep')}>Keep them (moved to a folder)</button>
+                  <button type="button" className={exports === 'delete' ? 'active' : ''} onClick={() => setExports('delete')}>Delete them too</button>
+                </div>
+              </Field>
+            )}
+            {part && inventory.in_versions && (
+              <label className="cr-check-option">
+                <input type="checkbox" checked={forget} onChange={(event) => setForget(event.target.checked)} />
+                <span>Also remove it from saved versions and the undo history. Frees its takes ({formatBytes(inventory.takes.bytes)}); it can no longer be brought back.</span>
+              </label>
+            )}
+            {part && !forget && <p className="studio-hint">A safety version keeps the script and its takes: Versions → What differs → Bring back.</p>}
+            {final && (
+              <label className="cr-check-option danger">
+                <input type="checkbox" checked={sure} onChange={(event) => setSure(event.target.checked)} />
+                <span>I understand that this cannot be undone.</span>
+              </label>
+            )}
+          </>
+        )}
+        <div className="cr-row-actions">
+          <Button variant="danger" disabled={working || !inventory || (final && !sure)} onClick={() => void run()}>
+            {working ? <LoaderCircle className="spin" size={14} /> : <Trash2 size={14} />} {part ? `Remove this ${noun}` : 'Delete for good'}
+          </Button>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        </div>
+      </div>
+    </Modal>
   );
 }

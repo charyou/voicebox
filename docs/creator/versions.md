@@ -1,85 +1,77 @@
-# Creator versions — concept (proposal, not implemented)
+# Creator versions, undo and safe editing — practical reference
 
-Status 2026-11-27: **proposal** for the owner's decision. Implemented today: every mix (cut) is immutable and
-reachable in the Export tab (version select, files of earlier mixes grouped by mix, exports and videos from an
-earlier mix). Nothing here deletes anything; no automatic cleanup exists or is proposed without the owner's approval.
+Decision record: [ADR-0014](../adr/0014-creator-history-versions-undo-restore.md). Status 2026-11-27: implemented ·
+technically tested (8 backend tests, 2 contract tests) · exercised through the UI on a copy of a real production ·
+not yet used by the owner. Code: `tools/studio/creator/history.py` (store, aspects, apply), `service.py` (steps around
+edits and jobs, routes), `production.py` (mix state, draft mixes), UI `VersionsPanel` in `app/src/studio/CreatorPage.tsx`.
 
-## Three needs, one model
+## What the user sees
 
-The owner named three needs that are technically related but different for the user:
-
-| Need | Question the user has | Today |
+| Need | Where | What happens |
 |---|---|---|
-| Earlier exports | "Where is the video I sent on Tuesday?" | in the Export tab, grouped by mix |
-| Earlier mixes | "Render the square video of the version before the music change." | version select in the Export tab |
-| Earlier working states | "Undo what I changed since yesterday's version." | not possible |
+| Take back the last change | **↶ / ↷** in the work header, **Ctrl+Z / Ctrl+Shift+Z** (Ctrl+Y) outside text fields | One logical step: ten slider moves, several edits of one direction, one applied note. The tooltip names the step. |
+| Keep a good state | **Versions** → name (optional) → *Save this version* | A whole-work version: cast, every episode, music, and the mix that was current. |
+| Go back to it | Versions → *Restore* | The current state becomes a safety point first, the restore is one undo step; takes made since stay; the version's mix plays at once. |
+| Only one decision back | Versions → *What differs* → *Bring back* on one line (a voice, the music, the passages of an episode, one passage, the text) | Only that aspect changes. Passages that were directed differently since are marked out of date; everything else that matches its earlier take gets it back without a render. |
+| An earlier voice | Cast card → *Earlier* chip | The same, right where the voice is chosen. |
+| Protect a version | pin (📌) | A pinned version cannot be deleted. |
+| Remove a version | 🗑 on the version | Only the entry goes; the working state and every other version stay; files are not freed now. |
+| Two interpretations side by side | ⋯ → *Duplicate…* (all episodes or only the open one) | An independent work, every take and the current mix included, history starts fresh. |
+| Remove an episode / a work | *Remove this episode…* in the episode panel · ⋯ → *Delete this work…* | A dialog lists takes, mixes, versions and exported files; exports are kept (moved to `kept-exports/`) unless chosen otherwise; irreversible deletes need "I understand". |
+| Remove one exported file | 🗑 beside the file in the Export tab | Only that file. |
 
-Proposal: the user sees **one history of versions per part**. A *version* is a mix the user made (a cut), shown
-with what changed and when. Its exports hang under it; its working state can be restored. Export files are never a
-separate history, they belong to the version they were made from — that is what the owner already sees and what a
-file can always be traced back to.
+Safety points appear by themselves before: interpreting, tidying, rewriting, casting, a music idea, direction by
+note, after-listening follow-ups, a restore, removing an episode, and the first edit of a session (after 45 minutes
+without edits or a restart). An export keeps the state of the mix it came from as a version. None of this asks.
+
+## Files
 
 ```
-Versions of "Eine Stadt lang"
-  ● Version 28 · now · current       3:16 · music level −17 dB            [MP3] [Video 9:16]
-  ▸ 12 earlier versions · 3 with exports · 1 named
-      ★ "Für YouTube" · 26.11. 22:52 · v25 · retook 3 passages           [Video 9:16] [SRT]   Listen · Open · Restore
-        26.11. 20:03 · v20 · text changed in 2 passages                 [Video 16:9] [Video 9:16]
-        4 quick mixes · 26.11. 20:00–20:02 (music edits)                 folded
+works/<w>/history/objects/<hash>.json.gz   work.json and part documents as they were (content-addressed, gzip)
+works/<w>/history/versions.json            {versions: [{id, at, kind, label, name, pinned, state, cuts, part, reason}], next}
+works/<w>/history/steps.json               {undo: [step], redo: [step], next}; a step: {id, label, aspects, before, after, count, ...}
+works/<w>/cuts/<p>/<c>/cut.json            now also "state": the state the mix was made from
 ```
 
-- **Newest first and only the newest open.** Earlier versions are one collapsed line that says how many there are
-  and how many have exports or a name. Opening it shows each version with its summary and its files.
-- **What changed** is written by the system from the decision log it already keeps (`events.jsonl`): retakes,
-  text or direction edits, music changes, casting. The cut records its `reason` and a short summary when it is made.
-- **Bursts are folded.** Moving the music slider makes a mix each time; versions made within a few minutes with no
-  export, name or pin fold into one line ("4 quick mixes"). Nothing is lost; the line opens.
-- **Name and pin** a version ("Für YouTube"): named or pinned versions are never part of any cleanup and stay
-  visible in the folded list.
-- **Compare** a version with the current one by ear: the same A/B player as the listening queue (blind on request).
+`kind`: `saved` (by the user; a named safety point becomes saved), `auto` (safety point), `export`, `initial`
+(start of a duplicate). A version's `cuts` names, per part, the mix that was current for its state.
 
-## Restoring a working state
+## Aspects
 
-Every cut stores a **snapshot of the part** at the moment it was made: text, segments with direction and picks
-(take ids), pauses, telling, the score (sections, themes, mix). Takes are never deleted (ADR-0009), so a snapshot is
-a few tens of kilobytes and restores exactly.
+`work` (title, kind, language, world, settings, music library) · `voice:<c>` (the cast decision, without design
+candidates) · `character:<c>` (the rest of a character) · `part:<p>` (an episode's own fields) · `script:<p>` (the
+passage structure; covers `part:<p>` and the passages) · `segment:<p>:<s>` (one passage without its takes) ·
+`music:<p>` (score and previous score). The difference list (`GET …/diff`) words each aspect with *then* and *now*.
 
-**Restore** never overwrites: it first makes the current state a version ("Before restoring v20"), then writes the
-snapshot as a new revision of the part. The restored version becomes current *as a working state*; its old mix is
-offered as the current mix if nothing differs (no re-render), otherwise "Update the mix" makes a new one from the
-same takes in seconds. Casting is work-wide: a restore keeps the current cast and says when the snapshot used a
-voice that has changed since.
+Rules when applying (`History.apply`): takes merged by id when the passage text is the same; characters, episodes and
+tracks added since are kept; a removed character or track that a restored aspect needs comes back; `next_segment`
+only grows; afterwards `picks_of` (the restored state's own pick, if it fits now) then `reuse_matching` (any matching
+take), then the newest kept mix whose signature matches is made current.
 
-Between versions (edits not yet mixed) a short **undo** of the last edits is a separate, transient tool in the
-script, not part of the version history.
+## Mixes and space
 
-## Keeping and freeing space (concept only)
+| | Kept | Removed automatically |
+|---|---|---|
+| Edit steps | the last 200 per work | — |
+| Versions | until the user deletes them | never |
+| Mixes | current, exported from, named by a version, read by a running job | a draft mix when the next mix supersedes it |
+| Exports | always | never |
+| Objects of deleted versions, files of removed tracks | on disk | never (a storage view to free them is not built) |
 
-The 2.8 GB of cuts today are mostly `master.wav`, `voice.wav` and `music.wav` of drafts. A cut's audio is
-*derivable*: the mix is a deterministic function of takes, pauses, levels and music, all of which the snapshot
-names. So space can be freed without losing a version:
+## Agents
 
-- three kinds of versions: **kept** (named, pinned or exported), **drafts** (everything else), **current**;
-- a *Storage* view lists drafts with their size and offers "free the audio of drafts older than …" — the version
-  stays in the history with its snapshot and summary and can be mixed again on demand;
-- deleting a kept version or an export always asks, and says what cannot be made again (an export of a draft
-  whose takes were deleted on the server is still kept: the Creator caches every take it uses).
+Routes are under `/studio-control/creator/works/<w>/`: `GET history` · `POST history/versions {name?, pinned?}` ·
+`PATCH|DELETE history/versions/<v>` · `GET history/versions/<v>/diff` · `POST history/restore {version | step,
+aspects?}` · `POST history/undo` · `POST history/redo` · `GET history/voices` · `GET inventory[?part=]` ·
+`POST duplicate {title?, parts?}` · `DELETE ?purge=1&exports=keep|delete` · `DELETE parts/<p>?purge=1&exports=…&versions=0|1`
+· `DELETE parts/<p>/cuts/<c>/files/<name>`. Mutating responses carry `history: {undo, redo}`.
 
-Before any of this ships, the determinism claim needs a test (re-mix of a snapshot equals the stored master within
-float tolerance) — that is the safety net that makes freeing draft audio harmless.
+## Open product decisions
 
-## Order of work (proposal)
-
-1. Snapshot and change summary stored with every new cut (cheap; enables everything else; old cuts show "no
-   snapshot").
-2. Versions panel in the Export tab (folded bursts, names, pins); reuses today's version select and file grouping.
-3. Restore as a new revision (with "Before restoring" version).
-4. Re-mix determinism test, then the Storage view with manual freeing of draft audio. **Needs the owner's decision.**
-5. Undo of recent edits in the script.
-
-## Decisions for the owner
-
-- Is one history per part right, or should versions also exist per work (all parts at once, e.g. "Season 1
-  final")? Recommendation: per part now; a work-level "release" that names one version per part later.
-- Retention: may draft audio ever be freed, and after how long? Recommendation: only on request from the Storage
-  view, never automatically.
+- A **storage view**: list objects of deleted versions, removed tracks and unreferenced mixes with their size, free
+  them on request. Never automatic.
+- **Comparing by ear**: play the version's mix against the current one (A/B, blind on request).
+- **Field-level** restore inside a passage (only the pause, only the take) — the aspect is the whole passage today.
+- A **work-level release** ("Season 1 final") naming one version per episode.
+- Whether the first-edit-of-a-session safety point is too frequent once the owner works daily (it is deduplicated
+  and folded; measure before changing).

@@ -573,7 +573,143 @@ export const creatorApi = {
   /** Studio-wide defaults for every work (`video_line`: the small print in a video; {date}, {work}, {part}). */
   settings: () => call<CreatorSettings>('/settings'),
   updateSettings: (patch: Partial<CreatorSettings['settings']>) => call<CreatorSettings>('/settings', 'PATCH', patch),
+
+  // ── history (ADR-0014): versions, undo/redo, selective restore ──
+  history: (work: string) => call<HistoryView>(`${workPath(work)}/history`),
+  saveVersion: (work: string, payload: { name?: string; pinned?: boolean; part?: string } = {}) =>
+    call<HistoryView & { version: Version }>(`${workPath(work)}/history/versions`, 'POST', payload),
+  updateVersion: (work: string, version: string, patch: { name?: string; pinned?: boolean }) =>
+    call<HistoryView>(`${workPath(work)}/history/versions/${enc(version)}`, 'PATCH', patch),
+  deleteVersion: (work: string, version: string) => call<HistoryView>(`${workPath(work)}/history/versions/${enc(version)}`, 'DELETE'),
+  versionDiff: (work: string, version: string) => call<VersionDiff>(`${workPath(work)}/history/versions/${enc(version)}/diff`),
+  /** Restore a version, or only the given aspects of it (keys from its diff). Never overwrites: one undo step. */
+  restore: (work: string, payload: { version?: string; step?: string; aspects?: string[] }) =>
+    call<RestoreResult>(`${workPath(work)}/history/restore`, 'POST', payload),
+  undo: (work: string) => call<UndoResult>(`${workPath(work)}/history/undo`, 'POST', {}),
+  redo: (work: string) => call<UndoResult>(`${workPath(work)}/history/redo`, 'POST', {}),
+  earlierVoices: (work: string) => call<{ voices: Record<string, EarlierVoice[]> }>(`${workPath(work)}/history/voices`),
+  inventory: (work: string, part?: string) => call<Inventory>(`${workPath(work)}/inventory${part ? `?part=${enc(part)}` : ''}`),
+  duplicateWork: (work: string, payload: { title?: string; parts?: string[] }) =>
+    call<{ work_id: string; work: Work; files: { linked: number; copied: number } }>(`${workPath(work)}/duplicate`, 'POST', payload),
+  /** Delete a work for good (`purge`), keeping its exported files in a folder unless `exports` is `delete`. */
+  purgeWork: (work: string, exports: 'keep' | 'delete') =>
+    call<{ deleted: string; kept_exports: string | null; freed_bytes: number }>(`${workPath(work)}?${new URLSearchParams({ purge: '1', exports })}`, 'DELETE'),
+  /** Remove an episode with its mixes; `versions` also removes it from every version (frees its takes). */
+  purgePart: (work: string, part: string, options: { exports: 'keep' | 'delete'; versions: boolean }) =>
+    call<{ work: Work; kept_exports: string | null; freed_bytes: number; takes_kept: boolean }>(
+      `${partPath(work, part)}?${new URLSearchParams({ purge: '1', exports: options.exports, versions: options.versions ? '1' : '0' })}`, 'DELETE'),
+  deleteExport: (work: string, part: string, cut: string, name: string) =>
+    call<{ cuts: CutWithFiles[] }>(`${partPath(work, part)}/cuts/${enc(cut)}/files/${enc(name)}`, 'DELETE'),
 };
+
+// ── history types and helpers ────────────────────────────────────────────
+
+export interface HistoryStep { id: string; label: string; at: string; until: string; count: number; part: string | null; kind: string; aspects: number }
+export interface HistoryBrief { undo: HistoryStep | null; redo: HistoryStep | null }
+export type VersionKind = 'saved' | 'auto' | 'export' | 'initial';
+export interface VersionMix { part: string; part_title: string | null; cut: string; exists: boolean; files: ExportFile[] }
+export interface Version {
+  id: string; at: string; kind: VersionKind; label: string; name: string; pinned: boolean; part: string | null; reason: string;
+  cuts: Record<string, string>; mixes: VersionMix[]; current: boolean; parts: string[];
+}
+export interface HistoryView extends HistoryBrief { versions: Version[]; steps: HistoryStep[]; redo_steps: HistoryStep[] }
+export type DiffKind = 'voice' | 'character' | 'work' | 'music' | 'script' | 'part' | 'segment';
+export interface DiffItem {
+  key: string; kind: DiffKind; part: string | null; part_title: string | null; title: string; then: string; now: string;
+  character?: string; segment?: string; fields?: string[];
+}
+export interface VersionDiff { version: Omit<Version, 'mixes' | 'current' | 'parts'>; items: DiffItem[]; kept: { parts: string[]; characters: string[] }; same: boolean }
+export interface RestoreReport {
+  applied: string[]; skipped: Array<{ key: string; why: string }>; recreated: string[]; parts: string[]; reused: number; outdated: number;
+  mixes: Record<string, string>;
+}
+export interface RestoreResult { report: RestoreReport; label?: string; same?: boolean; work: Work; history: HistoryBrief }
+export interface UndoResult { step: HistoryStep; report: RestoreReport; work: Work; history: HistoryBrief }
+export interface EarlierVoice { profile_id: string; profile_name: string | null; kind: string | null; at: string; label: string; version?: string; step?: string }
+export interface Inventory {
+  work: string; title: string; parts: Array<{ id: string; title: string | null }>; takes: { count: number; bytes: number };
+  mixes: { count: number; bytes: number }; exports: Array<ExportFile & { part: string; part_title: string | null; cut: string }>;
+  exports_bytes: number; versions: number; in_versions: boolean; music: { count: number; bytes: number } | null; bytes: number;
+}
+
+export const VERSION_KINDS: Record<VersionKind, string> = {
+  saved: 'saved by you', auto: 'safety point', export: 'exported', initial: 'start of this copy',
+};
+
+export function versionTitle(version: Pick<Version, 'name' | 'label'>): string {
+  return version.name || version.label;
+}
+
+/** Versions newest first as rows: runs of unnamed, unpinned safety points fold into one line (nothing is hidden for
+ * good; the line opens). The newest row and anything named, pinned, exported or current always stands alone. */
+export type VersionRow = { kind: 'one'; version: Version } | { kind: 'folded'; versions: Version[] };
+export function foldVersions(versions: Version[]): VersionRow[] {
+  const rows: VersionRow[] = [];
+  const quiet = (version: Version, index: number) => index > 0 && version.kind === 'auto' && !version.name && !version.pinned && !version.current;
+  versions.forEach((version, index) => {
+    const last = rows[rows.length - 1];
+    if (!quiet(version, index)) {
+      rows.push({ kind: 'one', version });
+    } else if (last?.kind === 'folded') {
+      last.versions.push(version);
+    } else if (last?.kind === 'one' && quiet(last.version, index - 1)) {
+      rows[rows.length - 1] = { kind: 'folded', versions: [last.version, version] };
+    } else {
+      rows.push({ kind: 'one', version });
+    }
+  });
+  return rows;
+}
+
+/** A difference grouped the way the versions panel shows it: the cast and the work first, then each episode with its
+ * script, music and passages. */
+export function groupDiff(items: DiffItem[]): { cast: DiffItem[]; work: DiffItem[]; parts: Array<{ part: string; title: string; items: DiffItem[]; segments: DiffItem[] }> } {
+  const parts = new Map<string, { part: string; title: string; items: DiffItem[]; segments: DiffItem[] }>();
+  const cast: DiffItem[] = [];
+  const work: DiffItem[] = [];
+  for (const item of items) {
+    if (item.kind === 'voice' || item.kind === 'character') { cast.push(item); continue; }
+    if (item.kind === 'work' || !item.part) { work.push(item); continue; }
+    const group = parts.get(item.part) ?? { part: item.part, title: item.part_title || item.part, items: [], segments: [] };
+    (item.kind === 'segment' ? group.segments : group.items).push(item);
+    parts.set(item.part, group);
+  }
+  cast.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'voice' ? -1 : 1));
+  return { cast, work, parts: [...parts.values()] };
+}
+
+/** What a restore did, in one sentence the user can act on. */
+export function restoreMessage(report: RestoreReport, label: string): string {
+  if (report.applied.length === 0) return 'Nothing to restore: that is already your working state.';
+  const bits = [`${label}.`];
+  if (report.reused > 0) bits.push(`${report.reused} passage${report.reused === 1 ? '' : 's'} took ${report.reused === 1 ? 'its' : 'their'} earlier take back.`);
+  if (report.outdated > 0) bits.push(`${report.outdated} passage${report.outdated === 1 ? ' needs' : 's need'} a new take: Produce renders only ${report.outdated === 1 ? 'that one' : 'those'}.`);
+  const mixes = Object.values(report.mixes);
+  if (mixes.some((mix) => mix !== 'current' && mix !== 'outdated' && mix !== 'none')) bits.push('The mix from then plays again.');
+  else if (mixes.includes('outdated') && report.outdated === 0) bits.push('Update the mix to hear it (seconds, nothing is rendered).');
+  if (report.skipped.length > 0) bits.push(`${report.skipped.length} item${report.skipped.length === 1 ? '' : 's'} could not be brought back.`);
+  return bits.join(' ');
+}
+
+/** "just now", "12 min ago", "3 h ago", "yesterday 14:02", else a short date. */
+export function relativeTime(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return '';
+  const seconds = Math.max(0, (now - then) / 1000);
+  if (seconds < 50) return 'just now';
+  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
+  const clock = new Date(then).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (seconds < 6 * 3600) return `${Math.round(seconds / 3600)} h ago`;
+  const day = (value: number) => new Date(value).toDateString();
+  if (day(then) === day(now)) return `today ${clock}`;
+  if (day(then) === day(now - 86_400_000)) return `yesterday ${clock}`;
+  return new Date(then).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+}
+
+export function stepTitle(step: HistoryStep | null, verb: 'Undo' | 'Redo'): string {
+  if (!step) return verb === 'Undo' ? 'Nothing to undo' : 'Nothing to redo';
+  return `${verb}: ${step.label}${step.count > 1 ? ` (${step.count} changes)` : ''}`;
+}
 
 export const musicUrl = (work: string, track: string) => `${BASE}${workPath(work)}/music/${enc(track)}/audio`;
 export const takeUrl = (work: string, take: string) => `${BASE}${workPath(work)}/takes/${enc(take)}.wav`;

@@ -6,6 +6,43 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 29 — 2026-11-27 — Creator history: versions, undo, selective restore, duplicate and delete
+
+Branch `feature/creator-expressive-engine`. Studio companion + UI only; no server, engine or checkpoint change.
+Decision: ADR-0014. Reference: `docs/creator/versions.md`, `tools/studio/CREATOR.md`. Findings: L-2026-11-66.
+
+### Changes
+
+- **Versions** of a whole work as content-addressed gzipped JSON (`works/<w>/history/`): save, name, pin, restore,
+  delete; safety points before risky jobs, restores, episode removal and the first edit of a session; an export
+  keeps the state of its mix (`cut.json` records `state`). Deleting a version frees nothing by itself.
+- **Restore by aspect** (work, voice, character, episode fields, script, passage, music): full or selective from a
+  difference list; takes merged; things added since kept; the restored state's picks come back where they fit,
+  else matching takes; a kept mix with a matching signature becomes current. Refused while a job edits the work.
+- **Undo/redo** of logical steps (edits of the same thing within 2 min join; jobs that act as one user action are
+  steps), persisted across restarts; header buttons, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y outside text fields.
+- **Mixes:** a new mix replaces the superseded draft (nothing exported, no version, no running job); the same state
+  mixes to identical audio (test).
+- **Duplicate** a work (all or one episode) with hard-linked files and a fresh history; **delete** a work or an
+  episode for good with an inventory dialog, exports kept in `kept-exports/` unless deleted too; delete single
+  exports; removing a music track keeps its file.
+- UI: Versions panel (folded safety points, *What differs* → *Bring back*), earlier-voice chips in the Cast tab,
+  duplicate/delete dialogs, delete buttons on exported files.
+
+### Validation
+
+- `backend/tests/test_studio_creator.py` 8 new tests (whole restore and undo of it, selective voice restore with an
+  honest dependency, coalesced undo across a restart, jobs refused/stopped, draft mixes and determinism, version
+  deletion and pins, duplicate and delete, episode removal) + 1 adapted; contract tests 2 new.
+- UI on a copy of a real production (audio hard-linked, documents copied; the owner's store unchanged): the whole
+  acceptance scenario incl. 8 renders on ROCm, restart, keyboard undo/redo, duplicate, episode and work deletion.
+  Four defects found that way and fixed (L-2026-11-66).
+
+### Not done
+
+- No storage view to free objects of deleted versions or removed tracks. No A/B listening between versions. An open
+  page does not refresh on changes made elsewhere. Not used by the owner yet.
+
 ## Session 28 — 2026-11-27 — Creator exports: faster video, own video line, earlier mixes
 
 Branch `feature/creator-expressive-engine`. Studio companion + UI only.
@@ -85,133 +122,19 @@ checkpoint change. Decision: ADR-0011. Reference: `tools/studio/CREATOR.md`.
 
 ## Session 26 — 2026-11-25 — Creator: from a text or an idea to a directed, exportable production
 
-Branch `research/unified-hybrid-expressive`. Studio product code (companion + UI) and one server enum value. No
-inference path, checkpoint or engine code changed.
+Compacted. Creator workspace (beta, ADR-0009): works as documents, deterministic atoms annotated by the assistant,
+casting, production with screening and automatic retakes, direction by note, immutable cuts and exports, a second
+assistant provider; server batch `source: studio_creator`. Part 2: forced frames per batch row in the served engine
+(ADR-0010, experimental) and whisper/laugh/crying in the Creator; one engine after the other (L-2026-11-52); pasted
+book text unwrapped (L-2026-11-54). Part 3: listening queue with stored verdicts, waiting writes on Windows
+(L-2026-11-56), retrospective (L-2026-11-55). Validation then: Creator tests 25, contract tests 51, two real
+productions and one expressive part through the UI on copies; not listened.
 
-### Changes
-
-- **Creator workspace (beta, new landing page).** Companion package `tools/studio/creator/` (text atoms, store,
-  assistant providers, director prompts and validation, document logic, server client, take screening, montage,
-  jobs and flows, exports, service) with routes under `/studio-control/creator/*`; UI `CreatorPage.tsx`,
-  `creator.ts`, `creator.css`. Decision: ADR-0009. Reference: `tools/studio/CREATOR.md`,
-  `docs/creator/export-format.md`.
-- **Works as documents:** bible, cast with voices, parts with verbatim text, scenes, segments, every take and the
-  pick; immutable cuts; a decision log; resumable jobs. Store: `data/studio-creator` (ignored, in the backup).
-- **Interpretation:** deterministic atoms annotated by number; one understanding call plus parallel direction
-  windows; evidence-gated character memory; casting from saved voices or VoiceDesign candidates kept through
-  `profiles/from-generation`, running while the lines are directed.
-- **Production:** one rendering path per voice and part; tensor batches per engine; screening with reasons (words,
-  added sounds, runaway, truncation, holes, speaker on takes ≥ 2.5 s, pace against the voice's other lines);
-  automatic retakes; reuse of earlier takes when a change is undone; montage with register levels, structural gaps
-  and pauses from stage directions.
-- **Direction after production:** notes in natural language → validated plans (speaker, direction, beats, pause,
-  reading form, retake) → only the planned passages are re-recorded; previous takes stay.
-- **Exports:** MP3, WAV, manifest `voicebox-creator-production/1`, SRT, VTT, transcript, raw takes, video (the
-  audiogram tool is now wired in).
-- **Assistant:** a second provider (any OpenAI-compatible endpoint with a stored key) next to ChatGPT sign-in.
-- **Studio shell:** Creator first in the rail; Podcast labelled *legacy*; every earlier workspace unchanged.
-- **Server:** `QwenBatchRequest.source` accepts `studio_creator` (client falls back on older servers).
-
-### Validation
-
-- `backend/tests/test_studio_creator.py`: 16 tests (coverage, a book growing by chapters, evidence-gated memory,
-  automatic repair of a damaged take, recast re-rendering exactly the affected lines, notes and beats, exports
-  matching the audio, written scripts, no-assistant path, protected wording). All Studio tests: 74 passed.
-- `app`: typecheck clean; contract tests 50 passed (6 new in `tests/creator-contracts.test.mjs`).
-- Ruff clean on `tools/studio/creator`, `tools/studio/app.py`, the new test.
-- Two real productions through the UI on a second Studio instance: *Alice's Adventures in Wonderland* (chapter I
-  opening 0:48, chapter VII opening 2:51, five cuts after corrections) and *The Bliss Protocol* (2:22, written from
-  an idea, Picard on the saved clone, two designed voices, a line split into three beats by a note). Checked by
-  transcripts, signal measures and server records; **not listened** (the agent cannot hear).
-- Findings: `LEARNINGS.md` L-2026-11-49…51; field report `docs/harvest/2026-11-25-creator-first-slice.md`.
-
-### Not done
-
-- No listening verdict. No served-path performance claim (the batch timing is one run). No PyInstaller build. The
-  broad backend suite was not run (one enum value changed in `backend/models.py`; `test_studio_api.py` passed).
-- Forced-frame methods (events, stacked references, acting by demonstration) are not in the Creator; proposal in
-  the harvest, section 6. *(Superseded by part 2 below for whisper, laugh and crying.)*
-
-### Part 2 — expressive events in the served engine and the Creator; fixed cost; pasted text
-
-Branch `feature/creator-expressive-engine` (from `research/unified-hybrid-expressive` after the Creator commits
-`dfacb7e`, `6c7ae2e`). **Engine code changed** (opt-in per batch row, experimental). No checkpoint changed.
-
-Changes
-
-- **Engine: forced frames per batch row (ADR-0010).** `backends/qwen_expression.py` (performance transfer by
-  replaying the first N codebooks of a kept take; event prefix with all codebooks), wired into the vector path of
-  `qwen_custom_voice` and `qwen_hybrid` (`qwen_speaker.generate_with_speaker_embeddings`), `upstream` mode only,
-  not MLX. Contract: `QwenBatchItem.expression`, `QwenBatchRequest.keep_codes`, `/expression/assets`,
-  `/expression/codes/{id}`, capability `expressive_frames`. `backend/benchmarks/export_expression_assets.py`
-  imports heard research events into the data directory.
-- **Creator: whisper, laugh, crying as a direction (experimental).** `direction.event` set by the director (script
-  asides, prose), by a note or by hand; donor-then-transfer in `production._render_expressive`; donor gate for
-  whispers (voiced share); reuse of a donor that worked for the passage; directed fallback with a visible reason;
-  `screen.voiced_ratio` and `not_whispered`; UI chip, inspector select, take method, work setting.
-- **Creator: one engine after the other.** A production finishes an engine, retake rounds included, before the
-  next; the server reloaded a model at every change between engines (L-2026-11-52).
-- **Creator: pasted book text.** Hard-wrapped lines are unwrapped into paragraphs; quotation marks are paired by
-  family (L-2026-11-54). Found by the owner's first own text.
-
-Validation
-
-- `backend/tests/test_qwen_expression.py` 8 passed; `backend/tests/test_studio_creator.py` 22 passed; all Studio
-  test files together 88 passed; `app` typecheck clean, contract tests 50 passed; ruff clean on the new and the
-  Creator files (`backend/models.py` keeps its older annotation style).
-- Broad backend suite once in this part: 350 passed; two failures in `test_amd_gpu_detect` and `test_progress`
-  and a collection error in `test_profile_duplicate_names.py` — unrelated to the changed files, **not** checked
-  against the base commit.
-- Real server: one Creator part of four expressive lines, three runs (L-2026-11-53) — a voiceless whisper on one
-  voice in two of three runs (once through donor reuse), a half-voiced whisper on a child's voice, a laugh with
-  complete words after the asset was shortened, a "crying" take nothing can measure. **Not listened.**
-
-Not done
-
-- No listening verdict on any expressive take. No measurement of the engine order's effect. No CPU, MLX or
-  packaged-build check of the new server routes. Kept codes are not deleted with their generation. No MCP tool for
-  expressions. Events inside a sentence, stacked references and whisper by example are not in the served engine.
-
-Files (part 2): `backend/backends/qwen_expression.py`, `qwen_speaker.py`, `qwen_custom_voice_backend.py`,
-`qwen_hybrid_backend.py`, `backends/__init__.py`, `backend/models.py`, `backend/routes/expression.py`,
-`routes/generations.py`, `routes/studio.py`, `routes/__init__.py`, `backend/services/expression.py`,
-`services/generation.py`, `backend/benchmarks/export_expression_assets.py`, `backend/tests/test_qwen_expression.py`,
-`test_studio_api.py`, `test_studio_creator.py`, `tools/studio/creator/{director,document,mix,production,screen,service,text,voicebox}.py`,
-`app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`, `app/tests/creator-contracts.test.mjs`,
-`docs/adr/0010-forced-frames-and-expressive-events.md`,
-`docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`,
-`COMPATIBILITY-LEDGER.md`, `LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`, this file.
-
-### Part 3 — first listening verdict, retrospective, listening queue, a lost production
-
-Changes
-
-- **Listening queue with stored verdicts.** `service.heard` / `POST …/parts/<p>/heard` (verdict per take: good,
-  again, wrong + note; `apply` → one job "After listening" that retakes and directs), `GET works/<w>/heard`
-  (evidence by method), `document.state` (a verdict outranks the screen), rejected takes are never picked or
-  reused; UI `ListenQueue` in `CreatorPage.tsx` (context tail of the passage before, keys G/A/W/Space/arrows,
-  rounds *To check* and *Not heard yet*, summary with one follow-up button), `listenItems`/`listenQueue` in
-  `creator.ts`.
-- **Store robustness (Windows).** A write waits for a reader instead of failing (`store._replace`, read retry):
-  a production of the owner had failed with `WinError 5` after 2 of 14 passages (L-2026-11-56). Pick order no
-  longer depends on one-second timestamps.
-- **Retrospective** `docs/harvest/2026-11-25-creator-retrospective-and-bets.md` and L-2026-11-55: the owner's first
-  listening verdict ("outstanding", the expressive part), usage data of the first day, wrong assumptions,
-  hypotheses H1–H6, priorities. One claim of the part-2 harvest is withdrawn (flags are 6 % of picks, not a third).
-
-Validation
-
-- `backend/tests/test_studio_creator.py` 25 passed (verdicts and follow-up, notes without the assistant, the
-  waiting write); contract tests 51 passed (queue order, context, modes); typecheck clean; ruff clean on
-  `tools/studio` and the test.
-- Real stack, on a **copy** of one work (never the owner's store): the queue through keyboard and note field;
-  verdicts stored and summarised by method; one follow-up job retook a passage on the server in 14 s, kept the
-  rejected take with its verdict and picked the new one.
-
-Not done
-
-- Nobody has used the queue with ears yet. Calibration of the screen from verdicts, the single-writer guard for
-  the store, cut retention and every hypothesis of the retrospective are open.
+Files: `tools/studio/creator/*`, `tools/studio/app.py`, `app/src/studio/{CreatorPage.tsx,creator.ts,creator.css,App.tsx}`,
+`app/tests/creator-contracts.test.mjs`, `backend/backends/{qwen_expression,qwen_speaker,qwen_custom_voice_backend,qwen_hybrid_backend}.py`,
+`backend/models.py`, `backend/routes/{expression,generations,studio}.py`, `backend/services/{expression,generation}.py`,
+`backend/benchmarks/export_expression_assets.py`, `backend/tests/{test_studio_creator,test_qwen_expression,test_studio_api}.py`,
+`docs/adr/0009…0010`, `docs/creator/export-format.md`, `docs/harvest/2026-11-25-*`, `tools/studio/CREATOR.md`, docs.
 
 ## Session 25 — 2026-11-24 — Audio North-Star showcase "Achtzehn Sekunden" with a stock comparison
 

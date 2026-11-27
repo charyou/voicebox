@@ -116,6 +116,37 @@ def read_json(path: Path) -> Any:
     return None
 
 
+def link_or_copy(source: Path, target: Path) -> str:
+    """Give ``target`` the content of ``source`` without sharing its fate: a hard link where the file system allows it
+    (no extra space; deleting either name leaves the other intact), else a copy. Only for files that are never
+    written in place - takes, word times, mixes, music; every write here replaces a file atomically."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(source, target)
+        return "linked"
+    except OSError:
+        shutil.copy2(source, target)
+        return "copied"
+
+
+def freeable_bytes(path: Path) -> int:
+    """What deleting ``path`` would really free: files another name (a duplicate's hard link) still holds are not
+    counted."""
+    files = [path] if path.is_file() else (list(path.rglob("*")) if path.is_dir() else [])
+    total = 0
+    for item in files:
+        if item.is_file():
+            info = item.stat()
+            total += info.st_size if info.st_nlink <= 1 else 0
+    return total
+
+
+def tree_bytes(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file()) if path.is_dir() else 0
+
+
 def fingerprint(*parts: Any) -> str:
     """A short stable hash of what a take was rendered from (spoken text, voice, route, direction)."""
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]

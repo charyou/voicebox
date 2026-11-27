@@ -1,8 +1,59 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 27 (2026-11-26): lively tellings, untidy imports, dialogue timing, music
+## Current state — Session 29 (2026-11-27): Creator history — versions, undo, selective restore
 
-**Read this block first; the session-26 blocks below still describe the Creator as a whole.**
+**Read this block first.** Decision: `docs/adr/0014-creator-history-versions-undo-restore.md`; reference
+`docs/creator/versions.md`; findings L-2026-11-66.
+
+| Item | State | Label |
+|---|---|---|
+| Versions (whole-work JSON states, save/name/pin/restore/delete, safety points, export versions) | `creator/history.py`, Versions panel | implemented · tested · UI on a real copy |
+| Restore by aspect (voice, character, passage, script, music, work) with merged takes and mix reuse | *What differs* → *Bring back*, Cast *Earlier* chips | implemented · tested · UI on a real copy |
+| Undo/redo of logical steps, persisted | header ↶ ↷, Ctrl+Z | implemented · tested · UI on a real copy, across a restart |
+| Draft mixes replaced instead of accumulated | `Flows.replace_draft_mix` | implemented · tested (identical re-mix) · seen on the copy |
+| Duplicate work, delete work/episode for good, delete exports | dialogs, `inventory`, `purge` | implemented · tested · UI on a real copy |
+
+**What the owner can do now:** restart Studio (`start-studio.bat`; companion and UI changed). Nothing is migrated:
+existing works get their first safety point at the first edit; their existing mixes are never removed (only a mix
+superseded *after* this change, if nothing keeps it). Open a work → *Versions* (header) → *Save this version* before
+experimenting; change voices, direction, music; *Restore* or *What differs* → *Bring back* returns whole states or
+single decisions; ↶ / Ctrl+Z takes back the last step.
+
+**Facts and corrected assumptions.**
+- The earlier concept (one history per part, snapshot with every cut) is superseded: the cast is work-wide, so a
+  version is per work; a snapshot with every cut would have pinned every 90 MB mix.
+- Versions cost kilobytes; mixes were the space problem (25 mixes of one part = 832 MB in the owner's store).
+- Restore must re-pick the restored state's own takes first; the screen-filtered reuse alone left passages whose
+  only takes had failed the screen out of date (fixed, tested).
+
+**Working context.** Test copy `data/studio-creator-history-e2e` (work *Die Frau, die für alle einen Platz fand*;
+documents copied, audio hard-linked, ~40 MB of its own; it can be deleted). Dev Studio ran on port 7861 against it
+with the owner's backend on 17493 (8 takes rendered there). The owner's store `data/studio-creator` was only read.
+**No backup was run** (no migration; new files only under `history/`).
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_api.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator.py
+cd app; npm run typecheck; npm run test:studio-contracts
+```
+
+Results: see the commit message of this slice (all passed at commit time). Not run: the broad backend suite (no
+server code changed), Biome (not installed locally; an `npx biome` call fetched an unrelated npm package `biome@0.3.3`
+into the npx cache — nothing in the repository; it can be cleared with `npm cache clean --force` if wanted).
+
+**Risks.** The only automatic removal is a superseded draft mix; a mix the owner wanted without exporting or saving
+a version is gone (re-mixable in seconds from its takes). Hard links: an external editor that writes a WAV in place
+would change both copies. An open page does not refresh on changes made by an agent or another window.
+
+**Exact next action:** the owner restarts Studio and edits one real production with *Versions* open (save → recast →
+*Bring back*); then decide whether to build the storage view (free objects of deleted versions and removed tracks)
+and A/B listening between versions.
+
+## Earlier — Session 27 (2026-11-26): lively tellings, untidy imports, dialogue timing, music
+
+**Earlier state (sessions 27-28); the session-26 blocks below still describe the Creator as a whole.**
 
 **Session 28 (2026-11-27), owner's export notes:**
 - **Music level** default (medium) is now -15 dB under the speech (low -19, high -11; was -17/-21/-13). Stored

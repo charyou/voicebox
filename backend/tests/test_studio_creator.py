@@ -538,7 +538,8 @@ def test_a_book_grows_chapter_by_chapter_and_keeps_its_cast(creator):
     redone = next(s for s in part["segments"] if s["id"] == hatter_lines[0])
     assert redone["previous_pick"]
     assert redone["previous_pick"] != redone["pick"]
-    assert len(part["cuts"]) == 2
+    # the mix before the recast was a draft (no export, no version names it): the new mix replaces it (ADR-0014)
+    assert [c["id"] for c in part["cuts"]] == ["c002"]
 
     # the stored documents survive a restart
     again = C["service"].Creator(st.CreatorStore(creator.store.root), FakeAssistant(), fake)
@@ -1416,3 +1417,317 @@ def test_fewer_video_workers_while_voices_render(monkeypatch):
     assert ex.video_workers(voices_busy=True) == ex.VOICES_BUSY_WORKERS
     monkeypatch.setenv("VOICEBOX_STUDIO_VIDEO_WORKERS", "5")
     assert ex.video_workers(voices_busy=True) == 5  # an explicit setting wins
+
+
+# ── history: versions, undo, selective restore, duplicates (ADR-0014) ───
+
+
+def _produced(creator) -> tuple[str, str]:
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    wait_for(creator, made["job"])
+    return made["work_id"], made["part_id"]
+
+
+def _segs(creator, work_id: str, part_id: str) -> dict[str, dict]:
+    return {s["id"]: s for s in creator.part(work_id, part_id)["part"]["segments"]}
+
+
+def _voice(creator, work_id: str, character_id: str) -> str:
+    return st.character(creator.work(work_id)["work"], character_id)["voice"]["profile_id"]
+
+
+def _spoken_ok(segments: dict[str, dict], **match) -> list[str]:
+    return [sid for sid, s in segments.items() if s["state"]["state"] == "ok" and all(s.get(k) == v for k, v in match.items())]
+
+
+def test_a_good_state_comes_back_whole_and_later_work_is_not_lost(creator):
+    work_id, part_id = _produced(creator)
+    good_cut = creator.part(work_id, part_id)["part"]["cuts"][-1]["id"]
+    saved = creator.save_version(work_id, {"name": "Good", "pinned": True})["version"]
+    assert saved["cuts"] == {part_id: good_cut}  # the version keeps its mix
+    before = _segs(creator, work_id, part_id)
+    alice = _spoken_ok(before, speaker="alice")
+    narration = _spoken_ok(before, role="narration")[0]
+
+    # recast, redirect, retake, then timing and music several times over
+    creator.update_character(work_id, "alice", {"voice": {"profile_id": "v-de"}})
+    creator.update_segments(work_id, part_id, {"ids": [narration], "patch": {"direction": {"instruct": "Slow and grave.", "intensity": 3}}})
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    wait_for(creator, creator.produce(work_id, part_id, {"segments": [narration], "force": True})["job"])
+    for gap in (300, 600, 900):
+        creator.update_segments(work_id, part_id, {"ids": [alice[0]], "patch": {"gap_ms": gap}})
+    for level in (-19, -15, -11):
+        creator.update_score(work_id, part_id, {"mix": {"level_db": level}})
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    later = _segs(creator, work_id, part_id)
+    later_takes = {sid: {t["id"] for t in s["takes"]} for sid, s in later.items()}
+    rendered = creator.vb.counter
+
+    result = creator.restore(work_id, {"version": saved["id"]})
+    after = _segs(creator, work_id, part_id)
+    assert _voice(creator, work_id, "alice") == "v-girl"
+    assert all(after[sid]["pick"] == before[sid]["pick"] for sid in before)
+    assert after[narration]["direction"] == before[narration]["direction"]
+    assert after[alice[0]]["gap_ms"] == before[alice[0]]["gap_ms"]
+    assert all({t["id"] for t in after[sid]["takes"]} >= later_takes[sid] for sid in after)  # every take made since is still there
+    assert result["report"]["outdated"] == 0
+    part = creator.part(work_id, part_id)["part"]
+    assert part["cut_current"]
+    assert part["cuts"][-1]["id"] == good_cut
+    assert creator.vb.counter == rendered
+
+    # the restore is safe and reversible: a version holds what was there, and one undo brings it back
+    view = creator.history_view(work_id)
+    assert view["versions"][0]["label"] == "Before restoring “Good”"
+    assert view["versions"][1]["current"] is False
+    assert view["undo"]["label"] == "Restore “Good”"
+    creator.undo(work_id)
+    assert _voice(creator, work_id, "alice") == "v-de"
+    assert {sid: s["pick"] for sid, s in _segs(creator, work_id, part_id).items()} == {sid: s["pick"] for sid, s in later.items()}
+    assert creator.part(work_id, part_id)["part"]["cut_current"]  # the newer mix is current again too
+    creator.undo(work_id, "redo")
+    assert _voice(creator, work_id, "alice") == "v-girl"
+
+    # all of it after a restart
+    again = C["service"].Creator(st.CreatorStore(creator.store.root), FakeAssistant(), creator.vb)
+    assert again.history_brief(work_id)["undo"]["label"] == "Restore “Good”"
+    assert [v["name"] for v in again.history_view(work_id)["versions"] if v["name"]] == ["Good"]
+    assert again.restore(work_id, {"version": view["versions"][0]["id"]})["report"]["applied"]
+    assert _voice(again, work_id, "alice") == "v-de"
+
+
+def test_one_decision_comes_back_and_everything_done_since_stays(creator):
+    work_id, part_id = _produced(creator)
+    saved = creator.save_version(work_id, {"name": "Bright Girl"})["version"]
+    before = _segs(creator, work_id, part_id)
+    alice = _spoken_ok(before, speaker="alice")
+    narration = _spoken_ok(before, role="narration")[0]
+    creator.update_character(work_id, "alice", {"voice": {"profile_id": "v-de"}})
+    redirected = alice[0]  # directed differently after the recast: there is no take of the old voice with this direction
+    creator.update_segments(work_id, part_id, {"ids": [redirected], "patch": {"direction": {"instruct": "Conspiratorial, very low.", "intensity": 2}}})
+    creator.update_segments(work_id, part_id, {"ids": [narration], "patch": {"gap_ms": 1200}})
+    creator.update_score(work_id, part_id, {"mix": {"level_db": -11}})
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    rendered = creator.vb.counter
+
+    items = {item["key"]: item for item in creator.version_diff(work_id, saved["id"])["items"]}
+    assert items["voice:alice"]["then"] == "Bright Girl"
+    assert items["voice:alice"]["now"] == "Deutsche Stimme"
+    assert f"music:{part_id}" in items
+    assert f"segment:{part_id}:{narration}" in items
+    assert "pause" in items[f"segment:{part_id}:{narration}"]["fields"]
+
+    result = creator.restore(work_id, {"version": saved["id"], "aspects": ["voice:alice"]})
+    assert result["report"]["applied"] == ["voice:alice"]
+    after = _segs(creator, work_id, part_id)
+    assert _voice(creator, work_id, "alice") == "v-girl"
+    girl_takes = {sid: {t["id"] for t in before[sid]["takes"]} for sid in alice}
+    for sid in alice[1:]:
+        assert after[sid]["state"]["state"] == "ok"
+        assert after[sid]["pick"] in girl_takes[sid]
+    assert after[redirected]["state"]["state"] == "stale"  # the dependency is honest: this one needs a new take
+    assert after[redirected]["direction"]["instruct"] == "Conspiratorial, very low."
+    assert after[narration]["gap_ms"] == 1200
+    assert creator.part(work_id, part_id)["part"]["score"]["mix"]["level_db"] == -11
+    assert result["report"]["outdated"] == 1
+    assert creator.vb.counter == rendered
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    assert creator.vb.counter == rendered + 1  # exactly that passage
+
+    # the voice can also be brought back right where it is chosen
+    creator.update_character(work_id, "alice", {"voice": {"profile_id": "v-de"}})
+    earlier = creator.earlier_voices(work_id)["voices"]["alice"]
+    assert earlier[0]["profile_id"] == "v-girl"
+    source = {k: v for k, v in earlier[0].items() if k in {"version", "step"}}
+    creator.restore(work_id, {**source, "aspects": ["voice:alice"]})
+    assert _voice(creator, work_id, "alice") == "v-girl"
+
+
+def test_undo_takes_back_logical_steps_and_survives_a_restart(creator):
+    work_id, part_id = _produced(creator)
+    seg = _spoken_ok(_segs(creator, work_id, part_id))[0]
+    original = _segs(creator, work_id, part_id)[seg]["direction"]
+    for level in (-19, -17, -13, -11):
+        creator.update_score(work_id, part_id, {"mix": {"level_db": level}})
+    brief = creator.history_brief(work_id)
+    assert brief["undo"]["label"] == "Music level"
+    assert brief["undo"]["count"] == 4
+    creator.update_segments(work_id, part_id, {"ids": [seg], "patch": {"direction": {"instruct": "Brisk."}}})
+    creator.update_segments(work_id, part_id, {"ids": [seg], "patch": {"direction": {"instruct": "Brisk and amused."}}})
+    assert creator.history_brief(work_id)["undo"]["label"] == "Direction"
+    assert creator.history_brief(work_id)["undo"]["count"] == 2
+
+    creator.undo(work_id)  # both direction edits at once
+    assert _segs(creator, work_id, part_id)[seg]["direction"] == original
+    creator.undo(work_id)  # the four level moves at once
+    assert creator.part(work_id, part_id)["part"].get("score") in (None, {})
+    with pytest.raises(st.CreatorError) as nothing:
+        creator.undo(work_id)
+    assert nothing.value.code == "nothing_to_undo"
+
+    again = C["service"].Creator(st.CreatorStore(creator.store.root), FakeAssistant(), creator.vb)
+    assert again.history_brief(work_id)["redo"]["label"] == "Music level"
+    again.undo(work_id, "redo")
+    assert again.part(work_id, part_id)["part"]["score"]["mix"]["level_db"] == -11
+    again.update_segments(work_id, part_id, {"ids": [seg], "patch": {"gap_ms": 500}})
+    assert again.history_brief(work_id)["redo"] is None  # a new edit after undo starts a new branch
+    # each session keeps the state it started from (the companion was restarted in between)
+    assert [v["label"] for v in again.history_view(work_id)["versions"]] == ["Before editing", "Before editing"]
+
+
+def test_running_or_stopped_jobs_never_overwrite_a_restored_state(creator):
+    import threading
+
+    work_id, part_id = _produced(creator)
+    saved = creator.save_version(work_id, {"name": "Before the retake"})["version"]
+    seg = _spoken_ok(_segs(creator, work_id, part_id))[0]
+    picked = _segs(creator, work_id, part_id)[seg]["pick"]
+    gate, waiting = threading.Event(), threading.Event()
+    real_wait = creator.vb.wait
+
+    def slow_wait(ids, *, cancelled=lambda: False, **kwargs):
+        waiting.set()
+        gate.wait(10)
+        return {} if cancelled() else real_wait(ids, cancelled=cancelled, **kwargs)
+
+    creator.vb.wait = slow_wait
+    job = creator.produce(work_id, part_id, {"segments": [seg], "force": True})["job"]
+    assert waiting.wait(10)
+    for attempt in (lambda: creator.restore(work_id, {"version": saved["id"]}), lambda: creator.undo(work_id)):
+        with pytest.raises(st.CreatorError) as refused:
+            attempt()
+        assert refused.value.status == 409
+        assert refused.value.code == "busy"
+    creator.cancel_job(job["id"])
+    gate.set()
+    deadline = time.time() + 10
+    while creator.job(job["id"])["job"]["status"] == "running" and time.time() < deadline:
+        time.sleep(0.02)
+    assert creator.job(job["id"])["job"]["status"] == "cancelled"
+    pending = [t["id"] for t in _segs(creator, work_id, part_id)[seg]["takes"] if t["status"] == "pending"]
+    assert pending  # the stopped job left its take in the document
+
+    creator.vb.wait = real_wait
+    creator.restore(work_id, {"version": saved["id"]})
+    after = _segs(creator, work_id, part_id)[seg]
+    assert after["pick"] == picked
+    assert not after.get("retake")
+    assert set(pending) <= {t["id"] for t in after["takes"]}  # kept with its passage: a later production can still collect it
+
+
+def test_draft_mixes_are_replaced_and_kept_mixes_stay(creator):
+    work_id, part_id = _produced(creator)
+    seg = _spoken_ok(_segs(creator, work_id, part_id))[0]
+    root = creator.store.work_dir(work_id) / "cuts" / part_id
+    for gap in (200, 400, 600):  # three timing changes, three mixes
+        creator.update_segments(work_id, part_id, {"ids": [seg], "patch": {"gap_ms": gap}})
+        wait_for(creator, creator.recut(work_id, part_id)["job"])
+    assert [c["id"] for c in creator.cuts(work_id, part_id)["cuts"]] == ["c004", "c001"]  # c001: the state before editing
+    assert not (root / "c002").exists()
+    assert not (root / "c003").exists()
+
+    creator.export(work_id, part_id, {"formats": ["wav"]})  # an export keeps its mix and is a version
+    assert any(v["kind"] == "export" and v["cuts"] == {part_id: "c004"} for v in creator.history_view(work_id)["versions"])
+    for gap in (800, 1000):
+        creator.update_segments(work_id, part_id, {"ids": [seg], "patch": {"gap_ms": gap}})
+        wait_for(creator, creator.recut(work_id, part_id)["job"])
+    assert [c["id"] for c in creator.cuts(work_id, part_id)["cuts"]] == ["c006", "c004", "c001"]
+
+    # a draft can always be made again: the same state mixes to the same audio
+    master = (root / "c006" / "master.wav").read_bytes()
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    assert (root / "c007" / "master.wav").read_bytes() == master
+    assert [c["id"] for c in creator.cuts(work_id, part_id)["cuts"]] == ["c007", "c004", "c001"]
+
+    # undoing a timing change finds the kept mix of that state: current again without a new mix
+    creator.restore(work_id, {"version": next(v["id"] for v in creator.history_view(work_id)["versions"] if v["kind"] == "export")})
+    part = creator.part(work_id, part_id)["part"]
+    assert part["cut_current"]
+    assert part["cuts"][-1]["id"] == "c004"
+
+
+def test_versions_are_deleted_one_by_one_and_pinned_ones_are_protected(creator):
+    work_id, part_id = _produced(creator)
+    seg = _spoken_ok(_segs(creator, work_id, part_id))[0]
+    versions = {}
+    for name, gap in (("A", 100), ("B", 200), ("C", 300)):
+        creator.update_segments(work_id, part_id, {"ids": [seg], "patch": {"gap_ms": gap}})
+        versions[name] = creator.save_version(work_id, {"name": name, "pinned": name == "A"})["version"]["id"]
+    objects = len(list((creator.store.work_dir(work_id) / "history" / "objects").iterdir()))
+    with pytest.raises(st.CreatorError) as pinned:
+        creator.delete_version(work_id, versions["A"])
+    assert pinned.value.code == "pinned"
+    view = creator.delete_version(work_id, versions["B"])
+    assert [v["name"] for v in view["versions"] if v["name"]] == ["C", "A"]
+    assert _segs(creator, work_id, part_id)[seg]["gap_ms"] == 300  # the working state is untouched
+    assert len(list((creator.store.work_dir(work_id) / "history" / "objects").iterdir())) == objects  # nothing freed yet
+    creator.restore(work_id, {"version": versions["A"]})
+    assert _segs(creator, work_id, part_id)[seg]["gap_ms"] == 100
+    creator.update_version(work_id, versions["A"], {"pinned": False, "name": "First timing"})
+    creator.delete_version(work_id, versions["A"])
+    assert "First timing" not in [v["name"] for v in creator.history_view(work_id)["versions"]]
+
+
+def test_a_duplicate_is_independent_and_the_original_can_be_deleted(creator):
+    work_id, part_id = _produced(creator)
+    creator.export(work_id, part_id, {"formats": ["wav"]})
+    rendered = creator.vb.counter
+    made = creator.duplicate_work(work_id, {"title": "Tea, second reading"})
+    copy_id = made["work_id"]
+    assert copy_id != work_id
+    assert made["work"]["title"] == "Tea, second reading"
+    assert [(v["kind"], v["label"]) for v in creator.history_view(copy_id)["versions"]] == [("initial", "Duplicated from “Tea”")]
+    part = creator.part(copy_id, part_id)["part"]
+    assert part["complete"]
+    assert part["cut_current"]
+    assert creator.cuts(copy_id, part_id)["cuts"][0]["files"] == []  # exports stay with the original
+    wait_for(creator, creator.produce(copy_id, part_id, {})["job"])
+    assert creator.vb.counter == rendered  # nothing rendered again
+
+    creator.update_character(copy_id, "alice", {"voice": {"profile_id": "v-de"}})
+    assert _voice(creator, work_id, "alice") == "v-girl"  # the original keeps its cast
+
+    inventory = creator.inventory(work_id)
+    assert inventory["exports"]
+    assert inventory["takes"]["count"] > 0
+    assert inventory["mixes"]["count"] >= 1
+    result = creator.delete_work(work_id, {"purge": "1"})  # exported files are kept unless asked otherwise
+    assert not creator.store.work_dir(work_id).exists()
+    assert any(Path(result["kept_exports"]).rglob("*.wav"))
+    assert work_id not in [w["id"] for w in creator.overview()["works"]]
+    for seg in creator.part(copy_id, part_id)["part"]["segments"]:
+        if seg.get("pick"):
+            assert creator.store.audio_path(copy_id, seg["pick"]).is_file()
+    creator.export(copy_id, part_id, {"formats": ["wav"]})  # the copy still plays and exports
+
+
+def test_an_episode_goes_with_its_mixes_and_its_takes_only_when_asked(creator):
+    work_id, first = _produced(creator)
+    second = creator.create({"work_id": work_id, "text": "'Is it supposed to do that?' asked Alice. The kettle whistled on.", "auto": True})
+    wait_for(creator, second["job"])
+    part_id = second["part_id"]
+    takes = [t["id"] for s in creator.part(work_id, part_id)["part"]["segments"] for t in s.get("takes", [])]
+    creator.save_version(work_id, {"name": "Both"})
+    assert creator.inventory(work_id, part_id)["in_versions"]
+
+    result = creator.delete_part(work_id, part_id, {"purge": "1", "exports": "delete"})
+    assert result["takes_kept"]
+    assert [p["id"] for p in result["work"]["parts"]] == [first]
+    assert not (creator.store.work_dir(work_id) / "cuts" / part_id).exists()
+    assert all(creator.store.audio_path(work_id, t).is_file() for t in takes)  # versions still hold the episode
+
+    # brought back from the safety version, with its takes; a mix is one click away
+    safety = creator.history_view(work_id)["versions"][0]
+    assert safety["name"] == "Both"  # the safety point would hold the same state: it is not made twice
+    assert part_id in safety["parts"]
+    items = {i["key"]: i for i in creator.version_diff(work_id, safety["id"])["items"]}
+    assert items[f"script:{part_id}"]["now"] == "removed"
+    creator.restore(work_id, {"version": safety["id"], "aspects": [f"script:{part_id}"]})
+    back = creator.part(work_id, part_id)["part"]
+    assert back["counts"]["ok"] == back["counts"]["spoken"]
+    assert back["cuts"] == []
+
+    creator.delete_part(work_id, part_id, {"purge": "1", "versions": "1"})
+    assert not any(creator.store.audio_path(work_id, t).is_file() for t in takes)
+    assert part_id not in creator.history.parts_in_versions(work_id)
+    assert creator.part(work_id, first)["part"]["complete"]  # the other episode is untouched

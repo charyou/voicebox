@@ -19,7 +19,7 @@ Studio companion = tools/studio/app.py supervisor + tools/studio/assist.py
    - Lab store (tools/studio/lab_store.py): Voice Lab sessions, experiments,
      append-only listening feedback, reports — plain files in data/studio-lab
    - Creator (tools/studio/creator/, routes /creator/*): works, intake, interpretation,
-     casting, production jobs, music, cuts and exports — plain files in data/studio-creator
+     casting, production jobs, music, cuts, exports, versions and undo — plain files in data/studio-creator
    - never imports an engine, never owns a model
 Voicebox server (backend/) — the only GPU/model owner
    routes → services → backends (engine registry) → qwen-tts / other engines
@@ -71,7 +71,7 @@ Batch and Podcast; they appear in Design and as "Design drafts" in Voices.
 Workspaces: **Creator** (beta, landing page), Create, Design, **Voice Lab** (beta), Podcast (legacy), Batch,
 Research, Voices, History, MCP (`app/src/studio/App.tsx`).
 
-**Creator** (ADR-0009, ADR-0011; `CreatorPage.tsx`, pure client and helpers `creator.ts`; companion package
+**Creator** (ADR-0009, ADR-0011, ADR-0014; `CreatorPage.tsx`, pure client and helpers `creator.ts`; companion package
 `tools/studio/creator`, reference `tools/studio/CREATOR.md`). A work is a document: `work.json` (bible, cast,
 part index), one `parts/<part>.json` per chapter or episode (verbatim text, scenes, segments with all takes and
 the pick), cached take audio, immutable cuts, a decision log. Flow: `text.atomize` cuts the text
@@ -89,7 +89,7 @@ takes and in the decision log with the take's method and the screen's opinion; t
 ADR-0010) is routed to `production._render_expressive`: donor takes on the Hybrid with kept codes, donor
 screening, then the best donor's first two codebooks replayed on the cast voice; directed speech with a visible
 reason when the server or the donors cannot do it. A production finishes one engine before the next
-(faithful → directed → expressive) because the server reloads models when engines alternate (L-2026-11-52). Since ADR-0011 an untidy paste passes `intake.tidy` first (a recipe of layout operations checked against the words), a part carries a telling that shapes narration and the narrator's path, segments carry an `entry` that the montage applies (latch, overlap, interrupt, together), and a part's score of music cues (anchored to passages, tracks owned by the work) is mixed into the cut by `music.render_bed`; a cut with music is 48 kHz stereo with the voice and the music kept apart.
+(faithful → directed → expressive) because the server reloads models when engines alternate (L-2026-11-52). Since ADR-0011 an untidy paste passes `intake.tidy` first (a recipe of layout operations checked against the words), a part carries a telling that shapes narration and the narrator's path, segments carry an `entry` that the montage applies (latch, overlap, interrupt, together), and a part's score of music cues (anchored to passages, tracks owned by the work) is mixed into the cut by `music.render_bed`; a cut with music is 48 kHz stereo with the voice and the music kept apart. History (ADR-0014, `creator/history.py`, reference `docs/creator/versions.md`): versions are whole-work states of content-addressed JSON objects (`works/<w>/history/`), never audio copies; restore and undo apply *aspects* of an earlier state (voice, character, passage, script, music, work) with takes merged, then re-pick fitting takes and make a kept mix with a matching signature current; every edit is one logical undo step; safety versions are made before risky jobs and restores; a new mix replaces a superseded draft mix (no export, no version, no running job), the only automatic removal; restore and undo are refused while a job edits the work. Duplicates are independent works sharing files by hard link.
 
 The other workspaces: Voice Lab (`VoiceLabPage.tsx`,
 pure logic `voiceLab.ts`) grows a voice as a family of takes: casting from an

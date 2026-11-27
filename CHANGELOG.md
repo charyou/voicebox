@@ -63,6 +63,17 @@ without guessing from GPU vendor or server version.
   music" keeps the structure. Changing music remixes in seconds without
   recording any voice again, and the voices and music are also exported
   separately.
+- **Creator: change anything without losing good work.** Undo takes back the
+  last change (Ctrl+Z), with a burst of slider moves counted as one. *Versions*
+  keeps whole states of a work: save and name them, pin the ones that matter,
+  restore any of them, or bring back a single decision, such as an earlier
+  voice, while keeping the direction, timing and music you changed since.
+  Safety points are made before big changes without asking. Restoring never
+  deletes anything, and takes that were already recorded are reused instead of
+  rendered again. Mixes no longer pile up while you edit. Works can be
+  duplicated to develop two interpretations side by side, and works and
+  episodes can be deleted with a clear summary; exported files are kept unless
+  you choose otherwise.
 - **Creator: listen and decide.** *Listen* plays the takes that deserve your
   ears one after the other, each after the end of the passage before it. One
   key says what you hear: good, again, or the wrong feeling (with a note such

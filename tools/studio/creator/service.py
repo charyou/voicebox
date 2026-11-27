@@ -7,16 +7,22 @@ bar and for an agent polling ``job(id)``.
 
 from __future__ import annotations
 
+import copy
+import functools
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 from . import director
 from . import document as doc
 from . import exports as ex
+from . import history as hs
 from . import mix as mx
 from . import music as mu
 from . import store as st
@@ -38,6 +44,85 @@ def _heard_record(seg: dict, take: dict) -> dict:
             "screen": screen.get("level"), "reasons": [reason.get("code") for reason in screen.get("reasons", [])]}
 
 API_VERSION = 1
+READ_ONLY_JOBS = {"video"}  # reads an immutable cut; never holds the documents
+WORK_ONLY = "\x00"  # a history scope that matches no part: the step covers the work's own aspects only
+# jobs that change the documents as one user action: one undo step each, and a safety version first when there is
+# something to protect (ADR-0014). Producing, mixing and video are not steps: their picks follow the user's decisions.
+RECORDED_JOBS = {"pipeline": "Interpretation", "interpret": "Interpretation", "tidy": "Tidying the text", "cast": "Casting",
+                 "music": "Music idea", "revise": "Direction by note", "listen": "After listening", "design": "Voice alternatives"}
+SAFETY_JOBS = {"pipeline", "interpret", "tidy", "cast", "music", "revise", "listen"}
+
+
+def _shape(value: Any, depth: int = 0) -> str:
+    """The keys of a patch (not its values): edits of the same thing share a shape and join one undo step."""
+    if isinstance(value, dict) and depth < 2:
+        return ",".join(f"{key}.{_shape(item, depth + 1)}" if isinstance(item, dict) else key for key, item in sorted(value.items()))
+    return ""
+
+
+def recorded(label, *, scope: str = "part", coalesce=None):
+    """A user edit that becomes one undo step (``label(self, *args)`` or text; ``coalesce(*args)`` joins repeated
+    edits of the same thing; ``scope``: ``part`` (args[1]), ``work`` (the work's own aspects) or ``all``)."""
+    def wrap(method):
+        @functools.wraps(method)
+        def run(self, *args, **kwargs):
+            return self._recorded(method, label, scope, coalesce, args, kwargs)
+        return run
+    return wrap
+
+
+SEGMENT_WORDS = (("pick", "Take"), ("direction", "Direction"), ("speaker", "Speaker"), ("confirm_speaker", "Speaker"), ("gap_ms", "Pause"),
+                 ("entry", "Timing"), ("entry_ms", "Timing"), ("spoken", "Reading form"), ("text", "Wording"), ("silent", "Muted passage"),
+                 ("settle", "Comparison settled"), ("retake", "Marked for another take"))
+
+
+def _segments_label(_self, _work_id: str, _part_id: str, payload: dict) -> str:
+    patch = payload.get("patch") if isinstance(payload.get("patch"), dict) else {}
+    word = next((w for key, w in SEGMENT_WORDS if key in patch), "Passage")
+    count = len(payload.get("ids") or [])
+    return f"{word} · {count} passages" if count > 1 else word
+
+
+def _score_label(_self, _work_id: str, _part_id: str, payload: dict) -> str:
+    if payload.get("restore"):
+        return "Previous music idea"
+    if isinstance(payload.get("mix"), dict):
+        return "Music level" if {"level", "level_db"} & set(payload["mix"]) else "Music under the voices"
+    if payload.get("quick"):
+        return "Music layout"
+    if payload.get("section"):
+        return "Music section"
+    if payload.get("theme"):
+        return "Music theme"
+    if payload.get("add_theme") or payload.get("remove_theme"):
+        return "Music themes"
+    if payload.get("split") or payload.get("merge"):
+        return "Music sections"
+    return "Music"
+
+
+def _part_label(_self, _work_id: str, _part_id: str, patch: dict) -> str:
+    for key, word in (("title", "Episode title"), ("telling", "Telling"), ("scenes", "Scene tempo"), ("text", "Text"), ("text_locked", "Text protection")):
+        if key in patch:
+            return word
+    return "Episode"
+
+
+def _work_label(_self, _work_id: str, patch: dict) -> str:
+    if "title" in patch:
+        return "Title"
+    if "bible" in patch:
+        return "World"
+    names = {"pace": "Pace", "expressive": "Whisper, laugh, crying", "render": "Rendering", "disclosure": "Video line", "speaker_tags": "Speaker names"}
+    settings = patch.get("settings") if isinstance(patch.get("settings"), dict) else {}
+    return next((names[k] for k in settings if k in names), "Settings" if settings else "Work")
+
+
+def _character_label(self, work_id: str, character_id: str, patch: dict | None = None) -> str:
+    name = (st.character(self.store.work(work_id), character_id) or {}).get("name") or "a character"
+    if patch is None or "voice" in patch:
+        return f"Voice of {name}"
+    return f"{name}: " + ", ".join(k.replace("_", " ") for k in patch)[:60]
 
 
 class Creator:
@@ -47,6 +132,178 @@ class Creator:
         self.vb = voicebox
         self.jobs = Jobs(store)
         self.flows = Flows(store, assistant, voicebox, self.jobs)
+        self.history = hs.History(store)
+        self.flows.history = self.history
+        self.jobs.around = self._around_job
+
+    # ── history: steps around edits and jobs (ADR-0014) ──────────────────
+    def _recorded(self, method, label, scope: str, coalesce, args: tuple, kwargs: dict) -> Any:
+        work_id = args[0]
+        part_id = args[1] if scope == "part" else None
+        key = coalesce(*args) if coalesce else None
+        try:
+            text = label(self, *args) if callable(label) else label
+            token = self.history.begin(work_id, key)
+        except st.CreatorError:
+            return method(self, *args, **kwargs)  # the work does not exist: the method says so
+        result = method(self, *args, **kwargs)
+        try:
+            self.history.commit(work_id, token, text, coalesce=key, part=part_id,
+                                scope=part_id if scope == "part" else (WORK_ONLY if scope == "work" else None))
+        except (st.CreatorError, OSError) as error:  # the edit stands; only its undo step is missing, and the log says why
+            self.store.log(work_id, "history.failed", {"label": text, "error": str(error)[:200]}, by="system")
+        if isinstance(result, dict):
+            result["history"] = self.history_brief(work_id)
+        return result
+
+    def _around_job(self, data: dict, flow):
+        kind, work_id, part_id = data.get("kind"), data.get("work_id"), data.get("part_id")
+        if not work_id or kind not in RECORDED_JOBS:
+            return flow
+        label = RECORDED_JOBS[kind] if kind != "pipeline" or not part_id else data.get("title") or RECORDED_JOBS[kind]
+
+        def wrapped(job: Job) -> None:
+            try:
+                token = self.history.begin(work_id)
+            except st.CreatorError:
+                flow(job)
+                return
+            _work, parts = token["documents"]
+            worth_keeping = (any(p.get("segments") for p in parts.values()) if part_id is None or kind == "cast"
+                             else bool((parts.get(part_id) or {}).get("segments")))
+            if kind in SAFETY_JOBS and worth_keeping:
+                self.history.add_version(work_id, kind="auto", label=f"Before: {data.get('title') or label}", state=self.history.keep(work_id, token["documents"]),
+                                         part=part_id, reason=kind)
+            try:
+                flow(job)
+            finally:
+                # the first interpretation of a new episode is no step: there is nothing to go back to
+                if worth_keeping:
+                    try:
+                        self.history.commit(work_id, token, data.get("title") or label, part=part_id, kind="job", scope=part_id)
+                    except (st.CreatorError, OSError):
+                        pass
+
+        return wrapped
+
+    def _refuse_while_editing(self, work_id: str) -> None:
+        running = [job for job in self.jobs.active(work_id) if job.get("kind") not in READ_ONLY_JOBS]
+        if running:
+            raise st.CreatorError(f"“{running[0].get('title')}” is still running. Wait for it to finish or stop it, then try again.", 409, "busy")
+
+    @staticmethod
+    def _step_brief(step: dict | None) -> dict | None:
+        if not step:
+            return None
+        return {"id": step["id"], "label": step["label"], "at": step.get("at"), "until": step.get("until"), "count": step.get("count", 1),
+                "part": step.get("part"), "kind": step.get("kind"), "aspects": len(step.get("aspects") or [])}
+
+    def history_brief(self, work_id: str) -> dict:
+        steps = self.history.steps(work_id)
+        return {"undo": self._step_brief((steps["undo"] or [None])[-1]), "redo": self._step_brief((steps["redo"] or [None])[-1])}
+
+    def history_view(self, work_id: str) -> dict:
+        """Versions newest first (with their mixes and the files exported from them), the recent undo steps, and
+        which version is the working state right now."""
+        work = self.store.work(work_id)
+        now = self.history.capture(work_id, keep=False)[0]
+        titles = {entry["id"]: entry.get("title") for entry in work.get("parts", [])}
+        versions = []
+        for version in reversed(self.history.versions(work_id)):
+            mixes = []
+            for part_id, cut_id in (version.get("cuts") or {}).items():
+                directory = self.store.cut_dir(work_id, part_id, cut_id)
+                mixes.append({"part": part_id, "part_title": titles.get(part_id), "cut": cut_id, "exists": directory.is_dir(),
+                              "files": ex.listing(directory) if directory.is_dir() else []})
+            versions.append({**version, "mixes": mixes, "current": json.dumps(version.get("state"), sort_keys=True) == json.dumps(now, sort_keys=True),
+                             "parts": sorted((version.get("state") or {}).get("parts") or {})})
+        steps = self.history.steps(work_id)
+        return {"versions": versions, "steps": [self._step_brief(s) for s in reversed(steps["undo"][-40:])],
+                "redo_steps": [self._step_brief(s) for s in reversed(steps["redo"][-10:])], **self.history_brief(work_id)}
+
+    def save_version(self, work_id: str, payload: dict) -> dict:
+        name = str(payload.get("name") or "").strip()
+        version = self.history.add_version(work_id, kind="saved", label=name or "Saved version", name=name, pinned=bool(payload.get("pinned")),
+                                           part=payload.get("part") if isinstance(payload.get("part"), str) else None, dedupe=False)
+        return {"version": version, **self.history_view(work_id)}
+
+    def update_version(self, work_id: str, version_id: str, patch: dict) -> dict:
+        self.history.update_version(work_id, version_id, patch)
+        return self.history_view(work_id)
+
+    def delete_version(self, work_id: str, version_id: str) -> dict:
+        self.history.delete_version(work_id, version_id)
+        return self.history_view(work_id)
+
+    def _source(self, work_id: str, payload: dict) -> tuple[dict, str]:
+        if payload.get("version"):
+            version = self.history.version(work_id, str(payload["version"]))
+            return version["state"], version.get("name") or version.get("label") or version["id"]
+        if payload.get("step"):
+            step = next((s for s in self.history.steps(work_id)["undo"] if s["id"] == payload["step"]), None)
+            if step is None:
+                raise st.CreatorError("This step is no longer in the history.", 404, "not_found")
+            return step["before"], f"before “{step['label']}”"
+        raise st.CreatorError("Say which version to restore.", 400)
+
+    def version_diff(self, work_id: str, version_id: str) -> dict:
+        version = self.history.version(work_id, version_id)
+        return {"version": {k: v for k, v in version.items() if k != "state"}, **self.history.describe(work_id, version["state"])}
+
+    def restore(self, work_id: str, payload: dict) -> dict:
+        """Bring back a version (``{"version"}``) or only some of its decisions (``"aspects": [keys from the diff]``).
+        Nothing is overwritten: the current state becomes a version first, the restore is one undo step, takes made
+        since stay with their passages, and a kept mix that matches becomes current again without a render."""
+        self._refuse_while_editing(work_id)
+        state, title = self._source(work_id, payload)
+        current, work, parts = self.history.capture(work_id)
+        source_work, source_parts = self.history.load(work_id, state)
+        every = hs.restorable(hs.aspects(source_work, source_parts), hs.aspects(work, parts))
+        wanted = payload.get("aspects") if isinstance(payload.get("aspects"), list) else None
+        keys = every if wanted is None else [k for k in every if k in {str(w) for w in wanted}]
+        if not keys:
+            return {"report": {"applied": [], "skipped": [], "recreated": [], "parts": [], "reused": 0, "outdated": 0, "mixes": {}}, "same": True,
+                    **self.work(work_id), "history": self.history_brief(work_id)}
+        whole = wanted is None or set(keys) == set(every)
+        items = [hs.describe_item(k, source_work, source_parts, work, parts) for k in keys[:3]]
+        what = items[0]["title"] if len(keys) == 1 else f"{len(keys)} decisions"
+        self.history.add_version(work_id, kind="auto", label=f"Before restoring “{title}”" if whole else f"Before bringing back {what}", state=current,
+                                 reason="restore")
+        report = self.history.apply(work_id, state, keys)
+        label = f"Restore “{title}”" if whole else f"Bring back {what}"
+        if report["applied"]:
+            self.history.record(work_id, current, label, report["applied"], part=report["parts"][0] if len(report["parts"]) == 1 else None)
+        self.store.log(work_id, "version.restored", {"from": payload.get("version") or payload.get("step"), "aspects": report["applied"][:40],
+                                                     "whole": whole, "reused": report["reused"], "outdated": report["outdated"]})
+        return {"report": report, "label": label, **self.work(work_id), "history": self.history_brief(work_id)}
+
+    def undo(self, work_id: str, direction: str = "undo") -> dict:
+        """Undo (or redo) the last logical edit: its aspects go back to how they were; takes are never lost."""
+        self._refuse_while_editing(work_id)
+        step = self.history.take_step(work_id, direction)
+        target = step["before"] if direction == "undo" else step.get("after")
+        if not target:
+            raise st.CreatorError("This step cannot be redone.", 409, "nothing_to_redo")
+        current = self.history.capture(work_id)[0]
+        report = self.history.apply(work_id, target, step["aspects"])
+        self.history.move_step(work_id, step, direction, current)
+        self.store.log(work_id, f"history.{direction}", {"step": step["id"], "label": step["label"], "aspects": step["aspects"][:40]})
+        return {"step": self._step_brief(step), "report": report, **self.work(work_id), "history": self.history_brief(work_id)}
+
+    def earlier_voices(self, work_id: str) -> dict:
+        return {"voices": self.history.earlier_voices(work_id)}
+
+    def _keep_exported(self, work_id: str, part_id: str, cut_id: str, what: str) -> None:
+        """An export makes its mix something the user keeps: a version names it (the state it was made from)."""
+        if cut_id in self.history.kept_cuts(work_id, part_id):
+            return
+        try:
+            state = ex.load_cut(self.store.cut_dir(work_id, part_id, cut_id)).get("state")
+        except (OSError, ValueError):
+            state = None
+        if isinstance(state, dict) and state.get("work"):
+            self.history.add_version(work_id, kind="export", label=f"Exported {what} · mix {cut_id.replace('c', '#')}", state=state,
+                                     cuts={part_id: cut_id}, part=part_id, dedupe=False)
 
     # ── handshake and overview ───────────────────────────────────────────
     def version(self) -> dict:
@@ -146,6 +403,7 @@ class Creator:
         work = self.store.work(work_id)
         return {"work": work, "usage": self.store.usage(work_id), "jobs": self.jobs.active(work_id), "events": self.store.events(work_id, 40)}
 
+    @recorded(_work_label, scope="work", coalesce=lambda work_id, patch: f"work:{_shape(patch)}")
     def update_work(self, work_id: str, patch: dict) -> dict:
         def change(work: dict) -> None:
             if isinstance(patch.get("title"), str) and patch["title"].strip():
@@ -177,11 +435,156 @@ class Creator:
         self.store.update_work(work_id, change)
         return self.work(work_id)
 
-    def delete_work(self, work_id: str) -> dict:
-        self.store.delete_work(work_id)
-        return {"deleted": work_id}
+    def delete_work(self, work_id: str, options: dict | None = None) -> dict:
+        """Without ``purge``: the old soft delete (hidden, the folder stays). With ``purge``: the work and everything in
+        its folder are removed - takes, mixes, versions, music. Exported files are moved to ``kept-exports/`` unless
+        ``exports`` is ``delete``. Nothing outside the folder is touched (saved voices stay on the server)."""
+        options = options or {}
+        if not _truthy(options.get("purge")):
+            self.store.delete_work(work_id)
+            return {"deleted": work_id}
+        work = self.store.work(work_id)
+        if self.jobs.active(work_id):
+            raise st.CreatorError("Something is still running in this work. Stop it first.", 409, "busy")
+        inventory = self.inventory(work_id)
+        kept = self._move_exports(work, inventory["exports"]) if options.get("exports") != "delete" else None
+        directory = self.store.work_dir(work_id)
+        freed = st.freeable_bytes(directory)  # a duplicate's hard links keep their files: those bytes are not freed
+        trash = self.store.root / "trash" / f"{work_id}-{time.strftime('%Y%m%d-%H%M%S')}"
+        trash.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            directory.rename(trash)  # one atomic step: the work is gone from the list even if removing its files fails
+        except OSError as error:
+            raise st.CreatorError("The work's folder is in use (a player or an explorer window?). Close it and try again.", 409, "busy") from error
+        shutil.rmtree(trash, ignore_errors=True)
+        return {"deleted": work_id, "kept_exports": kept, "freed_bytes": freed,
+                "left_over": str(trash) if trash.exists() else None}
+
+    def inventory(self, work_id: str, part_id: str | None = None) -> dict:
+        """What a work (or one episode) holds on disk: takes, mixes, exports, versions - for an honest delete dialog."""
+        work = self.store.work(work_id)
+        part_ids = [part_id] if part_id else [entry["id"] for entry in work.get("parts", [])]
+        if part_id and part_id not in {entry["id"] for entry in work.get("parts", [])}:
+            raise st.CreatorError("This chapter or episode does not exist.", 404, "not_found")
+        titles = {entry["id"]: entry.get("title") for entry in work.get("parts", [])}
+        takes, take_bytes, mixes, mix_bytes, exports = 0, 0, 0, 0, []
+        for pid in part_ids:
+            try:
+                part = self.store.part(work_id, pid)
+            except st.CreatorError:
+                continue
+            for seg in part.get("segments", []):
+                for take in seg.get("takes", []):
+                    path = self.store.audio_path(work_id, take["id"]) if st._ID_RE.match(take.get("id") or "") else None
+                    if path is not None and path.is_file():
+                        takes += 1
+                        take_bytes += path.stat().st_size
+            cuts = self.store.work_dir(work_id) / "cuts" / pid
+            for directory in sorted(cuts.iterdir()) if cuts.is_dir() else []:
+                if not directory.is_dir() or directory.name.startswith("."):
+                    continue
+                mixes += 1
+                mix_bytes += sum(f.stat().st_size for f in directory.iterdir() if f.is_file())
+                for file in ex.listing(directory):
+                    exports.append({**file, "part": pid, "part_title": titles.get(pid), "cut": directory.name,
+                                    "path": str(directory / "exports" / file["name"])})
+        in_versions = self.history.parts_in_versions(work_id)
+        return {"work": work_id, "title": work.get("title"), "parts": [{"id": pid, "title": titles.get(pid)} for pid in part_ids],
+                "takes": {"count": takes, "bytes": take_bytes}, "mixes": {"count": mixes, "bytes": mix_bytes},
+                "exports": exports, "exports_bytes": sum(int(e.get("bytes") or 0) for e in exports),
+                "versions": len(self.history.versions(work_id)), "in_versions": bool(part_id and part_id in in_versions),
+                "music": {"count": len(work.get("music", [])), "bytes": st.tree_bytes(self.store.music_dir(work_id))} if not part_id else None,
+                "bytes": st.tree_bytes(self.store.work_dir(work_id)) if not part_id else take_bytes + mix_bytes + sum(int(e.get("bytes") or 0) for e in exports)}
+
+    def _move_exports(self, work: dict, exports: list[dict]) -> str | None:
+        """Exported files the user keeps when a work or an episode goes: ``kept-exports/<work> <date>/``."""
+        if not exports:
+            return None
+        target = self.store.root / "kept-exports" / f"{st.slug(work.get('title') or work['id'], 'work')}-{time.strftime('%Y%m%d-%H%M%S')}"
+        for entry in exports:
+            source = Path(entry["path"])
+            if not source.is_file():
+                continue
+            destination = target / st.slug(entry.get("part_title") or entry["part"], entry["part"]) / source.name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                destination = destination.with_name(f"{destination.stem}-{entry['cut']}{destination.suffix}")
+            shutil.move(str(source), str(destination))
+        return str(target)
+
+    def duplicate_work(self, work_id: str, payload: dict) -> dict:
+        """A new, independent work from this one's current state: cast, world, settings, music, the chosen episodes
+        with every take and their current mix. Files are hard links where possible (no space, independent deletion),
+        else copies. The copy starts its own history with one version; nothing is rendered again."""
+        source = self.store.work(work_id)
+        wanted = payload.get("parts") if isinstance(payload.get("parts"), list) else None
+        entries = [copy.deepcopy(e) for e in source.get("parts", []) if wanted is None or e["id"] in wanted]
+        if not entries:
+            raise st.CreatorError("Choose at least one chapter or episode to duplicate.", 400)
+        title = str(payload.get("title") or "").strip()[:160] or f"{source.get('title') or 'Untitled'} (copy)"
+        target = self.store.create_work(title, source.get("kind") or "other", source.get("language") or "en")
+        new_id = target["id"]
+        source_dir, target_dir = self.store.work_dir(work_id), self.store.work_dir(new_id)
+        files = {"linked": 0, "copied": 0}
+
+        def bring(relative: str) -> None:
+            origin, destination = source_dir / relative, target_dir / relative
+            if origin.is_file() and not destination.exists():
+                files[st.link_or_copy(origin, destination)] += 1
+
+        for entry in entries:
+            part = copy.deepcopy(self.store.part(work_id, entry["id"]))
+            part["work_id"] = new_id
+            for seg in part.get("segments", []):
+                for take in seg.get("takes", []):
+                    if st._ID_RE.match(take.get("id") or ""):
+                        bring(f"audio/{take['id']}.wav")
+                        bring(f"words/{take['id']}.json")
+            kept_cuts = []
+            for record in (part.get("cuts") or [])[-1:]:  # the current mix comes along; earlier mixes and exports stay with the original
+                folder = source_dir / "cuts" / part["id"] / record["id"]
+                if not folder.is_dir():
+                    continue
+                for name in ("master.wav", "voice.wav", "music.wav"):
+                    bring(f"cuts/{part['id']}/{record['id']}/{name}")
+                sheet = st.read_json(folder / "cut.json")
+                if isinstance(sheet, dict):
+                    sheet.pop("state", None)  # it named objects of the original's history
+                    sheet["work"] = {**(sheet.get("work") or {}), "id": new_id, "title": title}
+                    st.atomic_write(target_dir / "cuts" / part["id"] / record["id"] / "cut.json", json.dumps(sheet, ensure_ascii=False, indent=1))
+                    kept_cuts.append(record)
+            part["cuts"] = kept_cuts
+            part["status"] = part.get("status") if kept_cuts or part.get("status") != "produced" else "draft"
+            st.atomic_write(self.store.part_path(new_id, part["id"]), json.dumps(part, ensure_ascii=False, indent=1))
+        for track in source.get("music", []):
+            bring(f"music/{Path(str(track.get('file') or '')).name}")
+
+        def fill(work: dict) -> None:
+            for key in ("bible", "characters", "settings", "music", "next_track", "next_part"):
+                if key in source:
+                    work[key] = copy.deepcopy(source[key])
+            work["parts"] = entries
+            work["duplicated_from"] = {"work": work_id, "title": source.get("title"), "at": st.now()}
+
+        self.store.update_work(new_id, fill)
+        for entry in entries:  # the index carries each part's derived summary
+            self.store.update_part(new_id, entry["id"], lambda part: None)
+        self.store.log(new_id, "work.duplicated", {"from": work_id, "title": source.get("title"), "parts": [e["id"] for e in entries], **files})
+        self.store.log(work_id, "work.duplicate_made", {"to": new_id, "title": title})
+        self.history.add_version(new_id, kind="initial", label=f"Duplicated from “{source.get('title')}”", dedupe=False)
+        return {"work_id": new_id, "files": files, **self.work(new_id)}
+
+    def delete_export(self, work_id: str, part_id: str, cut_id: str, name: str) -> dict:
+        """Delete one exported file (asked for by the user). The mix and every version stay."""
+        path = self.cut_file(work_id, part_id, cut_id, name)
+        if path.name in {"master.wav", "cut.json"}:
+            raise st.CreatorError("Only exported files can be deleted here.", 400)
+        path.unlink(missing_ok=True)
+        self.store.log(work_id, "export.deleted", {"part": part_id, "cut": cut_id, "name": name})
+        return self.cuts(work_id, part_id)
 
     # ── characters ───────────────────────────────────────────────────────
+    @recorded(_character_label, scope="work", coalesce=lambda work_id, character_id, patch: f"character:{character_id}:{_shape(patch)}")
     def update_character(self, work_id: str, character_id: str, patch: dict) -> dict:
         voices = {v["id"]: v for v in self.flows.voices()} if "voice" in patch else {}
 
@@ -223,6 +626,7 @@ class Creator:
             self.store.log(work_id, "voice.assigned", {"character": character_id, "voice": name, "source": "manual"})
         return self.work(work_id)
 
+    @recorded("New character", scope="work")
     def add_character(self, work_id: str, payload: dict) -> dict:
         name = str(payload.get("name") or "").strip()
         if not name:
@@ -239,6 +643,7 @@ class Creator:
         patch = {k: v for k, v in payload.items() if k in {"description", "delivery", "voice_brief", "gender", "age", "range", "voice"}}
         return self.update_character(work_id, created["id"], patch) if patch else self.work(work_id)
 
+    @recorded("Merged two characters", scope="all")
     def merge_characters(self, work_id: str, source_id: str, target_id: str) -> dict:
         """Two entries turned out to be one person: every line of ``source`` goes to ``target``."""
         work = self.store.work(work_id)
@@ -266,6 +671,7 @@ class Creator:
         self.store.log(work_id, "character.merged", {"from": source_id, "into": target_id})
         return self.work(work_id)
 
+    @recorded("Removed a character", scope="work")
     def delete_character(self, work_id: str, character_id: str) -> dict:
         work = self.store.work(work_id)
         for entry in work["parts"]:
@@ -285,6 +691,7 @@ class Creator:
                                        lambda job: self.flows.more_candidates(job, work_id, character_id, str(payload.get("brief") or ""), str(payload.get("note") or "")),
                                        work_id=work_id)}
 
+    @recorded(lambda self, work_id, character_id, generation_id: _character_label(self, work_id, character_id), scope="work")
     def keep_voice_candidate(self, work_id: str, character_id: str, generation_id: str) -> dict:
         self.flows.keep_candidate(work_id, character_id, generation_id)
         return self.work(work_id)
@@ -308,6 +715,7 @@ class Creator:
     def add_part(self, work_id: str, payload: dict) -> dict:
         return self.create({**payload, "work_id": work_id})
 
+    @recorded(_part_label, coalesce=lambda work_id, part_id, patch: f"part:{part_id}:{_shape(patch)}")
     def update_part(self, work_id: str, part_id: str, patch: dict) -> dict:
         def change(part: dict) -> None:
             if isinstance(patch.get("title"), str) and patch["title"].strip():
@@ -345,9 +753,48 @@ class Creator:
         self.store.update_part(work_id, part_id, change)
         return self.part(work_id, part_id)
 
-    def delete_part(self, work_id: str, part_id: str) -> dict:
+    def delete_part(self, work_id: str, part_id: str, options: dict | None = None) -> dict:
+        """Without ``purge``: the old removal (the file is renamed, everything stays). With ``purge``: the episode, its
+        mixes and (unless ``exports=keep``, the default) its exports go. Its takes stay while a version or an undo
+        step still holds the episode - a safety version is made first, so it can be brought back - unless
+        ``versions`` asks to remove it from every version too; then its takes and word times are freed as well."""
+        options = options or {}
+        if not _truthy(options.get("purge")):
+            self.history.add_version(work_id, kind="auto", label=f"Before removing “{(self.store.part(work_id, part_id) or {}).get('title')}”",
+                                     reason="delete_part")
+            self.store.delete_part(work_id, part_id)
+            return self.work(work_id)
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        if self.jobs.active(work_id):
+            raise st.CreatorError("Something is still running in this work. Stop it first.", 409, "busy")
+        inventory = self.inventory(work_id, part_id)
+        forget = _truthy(options.get("versions"))
+        if forget:
+            self.history.drop_part(work_id, part_id)
+        else:
+            self.history.add_version(work_id, kind="auto", label=f"Before removing “{part.get('title')}”", reason="delete_part", part=part_id)
+        kept = self._move_exports(work, inventory["exports"]) if options.get("exports") != "delete" else None
         self.store.delete_part(work_id, part_id)
-        return self.work(work_id)
+        self.store.part_path(work_id, part_id).with_suffix(".deleted.json").unlink(missing_ok=True)
+        cuts = self.store.work_dir(work_id) / "cuts" / part_id
+        freed = st.freeable_bytes(cuts)
+        if cuts.is_dir():
+            retired = cuts.with_name(f".removed-{part_id}-{time.strftime('%Y%m%d%H%M%S')}")
+            try:
+                cuts.rename(retired)
+                shutil.rmtree(retired, ignore_errors=True)
+            except OSError:
+                shutil.rmtree(cuts, ignore_errors=True)
+        if forget:
+            for seg in part.get("segments", []):
+                for take in seg.get("takes", []):
+                    if st._ID_RE.match(take.get("id") or ""):
+                        audio = self.store.audio_path(work_id, take["id"])
+                        freed += st.freeable_bytes(audio)
+                        audio.unlink(missing_ok=True)
+                        (self.store.work_dir(work_id) / "words" / f"{take['id']}.json").unlink(missing_ok=True)
+        self.store.log(work_id, "part.purged", {"part": part_id, "title": part.get("title"), "forgot_versions": forget, "kept_exports": kept})
+        return {**self.work(work_id), "kept_exports": kept, "freed_bytes": freed, "takes_kept": not forget}
 
     def interpret(self, work_id: str, part_id: str, payload: dict) -> dict:
         note = str(payload.get("note") or "")
@@ -372,6 +819,7 @@ class Creator:
         return self.pipeline(work_id, part_id, write=True, premise=premise, minutes=float(payload.get("minutes") or 3), note=str(payload.get("note") or ""))
 
     # ── segments ─────────────────────────────────────────────────────────
+    @recorded(_segments_label, coalesce=lambda work_id, part_id, payload: f"segments:{part_id}:{','.join(sorted(map(str, payload.get('ids') or [])))}:{_shape(payload.get('patch'))}")
     def update_segments(self, work_id: str, part_id: str, payload: dict) -> dict:
         """Direct edits of one or several segments: ``{"ids": [...], "patch": {...}}``. Every edited field is locked
         against later re-interpretation."""
@@ -450,11 +898,13 @@ class Creator:
             self.store.log(work_id, "segments.edited", {"part": part_id, "ids": ids[:20], "fields": sorted(patch)[:8]})
         return self.part(work_id, part_id)
 
+    @recorded("Split a passage")
     def split_segment(self, work_id: str, part_id: str, segment_id: str, payload: dict) -> dict:
         offsets = [int(o) for o in (payload.get("offsets") or [payload.get("offset")]) if o is not None]
         self.store.update_part(work_id, part_id, lambda part: doc.split_segment(part, segment_id, offsets) and None)
         return self.part(work_id, part_id)
 
+    @recorded("Joined two passages")
     def merge_segment(self, work_id: str, part_id: str, segment_id: str) -> dict:
         self.store.update_part(work_id, part_id, lambda part: doc.merge_with_next(part, segment_id) and None)
         return self.part(work_id, part_id)
@@ -590,6 +1040,7 @@ class Creator:
         return {"job": self.jobs.start("cut", "Mix", lambda job: self.flows.cut(job, work_id, part_id) and None, work_id=work_id, part_id=part_id)}
 
     # ── music (ADR-0011) ─────────────────────────────────────────────────
+    @recorded("Imported music", scope="all")
     def import_music(self, work_id: str, data: bytes, filename: str, title: str = "", theme: str = "", part_id: str = "") -> dict:
         """A track for the work's library (a file the author generated elsewhere, or their own). With ``theme`` and
         ``part_id`` it becomes that theme's track; the track remembers the theme's name, concept and prompt."""
@@ -635,6 +1086,7 @@ class Creator:
             self.update_score(work_id, part_id, {"theme": theme, "patch": {"track": existing["id"]}})
         return {**self.work(work_id), "track": existing}
 
+    @recorded("Music library", scope="work", coalesce=lambda work_id, track_id, patch: f"track:{track_id}:{_shape(patch)}")
     def update_music(self, work_id: str, track_id: str, patch: dict) -> dict:
         def change(work: dict) -> None:
             track = next((t for t in work.get("music", []) if t["id"] == track_id), None)
@@ -647,6 +1099,7 @@ class Creator:
         self.store.update_work(work_id, change)
         return self.work(work_id)
 
+    @recorded("Removed a track", scope="work")
     def delete_music(self, work_id: str, track_id: str) -> dict:
         work = self.store.work(work_id)
         for entry in work.get("parts", []):
@@ -657,8 +1110,8 @@ class Creator:
         track = next((t for t in work.get("music", []) if t["id"] == track_id), None)
         if track is None:
             raise st.CreatorError("This track does not exist.", 404)
+        # the file stays on disk: an earlier version (or an undo) may bring the track back
         self.store.update_work(work_id, lambda w: w.update({"music": [t for t in w.get("music", []) if t["id"] != track_id]}))
-        self.store.music_path(work_id, track).unlink(missing_ok=True)
         return self.work(work_id)
 
     def music_path(self, work_id: str, track_id: str) -> Path:
@@ -667,6 +1120,7 @@ class Creator:
             raise st.CreatorError("This track does not exist.", 404)
         return self.store.music_path(work_id, track)
 
+    @recorded(_score_label, coalesce=lambda work_id, part_id, payload: f"score:{part_id}:{payload.get('section') or payload.get('theme') or ''}:{_shape(payload)}")
     def update_score(self, work_id: str, part_id: str, payload: dict) -> dict:
         """Edit the score without losing its structure.
 
@@ -830,6 +1284,7 @@ class Creator:
         self.store.log(work_id, "revision.applied", {"part": part_id, "note": plan.get("note", "")[:300], "segments": [c["id"] for c in plan.get("changes", [])][:30]})
         return touched
 
+    @recorded("Direction by note")
     def apply_revision(self, work_id: str, part_id: str, payload: dict) -> dict:
         """Apply a plan from ``revise`` (possibly edited or thinned out by the user) and produce what it changed."""
         work, part = self.store.work(work_id), self.store.part(work_id, part_id)
@@ -908,7 +1363,9 @@ class Creator:
         files = ex.build(directory, formats, mp3_kbps=int(payload.get("mp3_kbps") or 192), take_audio=lambda take_id: self.take_path(work_id, take_id),
                          words=wd.cut_words(self.store, work_id, sheet))
         self.store.log(work_id, "export.made", {"part": part_id, "cut": directory.name, "formats": formats})
-        return {"files": files, "all": ex.listing(directory), "cut": directory.name, "folder": str(directory / "exports")}
+        self._keep_exported(work_id, part_id, directory.name, ", ".join(f.upper() for f in formats)[:40])
+        return {"files": files, "all": ex.listing(directory), "cut": directory.name, "folder": str(directory / "exports"),
+                "history": self.history_brief(work_id)}
 
     # ── Studio-wide defaults ─────────────────────────────────────────────
     def settings(self) -> dict:
@@ -950,8 +1407,9 @@ class Creator:
             job.log(f"Drawn by {made.get('stage', 'numpy')} in {made.get('workers', 1)} process{'es' if made.get('workers', 1) != 1 else ''}.")
             job.result(file=made, cut=directory.name)
             job.log(f"Video ready: {made['name']}")
+            self._keep_exported(work_id, part_id, directory.name, f"video ({fmt})")
 
-        return {"job": self.jobs.start("video", f"Video ({fmt})", flow, work_id=work_id, part_id=part_id)}
+        return {"job": self.jobs.start("video", f"Video ({fmt})", flow, work_id=work_id, part_id=part_id, cut=directory.name)}
 
     def open_folder(self, work_id: str, part_id: str | None = None) -> dict:
         """Show the work's (or the newest cut's export) folder in the file manager. Loopback companion only."""
@@ -1000,3 +1458,7 @@ def build(studio_assistant: Any, assist_module: Any, voicebox_url: str, root: Pa
     store = st.CreatorStore(root)
     assistant = Assistant(studio_assistant, assist_module, store.root / "assistant.json")
     return Creator(store, assistant, Voicebox(voicebox_url))
+
+
+def _truthy(value: Any) -> bool:
+    return value is True or str(value).lower() in {"1", "true", "yes", "on"}

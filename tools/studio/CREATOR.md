@@ -4,7 +4,9 @@ The Creator turns a text or an idea into a finished audio production and keeps e
 afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-documents-and-production.md) (the Creator),
 [ADR-0010](../../docs/adr/0010-forced-frames-and-expressive-events.md) (whisper, laugh, crying),
 [ADR-0011](../../docs/adr/0011-creator-telling-intake-timing-music.md) (telling, untidy imports, dialogue timing,
-music), [ADR-0012](../../docs/adr/0012-creator-music-sections-and-themes.md) (music as sections and themes). Export schema:
+music), [ADR-0012](../../docs/adr/0012-creator-music-sections-and-themes.md) (music as sections and themes),
+[ADR-0014](../../docs/adr/0014-creator-history-versions-undo-restore.md) (versions, undo, selective restore, duplicates; reference
+[`docs/creator/versions.md`](../../docs/creator/versions.md)). Export schema:
 [`docs/creator/export-format.md`](../../docs/creator/export-format.md). Field reports and open questions:
 [first slice](../../docs/harvest/2026-11-25-creator-first-slice.md),
 [expressive slice and product harvest](../../docs/harvest/2026-11-25-creator-expressive-and-product-harvest.md).
@@ -31,6 +33,8 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | A story told with life | Nothing to do: the director decides how a part is told (*calm · natural · lively · performed*) and shows it in the part overview; fairy tales and children's stories are told lively. Choose another telling there and *Interpret* again to change it. |
 | People who interrupt each other | Nothing to do for scripts with dashes (`ANNA: I only wanted–`): the next line cuts in and the line before is performed as broken off. A note works too ("let them talk over each other here"), and the inspector has *Comes in*: after a pause, right on the last word, over the end, cuts the line before off, at the same time. Each scene has a tempo (relaxed · natural · brisk · heated). |
 | Music | *Music* tab → *Develop a musical idea*. The director lays the part out in **sections** (what the music does where, and why — or why there is none; the script shows where each starts) and **themes** (the pieces of music, written as a family, each with a prompt for a generator such as Gemini and the length it needs). Generate a theme elsewhere and *Import for this theme*, or import your own tracks; they stay with the work for every episode. *Under the voices*: lower the music while someone speaks (on by default) and the music level as a slider in dB; each theme and each section can be quieter or louder on top of it. Try another layout without losing the sections: *One theme throughout*, *A theme per section*, *As the director proposed*, *No music*. Changing music remixes in seconds; no voice is recorded again. |
+| Changing things safely | **↶ ↷** (Ctrl+Z) undo one logical step; **Versions** saves, names, pins, restores and deletes whole states; *What differs* → *Bring back* returns one decision (a voice, the music, a passage) and keeps everything done since; the Cast card offers earlier voices. Safety points are made before big changes without asking. Takes are never lost; nothing is rendered again that already exists. |
+| Two interpretations, or cleaning up | ⋯ → *Duplicate…* makes an independent work (every take, the current mix, a fresh history); ⋯ → *Delete this work…* and *Remove this episode…* show what goes and keep exported files unless told otherwise. |
 | Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. With music the mix is stereo and the voices and the music are also kept apart (`voice.wav`, `music.wav`). |
 
 ## Modules (`tools/studio/creator/`)
@@ -50,7 +54,8 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut; the expressive method (`_render_expressive`, `expressive_donor`) |
 | `words.py` | word times: the server's forced alignment of each take (`POST /align`, cached in `works/<w>/words/`), moved onto a cut's timeline; unsure words estimated and marked (ADR-0013) |
 | `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP (word times where aligned); video through `tools/studio/audiogram.py` (`docs/creator/video.md`) |
-| `service.py` | the operations behind the routes (the same ones the UI uses) |
+| `history.py` | versions, undo steps and restore: content-addressed JSON states, aspects and their difference, applying an earlier state with merged takes, safety points, kept mixes (ADR-0014) |
+| `service.py` | the operations behind the routes (the same ones the UI uses); every edit records an undo step |
 
 ## Routes (`/studio-control/creator/…`, token-protected loopback companion)
 
@@ -74,18 +79,23 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST …/parts/<p>/interpret` `{note?}` · `rewrite` `{note}` | interpret again (locked fields and takes of unchanged passages are kept) · write again |
 | `POST …/parts/<p>/tidy` `{note?, keep?: [item keys], recipe?}` | tidy the imported text again from `part.source` (job); a changed text marks the part for interpretation |
 | `PATCH …/parts/<p>` `{telling}` · `{scenes: [{id, tempo}]}` | the author's telling (`calm`, `natural`, `lively`, `performed`; anything else returns it to the director) · a scene's tempo |
-| `PUT works/<w>/music?name=&title=&theme=&part=` (raw file body) · `PATCH/DELETE works/<w>/music/<t>` · `GET …/music/<t>/audio` | import a track (as that theme's track when `theme` and `part` are given) · rename, describe, delete (not while a theme uses it) · play |
+| `PUT works/<w>/music?name=&title=&theme=&part=` (raw file body) · `PATCH/DELETE works/<w>/music/<t>` · `GET …/music/<t>/audio` | import a track (as that theme's track when `theme` and `part` are given) · rename, describe, remove from the library (not while a theme uses it; the file stays for earlier versions) · play |
 | `POST …/parts/<p>/score` `{section, patch} | {split: {section, at}} | {merge: section} | {theme, patch} | {add_theme} | {remove_theme} | {mix: {duck, level}} | {quick: one|each|proposed|none} | {score} | {restore: true}` · `POST …/parts/<p>/score/idea` `{note?}` | edit the score without losing its structure · the director's musical idea (job; the previous score is kept for `restore`) |
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
 | `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|null`, `entry_ms`) · beats |
 | `POST …/parts/<p>/heard` `{verdicts: [{segment, take?, verdict: good|again|wrong|null, note?}], apply?}` | store listening verdicts on takes (default: the pick); `apply` starts one job that records "again" passages once more and applies the notes of "wrong" ones |
 | `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
-| `POST …/parts/<p>/cut` | mix again (after changing picks or pauses) |
+| `POST …/parts/<p>/cut` | mix again (after changing picks or pauses); the mix it supersedes is replaced when nothing keeps it (no export, no version, no running job) |
 | `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
 | `GET …/parts/<p>/cuts` | every mix of the part, newest first, with the files exported from each |
 | `POST …/parts/<p>/export` `{formats, mp3_kbps?, cut?}` · `video` `{format, cut?, disclosure?}` | build exports · render a video (job; drawn by several processes, cancellable; the light ring by a numba kernel when numba is importable, else numpy, and the job log says which; two processes while voices are being rendered; `VOICEBOX_STUDIO_VIDEO_WORKERS` and `VOICEBOX_STUDIO_VIDEO_STAGE=numpy` override). Both default to the newest cut; `cut` exports an earlier one. The video line is `disclosure`, else the work's `settings.disclosure`, else the Studio-wide `video_line` |
 | `GET works/<w>/takes/<generation>.wav` | a take's audio |
+| `GET works/<w>/history` · `POST …/history/versions` `{name?, pinned?}` · `PATCH/DELETE …/history/versions/<v>` | versions (newest first, with their mixes and exports) and recent undo steps · save · rename/pin · delete (pinned ones refuse) |
+| `GET …/history/versions/<v>/diff` · `POST …/history/restore` `{version | step, aspects?}` | what differs from now, item by item · restore all or the given aspects (a safety version first; one undo step; takes merged; refused with 409 while a job edits the work) |
+| `POST …/history/undo` · `POST …/history/redo` · `GET …/history/voices` | undo/redo one logical step · earlier voices per character |
+| `GET works/<w>/inventory[?part=]` · `POST works/<w>/duplicate` `{title?, parts?}` | what a work or episode holds on disk · an independent copy (hard links where possible) |
+| `DELETE works/<w>?purge=1&exports=keep|delete` · `DELETE …/parts/<p>?purge=1&exports=…&versions=0|1` · `DELETE …/cuts/<c>/files/<name>` | delete a work for good · remove an episode with its mixes (takes stay while versions hold it unless `versions=1`) · delete one export. Without `purge` the old soft delete |
 
 ## How quality is protected
 

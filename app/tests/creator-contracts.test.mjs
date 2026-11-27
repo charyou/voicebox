@@ -8,7 +8,9 @@ import {
   describeChange,
   emotionFamily,
   estimateMinutes,
+  foldVersions,
   formatClock,
+  groupDiff,
   guessIntent,
   intakeSummary,
   musicUrl,
@@ -16,10 +18,14 @@ import {
   listenSeconds,
   partProgress,
   pickedTake,
+  relativeTime,
+  restoreMessage,
   speakerColours,
   stateLabel,
+  stepTitle,
   takeMethod,
   takeUrl,
+  versionTitle,
 } from '../src/studio/creator.ts';
 
 function jsonResponse(payload, status = 200) {
@@ -179,4 +185,83 @@ test('Telling, timing, intake and music read the way the companion writes them',
   assert.equal(calls[1].url, '/studio-control/creator/works/w/parts/p001/score');
   assert.equal(calls[2].url, '/studio-control/creator/works/w/parts/p001/score/idea');
   assert.deepEqual(JSON.parse(calls[3].body), { keep: ['hyphen:abc'] });
+});
+
+test('Versions, undo, duplicates and deletion use the documented routes (ADR-0014)', async () => {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+    return new Response(JSON.stringify({ versions: [], steps: [], undo: null, redo: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    await creatorApi.history('w');
+    await creatorApi.saveVersion('w', { name: 'Good', pinned: true });
+    await creatorApi.updateVersion('w', 'v0001', { pinned: false });
+    await creatorApi.deleteVersion('w', 'v0001');
+    await creatorApi.versionDiff('w', 'v0002');
+    await creatorApi.restore('w', { version: 'v0002', aspects: ['voice:alice'] });
+    await creatorApi.undo('w');
+    await creatorApi.redo('w');
+    await creatorApi.earlierVoices('w');
+    await creatorApi.inventory('w', 'p002');
+    await creatorApi.duplicateWork('w', { title: 'Copy', parts: ['p001'] });
+    await creatorApi.purgeWork('w', 'keep');
+    await creatorApi.purgePart('w', 'p002', { exports: 'delete', versions: true });
+    await creatorApi.deleteExport('w', 'p001', 'c004', 'a b.mp3');
+  } finally {
+    globalThis.fetch = original;
+  }
+  const base = '/studio-control/creator/works/w';
+  assert.deepEqual(calls.map((call) => `${call.method ?? 'GET'} ${call.url.replace(base, '~')}`), [
+    'GET ~/history',
+    'POST ~/history/versions',
+    'PATCH ~/history/versions/v0001',
+    'DELETE ~/history/versions/v0001',
+    'GET ~/history/versions/v0002/diff',
+    'POST ~/history/restore',
+    'POST ~/history/undo',
+    'POST ~/history/redo',
+    'GET ~/history/voices',
+    'GET ~/inventory?part=p002',
+    'POST ~/duplicate',
+    'DELETE ~?purge=1&exports=keep',
+    'DELETE ~/parts/p002?purge=1&exports=delete&versions=1',
+    'DELETE ~/parts/p001/cuts/c004/files/a%20b.mp3',
+  ]);
+  assert.deepEqual(calls[1].body, { name: 'Good', pinned: true });
+  assert.deepEqual(calls[5].body, { version: 'v0002', aspects: ['voice:alice'] });
+  assert.deepEqual(calls[10].body, { title: 'Copy', parts: ['p001'] });
+});
+
+test('The versions panel folds quiet safety points and words what a restore did', () => {
+  const version = (id, extra = {}) => ({ id, at: '2026-11-27T10:00:00Z', kind: 'auto', label: 'Before editing', name: '', pinned: false, part: null, reason: '',
+    cuts: {}, mixes: [], current: false, parts: ['p001'], ...extra });
+  const rows = foldVersions([version('v6'), version('v5'), version('v4'), version('v3', { kind: 'saved', name: 'Good' }), version('v2'), version('v1', { pinned: true })]);
+  assert.deepEqual(rows.map((row) => (row.kind === 'one' ? row.version.id : row.versions.map((v) => v.id).join('+'))), ['v6', 'v5+v4', 'v3', 'v2', 'v1']);
+  assert.equal(versionTitle(version('v3', { name: 'Good' })), 'Good');
+  assert.equal(versionTitle(version('v2')), 'Before editing');
+
+  const grouped = groupDiff([
+    { key: 'segment:p001:s0004', kind: 'segment', part: 'p001', part_title: 'One', title: '“…”: take', then: '', now: '', fields: ['take'] },
+    { key: 'music:p001', kind: 'music', part: 'p001', part_title: 'One', title: 'Music', then: '', now: '' },
+    { key: 'character:mira', kind: 'character', part: null, part_title: null, title: 'Mira: description', then: '', now: '' },
+    { key: 'voice:mira', kind: 'voice', part: null, part_title: null, title: 'Voice of Mira', then: 'A', now: 'B' },
+    { key: 'work', kind: 'work', part: null, part_title: null, title: 'Work: world', then: '', now: '' },
+  ]);
+  assert.deepEqual(grouped.cast.map((item) => item.key), ['voice:mira', 'character:mira']);
+  assert.deepEqual(grouped.work.map((item) => item.key), ['work']);
+  assert.deepEqual(grouped.parts.map((group) => [group.title, group.items.length, group.segments.length]), [['One', 1, 1]]);
+
+  const report = { applied: ['voice:mira'], skipped: [], recreated: [], parts: ['p001'], reused: 12, outdated: 3, mixes: { p001: 'outdated' } };
+  assert.equal(restoreMessage(report, 'Mira speaks with A again'),
+    'Mira speaks with A again. 12 passages took their earlier take back. 3 passages need a new take: Produce renders only those.');
+  assert.equal(restoreMessage({ ...report, reused: 0, outdated: 0, mixes: { p001: 'c020' } }, 'Restore “Good”'), 'Restore “Good”. The mix from then plays again.');
+  assert.equal(restoreMessage({ ...report, applied: [] }, 'x'), 'Nothing to restore: that is already your working state.');
+  assert.equal(stepTitle({ id: 'e1', label: 'Music level', count: 4 }, 'Undo'), 'Undo: Music level (4 changes)');
+  assert.equal(stepTitle(null, 'Redo'), 'Nothing to redo');
+  const now = Date.parse('2026-11-27T12:00:00Z');
+  assert.equal(relativeTime('2026-11-27T11:59:40Z', now), 'just now');
+  assert.equal(relativeTime('2026-11-27T11:48:00Z', now), '12 min ago');
+  assert.equal(relativeTime('2026-11-27T09:00:00Z', now), '3 h ago');
 });

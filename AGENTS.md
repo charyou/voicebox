@@ -300,6 +300,10 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   immutable and the only source of exports, and every take or decision of the user survives a
   re-interpretation, a recast and a retake (ADR-0009). Music and dialogue timing are layers of the cut: changing
   them makes a new cut from the same takes and never renders a voice again (ADR-0011).
+  History (ADR-0014): a restore or an undo never overwrites — it applies aspects of an earlier state as one
+  undoable step, merges takes instead of replacing them, and is refused while a job edits the work; versions are
+  JSON states, never audio copies; the only automatic removal is a draft mix superseded by a newer one (nothing
+  exported from it, no version naming it); deleting a version never frees files by itself.
 - Forced frames (`expression` on a batch row, ADR-0010) are experimental and opt-in per row: a batch without
   one must take the unchanged path, hooks never outlive a batch, no checkpoint is modified. In the Creator an
   expressive take always says how it was made, is always marked for the ear, and falls back to directed speech
@@ -330,7 +334,7 @@ UX, persistence, supervision or its HTTP contracts also read
 | `ROADMAP.md` / `ROADMAP-STATUS.md` | ROCm research plan / phase evidence |
 | `tools/studio/HANDOFF.md` | Studio product reasoning and failure lessons |
 | `tools/studio/LAB.md` | Voice Lab / Listening Lab files, schemas, agent access |
-| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, limits; export schema in `docs/creator/export-format.md` |
+| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, limits; export schema in `docs/creator/export-format.md`; versions and undo in `docs/creator/versions.md` |
 | `docs/harvest/` | dated session harvests: pitfalls, opportunities, retrospectives (immutable; items graduate to `HANDSOFF.md`/ADRs) |
 | `docs/research/` | research work orders for the owner and `model-artifacts.json`, the manifest that pins checkpoints, the Hybrid recipe and learned artefacts (ADR-0008) |
 | `CHANGELOG.md` | generated release notes; edit only `[Unreleased]` |

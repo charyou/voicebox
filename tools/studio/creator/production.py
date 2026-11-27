@@ -13,6 +13,7 @@ delivery is kept and marked for the user's ears. The screen removes failures; it
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 import time
 import uuid
@@ -21,6 +22,7 @@ from typing import Any
 
 from . import director
 from . import document as doc
+from . import history as hs
 from . import intake as ik
 from . import mix as mx
 from . import music as mu
@@ -94,6 +96,7 @@ class Job:
 class Jobs:
     def __init__(self, store: st.CreatorStore) -> None:
         self.store = store
+        self.around = None  # ``around(data, flow) -> flow``: the Creator wraps flows to keep their history (ADR-0014)
         self._live: dict[str, Job] = {}
         self._lock = threading.RLock()
         self.render_lock = threading.Lock()  # one render flow at a time: the server has one GPU slot anyway
@@ -106,10 +109,12 @@ class Jobs:
                             "finished_at": st.now()})
                 self.store.save_job(job)
 
-    def start(self, kind: str, title: str, flow, *, work_id: str | None = None, part_id: str | None = None) -> dict:
+    def start(self, kind: str, title: str, flow, *, work_id: str | None = None, part_id: str | None = None, cut: str | None = None) -> dict:
         data = {"id": f"j{time.strftime('%y%m%d%H%M%S')}{uuid.uuid4().hex[:6]}", "kind": kind, "title": title, "work_id": work_id, "part_id": part_id,
                 "status": "running", "phase": "", "message": "Starting", "done": 0, "total": 0, "log": [], "result": {}, "error": None,
-                "started_at": st.now(), "finished_at": None}
+                "started_at": st.now(), "finished_at": None, **({"cut": cut} if cut else {})}
+        if self.around is not None:
+            flow = self.around(data, flow)
         job = Job(self, data)
         with self._lock:
             self._live[job.id] = job
@@ -169,6 +174,7 @@ class Flows:
         self.assistant = assistant
         self.vb = voicebox
         self.jobs = jobs
+        self.history: hs.History | None = None  # set by the Creator: mixes record their state and keep what versions name
         self._asr_model: str | None = None
 
     # ── write ────────────────────────────────────────────────────────────
@@ -613,23 +619,7 @@ class Flows:
         earlier voice, the earlier direction) gets that take back instead of a new render."""
         work = self.store.work(work_id)
         count = [0]
-
-        def change(part: dict) -> None:
-            for seg in part["segments"]:
-                if segment_ids is not None and seg["id"] not in segment_ids:
-                    continue
-                info = doc.state(work, seg, part.get("paths"))
-                if info["state"] != "stale" or info.get("why") == "retake":
-                    continue
-                matching = [t for t in seg.get("takes", []) if t.get("fingerprint") == info["fingerprint"] and t.get("status") == "ok"
-                            and (t.get("screen") or {}).get("level") != "fail" and not doc.rejected(t)]
-                if matching:
-                    seg["previous_pick"] = seg.get("pick")
-                    seg["pick"] = sc.rank(matching)[0]["id"]
-                    seg.pop("accepted", None)
-                    count[0] += 1
-
-        self.store.update_part(work_id, part_id, change)
+        self.store.update_part(work_id, part_id, lambda part: count.__setitem__(0, hs.reuse_matching(work, part, segment_ids)))
         return count[0]
 
     def _render_round(self, job: Job, work: dict, part: dict, targets: list[dict], language: str, label: str, reason: str, round_number: int,
@@ -1101,22 +1091,56 @@ class Flows:
                          "offset_s": cue["take_offset_s"], "duration": take.get("duration"), "reason": take.get("reason"),
                          "screen": (take.get("screen") or {}).get("level")},
             })
+        if self.history is not None:
+            # the working state this mix was made from: an export of it can always be restored (ADR-0014)
+            others = self.history.documents(work_id)[1]
+            sheet["state"] = self.history.keep(work_id, (work, {**others, part_id: part}))
         st.atomic_write(directory / "cut.json", json.dumps(sheet, ensure_ascii=False, indent=1))
         record = {"id": cut_id, "at": sheet["created_at"], "duration": sheet["duration"], "segments": len(cues), "signature": doc.cut_signature(work, part)}
+        previous: list[dict] = []
 
         def change(target: dict) -> None:
+            previous[:] = (target.get("cuts") or [])[-1:]
             target.setdefault("cuts", []).append(record)
             target["next_cut"] = int(target.get("next_cut") or 1) + 1
             target["status"] = "produced"
 
         self.store.update_part(work_id, part_id, change)
         self.store.log(work_id, "cut.made", {"part": part_id, "cut": cut_id, "duration": sheet["duration"], "segments": len(cues)}, by="system")
+        if previous:
+            self.replace_draft_mix(work_id, part_id, previous[0]["id"], cut_id)
         if job:
             job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes"
                     + (f" and {len(music_record)} stretch{'es' if len(music_record) != 1 else ''} of music." if music_record else "."))
             job.result(cut=cut_id, duration=sheet["duration"])
         self.align_cut(job, work_id, sheet)
         return record
+
+    def draft_mix(self, work_id: str, part_id: str, cut_id: str) -> bool:
+        """A mix nobody keeps: nothing exported from it, no version names it, no running job reads it. Ten slider
+        moves must not leave ten 90 MB mixes behind (ADR-0014); a draft is replaced by the next mix and can be made
+        again in seconds from its takes."""
+        directory = self.store.cut_dir(work_id, part_id, cut_id)
+        if not directory.is_dir() or exported_from(directory):
+            return False
+        if self.history is not None and cut_id in self.history.kept_cuts(work_id, part_id):
+            return False
+        return not any(job.get("cut") == cut_id and job.get("part_id") == part_id for job in self.jobs.active(work_id))
+
+    def replace_draft_mix(self, work_id: str, part_id: str, cut_id: str, newer: str) -> bool:
+        """Retire the mix a new one supersedes, if it is a draft. Nothing else is ever removed automatically."""
+        if cut_id == newer or not self.draft_mix(work_id, part_id, cut_id):
+            return False
+        directory = self.store.cut_dir(work_id, part_id, cut_id)
+        retired = directory.with_name(f".replaced-{cut_id}-{uuid.uuid4().hex[:6]}")
+        try:
+            directory.rename(retired)  # atomic; refused while anything (a player, an export) has one of its files open
+        except OSError:
+            return False
+        self.store.update_part(work_id, part_id, lambda part: part.update({"cuts": [c for c in part.get("cuts") or [] if c["id"] != cut_id]}) and None)
+        shutil.rmtree(retired, ignore_errors=True)
+        self.store.log(work_id, "cut.replaced", {"part": part_id, "cut": cut_id, "by": newer}, by="system")
+        return True
 
     def align_cut(self, job: Job | None, work_id: str, sheet: dict) -> dict:
         """Word times for the cut's takes: each take is aligned once (cached), so later mixes cost nothing. Never
@@ -1130,6 +1154,13 @@ class Flows:
         if job and result["missing"] and not result["aligned"]:
             job.log("Word times are estimated: the Voicebox server cannot align words (restart or update the backend).")
         return result
+
+
+
+def exported_from(directory) -> bool:
+    """Whether anything was exported from a cut (a file in its ``exports`` folder)."""
+    out = directory / "exports"
+    return out.is_dir() and any(path.is_file() for path in out.iterdir())
 
 
 EVENT_DIRECTIONS = {
