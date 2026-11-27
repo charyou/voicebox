@@ -367,6 +367,8 @@ class VoiceboxServerFeatureSet(BaseModel):
     # is registered (installation state: /models/status).
     hybrid_engine: bool = False
     expressive_frames: bool = False
+    # POST /align: word-level forced alignment of a known text (MMS_FA).
+    word_alignment: bool = False
 
 
 class SpeakerSimilarityRequest(BaseModel):
@@ -530,6 +532,25 @@ class TranscriptionResponse(BaseModel):
 
     text: str
     duration: float
+
+
+class AlignedWord(BaseModel):
+    """One word of the given text; times are ``None`` when it has no letters the aligner can read."""
+
+    text: str
+    span: list[int]
+    start: float | None = None
+    end: float | None = None
+    score: float | None = None
+    reliable: bool = False
+
+
+class AlignmentResponse(BaseModel):
+    """Word-level forced alignment of a known text against its audio."""
+
+    model: str
+    duration: float
+    words: list[AlignedWord]
 
 
 class RefinementFlagsModel(BaseModel):

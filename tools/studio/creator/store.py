@@ -5,9 +5,11 @@ Layout under the root (default ``<repo>/data/studio-creator``, override ``VOICEB
     works/<work>/work.json              title, kind, language, bible, characters (cast), part index, settings
     works/<work>/parts/<part>.json      verbatim text, scenes, segments with their takes and picks
     works/<work>/audio/<generation>.wav cached takes (the server's history stays the origin of a take)
+    works/<work>/words/<generation>.json word times of a take (forced alignment, keyed by its spoken text)
     works/<work>/cuts/<part>/<cut>/     one immutable cut: master.wav, cut.json and the exports made from it
     works/<work>/events.jsonl           append-only log of decisions (who changed what, when)
     jobs/<job>.json                     background jobs, so a reload or a restart can show and resume them
+    settings.json                       Studio-wide defaults for every work (video line)
 
 Conventions follow the Lab store: validated ids, atomic writes, one lock, ``revision`` for optimistic concurrency.
 Pure standard library.

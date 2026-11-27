@@ -53,7 +53,13 @@ A pipeline that always wants the newest state reads `latest.json`, then the mani
       "cut_off": true,               // only on a line that the next one interrupts: its end in the audio is earlier than its take's
       "take": {"id": "<generation id>", "engine": "qwen_custom_voice", "instruct": "...", "seed": 123,
                "offset_s": 0.03, "duration": 1.84, "reason": "revise", "screen": "ok",
-               "file": "takes/0028_s0029_picard.wav"}       // present when raw takes were exported
+               "file": "takes/0028_s0029_picard.wav"},      // present when raw takes were exported
+      "words": [                     // when the takes are aligned (server POST /align; ADR-0013): one entry per word of
+        {"text": "I", "start": 91.86, "end": 91.95, "estimated": false},          //   `text`, seconds in the finished audio
+        {"text": "am", "start": 92.02, "end": 92.16, "estimated": false},
+        {"text": "not", "start": 92.2, "end": 92.41, "estimated": true},         // aligner unsure: shared out between
+        {"text": "trying.", "start": 92.45, "end": 93.6, "estimated": false}     //   sure neighbours, never presented as measured
+      ]                              // a word an interruption cut before it was heard: {"text", "start": null, "cut": true}
     }
   ],
   "music": [                         // empty without music (ADR-0011, ADR-0012): one entry per continuous bed
@@ -64,9 +70,9 @@ A pipeline that always wants the newest state reads `latest.json`, then the mani
   "timing": {
     "unit": "seconds",
     "segment_times": "measured (positions in the finished audio)",
-    "caption_times": "estimated inside a segment (shared out by characters)",
-    "word_times": null,
-    "word_times_note": "not provided: no reliable word alignment is available on this installation"
+    "caption_times": "from word times where segments have them, else shared out by characters",
+    "word_times": "forced alignment for 30 of 30 segments",   // null when no take of the cut is aligned
+    "word_times_note": "segments[].words: ..."
   }
 }
 ```
@@ -82,8 +88,9 @@ Guarantees (tested in `backend/tests/test_studio_creator.py`):
 - `take.reason` tells where a take came from: `first`, `update` (a change), `retake`, `revise` (a note),
   `auto-retake` (a failed screen).
 
-Not in the manifest: word timings (no reliable aligner is installed; captions inside a segment are an estimate
-and say so), the assistant's internal prompts, voice reference audio.
+Word times come from forced alignment of each take's spoken text (MMS_FA in the Voicebox server, once per take,
+cached under `works/<work>/words/`); without an aligning server they are absent and captions inside a segment are
+an estimate that says so. Not in the manifest: the assistant's internal prompts, voice reference audio.
 
 ## Rebuilding the mix from raw takes
 

@@ -212,6 +212,20 @@ class Voicebox:
             return None
         return str(payload.get("text") or "")
 
+    def align(self, wav: bytes, text: str) -> dict | None:
+        """When each word of ``text`` is spoken in ``wav`` (server forced alignment), or ``None`` when the server
+        cannot align (an older server, no GPU runtime, a failure): word times are then estimated, never invented."""
+        boundary = f"----voicebox{uuid.uuid4().hex}"
+        parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="text"\r\n\r\n'.encode(), text.encode("utf-8"), b"\r\n",
+                 f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="take.wav"\r\nContent-Type: audio/wav\r\n\r\n'.encode(),
+                 wav, f"\r\n--{boundary}--\r\n".encode()]
+        try:
+            payload, _status = self._request("POST", "/align", data=b"".join(parts), timeout=180,
+                                             headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        except VoiceboxError:
+            return None
+        return payload if isinstance(payload.get("words"), list) else None
+
     def similarity(self, generation_id: str, profile_id: str) -> float | None:
         """Speaker similarity of a take to a saved voice (centred cosine; an automated estimate)."""
         try:

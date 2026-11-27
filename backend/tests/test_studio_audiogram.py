@@ -118,3 +118,13 @@ def test_a_worker_gets_the_spec_as_used_without_derived_fields(audiogram, piece)
     assert spec["cues"][0]["text"] == "Set after loading."
     assert not [key for cue in spec["cues"] for key in cue if key.startswith("_")]
     json.dumps(spec)  # it travels to the worker as a file
+
+
+def test_measured_word_times_replace_the_estimate(audiogram, piece):
+    path, spec = piece
+    spec = {**spec, "cues": [dict(cue) for cue in spec["cues"]]}
+    spec["cues"][0]["words"] = [["Eins", 0.1, 0.3], ["zwei", 0.5, 0.7], ["drei.", 1.0, 1.4]]
+    gram = audiogram.Audiogram(path, spec, "square")
+    assert gram.cues[0]["_words"] == [("Eins", 0.1, 0.3), ("zwei", 0.5, 0.7), ("drei.", 1.0, 1.4)]
+    spec["cues"][0]["words"] = [["Eins", 0.1, 0.3]]  # does not fit the text: the estimate is used
+    assert len(audiogram.Audiogram(path, spec, "square").cues[0]["_words"]) == 3

@@ -21,6 +21,7 @@ from . import mix as mx
 from . import music as mu
 from . import store as st
 from . import text as tx
+from . import words as wd
 from .production import Flows, Job, Jobs
 
 FOLLOW_UP_NOTES = 12  # notes turned into direction by one follow-up job (the rest is simply recorded again)
@@ -901,7 +902,11 @@ class Creator:
     def export(self, work_id: str, part_id: str, payload: dict) -> dict:
         directory = self._cut_dir(work_id, part_id, payload.get("cut"))
         formats = [str(f) for f in (payload.get("formats") or ["mp3"])]
-        files = ex.build(directory, formats, mp3_kbps=int(payload.get("mp3_kbps") or 192), take_audio=lambda take_id: self.take_path(work_id, take_id))
+        sheet = ex.load_cut(directory)
+        if {"srt", "vtt", "manifest", "stems"} & set(formats):  # word times: aligned once per take, then cached
+            wd.ensure(self.store, self.vb, work_id, sheet, lambda take_id: self.take_path(work_id, take_id))
+        files = ex.build(directory, formats, mp3_kbps=int(payload.get("mp3_kbps") or 192), take_audio=lambda take_id: self.take_path(work_id, take_id),
+                         words=wd.cut_words(self.store, work_id, sheet))
         self.store.log(work_id, "export.made", {"part": part_id, "cut": directory.name, "formats": formats})
         return {"files": files, "all": ex.listing(directory), "cut": directory.name, "folder": str(directory / "exports")}
 
@@ -935,7 +940,12 @@ class Creator:
                 job.progress(message=message, done=done, total=total)
 
             job.progress("video", "Preparing the video")
-            made = ex.render_video(directory, fmt, disclosure=disclosure, register_of=mx.register_of, progress=report)
+            sheet = ex.load_cut(directory)
+            aligned = self.flows.align_cut(job, work_id, sheet)
+            words = wd.cut_words(self.store, work_id, sheet)
+            if aligned["missing"]:
+                job.log(f"Word times measured for {len(words)} of {len(sheet['cues'])} passages; the rest are estimated.")
+            made = ex.render_video(directory, fmt, disclosure=disclosure, register_of=mx.register_of, progress=report, words=words)
             job.result(file=made, cut=directory.name)
             job.log(f"Video ready: {made['name']}")
 

@@ -13,7 +13,7 @@ The spec (JSON) is the whole interface; everything except ``cues`` is optional::
      "speakers": {"anna": {"label": "Anna", "color": "#F2B66D", "style": "orb" | "line" | "plain", "shelf": true}},
      "cues": [{"start": 1.2, "end": 5.8, "speaker": "anna", "text": "What is said.",
                "mood": "neutral" | "soft" | "whisper" | "shout" | "sob" | "sniff" | "laugh",
-               "text_start": 2.1, "event": "lacht"}],
+               "text_start": 2.1, "event": "lacht", "words": [["What", 1.25, 1.5], ["is", 1.55, 1.7], ["said.", 1.75, 2.3]]}],
      "counters": [{"label": "ELAPSED", "start": 11.7, "end": 90.0}]}
 
 What it draws: one stage. A speaker with style ``orb`` is a ring of light whose outline is the live
@@ -22,7 +22,8 @@ spectrum of the voice; ``line`` is a row of bars (a person in the room next to v
 ring, a shout a jagged hot one, crying trembles and sags). Captions appear in short chunks and light up
 word by word; word times are estimated from the cue's energy (no forced alignment needed).
 ``text_start`` says where speech begins inside a cue that starts with a non-verbal event, and ``event``
-labels that event. Speakers wait on a shelf at the top; the active one is lit.
+labels that event. ``words`` (one entry per word of ``text``) replaces the estimate with measured times.
+Speakers wait on a shelf at the top; the active one is lit.
 
 Formats: ``short`` (1080x1920; the lowest fifth stays free for a platform's own controls),
 ``landscape`` (1920x1080; stage left, captions right) and ``square``.
@@ -147,6 +148,9 @@ def word_times(cue: dict, feats: dict, sr: int) -> list[tuple[str, float, float]
     words = cue.get("text", "").split()
     if not words:
         return []
+    given = cue.get("words")  # measured word times ([text, start, end] per word of the text), e.g. forced alignment
+    if isinstance(given, list) and len(given) == len(words):
+        return [(word, float(item[1]), float(item[2])) for word, item in zip(words, given, strict=True)]
     start = cue.get("text_start", cue["start"])
     a, b = int(start * sr), int(cue["end"] * sr)
     piece = np.abs(feats["mono"][a:b])

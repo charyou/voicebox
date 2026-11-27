@@ -43,12 +43,13 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | `llm.py` | assistant access: ChatGPT session or an OpenAI-compatible API with a stored key; tolerant JSON with one repair round; call log |
 | `director.py` | prompts and validation: `understand`, `direct`, cast, write, revise; evidence and reading-form checks; name matching |
 | `document.py` | annotated atoms → segments; cast additions; rendering paths per voice; route + fingerprint → derived state; splits, merges, plans; the part view |
-| `voicebox.py` | HTTP client for the server (batches, history, audio, transcription, similarity, design drafts, keep voice) |
+| `voicebox.py` | HTTP client for the server (batches, history, audio, transcription, word alignment, similarity, design drafts, keep voice) |
 | `screen.py` | take measures and verdicts with reasons; ranking |
 | `mix.py` | montage: trim, level, gaps, stage-direction pauses, scene tempo, entries (latch, overlap, interrupt, together), loudness, limiter; cue sheet |
 | `music.py` | tracks of a work, the score of a part (sections, themes, mix; the first cue format is read too), quick layouts, the music director's prompt and generator guide, beds (one per run of sections with the same theme: loop, fades, crossfades, ducking, section levels) and the stereo master |
 | `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut; the expressive method (`_render_expressive`, `expressive_donor`) |
-| `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP; video through `tools/studio/audiogram.py` |
+| `words.py` | word times: the server's forced alignment of each take (`POST /align`, cached in `works/<w>/words/`), moved onto a cut's timeline; unsure words estimated and marked (ADR-0013) |
+| `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP (word times where aligned); video through `tools/studio/audiogram.py` (`docs/creator/video.md`) |
 | `service.py` | the operations behind the routes (the same ones the UI uses) |
 
 ## Routes (`/studio-control/creator/…`, token-protected loopback companion)
@@ -82,6 +83,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses) |
 | `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
+| `GET …/parts/<p>/cuts` | every mix of the part, newest first, with the files exported from each |
 | `POST …/parts/<p>/export` `{formats, mp3_kbps?, cut?}` · `video` `{format, cut?, disclosure?}` | build exports · render a video (job; drawn by several processes, cancellable). Both default to the newest cut; `cut` exports an earlier one. The video line is `disclosure`, else the work's `settings.disclosure`, else the Studio-wide `video_line` |
 | `GET works/<w>/takes/<generation>.wav` | a take's audio |
 

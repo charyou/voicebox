@@ -103,3 +103,37 @@ async def transcribe_audio(
         Path(tmp_path).unlink(missing_ok=True)
         if stt_path != tmp_path:
             Path(stt_path).unlink(missing_ok=True)
+
+
+@router.post("/align", response_model=models.AlignmentResponse)
+async def align_words(
+    file: UploadFile = File(...),
+    text: str = Form(...),
+):
+    """When each word of ``text`` is spoken in the audio (forced alignment, fork extension).
+
+    Runs in the single inference slot, so it never overlaps a TTS render on the device.
+    """
+    from ..services import alignment
+    from ..services.task_queue import generation_slot
+    from ..utils.audio import load_audio
+
+    uploaded_ext = Path(file.filename or "").suffix.lower()
+    suffix = uploaded_ext if uploaded_ext in ALLOWED_AUDIO_EXTS else ".wav"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        while chunk := await file.read(UPLOAD_CHUNK_SIZE):
+            tmp.write(chunk)
+        tmp_path = tmp.name
+    try:
+        audio, sr = await asyncio.to_thread(load_audio, tmp_path, alignment.SAMPLE_RATE)
+        async with generation_slot("align"):
+            result = await asyncio.to_thread(alignment.align, audio, sr, text)
+        return models.AlignmentResponse(**result)
+    except ValueError as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)

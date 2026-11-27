@@ -27,6 +27,7 @@ from . import music as mu
 from . import screen as sc
 from . import store as st
 from . import text as tx
+from . import words as wd
 from .voicebox import VoiceboxError
 
 MAX_ROWS_PER_REQUEST = 24
@@ -1114,7 +1115,21 @@ class Flows:
             job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes"
                     + (f" and {len(music_record)} stretch{'es' if len(music_record) != 1 else ''} of music." if music_record else "."))
             job.result(cut=cut_id, duration=sheet["duration"])
+        self.align_cut(job, work_id, sheet)
         return record
+
+    def align_cut(self, job: Job | None, work_id: str, sheet: dict) -> dict:
+        """Word times for the cut's takes: each take is aligned once (cached), so later mixes cost nothing. Never
+        fails a mix; without the server's aligner word times stay estimated and say so."""
+        def progress(done: int, total: int) -> None:
+            if job:
+                job.check()
+                job.progress(message=f"Finding word times: take {done + 1} of {total}")
+
+        result = wd.ensure(self.store, self.vb, work_id, sheet, lambda take_id: self.store.audio_path(work_id, take_id), progress)
+        if job and result["missing"] and not result["aligned"]:
+            job.log("Word times are estimated: the Voicebox server cannot align words (restart or update the backend).")
+        return result
 
 
 EVENT_DIRECTIONS = {

@@ -31,7 +31,7 @@ def _package():
         sys.modules[name] = module
         spec.loader.exec_module(module)
     return {part: importlib.import_module(f"{name}.{part}") for part in
-            ("text", "store", "document", "director", "screen", "mix", "exports", "service", "production", "llm", "voicebox", "intake", "music")}
+            ("text", "store", "document", "director", "screen", "mix", "exports", "service", "production", "llm", "voicebox", "intake", "music", "words")}
 
 
 C = _package()
@@ -77,6 +77,8 @@ class FakeVoicebox:
                         "label": "Laugh", "voice_profile_id": "v-de"}]
         self.broken: set[str] = set()
         self.counter = 0
+        self.aligns = True  # the server can align words
+        self.aligned = 0
 
     def healthy(self):
         return True
@@ -150,6 +152,17 @@ class FakeVoicebox:
             if speech(record["text"], silent=record["silent"], tone=record["tone"]) == wav:
                 return "" if record["silent"] else record["text"]
         return ""
+
+    def align(self, wav, text):
+        """Forced alignment stand-in: the fake take speaks 15 characters per second after a 0.2 s lead."""
+        if not self.aligns:
+            return None
+        self.aligned += 1
+        words, cursor = [], 0.2
+        for word in text.split():
+            words.append({"text": word, "start": round(cursor, 3), "end": round(cursor + len(word) / 15.0, 3), "score": 0.95, "reliable": True})
+            cursor += (len(word) + 1) / 15.0
+        return {"model": "fake_fa", "duration": cursor, "words": words}
 
     def similarity(self, generation_id, profile_id):
         return 0.8
@@ -612,7 +625,7 @@ def test_exports_describe_exactly_the_audio_they_come_with(creator):
     assert abs(duration - manifest["cut"]["duration"]) < 0.01
     assert manifest["segments"][-1]["end"] < duration
     assert all(seg["text"] == part["text"][seg["source_span"][0]: seg["source_span"][1]] for seg in manifest["segments"])
-    assert manifest["timing"]["word_times"] is None
+    assert manifest["timing"]["word_times"] == f"forced alignment for {len(manifest['segments'])} of {len(manifest['segments'])} segments"
     with zipfile.ZipFile(folder / kinds["stems"]["name"]) as archive:
         names = set(archive.namelist())
     assert {"production.json", "master.wav", "README.txt"} <= names
@@ -1321,3 +1334,76 @@ def test_score_sections_cover_the_part_and_older_scores_are_read():
     up = mu.upsample(np.sin(np.arange(2400) / 10).astype(np.float32), 24000)
     assert len(up) == 4800
     assert abs(float(np.max(np.abs(up[200:-200]))) - 1.0) < 0.05
+
+
+# ── word times ───────────────────────────────────────────────────────────
+
+wd = C["words"]
+
+
+def _cue(text, start=10.0, end=12.0, offset=0.05, spoken=None):
+    return {"segment": "s1", "text": text, "spoken": spoken or text, "start": start, "end": end, "take": {"id": "t1", "offset_s": offset}}
+
+
+def _doc(*words):
+    return {"words": [{"text": w, "start": a, "end": b, "reliable": ok} for w, a, b, ok in words]}
+
+
+def test_word_times_move_onto_the_cut_and_unsure_words_are_estimated():
+    words = wd.cue_words(_cue("Eins zwei drei vier."), _doc(("Eins", 0.25, 0.5, True), ("zwei", 0.6, 0.8, False),
+                                                              ("drei", None, None, False), ("vier.", 1.25, 1.6, True)))
+    assert [w["text"] for w in words] == ["Eins", "zwei", "drei", "vier."]
+    assert words[0] == {"text": "Eins", "start": 10.2, "end": 10.45, "estimated": False}  # 10.0 + 0.25 - 0.05
+    assert words[3]["start"] == 11.2
+    assert not words[3]["estimated"]
+    assert words[1]["estimated"]  # unsure ...
+    assert words[2]["estimated"]  # ... and unplaced: shared out between sure neighbours
+    assert 10.45 <= words[1]["start"] < words[1]["end"] <= words[2]["start"] < words[2]["end"] <= 11.2
+
+
+def test_an_interruption_cuts_words_that_were_never_heard():
+    words = wd.cue_words(_cue("Ich wollte gerade sagen", end=11.0, offset=0.0),
+                         _doc(("Ich", 0.1, 0.3, True), ("wollte", 0.35, 0.7, True), ("gerade", 0.8, 1.2, True), ("sagen", 1.3, 1.7, True)))
+    assert [w.get("cut", False) for w in words] == [False, False, False, True]  # "gerade" begins before the cut
+    assert words[2]["end"] == 11.0  # ... and is heard only up to it
+    assert words[3]["start"] is None
+
+
+def test_words_spoken_differently_from_the_caption_are_matched_or_estimated():
+    words = wd.cue_words(_cue("Es ist 3 Uhr.", spoken="Es ist drei Uhr."),
+                         _doc(("Es", 0.1, 0.2, True), ("ist", 0.25, 0.4, True), ("drei", 0.45, 0.8, True), ("Uhr.", 0.85, 1.1, True)))
+    assert [w["text"] for w in words] == ["Es", "ist", "3", "Uhr."]
+    assert words[2]["estimated"]
+    assert not words[3]["estimated"]
+    assert words[1]["end"] <= words[2]["start"] < words[2]["end"] <= words[3]["start"]
+
+
+def test_a_mix_aligns_each_take_once_and_exports_use_the_word_times(creator):
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    first = creator.vb.aligned
+    assert first > 0
+    assert list((creator.store.work_dir(work_id) / "words").glob("*.json"))
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    result = creator.export(work_id, part_id, {"formats": ["manifest", "srt"]})
+    assert creator.vb.aligned == first  # cached per take: another mix and an export align nothing again
+    folder = Path(result["folder"])
+    manifest = json.loads((folder / next(f["name"] for f in result["files"] if f["kind"] == "manifest")).read_text(encoding="utf-8"))
+    assert manifest["timing"]["word_times"].startswith("forced alignment for")
+    segment = next(seg for seg in manifest["segments"] if seg.get("words"))
+    assert [w["text"] for w in segment["words"]] == segment["text"].split()
+    assert segment["start"] <= segment["words"][0]["start"] < segment["words"][-1]["end"] <= segment["end"] + 1e-6
+    srt = (folder / next(f["name"] for f in result["files"] if f["kind"] == "srt")).read_text(encoding="utf-8")
+    assert srt.startswith("1\n00:00:00,")
+
+
+def test_without_the_aligner_word_times_stay_estimated_and_say_so(creator):
+    creator.vb.aligns = False
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    job = wait_for(creator, made["job"])
+    result = creator.export(made["work_id"], made["part_id"], {"formats": ["manifest"]})
+    manifest = json.loads((Path(result["folder"]) / result["files"][0]["name"]).read_text(encoding="utf-8"))
+    assert manifest["timing"]["word_times"] is None
+    assert not any("words" in seg for seg in manifest["segments"])
+    assert any("Word times are estimated" in entry["message"] for entry in job["log"])
