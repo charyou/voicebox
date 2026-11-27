@@ -20,12 +20,21 @@ Branch `feature/creator-expressive-engine`. Studio companion + UI only.
 - Video jobs no longer lock the part in the UI.
 - Export tab: version select over all mixes (newest by default), earlier mixes' files grouped by mix, exports and
   videos from an earlier mix; `GET …/parts/<p>/cuts`.
+- E2E fixes: concat list moved to the temp folder (Windows MAX_PATH), SRT sidecar written before the render, only a
+  finished video is moved into place.
+- Word times: server `POST /align` (MMS_FA), Creator `words.py` (per-take cache, cut mapping, honest estimates),
+  used by video, SRT/VTT and the manifest (ADR-0013, L-2026-11-63).
+- Research: renderer prototypes and concurrency with TTS (L-2026-11-64); concepts `docs/creator/versions.md`,
+  `docs/creator/video.md`.
 
 ### Files
 
 `tools/studio/audiogram.py`, `tools/studio/creator/{exports,service,store,music}.py`, `tools/studio/app.py`,
 `app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`, `backend/tests/test_studio_{audiogram,creator}.py`,
-`tools/studio/CREATOR.md`, `LEARNINGS.md`, `HANDSOFF.md`.
+`tools/studio/CREATOR.md`, `LEARNINGS.md`, `HANDSOFF.md`; then `backend/services/alignment.py`, `backend/models.py`,
+`backend/routes/{transcription,studio}.py`, `tools/studio/creator/{words,voicebox,production}.py`,
+`backend/tests/test_alignment.py`, `docs/adr/0013-word-times-forced-alignment.md`, `docs/creator/{export-format,versions,video}.md`,
+`ARCHITECTURE.md`, `COMPATIBILITY-LEDGER.md`.
 
 ## Session 27 — 2026-11-26 — Creator after first use: lively tellings, untidy imports, dialogue timing, music
 

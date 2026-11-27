@@ -2016,6 +2016,61 @@ ring itself is untouched: computing it only in a band around the rings, or on th
 
 **Status.** implemented · technically tested · measured (CPU, not ROCm).
 
+## L-2026-11-63 · Word times: forced alignment puts every pause between words; the energy estimate put 71 of 74 inside one
+
+**Finding.** The owner saw the lit word run ahead of or behind the voice in Creator videos. The video renderer
+estimated word times from the energy inside a passage. On 56 real takes (262 s; German *Eine Stadt lang*, *Nicht
+stumm*; English *A Mad Tea-Party*, *The Bill*) with MMS_FA forced alignment (torchaudio 2.9.1, ROCm 7.2.1 venv,
+RX 9070 XT): of 74 clear pauses inside takes (>= 150 ms, 40 dB below the take's loud level) the estimate placed a
+word across 71, forced alignment across 0; a word boundary fell inside the pause for 59 % (estimate 4 %), otherwise
+46 ms away (estimate 118 ms). 7 of 674 words scored below 0.25 (p5 0.61, median 0.99).
+
+**Robustness.** A sentence in the text that was never spoken: its words and their neighbours score low (8 flagged in
+German and English). A sentence spoken but missing from the text is *not* flagged by the score: it is swallowed by
+a neighbouring word (a two-letter word became 2.1 s long; as spoken p95 is 0.07 s per character) — hence the
+length rule (longer than 0.45 s + 0.12 s per letter is unreliable).
+
+**Cost.** GPU 0.28 s per take median (54 ms per audio second), first call after start 3-5 s (MIOpen); in the served
+path 30 takes including model load about 60 s once, then cached per take. **Negative:** CPU inference in the
+Windows ROCm torch wheel took 61 s for 14 s of audio (the wheel's CPU path is not usable for wav2vec2): the aligner
+runs on the GPU inside the inference slot. Visual check: in the aligned video the word is white 120 ms before its
+measured start and lit 60 ms after.
+
+**Status.** implemented (ADR-0013) · technically tested · measured on ROCm · one aligned video rendered, not yet
+judged by the owner. Proxies, not ground truth: no hand-labelled word times exist.
+
+## L-2026-11-64 · Video renderer research: fused CPU 2.6x, GPU stage 70x on the ring; the CPU-bound renderer halves TTS meanwhile
+
+**Question.** How would one render the Creator video today, allowing approximation instead of pixel parity?
+Isolated prototypes against the product renderer (numpy + Pillow, 8 worker processes), one real cut (3:16, short
+1080x1920), full exports with sound. Machine: Ryzen 7 5800X3D 8C/16T, RX 9070 XT, Windows 11, ffmpeg 8.1.
+
+| Renderer | Per frame | Full export | Picture vs product |
+|---|---|---|---|
+| numpy (product), 8 processes | 109 ms | 197 s (1.00x) | - |
+| fused numba kernel (one pass, only where light can be, straight to 8 bit), 8 processes | 42 ms | 75 s (0.38x) | max 1/255 |
+| numba + glow at half resolution | 43 ms | - | 61 dB; **no gain** |
+| OpenGL fragment shader (moderngl 5.12), 1 process | 19 ms; ring + readback 1.3 ms | 133 s x264, 124 s AMF | 51 dB, max 21/255 on 0.001 % of pixels |
+| OpenGL, 4 processes | - | 66 s x264, **53 s AMF (0.27x)** | as above |
+
+Breakdown after fusion (numba): ring 24 ms, waveform strip 5, chrome 3, captions 1, copies 7. With the shader the
+ring is 1.3 ms and **2D compositing in Pillow and buffer copies (about 16 ms) become the whole cost**. AMD AMF H.264
+matched x264 CRF 19 (40.5 vs 40.8 dB PSNR against lossless) with 35 % smaller files.
+
+**Concurrency with TTS** (scratch server on the same GPU, VoiceDesign B2, four German sentences; one observation
+each, so unattributed): TTS alone 1.15-1.49 s per audio second (two runs); during the shader render (1 process)
+1.64; during the product renderer (8 CPU processes, below-normal priority) 2.92. The shader render itself was not
+slowed (45.8 s vs 50.3 s alone) and its file was byte-identical. No errors, no driver events noticed. Hypothesis:
+Qwen decoding is host-launch bound (invariant 7), so CPU saturation, not GPU sharing, is what slows TTS.
+
+**Recommendation.** (1) Numba fused stage as optimized path with numpy fallback: safe, identical picture, 2.6x.
+(2) For a video product line: GPU stage in one process with cached caption layers and AMF, which also leaves the
+CPU to TTS and makes interactive preview possible. (3) Not worth it: half-resolution glow on the CPU, native
+CPU code for the ring. Meanwhile, consider fewer video workers while a render (TTS) job runs.
+
+**Status.** experimental (prototypes in `tools/studio/research/video_lab`, not imported by the product) · measured · the product
+renderer is unchanged.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

@@ -17,17 +17,34 @@
 - **Earlier mixes** are reachable in the Export tab (version select, newest by default; *Files from earlier
   mixes* grouped by mix); exports and videos can be made from an earlier mix (`cut` on `export`/`video`,
   `GET …/parts/<p>/cuts`).
-- Not done: restoring an earlier working state of a part (proposed design in the session reply: a part snapshot
-  stored with each cut, restore as a new revision); cut retention (2.8 GB of cuts, many seconds apart after music
-  edits); video templates. Browser-checked: own line on/off with reload, earlier mix select, and end to end on a
+- **Word times by forced alignment** (ADR-0013, L-2026-11-63): server `POST /align` (MMS_FA on the GPU inside the
+  inference slot, capability `word_alignment`, model 1.2 GB in the torch cache since 2026-11-27), Creator
+  `creator/words.py` caches per take (`works/<w>/words/`) and maps onto cuts; a mix aligns its takes, video and
+  subtitle exports use the words; unsure words are estimated and marked. **The owner's running backend predates the
+  route: restart it** (Studio supervisor) or word times stay estimated, as before.
+- **Concepts, not built:** version history (`docs/creator/versions.md`: one history per part, bursts folded, names
+  and pins, restore as a new revision with a "before restoring" version, draft audio freed only on request after a
+  re-mix determinism test; no automatic deletion), video architecture and growth path (`docs/creator/video.md`).
+- **Renderer research** (L-2026-11-64, experimental, prototypes in `tools/studio/research/`): fused numba 2.6x per frame with an
+  identical picture; OpenGL shader ring 1.3 ms, 4 processes + AMF export 0.27x real time; the product's 8 CPU
+  workers roughly halved TTS throughput in one concurrency run. Recommended next: numba stage with numpy fallback.
+- Not done: restore, retention, templates, the numba path (owner decides). Browser-checked: own line on/off with reload, earlier mix select, and end to end on a
   copy of a real work (`data/studio-creator-e2e`, real path lengths): a landscape video of mix c027 rendered from
   the Export tab (3:47 for 3:16 audio while a new mix c028 was made from the Music tab; 5898/5898 frames, AAC,
   metadata, line on screen) landed in c027's exports; every Music control stayed enabled. The E2E run found two
   defects, both fixed: the concat list beside the target hit Windows MAX_PATH (now in the temp folder), and a
   failing SRT sidecar after the render cost the finished video (the sidecar is now written first; the video is
   made in the temp folder and only a finished file is moved into place, so a failed re-render keeps the old one).
-- **Exact next action:** the owner renders one video from the UI and listens/looks; then decide cut retention and
-  the state snapshot.
+- E2E for word times on the copy: a short video of mix c028 with all 30 takes aligned through a scratch server on
+  port 17494 (`data/studio-creator-e2e/.../c028/exports/*_c028_short.mp4`; 6 of 382 words estimated); compare with
+  the owner's own `c025_short.mp4` (energy estimate). The copy (about 1 GB on G:) can be deleted.
+- Checks: 56 Studio and alignment tests, `test_studio_api.py` (17), Ruff on touched code, typecheck, 52 contract tests;
+  broad backend suite 399 passed, 7 skipped; 3 failures of which 1 was this change's capability contract (fixed) and 2
+  are environment-bound and older (`test_progress.py` imports `utils` without the package path; `test_no_amd_via_wmi`
+  finds the real AMD GPU); `test_profile_duplicate_names.py` fails to collect on the base too; vendored tests under
+  `backend/tests/results/` were excluded.
+- **Exact next action:** restart the backend, then the owner watches the aligned video (or renders one) and decides:
+  numba render path now?, version history step 1 (snapshot with each cut)?
 
 **Later the same day (after the owner's feedback):**
 - **The owner listened** to `creator-telling-lively`: the first minute and 5 of 8 passages went to *lively*,
