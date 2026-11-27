@@ -28,11 +28,12 @@ from typing import Any
 from . import mix as mx
 
 MASTER_RATE = 48000
-MIX_LEVELS = {"low": -21.0, "medium": -17.0, "high": -13.0}  # active level of a bed under speech, relative to the speech
+MIX_LEVELS = {"low": -19.0, "medium": -15.0, "high": -11.0}  # active level of a bed under speech, relative to the speech
+# (owner 2026-11-27: -15 dB is the usual hand setting; -17 sat too low. A stored score keeps its own level_db.)
 LEVELS = MIX_LEVELS
 SECTION_LEVELS = {"quieter": -4.0, "normal": 0.0, "louder": 4.0}  # a section relative to the part's level
 MAX_SECTIONS = 24
-DEFAULTS = {"level_db": -17.0, "fade_in_s": 2.5, "fade_out_s": 3.5, "lead_in_s": 0.0, "tail_s": 0.0, "offset_s": 0.0, "duck": True}
+DEFAULTS = {"level_db": -15.0, "fade_in_s": 2.5, "fade_out_s": 3.5, "lead_in_s": 0.0, "tail_s": 0.0, "offset_s": 0.0, "duck": True}
 SWELL_DB = 7.0           # how much a ducked bed rises where nobody speaks
 SWELL_MIN_GAP_S = 1.2    # shorter gaps stay ducked: no pumping between sentences
 LOOP_CROSSFADE_S = 2.0

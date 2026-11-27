@@ -61,6 +61,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET version`, `GET overview` | handshake (features, ffmpeg) · works, assistant state, running jobs |
 | `GET/POST assistant` | provider status · settings (`provider`, `models`, `api: {base_url, model, api_key}`) |
 | `GET voices` | saved voices usable in a production, with where they are cast |
+| `GET/PATCH settings` | Studio-wide defaults for every work: `video_line` (the small print in a video; `{date}`, `{work}`, `{part}` are filled in) |
 | `POST create` | `{text | premise, title?, kind?, language?, minutes?, note?, auto}` → new work + part + pipeline job |
 | `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible, settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`) · soft delete |
 | `POST works/<w>/parts` | add a chapter or episode (same body as `create`) |
@@ -81,7 +82,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses) |
 | `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
-| `POST …/parts/<p>/export` `{formats, mp3_kbps?}` · `video` `{format, disclosure?}` | build exports · render a video (job) |
+| `POST …/parts/<p>/export` `{formats, mp3_kbps?, cut?}` · `video` `{format, cut?, disclosure?}` | build exports · render a video (job; drawn by several processes, cancellable). Both default to the newest cut; `cut` exports an earlier one. The video line is `disclosure`, else the work's `settings.disclosure`, else the Studio-wide `video_line` |
 | `GET works/<w>/takes/<generation>.wav` | a take's audio |
 
 ## How quality is protected
@@ -142,7 +143,7 @@ research events once). Without them every event falls back to directed speech.
   imported for a theme also `prompt`, `concept`, `theme_name`, `made_for`). `part.score`: `idea`; `sections` (`id`,
   `from` — a section lasts until the next begins —, `title`, `function`, `mood`, `music`, `theme`, `level`
   quieter/normal/louder = −4/0/+4 dB, `lead_in_s` music alone before, `tail_s` after, `fade_s`); `themes` (`id`,
-  `name`, `concept`, `prompt`, `track`, `offset_s`, `level` quieter/normal/louder on top of the part's level); `mix` (`duck`, `level_db` low −21 / medium −17 / high −13 relative
+  `name`, `concept`, `prompt`, `track`, `offset_s`, `level` quieter/normal/louder on top of the part's level); `mix` (`duck`, `level_db` low −19 / medium −15 / high −11 relative
   to the speech, `swell_db` 7); `proposed` (the director's assignment). `part.score_previous` for *Previous idea*. The
   view adds `to` and `seconds` to sections and `sections` and `seconds` (how long its music has to run) to themes.
   Consecutive sections with the same theme are one bed; a theme without a track changes nothing in the mix.

@@ -6,6 +6,27 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 28 — 2026-11-27 — Creator exports: faster video, own video line, earlier mixes
+
+Branch `feature/creator-expressive-engine`. Studio companion + UI only.
+
+### Changes
+
+- Video rendering split into drawing and encoding; parallel worker processes with per-frame seeded noise, silent
+  segments joined without re-encoding, sound added once, metadata (title, album, AI note); cancellable, eager
+  fallback (L-2026-11-62).
+- Video line: Studio-wide default template (`creator/settings`), per-work override, `{date}` `{work}` `{part}`.
+- Music level default -15 dB (low -19, high -11).
+- Video jobs no longer lock the part in the UI.
+- Export tab: version select over all mixes (newest by default), earlier mixes' files grouped by mix, exports and
+  videos from an earlier mix; `GET …/parts/<p>/cuts`.
+
+### Files
+
+`tools/studio/audiogram.py`, `tools/studio/creator/{exports,service,store,music}.py`, `tools/studio/app.py`,
+`app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`, `backend/tests/test_studio_{audiogram,creator}.py`,
+`tools/studio/CREATOR.md`, `LEARNINGS.md`, `HANDSOFF.md`.
+
 ## Session 27 — 2026-11-26 — Creator after first use: lively tellings, untidy imports, dialogue timing, music
 
 Branch `feature/creator-expressive-engine`. Studio product code only (companion + UI); no server, engine or

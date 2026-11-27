@@ -4,6 +4,31 @@
 
 **Read this block first; the session-26 blocks below still describe the Creator as a whole.**
 
+**Session 28 (2026-11-27), owner's export notes:**
+- **Music level** default (medium) is now -15 dB under the speech (low -19, high -11; was -17/-21/-13). Stored
+  scores keep their own level. The owner had set -16 and -12 by hand.
+- **Video line** is a template (`{date}` short in the work's language, `{work}`, `{part}`): Studio-wide default in
+  `data/studio-creator/settings.json` (`GET/PATCH creator/settings`; this installation: `Voicebox Studio · {date} ·
+  @charyou`), a work's own line wins (*Own line for this work*). Every MP3 and MP4 keeps the machine-readable note
+  that the voices are AI-generated.
+- **Video rendering** in parallel worker processes: 3.4-3.8x faster, a 3:17 short in about real time (L-2026-11-62).
+  Cancellable (*Stop*), progress in percent.
+- **A video no longer locks the part**: it reads an immutable cut, so editing continues (a change makes a new cut).
+- **Earlier mixes** are reachable in the Export tab (version select, newest by default; *Files from earlier
+  mixes* grouped by mix); exports and videos can be made from an earlier mix (`cut` on `export`/`video`,
+  `GET …/parts/<p>/cuts`).
+- Not done: restoring an earlier working state of a part (proposed design in the session reply: a part snapshot
+  stored with each cut, restore as a new revision); cut retention (2.8 GB of cuts, many seconds apart after music
+  edits); video templates. Browser-checked: own line on/off with reload, earlier mix select, and end to end on a
+  copy of a real work (`data/studio-creator-e2e`, real path lengths): a landscape video of mix c027 rendered from
+  the Export tab (3:47 for 3:16 audio while a new mix c028 was made from the Music tab; 5898/5898 frames, AAC,
+  metadata, line on screen) landed in c027's exports; every Music control stayed enabled. The E2E run found two
+  defects, both fixed: the concat list beside the target hit Windows MAX_PATH (now in the temp folder), and a
+  failing SRT sidecar after the render cost the finished video (the sidecar is now written first; the video is
+  made in the temp folder and only a finished file is moved into place, so a failed re-render keeps the old one).
+- **Exact next action:** the owner renders one video from the UI and listens/looks; then decide cut retention and
+  the state snapshot.
+
 **Later the same day (after the owner's feedback):**
 - **The owner listened** to `creator-telling-lively`: the first minute and 5 of 8 passages went to *lively*,
   verdict "promising — definitely better, partly a bit overdone"; losses were short factual sentences whose

@@ -111,6 +111,31 @@ export interface CutRecord {
   segments: number;
 }
 
+export interface CutWithFiles extends CutRecord {
+  files: ExportFile[];
+}
+
+export interface CreatorSettings {
+  settings: { video_line: string };
+  builtin: { video_line: string };
+}
+
+/** Jobs that only read a finished, immutable cut (a video): the part stays editable while they run, and a change
+ * makes a new cut instead of touching the one being rendered. */
+export const JOBS_READING_A_CUT = new Set(['video']);
+
+/** The video line as the companion fills it in (exports.video_line): {date} short in the work's language. */
+export function videoLinePreview(template: string, at: string, language: string, work: string, part: string): string {
+  const date = new Date(at);
+  const two = (value: number) => String(value).padStart(2, '0');
+  const short = language === 'de'
+    ? `${two(date.getDate())}.${two(date.getMonth() + 1)}.${two(date.getFullYear() % 100)}`
+    : language === 'en'
+      ? `${two(date.getDate())} ${date.toLocaleString('en', { month: 'short' })} ${date.getFullYear()}`
+      : `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+  return template.split('{date}').join(short).split('{work}').join(work).split('{part}').join(part).trim();
+}
+
 export interface PartCounts {
   spoken: number;
   ok: number;
@@ -536,11 +561,18 @@ export const creatorApi = {
   splitSegment: (work: string, part: string, segment: string, offset: number) =>
     call<{ part: Part }>(`${partPath(work, part)}/segments/${enc(segment)}/split`, 'POST', { offset }),
   mergeSegment: (work: string, part: string, segment: string) => call<{ part: Part }>(`${partPath(work, part)}/segments/${enc(segment)}/merge`, 'POST', {}),
+  /** Every mix of the part, newest first, with the files exported from each. */
+  cuts: (work: string, part: string) => call<{ cuts: CutWithFiles[] }>(`${partPath(work, part)}/cuts`),
   cut: (work: string, part: string, cut = 'latest') => call<{ cut: CueSheet; files: ExportFile[]; folder: string }>(`${partPath(work, part)}/cuts/${enc(cut)}`),
-  exportFiles: (work: string, part: string, formats: string[], mp3Kbps = 192) =>
-    call<{ files: ExportFile[]; all: ExportFile[]; cut: string; folder: string }>(`${partPath(work, part)}/export`, 'POST', { formats, mp3_kbps: mp3Kbps }),
-  exportVideo: (work: string, part: string, format: string, disclosure: string) =>
-    call<{ job: CreatorJob }>(`${partPath(work, part)}/video`, 'POST', { format, disclosure }),
+  exportFiles: (work: string, part: string, formats: string[], mp3Kbps = 192, cut?: string) =>
+    call<{ files: ExportFile[]; all: ExportFile[]; cut: string; folder: string }>(`${partPath(work, part)}/export`, 'POST', { formats, mp3_kbps: mp3Kbps, cut }),
+  /** Render a video of a mix (the newest by default). Without `disclosure` the companion uses the work's own line,
+   * else the Studio-wide default. */
+  exportVideo: (work: string, part: string, format: string, cut?: string) =>
+    call<{ job: CreatorJob }>(`${partPath(work, part)}/video`, 'POST', { format, cut }),
+  /** Studio-wide defaults for every work (`video_line`: the small print in a video; {date}, {work}, {part}). */
+  settings: () => call<CreatorSettings>('/settings'),
+  updateSettings: (patch: Partial<CreatorSettings['settings']>) => call<CreatorSettings>('/settings', 'PATCH', patch),
 };
 
 export const musicUrl = (work: string, track: string) => `${BASE}${workPath(work)}/music/${enc(track)}/audio`;
@@ -733,7 +765,7 @@ export function intakeSummary(record: Pick<IntakeRecord, 'summary'>): string {
 }
 
 /** The music's level under the voices, as the companion names it (music.MIX_LEVELS). */
-export const MIX_LEVELS: Array<[number, string]> = [[-21, 'Low'], [-17, 'Medium'], [-13, 'High']];
+export const MIX_LEVELS: Array<[number, string]> = [[-19, 'Low'], [-15, 'Medium'], [-11, 'High']];
 export const SECTION_LEVEL_LABELS: Record<SectionLevel, string> = { quieter: 'quieter', normal: 'normal', louder: 'louder' };
 
 export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };

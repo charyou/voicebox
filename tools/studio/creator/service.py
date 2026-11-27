@@ -883,6 +883,17 @@ class Creator:
             raise st.CreatorError("This file does not exist.", 404)
         return path
 
+    def cuts(self, work_id: str, part_id: str) -> dict:
+        """Every mix of the part, newest first, with the files exported from it (a mix is immutable; a change makes a
+        new one, so this is the part's version history as far as audio goes)."""
+        part = self.store.part(work_id, part_id)
+        out = []
+        for record in reversed(part.get("cuts") or []):
+            directory = self.store.cut_dir(work_id, part_id, record["id"])
+            if directory.is_dir():
+                out.append({**{k: v for k, v in record.items() if k != "signature"}, "files": ex.listing(directory)})
+        return {"cuts": out}
+
     def cut(self, work_id: str, part_id: str, cut_id: str | None = None) -> dict:
         directory = self._cut_dir(work_id, part_id, None if cut_id == "latest" else cut_id)
         return {"cut": ex.load_cut(directory), "files": ex.listing(directory), "folder": str(directory)}
@@ -894,15 +905,37 @@ class Creator:
         self.store.log(work_id, "export.made", {"part": part_id, "cut": directory.name, "formats": formats})
         return {"files": files, "all": ex.listing(directory), "cut": directory.name, "folder": str(directory / "exports")}
 
+    # ── Studio-wide defaults ─────────────────────────────────────────────
+    def settings(self) -> dict:
+        """Defaults for every work. ``video_line`` is the small print on screen (``{date}``, ``{work}``, ``{part}``)."""
+        stored = self.store.settings()
+        return {"settings": {"video_line": str(stored.get("video_line") or ex.DEFAULT_VIDEO_LINE)},
+                "builtin": {"video_line": ex.DEFAULT_VIDEO_LINE}}
+
+    def update_settings(self, patch: dict) -> dict:
+        if "video_line" in patch:
+            self.store.update_settings({"video_line": str(patch["video_line"] or "").strip()[:200]})
+        return self.settings()
+
+    def video_line_template(self, work: dict) -> str:
+        """A work's own line wins; otherwise the Studio-wide default."""
+        own = str((work.get("settings") or {}).get("disclosure") or "").strip()
+        return own or self.settings()["settings"]["video_line"]
+
     def export_video(self, work_id: str, part_id: str, payload: dict) -> dict:
         directory = self._cut_dir(work_id, part_id, payload.get("cut"))
         fmt = str(payload.get("format") or "landscape")
         work = self.store.work(work_id)
-        disclosure = str(payload.get("disclosure") or (work.get("settings") or {}).get("disclosure") or "Voices are AI-generated.")
+        template = str(payload.get("disclosure") or self.video_line_template(work))
+        disclosure = ex.video_line(template, ex.load_cut(directory), work.get("language") or "en")
 
         def flow(job: Job) -> None:
+            def report(message: str, done: int | None = None, total: int | None = None) -> None:
+                job.check()  # a cancelled job stops every worker
+                job.progress(message=message, done=done, total=total)
+
             job.progress("video", "Preparing the video")
-            made = ex.render_video(directory, fmt, disclosure=disclosure, register_of=mx.register_of, progress=lambda message: job.progress(message=message))
+            made = ex.render_video(directory, fmt, disclosure=disclosure, register_of=mx.register_of, progress=report)
             job.result(file=made, cut=directory.name)
             job.log(f"Video ready: {made['name']}")
 

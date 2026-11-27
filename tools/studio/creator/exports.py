@@ -182,7 +182,7 @@ def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audi
         if not made["mp3"].is_file():
             command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(directory / "master.wav"), "-codec:a", "libmp3lame",
                        "-b:a", f"{kbps}k", "-metadata", f"title={sheet['part']['title']}", "-metadata", f"album={sheet['work']['title']}",
-                       "-metadata", "comment=Produced with Voicebox Studio. Voices are AI-generated.", str(made["mp3"])]
+                       "-metadata", f"comment={FILE_COMMENT}", str(made["mp3"])]
             result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
             if result.returncode != 0:
                 made["mp3"].unlink(missing_ok=True)
@@ -274,8 +274,38 @@ def video_spec(sheet: dict, *, disclosure: str = "", register_of=None) -> dict:
             "disclosure": disclosure, "speakers": speakers, "cues": cues}
 
 
-def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of=None, progress=lambda message: None) -> dict:
-    """Render the cut as a captioned, audio-reactive MP4 (``short`` 9:16, ``landscape`` 16:9, ``square``)."""
+DEFAULT_VIDEO_LINE = "Voicebox Studio · {date}"
+DATE_FORMATS = {"de": "%d.%m.%y", "en": "%d %b %Y"}  # short; other languages get ISO dates
+# machine-readable in every MP3 and video, whatever the visible line on screen says
+FILE_COMMENT = "Produced with Voicebox Studio. Voices are AI-generated."
+
+
+def video_line(template: str, sheet: dict, language: str = "en") -> str:
+    """The small print on screen. ``{date}`` is the cut's date (short, in the work's language), ``{work}`` and
+    ``{part}`` the titles; any other text stays as it is written."""
+    from datetime import datetime
+
+    made = datetime.fromisoformat(str(sheet.get("created_at") or "").replace("Z", "+00:00") or "1970-01-01T00:00:00+00:00").astimezone()
+    return (template.replace("{date}", made.strftime(DATE_FORMATS.get(language, "%Y-%m-%d")))
+            .replace("{work}", sheet["work"]["title"]).replace("{part}", sheet["part"]["title"]).strip())
+
+
+def video_workers() -> int:
+    """Processes drawing one video at once: half the logical CPUs, at most eight (``VOICEBOX_STUDIO_VIDEO_WORKERS``
+    overrides; 1 draws in the companion's own process)."""
+    import os
+
+    configured = os.environ.get("VOICEBOX_STUDIO_VIDEO_WORKERS", "").strip()
+    if configured.isdigit():
+        return max(1, int(configured))
+    return max(1, min(8, (os.cpu_count() or 2) // 2))
+
+
+def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of=None, progress=lambda message, done=None, total=None: None,
+                 workers: int | None = None) -> dict:
+    """Render the cut as a captioned, audio-reactive MP4 (``short`` 9:16, ``landscape`` 16:9, ``square``).
+
+    ``progress(message, done, total)`` may raise to stop the render (a cancelled job)."""
     sheet = load_cut(directory)
     if ffmpeg_path() is None:
         raise st.CreatorError("Video export needs ffmpeg on this computer.", 409)
@@ -286,16 +316,31 @@ def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of
     out.mkdir(exist_ok=True)
     target = out / f"{base_name(sheet)}_{fmt}.mp4"
     spec = video_spec(sheet, disclosure=disclosure, register_of=register_of)
-    progress(f"Rendering the {fmt} video ({sheet['duration'] / 60:.1f} min of audio; this takes a few minutes)")
+    workers = workers or video_workers()
+    progress(f"Rendering the {fmt} video ({sheet['duration'] / 60:.1f} min of audio, {workers} worker{'s' if workers != 1 else ''})")
+    shown = {"at": 0.0}
+
+    def report(done: int, total: int) -> None:
+        import time
+
+        if time.monotonic() - shown["at"] >= 1.0 or done >= total:
+            shown["at"] = time.monotonic()
+            progress(f"Rendering the {fmt} video: {100 * done // max(total, 1)} %", done, total)
+
+    sidecar = target.with_suffix(".srt")
+    st.atomic_write(sidecar, srt(sheet))  # before the long render: a failing sidecar must never cost a finished video
     try:
         # the picture follows the voices; with music the voice alone drives it, the sound is the full master
         picture = directory / "voice.wav" if (directory / "voice.wav").is_file() else directory / "master.wav"
         gram = module.Audiogram(picture, spec, fmt=fmt)
-        gram.render(directory / "master.wav", target)
-    except SystemExit as error:  # the tool is a CLI at heart: it exits on ffmpeg failures
-        target.unlink(missing_ok=True)
-        raise st.CreatorError(f"The video could not be rendered: {error}", 500) from error
-    st.atomic_write(target.with_suffix(".srt"), srt(sheet))
+        gram.render(directory / "master.wav", target, workers=workers, progress=report,
+                    metadata={"title": sheet["part"]["title"], "album": sheet["work"]["title"], "comment": FILE_COMMENT})
+    except BaseException as error:  # the renderer only ever moves a finished file to ``target``: an earlier video stays
+        if not target.is_file():
+            sidecar.unlink(missing_ok=True)
+        if isinstance(error, SystemExit):  # the tool is a CLI at heart: it exits on ffmpeg failures
+            raise st.CreatorError(f"The video could not be rendered: {error}", 500) from error
+        raise
     return describe(target, "video")
 
 

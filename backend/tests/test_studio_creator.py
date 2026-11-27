@@ -635,6 +635,31 @@ def test_exports_describe_exactly_the_audio_they_come_with(creator):
     assert json.loads((folder.parent.parent / "latest.json").read_text(encoding="utf-8"))["cut"] == "c002"
     with pytest.raises(st.CreatorError):
         creator.cut_file(work_id, part_id, "latest", "..\\..\\work.json")
+    # every mix stays reachable, newest first, with what was exported from it; an earlier one can still be exported
+    history = creator.cuts(work_id, part_id)["cuts"]
+    assert [cut["id"] for cut in history] == ["c002", "c001"]
+    assert {f["kind"] for f in history[1]["files"]} >= {"wav", "manifest", "stems"}
+    assert "signature" not in history[0]
+    again = creator.export(work_id, part_id, {"formats": ["transcript"], "cut": "c001"})
+    assert again["cut"] == "c001"
+    assert (folder / kinds["manifest"]["name"]).read_bytes() == first_manifest
+
+
+def test_the_video_line_is_the_works_own_or_the_studio_default(creator):
+    sheet = {"created_at": "2026-11-27T10:00:00Z", "work": {"title": "Tea"}, "part": {"title": "Chapter VII"}}
+    assert ex.video_line("Voicebox Studio · {date} · @me", sheet, "de") == "Voicebox Studio · 27.11.26 · @me"
+    assert ex.video_line("{work} - {part}, {date}", sheet, "en") == "Tea - Chapter VII, 27 Nov 2026"
+    assert ex.video_line("{nothing} stays", sheet, "fr") == "{nothing} stays"
+    assert creator.settings()["settings"]["video_line"] == ex.DEFAULT_VIDEO_LINE
+    work = st.CreatorStore(creator.store.root).create_work("Tea")
+    assert creator.video_line_template(work) == ex.DEFAULT_VIDEO_LINE
+    assert creator.update_settings({"video_line": "Studio · {date} · @me"})["settings"]["video_line"] == "Studio · {date} · @me"
+    assert creator.video_line_template(creator.store.work(work["id"])) == "Studio · {date} · @me"
+    creator.update_work(work["id"], {"settings": {"disclosure": "Only for this work"}})
+    assert creator.video_line_template(creator.store.work(work["id"])) == "Only for this work"
+    creator.update_work(work["id"], {"settings": {"disclosure": ""}})  # back to the default
+    assert creator.video_line_template(creator.store.work(work["id"])) == "Studio · {date} · @me"
+    assert creator.update_settings({"video_line": ""})["settings"]["video_line"] == ex.DEFAULT_VIDEO_LINE
 
 
 def test_from_an_idea_to_a_script_with_its_own_cast(creator):

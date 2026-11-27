@@ -657,6 +657,8 @@ def _backend_control_handler(
                     self._send(200, service.assistant_status() if method == "GET" else service.configure_assistant(body()))
                 elif method == "GET" and parts == ["voices"]:
                     self._send(200, service.voices())
+                elif parts == ["settings"] and method in {"GET", "PATCH"}:
+                    self._send(200, service.settings() if method == "GET" else service.update_settings(body()))
                 elif method == "POST" and parts == ["create"]:
                     self._send(200, service.create(body()))
                 elif method == "GET" and parts == ["jobs"]:
@@ -762,6 +764,8 @@ def _backend_control_handler(
                     self._send(200, service.score_idea(work, part, body()))
                 elif len(tail) == 3 and tail[0] == "segments" and method == "POST" and tail[2] in {"split", "merge"}:
                     self._send(200, service.split_segment(work, part, tail[1], body()) if tail[2] == "split" else service.merge_segment(work, part, tail[1]))
+                elif tail == ["cuts"] and method == "GET":
+                    self._send(200, service.cuts(work, part))
                 elif len(tail) == 2 and tail[0] == "cuts" and method == "GET":
                     self._send(200, service.cut(work, part, tail[1]))
                 elif len(tail) == 4 and tail[0] == "cuts" and tail[2] == "files" and method == "GET":

@@ -7,6 +7,7 @@ and temporary folders only. Encoding (ffmpeg) is not exercised here.
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -95,3 +96,25 @@ def test_subtitles_are_subrip_with_speakers_and_events(audiogram, piece):
     assert "Die Stimme: [lacht]" in text  # the non-verbal event before the second speaker's words
     starts = [block[1].split(" --> ")[0] for block in blocks]
     assert starts == sorted(starts)
+
+
+def test_a_frame_depends_only_on_its_time(audiogram, piece):
+    """Parallel workers draw stretches of one video: a frame must not depend on what was drawn before it."""
+    path, spec = piece
+    one, other = audiogram.Audiogram(path, spec, "square"), audiogram.Audiogram(path, spec, "square")
+    for t in (0.2, 2.6, 3.1):  # the shouted cue shakes the stage and jitters the ring: both use noise
+        one.frame(t)
+    for t in (3.1, 2.6):
+        assert np.array_equal(np.asarray(one.frame(t)), np.asarray(other.frame(t)))
+    assert one.frame_range(1.0, 2.0) == (30, 60)
+
+
+def test_a_worker_gets_the_spec_as_used_without_derived_fields(audiogram, piece):
+    path, _spec = piece
+    gram = audiogram.Audiogram(path, {"speakers": {"voice": {"label": "Emma"}}, "cues": []}, "square")
+    gram.cues[0]["text"] = "Set after loading."
+    gram.set_texts()
+    spec = gram.worker_spec()
+    assert spec["cues"][0]["text"] == "Set after loading."
+    assert not [key for cue in spec["cues"] for key in cue if key.startswith("_")]
+    json.dumps(spec)  # it travels to the worker as a file

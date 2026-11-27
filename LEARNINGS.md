@@ -1989,6 +1989,33 @@ reusing the work's track and explaining why in the theme's concept.
 
 **Status.** implemented · technically tested · exercised on a copy.
 
+## L-2026-11-62 · The video export was CPU-bound in one Python process: the light ring, not the encoder
+
+**Finding.** Fourteen Creator video jobs took 1.7-3.8x the audio's length (median about 3.4x; a 3:17 short took
+753 s). Profiled on a real cut (*Eine Stadt lang* c025, short 1080x1920, served companion Python 3.12, numpy +
+Pillow, ffmpeg 8.1 libx264, Ryzen 7 5800X3D 8 cores / 16 threads): 127 ms per frame to draw, of which 90 ms are the
+orb's light field (three rings, two `exp` per pixel over a 1092x1092 float32 region), 8 ms the waveform strip,
+21 ms background copy and PIL, 5 ms `tobytes`. x264 `medium` costs 7 ms per frame and already ran in parallel in its
+own process. The frame was a pure function of its time except for two stateful random draws (ring jitter, shake).
+
+**Change.** Noise is seeded per frame, so a frame depends only on its time; the renderer is split into drawing
+(`Audiogram.frame`) and encoding (`encode_video`, `encode_parallel`, `mux`, which know nothing about the picture).
+A video is drawn by N worker processes (the tool's own CLI, `--frames A:B`, below-normal priority on Windows), each
+writing a silent H.264 segment; the segments are joined without re-encoding and the sound is added once. Any eager
+failure of the parallel path falls back to drawing in-process and says why.
+
+**Evidence.** Same 30 s stretch: 1 process 113.8 s (3.79x) vs 8 workers 33.6 s (1.12x), 900/900 frames, equal
+duration; the full 196.6 s cut in 196.6 s (1.00x, was 753 s in the job log), 5898/5898 frames, AAC + metadata
+present. Frames drawn in a different order are bit-identical (test). 12 or 16 workers were not faster on 8 cores
+(measured while the test suite ran, so only directional); the default is half the logical CPUs, at most 8.
+Decoded pixels of serial and parallel files differ slightly after the first segment boundary (x264 GOP placement,
+mean 0.7/255), not in drawing.
+
+**Scope.** One machine, one format measured at full length; landscape and square not timed after the change. The
+ring itself is untouched: computing it only in a band around the rings, or on the GPU, is the next lever.
+
+**Status.** implemented · technically tested · measured (CPU, not ROCm).
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

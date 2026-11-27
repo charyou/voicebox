@@ -139,6 +139,18 @@ class CreatorStore:
             (self.root / "jobs").mkdir(parents=True, exist_ok=True)
             atomic_write(self.root / "README.md", README)
 
+    # ── Studio-wide defaults (``settings.json``; a work's own settings win) ──
+    def settings(self) -> dict:
+        value = read_json(self.root / "settings.json")
+        return value if isinstance(value, dict) else {}
+
+    def update_settings(self, patch: dict) -> dict:
+        with self._lock:
+            self._ensure()
+            settings = {**self.settings(), **patch}
+            atomic_write(self.root / "settings.json", json.dumps(settings, ensure_ascii=False, indent=1))
+            return settings
+
     def work_dir(self, work_id: str) -> Path:
         return self.root / "works" / check_id(work_id, "work id")
 

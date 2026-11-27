@@ -40,6 +40,7 @@ import {
   ENTRY_LABELS,
   EVENT_LABELS,
   HEARD_LABELS,
+  JOBS_READING_A_CUT,
   KIND_LABELS,
   MIX_LEVELS,
   SECTION_LEVEL_LABELS,
@@ -65,12 +66,15 @@ import {
   stateLabel,
   takeMethod,
   takeUrl,
+  videoLinePreview,
 } from './creator';
 import type {
   AssistantStatus,
   Character,
   CreatorJob,
+  CreatorSettings,
   CueSheet,
+  CutWithFiles,
   Entry,
   ExportFile,
   HeardVerdict,
@@ -547,7 +551,9 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
   if (!work) return <div className="cr-loading"><LoaderCircle className="spin" size={18} /> Opening…</div>;
   const colours = speakerColours(work.characters);
   const noun = partNoun(work.kind);
-  const partJobs = running.filter((job) => !job.part_id || job.part_id === partId);
+  // a video only reads a finished cut: it never holds the part (a change made meanwhile becomes a new cut)
+  const editing = running.filter((job) => !JOBS_READING_A_CUT.has(job.kind));
+  const partJobs = editing.filter((job) => !job.part_id || job.part_id === partId);
   const uncast = work.characters.filter((character) => !character.voice?.profile_id).length;
   const proposed = work.characters.filter((character) => character.voice?.status === 'proposed').length;
 
@@ -587,7 +593,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
           {route.tab === 'script' && (part
             ? <ScriptTab work={work} part={part} colours={colours} act={act} notify={notify} busy={partJobs.length > 0} plan={plan} setPlan={setPlan} go={go} assistantReady={assistantReady} />
             : <p className="cr-empty">{work.parts.length ? 'Opening…' : `This work has no ${noun}s yet.`}</p>)}
-          {route.tab === 'cast' && <CastTab work={work} colours={colours} act={act} notify={notify} busy={running.length > 0} assistantReady={assistantReady} />}
+          {route.tab === 'cast' && <CastTab work={work} colours={colours} act={act} notify={notify} busy={editing.length > 0} assistantReady={assistantReady} />}
           {route.tab === 'music' && (part
             ? <MusicTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady} go={go} />
             : <p className="cr-empty">Add a {noun} first.</p>)}
@@ -1972,48 +1978,84 @@ function ThemeCard({ theme, work, score, tracks, busy, notify, update, remove, i
 }
 
 function ExportTab({ work, part, act, notify, jobs }: { work: Work; part: Part; act: Act; notify: (message: string) => void; jobs: CreatorJob[] }) {
-  const lastCut = part.cuts[part.cuts.length - 1];
+  const newest = part.cuts[part.cuts.length - 1];
+  // the newest mix by default; an earlier one stays reachable (render variants of it, fetch its old files)
+  const [cutId, setCutId] = useState<string | null>(null);
+  const shown = part.cuts.find((cut) => cut.id === cutId) ?? newest;
+  const earlier = shown && newest && shown.id !== newest.id;
   const [files, setFiles] = useState<ExportFile[]>([]);
+  const [history, setHistory] = useState<CutWithFiles[]>([]);
   const [chosen, setChosen] = useState<string[]>(['mp3']);
   const [kbps, setKbps] = useState(192);
   const [format, setFormat] = useState('landscape');
-  const [disclosure, setDisclosure] = useState(work.settings.disclosure || 'Voices are AI-generated.');
   const [working, setWorking] = useState(false);
   const videoJob = jobs.filter((job) => job.kind === 'video' && job.part_id === part.id).sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
   const load = useCallback(() => {
-    if (!lastCut) return;
-    creatorApi.cut(work.id, part.id, lastCut.id).then((result) => setFiles(result.files)).catch(() => setFiles([]));
-  }, [work.id, part.id, lastCut?.id]);
+    if (!shown) return;
+    creatorApi.cut(work.id, part.id, shown.id).then((result) => setFiles(result.files)).catch(() => setFiles([]));
+    creatorApi.cuts(work.id, part.id).then((result) => setHistory(result.cuts)).catch(() => setHistory([]));
+  }, [work.id, part.id, shown?.id]);
   useEffect(() => { load(); }, [load, videoJob?.status]);
-  if (!lastCut) return <p className="cr-empty">Produce this {partNoun(work.kind)} first. The finished mix and everything around it is exported from here.</p>;
+  if (!shown || !newest) return <p className="cr-empty">Produce this {partNoun(work.kind)} first. The finished mix and everything around it is exported from here.</p>;
   const current = part.cut_current && part.complete;
+  const label = (id: string) => `Mix ${id.replace('c', '#')}`;
   const run = async (formats: string[], download: boolean) => {
     setWorking(true);
-    const result = await act(() => creatorApi.exportFiles(work.id, part.id, formats, kbps));
+    const result = await act(() => creatorApi.exportFiles(work.id, part.id, formats, kbps, shown.id));
     setWorking(false);
     if (!result) return;
     setFiles(result.all);
+    load();
     if (download && result.files[0]) window.location.assign(cutFileUrl(work.id, part.id, result.cut, result.files[0].name, true));
     else notify(`${result.files.length} file${result.files.length === 1 ? '' : 's'} ready.`);
   };
+  // earlier mixes that something was exported from: their files stay one click away, grouped by mix
+  const exported = history.filter((cut) => cut.id !== shown.id && cut.files.length > 0);
   return (
     <div className="cr-export">
       <section className="studio-card">
         <div className="cr-section-head">
-          <div><h2>{part.title}</h2><p>Mix {lastCut.id.replace('c', '#')} · {formatClock(lastCut.duration)} · {lastCut.segments} takes · {new Date(lastCut.at).toLocaleString()}</p></div>
-          <Button variant="primary" disabled={working} onClick={() => void run(['mp3'], true)}>{working ? <LoaderCircle className="spin" size={15} /> : <FileAudio size={15} />} Download MP3</Button>
+          <div>
+            <h2>{part.title}</h2>
+            <p>{label(shown.id)} · {formatClock(shown.duration)} · {shown.segments} takes · {new Date(shown.at).toLocaleString()}</p>
+          </div>
+          <div className="cr-row-actions">
+            {part.cuts.length > 1 && (
+              <Field label="Version">
+                <select value={shown.id} onChange={(event) => setCutId(event.target.value === newest.id ? null : event.target.value)}>
+                  {[...part.cuts].reverse().map((cut) => {
+                    const made = history.find((item) => item.id === cut.id)?.files ?? [];
+                    const kinds = [...new Set(made.map((file) => file.kind.toUpperCase()))].join(', ');
+                    return (
+                      <option key={cut.id} value={cut.id}>
+                        {label(cut.id)}{cut.id === newest.id ? ' · newest' : ''} · {new Date(cut.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}{kinds ? ` · ${kinds}` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </Field>
+            )}
+            <Button variant="primary" disabled={working} onClick={() => void run(['mp3'], true)}>{working ? <LoaderCircle className="spin" size={15} /> : <FileAudio size={15} />} Download MP3</Button>
+          </div>
         </div>
-        {!current && <Notice tone="warning">This mix does not include your latest changes. Render and mix again in the Script tab to export the current state.</Notice>}
-        <audio controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} className="cr-export-audio" />
+        {earlier
+          ? (
+            <Notice tone="warning">
+              This is an earlier mix. Files and videos made here describe exactly this version; your current work is not changed.{' '}
+              <button type="button" className="cr-link" onClick={() => setCutId(null)}>Back to the newest mix</button>
+            </Notice>
+          )
+          : !current && <Notice tone="warning">This mix does not include your latest changes. Render and mix again in the Script tab to export the current state.</Notice>}
+        <audio key={shown.id} controls preload="metadata" src={cutFileUrl(work.id, part.id, shown.id, 'master.wav')} className="cr-export-audio" />
       </section>
 
       <section className="studio-card">
         <div className="cr-section-head"><div><h2>More from this mix</h2><p>All files describe exactly this mix. A retake makes a new mix; earlier ones stay as they were.</p></div></div>
         <div className="cr-export-grid">
-          {EXPORTS.map(([id, label, what]) => (
+          {EXPORTS.map(([id, name, what]) => (
             <label key={id} className={`cr-export-option ${chosen.includes(id) ? 'on' : ''}`}>
               <input type="checkbox" checked={chosen.includes(id)} onChange={() => setChosen((items) => (items.includes(id) ? items.filter((item) => item !== id) : [...items, id]))} />
-              <span><strong>{label}</strong><small>{what}</small></span>
+              <span><strong>{name}</strong><small>{what}</small></span>
             </label>
           ))}
         </div>
@@ -2022,34 +2064,100 @@ function ExportTab({ work, part, act, notify, jobs }: { work: Work; part: Part; 
           <Button disabled={working || chosen.length === 0} onClick={() => void run(chosen, false)}><Download size={14} /> Prepare {chosen.length} file{chosen.length === 1 ? '' : 's'}</Button>
           <Button variant="ghost" onClick={() => void act(() => creatorApi.openFolder(work.id, part.id))}><FolderOpen size={14} /> Open the folder</Button>
         </div>
-        {files.length > 0 && (
-          <ul className="cr-files">
-            {files.map((file) => (
-              <li key={file.name}>
-                <a href={cutFileUrl(work.id, part.id, lastCut.id, file.name, true)}><Download size={13} /> {file.name}</a>
-                <span>{file.kind} · {formatBytes(file.bytes)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <FileList work={work} part={part} cut={shown.id} files={files} />
       </section>
 
       <section className="studio-card">
-        <div className="cr-section-head"><div><h2>Video</h2><p>A captioned, audio-reactive video of this mix, with the speakers on stage. Rendering takes a few minutes.</p></div></div>
+        <div className="cr-section-head"><div><h2>Video</h2><p>A captioned, audio-reactive video of this mix, with the speakers on stage. Drawn by several processes at once; you can keep working meanwhile.</p></div></div>
         <div className="cr-row-actions">
           <Field label="Format">
             <select value={format} onChange={(event) => setFormat(event.target.value)}>
               <option value="landscape">Landscape 16:9</option><option value="short">Short 9:16</option><option value="square">Square 1:1</option>
             </select>
           </Field>
-          <Field label="Line shown on screen" className="cr-wide"><input value={disclosure} onChange={(event) => setDisclosure(event.target.value)} /></Field>
-          <Button disabled={videoJob?.status === 'running'} onClick={() => void act(() => creatorApi.exportVideo(work.id, part.id, format, disclosure))}>
+          <Button disabled={videoJob?.status === 'running'} onClick={() => void act(() => creatorApi.exportVideo(work.id, part.id, format, shown.id))}>
             {videoJob?.status === 'running' ? <LoaderCircle className="spin" size={14} /> : <Clapperboard size={14} />} Render video
           </Button>
+          {videoJob?.status === 'running' && <Button variant="ghost" onClick={() => void act(() => creatorApi.cancelJob(videoJob.id))}><X size={14} /> Stop</Button>}
         </div>
         {videoJob?.status === 'running' && <p className="studio-hint">{videoJob.message}</p>}
+        <VideoLine work={work} part={part} at={shown.at} act={act} />
         {work.characters.some((character) => character.voice?.kind === 'cloned') && <p className="studio-hint">This production uses cloned voices. Keep a visible note when you publish it.</p>}
       </section>
+
+      {exported.length > 0 && (
+        <details className="studio-card cr-earlier">
+          <summary><strong>Files from earlier mixes</strong> <span>{exported.length} mix{exported.length === 1 ? '' : 'es'} with exports</span></summary>
+          {exported.map((cut) => (
+            <div key={cut.id} className="cr-earlier-mix">
+              <div className="cr-earlier-head">
+                <span>{label(cut.id)} · {new Date(cut.at).toLocaleString()} · {formatClock(cut.duration)}</span>
+                <button type="button" className="cr-link" onClick={() => setCutId(cut.id === newest.id ? null : cut.id)}>Open this mix</button>
+              </div>
+              <FileList work={work} part={part} cut={cut.id} files={cut.files} />
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+
+function FileList({ work, part, cut, files }: { work: Work; part: Part; cut: string; files: ExportFile[] }) {
+  if (files.length === 0) return null;
+  return (
+    <ul className="cr-files">
+      {files.map((file) => (
+        <li key={file.name}>
+          <a href={cutFileUrl(work.id, part.id, cut, file.name, true)}><Download size={13} /> {file.name}</a>
+          <span>{file.kind} · {formatBytes(file.bytes)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The small print in a video: the Studio-wide default, or this work's own line. Saved when the field is left. */
+function VideoLine({ work, part, at, act }: { work: Work; part: Part; at: string; act: Act }) {
+  const [defaults, setDefaults] = useState<CreatorSettings | null>(null);
+  const [defaultLine, setDefaultLine] = useState('');
+  const ownSaved = work.settings.disclosure ?? '';
+  const [own, setOwn] = useState(ownSaved.trim() !== '');
+  const [ownLine, setOwnLine] = useState(ownSaved);
+  useEffect(() => {
+    creatorApi.settings().then((result) => { setDefaults(result); setDefaultLine(result.settings.video_line); }).catch(() => setDefaults(null));
+  }, []);
+  useEffect(() => { setOwn(ownSaved.trim() !== ''); setOwnLine(ownSaved); }, [ownSaved]);
+  const template = own ? ownLine : defaultLine;
+  const saveOwn = (value: string) => { if (value !== ownSaved) void act(() => creatorApi.updateWork(work.id, { settings: { disclosure: value } })); };
+  const saveDefault = async () => {
+    if (!defaults || defaultLine === defaults.settings.video_line) return;
+    const result = await act(() => creatorApi.updateSettings({ video_line: defaultLine }));
+    if (result) { setDefaults(result); setDefaultLine(result.settings.video_line); }
+  };
+  const toggle = (on: boolean) => {
+    setOwn(on);
+    if (on) {
+      const start = ownLine.trim() || defaultLine;
+      setOwnLine(start);
+      saveOwn(start);
+    } else {
+      saveOwn('');
+    }
+  };
+  return (
+    <div className="cr-video-line">
+      <label className="cr-check-row">
+        <input type="checkbox" checked={own} onChange={(event) => toggle(event.target.checked)} />
+        Own line for this work (instead of the default)
+      </label>
+      {own
+        ? <Field label="Line on screen for this work" className="cr-wide"><input value={ownLine} maxLength={200} onChange={(event) => setOwnLine(event.target.value)} onBlur={() => saveOwn(ownLine.trim())} /></Field>
+        : <Field label="Default line for all works" className="cr-wide"><input value={defaultLine} maxLength={200} disabled={!defaults} onChange={(event) => setDefaultLine(event.target.value)} onBlur={() => void saveDefault()} placeholder={defaults?.builtin.video_line} /></Field>}
+      <p className="studio-hint">
+        Shown as <strong>{videoLinePreview(template || defaults?.builtin.video_line || '', at, work.language, work.title, part.title) || '(nothing)'}</strong>.
+        {' '}<code>{'{date}'}</code> is the mix's date, <code>{'{work}'}</code> and <code>{'{part}'}</code> the titles. The file itself always notes that the voices are AI-generated.
+      </p>
     </div>
   );
 }

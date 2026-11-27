@@ -26,6 +26,11 @@ labels that event. Speakers wait on a shelf at the top; the active one is lit.
 
 Formats: ``short`` (1080x1920; the lowest fifth stays free for a platform's own controls),
 ``landscape`` (1920x1080; stage left, captions right) and ``square``.
+
+Rendering is split in two: drawing (``Audiogram.frame(t)``, a pure function of the time; noise is seeded per frame)
+and encoding (the module-level ``encode_*``/``mux`` helpers, which know nothing about what is drawn). Because a
+frame depends only on its time, a long video is drawn by several worker processes at once (``--frames A:B`` renders
+one stretch to a silent segment); the segments are joined without re-encoding and the sound is added once.
 """
 
 from __future__ import annotations
@@ -36,6 +41,11 @@ import json
 import math
 import shutil
 import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import numpy as np
@@ -177,7 +187,7 @@ class Audiogram:
     def __init__(self, audio_path: Path, spec: dict, fmt: str = "short", fps: int = 30):
         import soundfile as sf
 
-        self.spec, self.fps = spec, fps
+        self.spec, self.fps, self.fmt, self.audio_path = spec, fps, fmt, Path(audio_path)
         self.width, self.height = FORMATS[fmt]
         audio, self.sr = sf.read(str(audio_path), dtype="float32")
         self.duration = len(audio) / self.sr
@@ -297,7 +307,8 @@ class Audiogram:
         sag = 1.0 + mood["sag"] * 0.07 * np.clip(-np.cos(angles), 0, 1) ** 2 * (0.5 + 0.5 * math.sin(t * 2.3) ** 2)
         jitter = 0.0
         if mood["jitter"]:
-            jitter = mood["jitter"] * level * np.interp(pos, np.linspace(0, 1, 96), self.rng.normal(0, 1, 96))
+            noise = np.random.default_rng((7, frame)).normal(0, 1, 96)  # seeded per frame: the same picture in any process
+            jitter = mood["jitter"] * level * np.interp(pos, np.linspace(0, 1, 96), noise)
         for k, (base, gain, sigma, weight) in enumerate(RINGS):
             wobble = 0.010 * np.sin(angles * (3 + k) + t * (0.9 + 0.4 * k) + k)
             ring = (radius * ((base + wobble + tremble) * breathe * sag + mood["gain"] * gain * shape + jitter)).astype(np.float32)
@@ -361,7 +372,8 @@ class Audiogram:
         image = Image.fromarray(canvas)
         if cue and cue.get("mood") == "shout" and self._is_orb(cue):
             amount = float(self.feats["level"][min(index, self.feats["frames"] - 1)]) * self.unit * 0.006
-            shake = (int(self.rng.normal(0, amount)), int(self.rng.normal(0, amount)))
+            dx, dy = np.random.default_rng((8, index)).normal(0, amount, 2)
+            shake = (int(dx), int(dy))
             if shake != (0, 0):
                 image = image.transform(image.size, Image.Transform.AFFINE, (1, 0, shake[0], 0, 1, shake[1]))
         if cue and self.speakers[cue["speaker"]]["style"] == "line":
@@ -483,23 +495,162 @@ class Audiogram:
     def still(self, t: float, out: Path) -> None:
         self.frame(t).save(out)
 
-    def render(self, audio_path: Path, out: Path, crf: int = 19, start: float = 0.0, end: float | None = None) -> None:
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            raise SystemExit("ffmpeg not found on PATH")
+    def frame_range(self, start: float = 0.0, end: float | None = None) -> tuple[int, int]:
+        """Global frame indices ``[first, last)`` for a stretch in seconds; frame ``k`` shows the time ``k / fps``."""
         end = min(end or self.duration, self.duration)
-        command = [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{self.width}x{self.height}", "-r", str(self.fps),
-                   "-i", "-", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(audio_path), "-c:v", "libx264", "-preset", "medium",
-                   "-crf", str(crf), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", str(out)]
-        process = subprocess.Popen(command, stdin=subprocess.PIPE)
-        total = int((end - start) * self.fps)
-        for n in range(total):
-            process.stdin.write(self.frame(start + n / self.fps).tobytes())
-            if n % (self.fps * 10) == 0:
-                print(f"  {n / self.fps:6.1f} / {end - start:.1f} s", flush=True)
-        process.stdin.close()
-        if process.wait() != 0:
-            raise SystemExit("ffmpeg failed")
+        return round(start * self.fps), round(end * self.fps)
+
+    def frames(self, first: int, last: int) -> Iterable[bytes]:
+        for index in range(first, last):
+            yield self.frame(index / self.fps).tobytes()
+
+    def worker_spec(self) -> dict:
+        """The spec as this instance uses it (texts set after loading included), for a worker process."""
+        return {**self.spec, "speakers": self.speakers,
+                "cues": [{key: value for key, value in cue.items() if not key.startswith("_")} for cue in self.cues]}
+
+    def render(self, audio_path: Path, out: Path, crf: int = 19, start: float = 0.0, end: float | None = None, *,
+               workers: int = 1, progress: Callable[[int, int], None] | None = None, metadata: dict | None = None) -> None:
+        """Draw, encode and add ``audio_path`` as the sound. ``workers > 1`` draws stretches in parallel processes;
+        ``progress(done, total)`` is called now and then (it may raise to stop the render)."""
+        first, last = self.frame_range(start, end)
+        total = last - first
+        report = progress or (lambda done, total: None)
+        with tempfile.TemporaryDirectory(prefix="audiogram-") as folder:
+            temp = Path(folder)
+            segments = None
+            if workers > 1 and total >= self.fps * 20 and not getattr(sys, "frozen", False):
+                spec_path = temp / "spec.json"
+                spec_path.write_text(json.dumps(self.worker_spec(), ensure_ascii=False), encoding="utf-8")
+
+                def command(a: int, b: int, segment: Path) -> list[str]:
+                    return [sys.executable, str(Path(__file__).resolve()), "--audio", str(self.audio_path), "--spec", str(spec_path),
+                            "--format", self.fmt, "--fps", str(self.fps), "--crf", str(crf), "--frames", f"{a}:{b}", "--threads", "2",
+                            "--out", str(segment)]
+
+                try:
+                    segments = encode_parallel(command, first, last, workers, temp, report)
+                except ParallelRenderError as error:  # the in-process path below always works; say why it is used
+                    print(f"audiogram: parallel rendering failed ({error}); drawing in this process", flush=True)
+            if segments is None:
+                segments = [temp / "video.mp4"]
+                encode_video(self.frames(first, last), (self.width, self.height), self.fps, segments[0], crf,
+                             on_frame=lambda n: report(n, total) if n % self.fps == 0 else None)
+            report(total, total)
+            finished = temp / f"finished{Path(out).suffix}"
+            mux(segments, audio_path, finished, start=first / self.fps, duration=total / self.fps, metadata=metadata)
+            shutil.move(str(finished), str(out))  # only a finished file ever appears at ``out``
+
+
+# ── encoding: knows frames and files, not what is drawn ─────────────────────
+
+
+class ParallelRenderError(RuntimeError):
+    pass
+
+
+def _ffmpeg() -> str:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SystemExit("ffmpeg not found on PATH")
+    return ffmpeg
+
+
+def encode_video(frames: Iterable[bytes], size: tuple[int, int], fps: int, out: Path, crf: int = 19, *, threads: int | None = None,
+                 on_frame: Callable[[int], None] | None = None) -> None:
+    """RGB24 frames -> a silent H.264 file."""
+    command = [_ffmpeg(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}", "-r", str(fps),
+               "-i", "-", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p",
+               *(["-threads", str(threads)] if threads else []), str(out)]
+    process = subprocess.Popen(command, stdin=subprocess.PIPE)
+    try:
+        for n, frame in enumerate(frames, start=1):
+            process.stdin.write(frame)
+            if on_frame:
+                on_frame(n)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+    if process.wait() != 0:
+        raise SystemExit("ffmpeg failed")
+
+
+def encode_parallel(command: Callable[[int, int, Path], list[str]], first: int, last: int, workers: int, folder: Path,
+                    progress: Callable[[int, int], None]) -> list[Path]:
+    """Frames ``[first, last)`` in ``workers`` contiguous stretches, each drawn and encoded by its own process
+    (``command(a, b, segment)`` starts it; it prints ``@<frames done>`` lines). Returns the segments in order.
+    ``progress`` may raise (a cancelled job): every worker is stopped."""
+    total = last - first
+    count = max(1, min(workers, total // 60 or 1))
+    bounds = [first + total * k // count for k in range(count + 1)]
+    done = [0] * count
+    segments = [folder / f"part{k:02d}.mp4" for k in range(count)]
+    flags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)  # Windows: voices being rendered keep their priority
+    processes: list[subprocess.Popen] = []
+    readers: list[threading.Thread] = []
+
+    def read(k: int, stream) -> None:
+        for line in stream:
+            if line.startswith("@"):
+                try:
+                    done[k] = int(line[1:])
+                except ValueError:
+                    pass
+
+    try:
+        for k in range(count):
+            with (folder / f"part{k:02d}.log").open("w", encoding="utf-8") as log:
+                try:
+                    process = subprocess.Popen(command(bounds[k], bounds[k + 1], segments[k]), stdout=subprocess.PIPE, stderr=log,
+                                               text=True, creationflags=flags)
+                except OSError as error:
+                    raise ParallelRenderError(f"a worker could not start: {error}") from error
+            processes.append(process)
+            reader = threading.Thread(target=read, args=(k, process.stdout), daemon=True)
+            reader.start()
+            readers.append(reader)
+        while any(process.poll() is None for process in processes):
+            progress(sum(done), total)
+            time.sleep(0.5)
+        for reader in readers:
+            reader.join(timeout=5)
+        failed = [k for k, process in enumerate(processes) if process.returncode != 0 or not segments[k].is_file()]
+        if failed:
+            tail = (folder / f"part{failed[0]:02d}.log").read_text(encoding="utf-8", errors="replace").strip()[-300:]
+            raise ParallelRenderError(f"worker {failed[0] + 1} of {count} failed: {tail or 'no output'}")
+        return segments
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            if process.stdout:
+                process.stdout.close()
+
+
+def mux(segments: list[Path], audio_path: Path, out: Path, *, start: float = 0.0, duration: float | None = None,
+        metadata: dict | None = None) -> None:
+    """Join silent segments without re-encoding and add the sound (AAC), ready for streaming (faststart)."""
+    listing = segments[0].parent / f"{out.stem}.parts.txt"  # beside the segments: short temp path (Windows MAX_PATH)
+    listing.write_text("".join(f"file '{segment.resolve().as_posix()}'\n" for segment in segments), encoding="utf-8")
+    tags = [arg for key, value in (metadata or {}).items() if value for arg in ("-metadata", f"{key}={value}")]
+    command = [_ffmpeg(), "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
+               "-ss", f"{start:.3f}", *(["-t", f"{duration:.3f}"] if duration else []), "-i", str(audio_path),
+               "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", *tags, "-movflags", "+faststart",
+               "-shortest", str(out)]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    finally:
+        listing.unlink(missing_ok=True)
+    if result.returncode != 0:
+        out.unlink(missing_ok=True)
+        raise SystemExit(f"ffmpeg failed: {result.stderr.strip()[-300:]}")
 
 
 def main() -> None:
@@ -517,6 +668,9 @@ def main() -> None:
     parser.add_argument("--srt", type=Path, help="also write the captions as a SubRip (.srt) file")
     parser.add_argument("--start", type=float, default=0.0)
     parser.add_argument("--end", type=float, default=None)
+    parser.add_argument("--workers", type=int, default=1, help="draw in this many processes at once")
+    parser.add_argument("--frames", default=None, help="worker mode: draw frames A:B into a silent segment at --out")
+    parser.add_argument("--threads", type=int, default=None, help="worker mode: encoder threads")
     args = parser.parse_args()
     spec = json.loads(args.spec.read_text(encoding="utf-8")) if args.spec else {"speakers": {"voice": {"label": args.speaker}}, "cues": []}
     if args.title:
@@ -534,7 +688,13 @@ def main() -> None:
             gram.still(second, target)
             print(target)
         return
-    gram.render(args.audio, args.out, args.crf, args.start, args.end)
+    if args.frames:
+        first, last = (int(value) for value in args.frames.split(":"))
+        encode_video(gram.frames(first, last), (gram.width, gram.height), gram.fps, args.out, args.crf, threads=args.threads,
+                     on_frame=lambda n: print(f"@{n}", flush=True) if n % 15 == 0 else None)
+        return
+    gram.render(args.audio, args.out, args.crf, args.start, args.end, workers=args.workers,
+                progress=lambda done, total: print(f"  {done / gram.fps:6.1f} / {total / gram.fps:.1f} s", flush=True))
     print(args.out)
 
 
