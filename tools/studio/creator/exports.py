@@ -321,19 +321,24 @@ def video_line(template: str, sheet: dict, language: str = "en") -> str:
             .replace("{work}", sheet["work"]["title"]).replace("{part}", sheet["part"]["title"]).strip())
 
 
-def video_workers() -> int:
-    """Processes drawing one video at once: half the logical CPUs, at most eight (``VOICEBOX_STUDIO_VIDEO_WORKERS``
-    overrides; 1 draws in the companion's own process)."""
+VOICES_BUSY_WORKERS = 2  # while voices are rendered: TTS decoding is host-launch bound and slows down when the CPU is full
+
+
+def video_workers(voices_busy: bool = False) -> int:
+    """Processes drawing one video at once: half the logical CPUs, at most eight; two while the Creator renders voices
+    (L-2026-11-64: eight CPU workers roughly halved TTS throughput). ``VOICEBOX_STUDIO_VIDEO_WORKERS`` overrides both;
+    1 draws in the companion's own process."""
     import os
 
     configured = os.environ.get("VOICEBOX_STUDIO_VIDEO_WORKERS", "").strip()
     if configured.isdigit():
         return max(1, int(configured))
-    return max(1, min(8, (os.cpu_count() or 2) // 2))
+    workers = max(1, min(8, (os.cpu_count() or 2) // 2))
+    return min(workers, VOICES_BUSY_WORKERS) if voices_busy else workers
 
 
 def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of=None, progress=lambda message, done=None, total=None: None,
-                 workers: int | None = None, words: dict | None = None) -> dict:
+                 workers: int | None = None, words: dict | None = None, voices_busy: bool = False) -> dict:
     """Render the cut as a captioned, audio-reactive MP4 (``short`` 9:16, ``landscape`` 16:9, ``square``).
 
     ``progress(message, done, total)`` may raise to stop the render (a cancelled job)."""
@@ -347,8 +352,10 @@ def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of
     out.mkdir(exist_ok=True)
     target = out / f"{base_name(sheet)}_{fmt}.mp4"
     spec = video_spec(sheet, disclosure=disclosure, register_of=register_of, words=words)
-    workers = workers or video_workers()
-    progress(f"Rendering the {fmt} video ({sheet['duration'] / 60:.1f} min of audio, {workers} worker{'s' if workers != 1 else ''})")
+    workers = workers or video_workers(voices_busy)
+    stage = module.stage_name()
+    progress(f"Rendering the {fmt} video ({sheet['duration'] / 60:.1f} min of audio, {workers} worker{'s' if workers != 1 else ''}, {stage}"
+             + (", fewer workers while voices render" if voices_busy and workers == VOICES_BUSY_WORKERS else "") + ")")
     shown = {"at": 0.0}
 
     def report(done: int, total: int) -> None:
@@ -372,7 +379,7 @@ def render_video(directory: Path, fmt: str, *, disclosure: str = "", register_of
         if isinstance(error, SystemExit):  # the tool is a CLI at heart: it exits on ffmpeg failures
             raise st.CreatorError(f"The video could not be rendered: {error}", 500) from error
         raise
-    return describe(target, "video")
+    return {**describe(target, "video"), "stage": stage, "workers": workers}
 
 
 def _audiogram():

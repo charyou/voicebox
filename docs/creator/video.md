@@ -15,7 +15,7 @@ creator/exports.py     content: who speaks when,       look: one template ("ligh
 | Layer | Where | How general it is |
 |---|---|---|
 | Content | `exports.video_spec` | A JSON cue sheet: title, subtitle, line, speakers (label, colour, style), cues (start, end, speaker, text, mood, event, measured `words`), counters. Mostly look-independent; one look decision leaks in: `video_spec` decides that narrators are drawn as `line` and characters as `orb`. |
-| Look | `tools/studio/audiogram.py` `Audiogram` | One template. Layout per format is an `if` on the aspect ratio inside `__init__`; colours, fonts, ring shapes are module constants. `frame(t)` is a pure function of the time (noise seeded per frame). |
+| Look | `tools/studio/audiogram.py` `Audiogram` | One template. Layout per format is an `if` on the aspect ratio inside `__init__`; colours, fonts, ring shapes are module constants. `frame(t)` is a pure function of the time (noise seeded per frame). The ring's angle-only inputs (`_ring`) feed either a fused numba pass or the numpy reference (`_stage`). |
 | Format | `FORMATS` | Three canvases (9:16, 16:9, 1:1), 30 fps fixed by the exporter. |
 | Encoding | `encode_video`, `encode_parallel`, `mux` | Independent of the look: any object with `frames(a, b)` and a worker command can use it. libx264 medium CRF 19, AAC 192k, faststart, metadata. |
 | Orchestration | `service.export_video`, Export tab | One video per (cut, format): file `<work>_<part>_<cut>_<format>.mp4`. Runs as a cancellable job; aligns words first. |
@@ -60,8 +60,8 @@ with half-resolution glow, OpenGL fragment shader (moderngl) + PIL text, libx264
 
 | Renderer | Per frame (1 process) | Full export | Picture vs today |
 |---|---|---|---|
-| numpy, 8 processes (product) | 109 ms | 197 s (1.00× real time) | — |
-| fused numba, 8 processes | 42 ms | 75 s (0.38×) | identical (max 1/255) |
+| numpy, 8 processes (product until L-2026-11-65; now the fallback) | 109 ms | 197 s (1.00× real time) | — |
+| fused numba, 8 processes (prototype; **in the product since L-2026-11-65: 68 s, 0.35×**) | 42 ms | 75 s (0.38×) | identical (max 1/255) |
 | numba + half-resolution glow | 43 ms | not run | 61 dB; no gain |
 | OpenGL shader, 1 process | 19 ms (stage 1.3 ms) | 133 s (0.68×) x264 · 124 s AMF | 51 dB, max 21/255 on 0.001 % of pixels |
 | OpenGL shader, 4 processes | — | 66 s (0.33×) x264 · **53 s (0.27×) AMF** | as above |
@@ -72,9 +72,8 @@ Concurrency with TTS on the same GPU (one observation each): TTS took 1.15-1.49 
 
 ## Recommendation
 
-1. **Now (small, safe):** the fused numba stage as the optimized path with the numpy path as eager fallback
-   (numba importable → used, logged; otherwise numpy). 2.6× faster per frame, pixel-identical, no new dependency in
-   the backend venv. Keep 8 worker processes.
+1. **Done (L-2026-11-65):** the fused numba stage as the optimized path with numpy as fallback; 8 worker
+   processes, 2 while the Creator renders voices (TTS +17 % instead of +48 %).
 2. **Next, if videos become a product line:** a GPU stage (OpenGL via moderngl, or wgpu) in *one* process with
    cached caption layers and the AMF encoder: about the speed of 8 CPU workers while leaving the CPU almost idle,
    and the base for interactive previews and richer effects. Needs: a GL dependency in the Studio environment,

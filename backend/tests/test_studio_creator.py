@@ -1407,3 +1407,12 @@ def test_without_the_aligner_word_times_stay_estimated_and_say_so(creator):
     assert manifest["timing"]["word_times"] is None
     assert not any("words" in seg for seg in manifest["segments"])
     assert any("Word times are estimated" in entry["message"] for entry in job["log"])
+
+
+def test_fewer_video_workers_while_voices_render(monkeypatch):
+    monkeypatch.delenv("VOICEBOX_STUDIO_VIDEO_WORKERS", raising=False)
+    monkeypatch.setattr("os.cpu_count", lambda: 16)
+    assert ex.video_workers() == 8
+    assert ex.video_workers(voices_busy=True) == ex.VOICES_BUSY_WORKERS
+    monkeypatch.setenv("VOICEBOX_STUDIO_VIDEO_WORKERS", "5")
+    assert ex.video_workers(voices_busy=True) == 5  # an explicit setting wins

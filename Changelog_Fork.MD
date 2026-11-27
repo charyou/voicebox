@@ -26,6 +26,8 @@ Branch `feature/creator-expressive-engine`. Studio companion + UI only.
   used by video, SRT/VTT and the manifest (ADR-0013, L-2026-11-63).
 - Research: renderer prototypes and concurrency with TTS (L-2026-11-64); concepts `docs/creator/versions.md`,
   `docs/creator/video.md`.
+- Video stage in numba with numpy fallback, two workers while voices render (L-2026-11-65): 68 s instead of 188 s
+  for a 3:16 short; `tools/studio/audiogram.py`, `creator/{exports,service}.py`, tests.
 
 ### Files
 

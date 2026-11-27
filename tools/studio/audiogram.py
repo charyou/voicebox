@@ -32,6 +32,10 @@ Rendering is split in two: drawing (``Audiogram.frame(t)``, a pure function of t
 and encoding (the module-level ``encode_*``/``mux`` helpers, which know nothing about what is drawn). Because a
 frame depends only on its time, a long video is drawn by several worker processes at once (``--frames A:B`` renders
 one stretch to a silent segment); the segments are joined without re-encoding and the sound is added once.
+
+The light ring is drawn by one fused pass compiled with numba when it is importable (about 2.7x faster per video,
+the same picture within 1/255) and by numpy otherwise; ``VOICEBOX_STUDIO_VIDEO_STAGE=numpy`` forces the reference
+path. Each process logs its choice to stderr (``audiogram: stage numba|numpy (why)``).
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ import argparse
 import itertools
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -89,6 +94,79 @@ def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
         except OSError:
             continue
     return ImageFont.load_default(size)
+
+
+# ── the light ring as one fused pass (numba), with numpy as the reference and fallback ────────────────────
+
+_STAGE: dict = {"kernel": None, "name": None, "why": ""}
+
+
+def stage_kernel():
+    """The compiled stage kernel, or ``None`` (numpy). Chosen once per process and logged to stderr:
+    ``VOICEBOX_STUDIO_VIDEO_STAGE`` = ``auto`` (default: numba when importable), ``numba`` or ``numpy``."""
+    if _STAGE["name"] is None:
+        wanted = os.environ.get("VOICEBOX_STUDIO_VIDEO_STAGE", "auto").strip().lower()
+        if wanted == "numpy":
+            _STAGE.update(name="numpy", why="VOICEBOX_STUDIO_VIDEO_STAGE=numpy")
+        else:
+            try:
+                _STAGE.update(kernel=_compile_stage(), name="numba", why="numba is available")
+            except Exception as error:  # noqa: BLE001 - not installed, or it cannot compile here: numpy draws the same picture
+                _STAGE.update(name="numpy", why=f"numba unavailable ({type(error).__name__}: {error})"[:200])
+        print(f"audiogram: stage {_STAGE['name']} ({_STAGE['why']})", file=sys.stderr, flush=True)
+    return _STAGE["kernel"]
+
+
+def stage_name() -> str:
+    stage_kernel()
+    return _STAGE["name"]
+
+
+def disable_stage_kernel(why: str) -> None:
+    _STAGE.update(kernel=None, name="numpy", why=why)
+    print(f"audiogram: stage numpy ({why})", file=sys.stderr, flush=True)
+
+
+def _compile_stage():
+    import numba
+
+    # no on-disk cache: a cached kernel remembers the module name it was compiled under, and the companion, a worker
+    # (``__main__``) and the tests load this file under different names (L-2026-11-65); compiling takes about 0.8 s
+    @numba.njit(cache=False, fastmath=True, nogil=True)
+    def stage(canvas, bg, rr, aidx, core, halo, edge, rings, dash, inv_w2, weights, scale, core_gain, halo_gain, colour,
+              y0, x0, ys0, ys1, xs0, xs1):  # pragma: no cover - compiled
+        for y in range(ys0, ys1):
+            gy = y - y0
+            for x in range(xs0, xs1):
+                gx = x - x0
+                fade = edge[gy, gx]
+                if fade <= 0.0:
+                    continue  # outside the light: the background is already there
+                r = rr[gy, gx]
+                a = aidx[gy, gx]
+                light = 0.0
+                for k in range(rings.shape[0]):
+                    d = r - rings[k, a]
+                    q = d * d * inv_w2[k]
+                    v = 0.0
+                    if q < 30.0:  # exp(-30) is below one 8-bit step at any brightness
+                        v = math.exp(-q) * dash[k, a]
+                    if q < 750.0:
+                        v += 0.22 * math.exp(-q * 0.04)
+                    light += v * weights[k]
+                light = (light * scale + core_gain * core[gy, gx] + halo_gain * halo[gy, gx]) * fade
+                white = min(max(light - 1.05, 0.0), 1.0) * 0.35
+                for c in range(3):
+                    value = min(max(bg[y, x, c] + light * colour[c] + white, 0.0), 1.0)
+                    canvas[y, x, c] = np.uint8(value * 255.0)
+
+    # compile now (or load the cache), so a failure is a fallback here and not in the middle of a video
+    tiny = np.zeros((2, 2, 3), np.uint8)
+    grid = np.ones((2, 2), np.float32)
+    stage(tiny, np.zeros((2, 2, 3), np.float32), grid, np.zeros((2, 2), np.int32), grid, grid, grid, np.ones((3, ANGLE_BINS), np.float32),
+          np.ones((3, ANGLE_BINS), np.float32), np.ones(3, np.float32), np.ones(3, np.float32), np.float32(1), np.float32(0), np.float32(0),
+          np.ones(3, np.float32), 0, 0, 0, 2, 0, 2)
+    return stage
 
 
 def ease(x: float) -> float:
@@ -205,6 +283,7 @@ class Audiogram:
         self.feats = features(audio, self.sr, fps)
         normalise_per_cue(self.feats, self.cues, fps)
         self.rng = np.random.default_rng(7)
+        self._angle_index32 = None
         w, h = self.width, self.height
         unit = min(w, h)
         self.unit = unit
@@ -277,8 +356,9 @@ class Audiogram:
     def _is_orb(self, cue: dict) -> bool:
         return self.speakers[cue["speaker"]]["style"] == "orb"
 
-    def _stage(self, t: float, frame: int, cue) -> np.ndarray:
-        """The orb region as additive light (float RGB)."""
+    def _ring(self, t: float, frame: int, cue) -> dict | None:
+        """Everything the light ring needs at a time that depends on the angle only (cheap): the three rings'
+        radii and dash per angle bin, their widths and weights, and the light's scale and colour. ``None``: no orb."""
         last = self._previous(t)
         speaker = self.speakers[cue["speaker"]] if cue else None
         orb_cue = cue if cue and speaker["style"] == "orb" else None
@@ -287,7 +367,7 @@ class Audiogram:
         if owner is None:
             owner = next((c for c in self.cues if self._is_orb(c)), None)
         if owner is None:
-            return np.zeros((2 * self.half, 2 * self.half, 3), np.float32)
+            return None
         mood_name = (orb_cue or {}).get("mood", "neutral")
         mood = MOODS.get(mood_name, MOODS["neutral"])
         colour = rgb(self.speakers[owner["speaker"]]["color"])
@@ -305,7 +385,7 @@ class Audiogram:
         level = float(self.feats["level"][frame]) * active
         angles, pos = self.angles, self.angle_pos
         shape = np.interp(pos, np.linspace(0, 1, len(spectrum)), spectrum)
-        radius, light = self.radius, np.zeros_like(self.rr)
+        radius = self.radius
         breathe = 1.0 + 0.012 * math.sin(t * 1.7)
         tremble = mood["tremble"] * 0.012 * math.sin(t * 31.0) * (0.4 + level)
         sag = 1.0 + mood["sag"] * 0.07 * np.clip(-np.cos(angles), 0, 1) ** 2 * (0.5 + 0.5 * math.sin(t * 2.3) ** 2)
@@ -313,29 +393,70 @@ class Audiogram:
         if mood["jitter"]:
             noise = np.random.default_rng((7, frame)).normal(0, 1, 96)  # seeded per frame: the same picture in any process
             jitter = mood["jitter"] * level * np.interp(pos, np.linspace(0, 1, 96), noise)
+        rings = np.empty((len(RINGS), ANGLE_BINS), np.float32)
+        dash = np.ones((len(RINGS), ANGLE_BINS), np.float32)
+        inv_w2 = np.empty(len(RINGS), np.float32)
+        weights = np.empty(len(RINGS), np.float32)
         for k, (base, gain, sigma, weight) in enumerate(RINGS):
             wobble = 0.010 * np.sin(angles * (3 + k) + t * (0.9 + 0.4 * k) + k)
-            ring = (radius * ((base + wobble + tremble) * breathe * sag + mood["gain"] * gain * shape + jitter)).astype(np.float32)
+            rings[k] = radius * ((base + wobble + tremble) * breathe * sag + mood["gain"] * gain * shape + jitter)
             width = radius * sigma * mood["thick"] * (1.0 + 1.2 * level)
-            distance = self.rr - ring[self.angle_index]
-            distance *= distance
-            line = np.exp(distance * np.float32(-1.0 / (width * width)))
+            inv_w2[k] = 1.0 / (width * width)
+            weights[k] = weight
             if mood["dash"]:
-                dash = 0.25 + 0.75 * (0.5 + 0.5 * np.cos(angles * mood["dash"] + t * 1.5 * (1 if k % 2 else -1))) ** 3
-                line *= dash.astype(np.float32)[self.angle_index]
-            line += np.float32(0.22) * np.exp(distance * np.float32(-1.0 / (25.0 * width * width)))
-            line *= np.float32(weight)
-            light += line
+                dash[k] = 0.25 + 0.75 * (0.5 + 0.5 * np.cos(angles * mood["dash"] + t * 1.5 * (1 if k % 2 else -1))) ** 3
         idle = 0.30 + 0.70 * active
         if cue is not None and orb_cue is None:  # someone outside the machine speaks: the ring waits, dimmed
             idle *= 0.45 if speaker["style"] == "line" else 0.22
         inner = (0.35 + 0.65 * idle) * mood["bright"]
-        light *= np.float32(idle * mood["bright"])
-        light += np.float32((0.10 + 0.55 * level) * inner) * self.core
-        light += np.float32((0.05 + 0.10 * level) * inner) * self.halo
+        return {"rings": rings, "dash": dash, "dashed": bool(mood["dash"]), "inv_w2": inv_w2, "weights": weights,
+                "scale": np.float32(idle * mood["bright"]), "core": np.float32((0.10 + 0.55 * level) * inner),
+                "halo": np.float32((0.05 + 0.10 * level) * inner), "colour": colour.astype(np.float32)}
+
+    def _stage(self, t: float, frame: int, cue) -> np.ndarray:
+        """The orb region as additive light (float RGB), in numpy: the reference and the fallback."""
+        ring = self._ring(t, frame, cue)
+        if ring is None:
+            return np.zeros((2 * self.half, 2 * self.half, 3), np.float32)
+        light = np.zeros_like(self.rr)
+        for k in range(len(RINGS)):
+            distance = self.rr - ring["rings"][k][self.angle_index]
+            distance *= distance
+            line = np.exp(distance * np.float32(-ring["inv_w2"][k]))
+            if ring["dashed"]:
+                line *= ring["dash"][k][self.angle_index]
+            line += np.float32(0.22) * np.exp(distance * np.float32(-ring["inv_w2"][k] / 25.0))
+            line *= ring["weights"][k]
+            light += line
+        light *= ring["scale"]
+        light += ring["core"] * self.core
+        light += ring["halo"] * self.halo
         light *= self.edge
         white = np.clip(light - np.float32(1.05), 0, 1)[..., None] * np.float32(0.35)  # only the brightest parts burn towards white
-        return light[..., None] * colour.astype(np.float32)[None, None, :] + white
+        return light[..., None] * ring["colour"][None, None, :] + white
+
+    def _paint_stage(self, canvas: np.ndarray, t: float, index: int, cue) -> None:
+        """Light the stage region of the 8-bit ``canvas``: one fused pass when numba is available, else numpy."""
+        kernel = stage_kernel()
+        if kernel is not None:
+            ring = self._ring(t, index, cue)
+            if ring is None:
+                return
+            if self._angle_index32 is None:
+                self._angle_index32 = np.ascontiguousarray(self.angle_index, dtype=np.int32)
+            try:
+                kernel(canvas, self.background, self.rr, self._angle_index32, self.core, self.halo, self.edge, ring["rings"], ring["dash"],
+                       ring["inv_w2"], ring["weights"], ring["scale"], ring["core"], ring["halo"], ring["colour"],
+                       self.y0, self.x0, self.ys0, self.ys1, self.xs0, self.xs1)
+                return
+            except Exception as error:  # noqa: BLE001 - any failure of the optimized path falls back, and says so
+                disable_stage_kernel(f"numba stage failed ({type(error).__name__}: {error})")
+                canvas[self.ys0 : self.ys1, self.xs0 : self.xs1] = self.background8[self.ys0 : self.ys1, self.xs0 : self.xs1]
+        stage = self._stage(t, index, cue)
+        sy, sx = self.ys0 - self.y0, self.xs0 - self.x0
+        region = self.background[self.ys0 : self.ys1, self.xs0 : self.xs1] + stage[sy : sy + self.ys1 - self.ys0, sx : sx + self.xs1 - self.xs0]
+        np.clip(region, 0, 1, out=region)
+        canvas[self.ys0 : self.ys1, self.xs0 : self.xs1] = (region * 255).astype(np.uint8)
 
     def _waveform(self, image: Image.Image, t: float, cue: dict, colour: tuple[int, int, int]) -> None:
         """A person in the room: a row of bars across the stage, the live spectrum mirrored around the middle."""
@@ -367,12 +488,8 @@ class Audiogram:
     def frame(self, t: float) -> Image.Image:
         index = int(t * self.fps)
         cue = self._cue_at(t)
-        canvas = self.background8.copy()  # the background stays 8 bit; only the stage region is computed in float
-        stage = self._stage(t, index, cue)
-        sy, sx = self.ys0 - self.y0, self.xs0 - self.x0
-        region = self.background[self.ys0 : self.ys1, self.xs0 : self.xs1] + stage[sy : sy + self.ys1 - self.ys0, sx : sx + self.xs1 - self.xs0]
-        np.clip(region, 0, 1, out=region)
-        canvas[self.ys0 : self.ys1, self.xs0 : self.xs1] = (region * 255).astype(np.uint8)
+        canvas = self.background8.copy()  # the background stays 8 bit; only the stage region is lit
+        self._paint_stage(canvas, t, index, cue)
         image = Image.fromarray(canvas)
         if cue and cue.get("mood") == "shout" and self._is_orb(cue):
             amount = float(self.feats["level"][min(index, self.feats["frames"] - 1)]) * self.unit * 0.006
@@ -520,6 +637,7 @@ class Audiogram:
         first, last = self.frame_range(start, end)
         total = last - first
         report = progress or (lambda done, total: None)
+        stage_kernel()  # choose and log once here; every worker process chooses (and compiles, about 0.8 s) for itself
         with tempfile.TemporaryDirectory(prefix="audiogram-") as folder:
             temp = Path(folder)
             segments = None

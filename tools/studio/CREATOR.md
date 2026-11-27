@@ -84,7 +84,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses) |
 | `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
 | `GET …/parts/<p>/cuts` | every mix of the part, newest first, with the files exported from each |
-| `POST …/parts/<p>/export` `{formats, mp3_kbps?, cut?}` · `video` `{format, cut?, disclosure?}` | build exports · render a video (job; drawn by several processes, cancellable). Both default to the newest cut; `cut` exports an earlier one. The video line is `disclosure`, else the work's `settings.disclosure`, else the Studio-wide `video_line` |
+| `POST …/parts/<p>/export` `{formats, mp3_kbps?, cut?}` · `video` `{format, cut?, disclosure?}` | build exports · render a video (job; drawn by several processes, cancellable; the light ring by a numba kernel when numba is importable, else numpy, and the job log says which; two processes while voices are being rendered; `VOICEBOX_STUDIO_VIDEO_WORKERS` and `VOICEBOX_STUDIO_VIDEO_STAGE=numpy` override). Both default to the newest cut; `cut` exports an earlier one. The video line is `disclosure`, else the work's `settings.disclosure`, else the Studio-wide `video_line` |
 | `GET works/<w>/takes/<generation>.wav` | a take's audio |
 
 ## How quality is protected

@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -128,3 +131,63 @@ def test_measured_word_times_replace_the_estimate(audiogram, piece):
     assert gram.cues[0]["_words"] == [("Eins", 0.1, 0.3), ("zwei", 0.5, 0.7), ("drei.", 1.0, 1.4)]
     spec["cues"][0]["words"] = [["Eins", 0.1, 0.3]]  # does not fit the text: the estimate is used
     assert len(audiogram.Audiogram(path, spec, "square").cues[0]["_words"]) == 3
+
+
+def _fresh_stage(audiogram, monkeypatch, wanted):
+    monkeypatch.setenv("VOICEBOX_STUDIO_VIDEO_STAGE", wanted)
+    monkeypatch.setitem(audiogram._STAGE, "kernel", None)
+    monkeypatch.setitem(audiogram._STAGE, "name", None)
+    monkeypatch.setitem(audiogram._STAGE, "why", "")
+
+
+@pytest.mark.parametrize("fmt", ["short", "landscape"])
+def test_the_fused_stage_draws_the_numpy_picture(audiogram, piece, monkeypatch, fmt):
+    pytest.importorskip("numba")
+    path, spec = piece
+    spec = {**spec, "cues": [dict(cue) for cue in spec["cues"]]}
+    spec["speakers"] = {**spec["speakers"], "a": {**spec["speakers"]["a"], "style": "orb"}}
+    spec["cues"][0]["mood"] = "whisper"  # dashed rings; the second cue shouts (jitter, shake)
+    times = (0.6, 1.2, 1.75, 2.5, 3.1)
+    _fresh_stage(audiogram, monkeypatch, "numpy")
+    gram = audiogram.Audiogram(path, spec, fmt)
+    reference = [np.asarray(gram.frame(t)).astype(np.int16) for t in times]
+    assert audiogram.stage_name() == "numpy"
+    _fresh_stage(audiogram, monkeypatch, "auto")
+    assert audiogram.stage_name() == "numba"
+    fused = [np.asarray(gram.frame(t)).astype(np.int16) for t in times]
+    for a, b in zip(reference, fused, strict=True):
+        assert np.abs(a - b).max() <= 2  # float rounding only
+    assert np.abs(reference[3] - reference[1]).max() > 50  # and the frames do differ over time
+
+
+def test_a_failing_kernel_falls_back_to_numpy_and_says_so(audiogram, piece, monkeypatch, capsys):
+    path, spec = piece
+    _fresh_stage(audiogram, monkeypatch, "numpy")
+    gram = audiogram.Audiogram(path, spec, "square")
+    reference = np.asarray(gram.frame(3.0))
+
+    def broken(*args):
+        raise RuntimeError("no kernel today")
+
+    monkeypatch.setitem(audiogram._STAGE, "kernel", broken)
+    monkeypatch.setitem(audiogram._STAGE, "name", "numba")
+    assert np.array_equal(np.asarray(gram.frame(3.0)), reference)
+    assert audiogram.stage_name() == "numpy"
+    assert "numba stage failed" in capsys.readouterr().err
+
+
+def test_a_worker_process_draws_with_the_fused_stage(audiogram, piece, tmp_path, monkeypatch):
+    """Workers run this file as a script (``__main__``): the optimized path must work there too, not silently fall back."""
+    pytest.importorskip("numba")
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("needs ffmpeg")
+    path, spec = piece
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    env = {**os.environ, "VOICEBOX_STUDIO_VIDEO_STAGE": "auto"}
+    result = subprocess.run([sys.executable, str(ROOT / "tools" / "studio" / "audiogram.py"), "--audio", str(path), "--spec", str(spec_path),
+                             "--format", "square", "--frames", "0:3", "--out", str(tmp_path / "part.mp4")],
+                            capture_output=True, text=True, env=env, timeout=300, check=False)
+    assert result.returncode == 0, result.stderr
+    assert "audiogram: stage numba" in result.stderr
+    assert (tmp_path / "part.mp4").stat().st_size > 0

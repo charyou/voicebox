@@ -2071,6 +2071,38 @@ CPU code for the ring. Meanwhile, consider fewer video workers while a render (T
 **Status.** experimental (prototypes in `tools/studio/research/video_lab`, not imported by the product) · measured · the product
 renderer is unchanged.
 
+## L-2026-11-65 · Numba stage in the product: 2.75x faster videos, same picture; a disk cache silently broke it; two workers while voices render
+
+**Change.** The light ring of the Creator video is drawn by one fused numba pass straight into the 8-bit frame
+when numba is importable (`audiogram.stage_kernel`), by the unchanged numpy path otherwise or on any kernel error;
+each process logs its choice. A video started while the Creator renders voices uses two worker processes.
+
+**Evidence** (served product code, fresh processes, Ryzen 7 5800X3D, real cut *Eine Stadt lang* c025, 3:16, short):
+
+| Workers | numpy | numba |
+|---|---|---|
+| 8 | 186-188 s (0.95x) | **68 s (0.35x)** |
+| 4 | 209 s | 85 s |
+| 2 | - | 141 s (0.72x) |
+| 1 | - | 241 s |
+
+Picture: 3 real works x 3 formats x 24 frames, numba vs numpy max difference 1/255, no pixel off by more.
+Compile cost 0.8 s per process (numba import + JIT). TTS on a scratch server (VoiceDesign B2, same seeds, two runs
+each): alone 1.21-1.32 s per audio second; during an 8-worker numba render 1.86-1.93 (+48 %); during a 2-worker
+render 1.47-1.50 (+17 %), the video still at 0.76x real time.
+
+**Negative.** With `cache=True` numba stored the kernel under the module name it was compiled in (the tests load
+the file as `audiogram_under_test`, the companion as `voicebox_studio_audiogram`, workers as `__main__`); another
+process then failed to load the cache (`No module named 'audiogram_under_test'`) and fell back to numpy - correct
+picture, gain silently lost. The kernel is now compiled per process without a disk cache, and a test starts a real
+worker process and asserts it draws with numba.
+
+**Limits.** The worker count is chosen when a video starts: voices rendered later, or by other clients (Voice
+Lab, Batch, MCP), do not reduce it. numba must be importable in the Python that runs the companion (it is in the
+backend venvs); otherwise videos keep today's speed and the job log says `numpy`.
+
+**Status.** implemented · technically tested · measured (CPU; TTS on ROCm).
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

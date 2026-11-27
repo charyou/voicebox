@@ -945,7 +945,9 @@ class Creator:
             words = wd.cut_words(self.store, work_id, sheet)
             if aligned["missing"]:
                 job.log(f"Word times measured for {len(words)} of {len(sheet['cues'])} passages; the rest are estimated.")
-            made = ex.render_video(directory, fmt, disclosure=disclosure, register_of=mx.register_of, progress=report, words=words)
+            made = ex.render_video(directory, fmt, disclosure=disclosure, register_of=mx.register_of, progress=report, words=words,
+                                   voices_busy=self.jobs.render_lock.locked())
+            job.log(f"Drawn by {made.get('stage', 'numpy')} in {made.get('workers', 1)} process{'es' if made.get('workers', 1) != 1 else ''}.")
             job.result(file=made, cut=directory.name)
             job.log(f"Video ready: {made['name']}")
 

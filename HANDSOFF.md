@@ -43,6 +43,10 @@
   are environment-bound and older (`test_progress.py` imports `utils` without the package path; `test_no_amd_via_wmi`
   finds the real AMD GPU); `test_profile_duplicate_names.py` fails to collect on the base too; vendored tests under
   `backend/tests/results/` were excluded.
+- **Numba video stage in the product** (L-2026-11-65): a 3:16 short in 68 s instead of 188 s (8 workers), same
+  picture within 1/255; two workers while the Creator renders voices (TTS +17 % instead of +48 %, video still
+  0.76x real time). Falls back to numpy when numba is missing or fails; the job log names the path. A numba disk
+  cache broke the gain across processes and was removed (0.8 s compile per process instead).
 - **Exact next action:** restart the backend, then the owner watches the aligned video (or renders one) and decides:
   numba render path now?, version history step 1 (snapshot with each cut)?
 
