@@ -493,6 +493,21 @@ def test_another_character_for_a_sound_means_another_recording():
     assert next(e for e in result["sounds"] if e["id"] == "fx02")["asset"] == "a2"  # a sound the note did not touch keeps its recording
 
 
+def test_a_sound_of_a_muted_passage_is_not_heard_somewhere_else():
+    info = {"id": "a1", "title": "Steps", "duration_s": 2, "span": [0, 2], "active_db": -30}
+    work = {"settings": {}, "sounds": [{"id": "fx01", "kind": "event", "name": "Steps", "query": "footsteps", "level": "normal", "asset": "a1", "asset_info": info}]}
+    part = {"segments": [{"id": "s0001", "text": "The river ran.", "role": "narration"}, {"id": "s0002", "text": "She took three steps.", "role": "narration", "silent": True}],
+            "soundscape": {"stance": "cinematic", "events": [{"id": "e01", "at": "s0002", "where": "after", "sound": "fx01", "tier": 1}]}}
+    assert sd.plan(work, part)["events"] == []       # not moved behind the last passage that is spoken
+    assert sd.needed(work, part) == set()            # and nothing is fetched for it
+    assert sd.annotate(work, part)["events"][0]["why_not"] == "passage"
+    listed = [line.split(" | ")[0] for line in sd.sound_prompt("WORK", work, part).split("PASSAGES")[1].split("SOUNDS OF THIS WORK")[0].splitlines()]
+    assert "s0001" in listed
+    assert "s0002" not in listed  # the director plans for what is in the production
+    part["segments"][1]["silent"] = False
+    assert [e["id"] for e in sd.plan(work, part)["events"]] == ["e01"]
+
+
 def test_a_part_without_sound_keeps_its_signature_and_its_path():
     work = {"id": "w", "settings": {}, "characters": [{"id": "narrator", "voice": {"profile_id": "v", "kind": "cloned"}}], "sounds": []}
     part = {"id": "p", "segments": [{"id": "s0001", "text": "One.", "role": "narration", "speaker": "narrator", "pick": "t1", "takes": []}], "scenes": []}

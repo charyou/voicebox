@@ -269,7 +269,8 @@ def sound_prompt(work_context: str, work: dict, part: dict, note: str = "") -> s
     lines.append("\nSCENES (id | title | mood | staging):")
     for scene in part.get("scenes", []):
         lines.append(f"- {scene['id']} | {scene.get('title') or '-'} | {scene.get('mood') or '-'} | {scene.get('direction') or '-'}")
-    segments = [s for s in part.get("segments", []) if (s.get("text") or "").strip()]
+    # a passage the author muted is not in the production: nothing is planned for it
+    segments = [s for s in part.get("segments", []) if (s.get("text") or "").strip() and not s.get("silent")]
     width = 420 if len(segments) <= 120 else (220 if len(segments) <= 300 else 110)
     names = {c["id"]: c.get("name") for c in work.get("characters", [])}
     lines.append("\nPASSAGES (id | scene | who | text):")
@@ -415,6 +416,7 @@ def plan(work: dict, part: dict, available: set[str] | None = None) -> dict:
         return entry, info
 
     mix = scape["mix"]
+    muted = {s["id"] for s in part.get("segments", []) if s.get("silent")}
     bed = None
     for ambience, first, last in ambience_spans(scape, part):
         found = recording(ambience["sound"]) if ambience.get("on") is not False else None
@@ -436,8 +438,8 @@ def plan(work: dict, part: dict, available: set[str] | None = None) -> dict:
                "levels": [[first, last, offset]], "items": [ambience["id"]]}
         out["beds"].append(bed)
     for event in scape["events"]:
-        if event.get("on") is False or (event.get("on") is not True and event["tier"] > rule["tier"]):
-            continue
+        if event.get("on") is False or (event.get("on") is not True and event["tier"] > rule["tier"]) or event["at"] in muted:
+            continue  # a sound belongs to its passage: when that is muted, the sound is not moved to another one
         found = recording(event["sound"])
         if found is None:
             continue
@@ -469,8 +471,9 @@ def needed(work: dict, part: dict) -> set[str]:
     rule = STANCE[stance_of(work, scape)]
     if not rule["ambience"]:
         return set()
+    muted = {s["id"] for s in part.get("segments", []) if s.get("silent")}
     out = {a["sound"] for a in scape["ambiences"] if a["sound"] and a.get("on") is not False}
-    return out | {e["sound"] for e in scape["events"] if e.get("on") is True or (e.get("on") is None and e["tier"] <= rule["tier"])}
+    return out | {e["sound"] for e in scape["events"] if e["at"] not in muted and (e.get("on") is True or (e.get("on") is None and e["tier"] <= rule["tier"]))}
 
 
 def _targets(planned: dict, part: dict) -> list[tuple[dict, str, str, str | None]]:
@@ -670,9 +673,13 @@ def annotate(work: dict, part: dict, sheet: dict | None = None) -> dict:
     heard_events = {e["id"] for e in planned["events"]}
     at = {row["id"]: row["start"] for row in (sheet or {}).get("sound") or [] if row.get("kind") == "event"}
 
+    muted = {s["id"] for s in part.get("segments", []) if s.get("silent")}
+
     def silent(item: dict, kind: str) -> str | None:
         if stance == "off":
             return "off"
+        if kind == "event" and item["at"] in muted:
+            return "passage"
         if item.get("on") is False:
             return "muted"
         if kind == "event" and item.get("on") is not True and item["tier"] > rule["tier"]:

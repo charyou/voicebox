@@ -295,7 +295,7 @@ export interface SoundEntry {
 }
 
 /** Why an item of the plan is not heard right now. */
-export type SoundSilence = 'off' | 'muted' | 'stance' | 'dry' | 'waiting' | null;
+export type SoundSilence = 'off' | 'muted' | 'stance' | 'dry' | 'waiting' | 'passage' | null;
 
 /** A stretch of passages and the place that is heard there - or deliberately nothing. Lasts until the next begins. */
 export interface Ambience {
@@ -1092,6 +1092,7 @@ export function silenceReason(item: { why_not?: SoundSilence; tier?: number }): 
     case 'muted': return 'switched off';
     case 'stance': return `heard from “${STANCE_LABELS[TIER_STANCE[item.tier ?? 3]]}”`;
     case 'waiting': return 'waiting for a recording';
+    case 'passage': return 'its passage is muted';
     case 'dry': return 'no sound here';
     default: return '';
   }
