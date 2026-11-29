@@ -30,6 +30,7 @@ from . import screen as sc
 from . import store as st
 from . import text as tx
 from . import words as wd
+from .llm import LLMError
 from .voicebox import VoiceboxError
 
 MAX_ROWS_PER_REQUEST = 24
@@ -562,6 +563,7 @@ class Flows:
             raise st.CreatorError("The Voicebox server is not running. Start the backend, then produce again.", 503)
         language = work.get("language") or "en"
         self.store.update_part(work_id, part_id, lambda p: p.update({"paths": doc.voice_paths(work, p, p.get("paths"))}))
+        self._prepare_runons(job, work_id, part_id, segment_ids)
         if not force:
             reused = self._reuse(work_id, part_id, segment_ids)
             if reused:
@@ -613,6 +615,44 @@ class Flows:
         if counts["flagged"]:
             job.log(f"{counts['flagged']} take{'s' if counts['flagged'] != 1 else ''} marked for your ears.")
         job.result(counts=counts)
+
+    def _prepare_runons(self, job: Job, work_id: str, part_id: str, segment_ids: list[str] | None) -> None:
+        """Played dialogue (ADR-0015): a line someone interrupts is performed in full flow - rendered with a
+        continuation nobody is meant to hear and cut where the other voice comes in. The continuation is written
+        here, once per line; without the assistant or the server's word alignment the line is performed as broken
+        off, as in the classic way."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        if doc.dialogue_timing(work) != "played":
+            return
+        wanted = [s["id"] for s in part["segments"]
+                  if s.get("broken_off") and st.is_spoken(s, work) and (segment_ids is None or s["id"] in segment_ids)
+                  and not (s.get("direction") or {}).get("event") and not doc.runon_more(work, s)]
+        if not wanted:
+            return
+        fallback = "Interrupted lines are performed as broken off"
+        if not self.assistant.status()["ready"]:
+            job.log(f"{fallback}: performing them in full flow needs the assistant.")
+            return
+        if not self.vb.capabilities().get("word_alignment"):
+            job.log(f"{fallback}: performing them in full flow needs the server's word alignment (restart or update the backend).")
+            return
+        job.progress("render", "Preparing the interrupted lines")
+        try:
+            more = director.continuations(self.assistant, work, part, wanted)
+        except LLMError as error:
+            job.log(f"{fallback}: {error}")
+            return
+        if not more:
+            job.log(f"{fallback}: the assistant gave no usable continuation.")
+            return
+
+        def change(target: dict) -> None:
+            for seg in target["segments"]:
+                if seg["id"] in more:
+                    seg["runon"] = {"text": more[seg["id"]], "for": st.fingerprint(doc.spoken(seg)), "by": "assistant", "at": st.now()}
+
+        self.store.update_part(work_id, part_id, change)
+        job.log(f"{len(more)} interrupted line{'s' if len(more) != 1 else ''} will be performed in full flow, then cut where the other voice comes in.")
 
     def _reuse(self, work_id: str, part_id: str, segment_ids: list[str] | None) -> int:
         """Going back is free: a passage whose document asks again for something it was already recorded as (the
@@ -667,7 +707,7 @@ class Flows:
                                 seg.setdefault("takes", []).append({
                                     "id": generation_id, "at": st.now(), "status": "pending", "engine": engine, "profile_id": row["plan"]["profile_id"],
                                     "text": row["plan"]["text"], "instruct": row["plan"]["instruct"], "fingerprint": row["fingerprint"],
-                                    "reason": reason, "seed": seed})
+                                    "reason": reason, "seed": seed, **({"runon": dict(row["plan"]["runon"])} if row["plan"].get("runon") else {})})
 
                     self.store.update_part(work_id, part_id, remember)
                 waiting = queued_ids + [generation_id for row in window for generation_id in row["resumed"]]
@@ -914,6 +954,19 @@ class Flows:
                 if transcript is None:
                     verdict["words_checked"] = False
                 update = {"status": "ok", "duration": measures["duration_s"], "screen": verdict, "transcript": transcript, "error": None}
+                if row["plan"].get("runon"):
+                    # a run-on take is only usable when the end of the written words is found in it: everything
+                    # after that point is the continuation nobody is meant to hear
+                    said = int(row["plan"]["runon"]["words"])
+                    bounds = wd.speech_bounds(wd.take_words(self.store, self.vb, work["id"], generation_id, row["plan"]["text"],
+                                                            self.store.audio_path(work["id"], generation_id)), said)
+                    update["runon"] = {"words": said}
+                    if bounds is not None and bounds["end"] is not None:
+                        update["runon"].update(text_end_s=round(bounds["end"], 3), stops=[round(t, 3) for t in bounds["stops"]])
+                    else:
+                        verdict["reasons"].append({"level": "fail", "code": "runon_unsure",
+                                                   "message": "The end of the written words could not be found in this take."})
+                        verdict["level"] = "fail"
             except (VoiceboxError, OSError, ValueError) as error:
                 update["error"] = f"The take could not be read: {error}"
 
@@ -1022,6 +1075,7 @@ class Flows:
         tracks = {t["id"]: t for t in work.get("music", []) if self.store.music_path(work_id, t).is_file()}
         score = mu.normalise_score(part.get("score") or {}, part, tracks)
         music_pause, head_s, tail_s = mu.pauses(score, part, tracks)
+        timing = doc.dialogue_timing(work)
         for seg in part["segments"]:
             if seg.get("role") == "stage":
                 stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
@@ -1040,12 +1094,21 @@ class Flows:
                           "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause,
                           "entry": seg.get("entry"), "entry_ms": seg.get("entry_ms"), "tempo": tempo.get(seg.get("scene")),
                           "music_pause_ms": music_pause.get(seg["id"], 0)})
+            if take.get("runon"):
+                # whatever the mix: a run-on take is never heard past the written words by more than a breath
+                end, sure = runon_end(take, len(samples) / rate)
+                if timing == "played":
+                    items[-1].update(speech_end_s=end, runon={"stops": (take["runon"].get("stops") or []) if sure else [], "unsure": not sure})
+                else:
+                    items[-1]["trim_end_s"] = max(float(seg.get("trim_end_s") or 0.0), len(samples) / rate - end - mx.RUNON_SAFE_FADE_S)
             stage_pause = 0
             by_id[seg["id"]] = (seg, take)
         if not items:
             raise st.CreatorError("There is no audio to mix yet.", 400)
         pace = float((work.get("settings") or {}).get("pace") or 1.0)
-        audio, rate, cues = mx.assemble(items, pace=pace, head_s=head_s, tail_s=tail_s)
+        if timing == "played":
+            self._speech_bounds(job, work_id, items, by_id)
+        audio, rate, cues = mx.assemble(items, pace=pace, head_s=head_s, tail_s=tail_s, timing=timing)
         cut_id, directory = self.store.new_cut_dir(work_id, part)
         timeline = [{"id": c["id"], "start": c["start"], "end": c["end"]} for c in cues]
         placed = mu.placements(score, part, tracks, timeline)
@@ -1070,6 +1133,7 @@ class Flows:
             "part": {"id": part["id"], "title": part["title"], "kind": part.get("kind"), "revision": part.get("revision")},
             "created_at": st.now(), "sample_rate": rate, "duration": round(len(audio) / rate, 3), "audio": "master.wav",
             "channels": 2 if music_record else 1, "speech_rate": speech_rate,
+            **({"timing": "played"} if timing == "played" else {}),
             **({"music": music_record, "stems": {"voice": "voice.wav", "music": "music.wav"}} if music_record else {}),
             "speakers": {cid: {"name": characters[cid]["name"], "role": characters[cid].get("role"),
                                "voice": (characters[cid].get("voice") or {}).get("profile_name"),
@@ -1087,9 +1151,13 @@ class Flows:
                 "source_span": None if seg.get("edited") else [seg["start"], seg["end"]],
                 "direction": seg.get("direction") or {}, "gap_ms": cue["gap_ms"], "gain_db": cue["gain_db"],
                 **({"entry": cue["entry"]} if cue.get("entry") else {}), **({"cut_off": True} if cue.get("cut_off") else {}),
+                **{key: cue[key] for key in ("speech_start", "speech_end", "heard_gap_ms", "runon_s") if cue.get(key) is not None},
                 "take": {"id": take["id"], "engine": take.get("engine"), "instruct": take.get("instruct"), "seed": take.get("seed"),
                          "offset_s": cue["take_offset_s"], "duration": take.get("duration"), "reason": take.get("reason"),
-                         "screen": (take.get("screen") or {}).get("level")},
+                         "screen": (take.get("screen") or {}).get("level"),
+                         # a run-on take was rendered from more words than the passage has: its words are aligned
+                         # with its own text, and only the passage's words are ever shown
+                         **({"text": take.get("text"), "runon_words": take["runon"].get("words")} if take.get("runon") else {})},
             })
         if self.history is not None:
             # the working state this mix was made from: an export of it can always be restored (ADR-0014)
@@ -1113,8 +1181,38 @@ class Flows:
             job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes"
                     + (f" and {len(music_record)} stretch{'es' if len(music_record) != 1 else ''} of music." if music_record else "."))
             job.result(cut=cut_id, duration=sheet["duration"])
-        self.align_cut(job, work_id, sheet)
+        # Word times are not found here: a take is aligned when something needs its words - played dialogue (above),
+        # a video, subtitles, the production JSON, the take archive - and then cached per take for every later
+        # mix and export (``align_cut``). A plain audio production never loads the aligner.
         return record
+
+    def _speech_bounds(self, job: Job | None, work_id: str, items: list[dict], by_id: dict) -> None:
+        """Played dialogue: where the first and the last word sit in the takes around a turn or an entry (the server's
+        forced alignment, once per take, cached). A take that cannot be aligned keeps its file edges."""
+        wanted, seen = [], set()
+        for previous, current in zip([None, *items], items, strict=False):
+            if previous is not None and (mx.is_turn(previous, current) or current.get("entry") in mx.PLAYED_ENTRY_MS):
+                for item in (previous, current):
+                    if item["id"] not in seen:
+                        seen.add(item["id"])
+                        wanted.append(item)
+        texts = {item["id"]: by_id[item["id"]][1].get("text") or doc.spoken(by_id[item["id"]][0]) for item in wanted}
+        todo = [item["id"] for item in wanted if wd.cached(self.store, work_id, by_id[item["id"]][1]["id"], texts[item["id"]]) is None]
+        for item in wanted:
+            take, text = by_id[item["id"]][1], texts[item["id"]]
+            if job and item["id"] in todo:
+                job.check()
+                job.progress(message=f"Finding where the words are: take {todo.index(item['id']) + 1} of {len(todo)}")
+            try:
+                words = wd.take_words(self.store, self.vb, work_id, take["id"], text, self.store.audio_path(work_id, take["id"]))
+            except (VoiceboxError, OSError, ValueError):
+                words = None
+            bounds = wd.speech_bounds(words, (take.get("runon") or {}).get("words"))
+            if bounds is None:
+                continue
+            item["speech_start_s"] = bounds["start"]
+            if item.get("speech_end_s") is None and bounds["end"] is not None:
+                item["speech_end_s"] = bounds["end"]
 
     def draft_mix(self, work_id: str, part_id: str, cut_id: str) -> bool:
         """A mix nobody keeps: nothing exported from it, no version names it, no running job reads it. Ten slider
@@ -1155,6 +1253,19 @@ class Flows:
             job.log("Word times are estimated: the Voicebox server cannot align words (restart or update the backend).")
         return result
 
+
+
+def runon_end(take: dict, duration: float) -> tuple[float, bool]:
+    """Where the written words end in a run-on take (seconds of the take) and whether that was measured. Unmeasured,
+    the point is estimated from the share of the letters and set early: rather a clipped last word than a word of
+    the continuation in the piece."""
+    runon = take.get("runon") or {}
+    if runon.get("text_end_s") is not None:
+        return float(runon["text_end_s"]), True
+    words = (take.get("text") or "").split()
+    said = words[: int(runon.get("words") or 0)]
+    share = sum(len(word) for word in said) / max(1, sum(len(word) for word in words))
+    return max(0.2, duration * share - 0.25), False
 
 
 def exported_from(directory) -> bool:

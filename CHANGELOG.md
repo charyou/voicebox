@@ -15,6 +15,11 @@ without guessing from GPU vendor or server version.
 
 ### Studio
 
+- **Creator: dialogue that sounds played (experimental).** A work can time its dialogue from
+  the last word of one line to the first word of the next, hold a moment before a line, and
+  record a line that someone interrupts in full flow so that the two voices really overlap.
+  The classic timing stays the default and is unchanged. Word times are now found when a
+  video, subtitles or the production file need them, so a plain audio production is quicker.
 - **Creator (beta): from a text or an idea to a finished production.** Paste a
   poem, a chapter or a script, or describe an idea in a sentence. The
   assistant reads it in the context of the work, finds narrator and

@@ -976,7 +976,9 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
         {(segment.entry || segment.broken_off) && state !== 'silent' && (
           <span className="cr-timing">
             {segment.entry && <i title={ENTRY_LABELS[segment.entry].label}>↳ {ENTRY_LABELS[segment.entry].chip}</i>}
-            {segment.broken_off && <i title="Someone cuts in: this line is performed as broken off">breaks off</i>}
+            {segment.broken_off && (pickedTake(segment)?.runon
+              ? <i title="Someone cuts in: this line is performed in full flow and gives way under the voice that cuts in (played dialogue)">runs on</i>
+              : <i title="Someone cuts in: this line is performed as broken off">breaks off</i>)}
           </span>
         )}
       </div>
@@ -1630,6 +1632,12 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
             <select value={work.settings.expressive ?? 'on'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { expressive: event.target.value } }))}>
               <option value="on">Perform them (experimental)</option>
               <option value="off">Off: direct them as ordinary speech</option>
+            </select>
+          </Field>
+          <Field label="Dialogue" hint="Played is experimental: turns are timed from the last word to the first word, held moments are kept, and a line someone interrupts is performed in full flow and overlapped. It records interrupted lines again and mixes anew; switching back brings the earlier takes and timing back.">
+            <select value={work.settings.dialogue ?? 'classic'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { dialogue: event.target.value } }))}>
+              <option value="classic">Classic (proven)</option>
+              <option value="played">Played (experimental)</option>
             </select>
           </Field>
         </div>

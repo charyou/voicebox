@@ -2142,6 +2142,45 @@ music, 25 earlier mixes; audio hard-linked into the copy, documents copied):
 
 **Status.** implemented · technically tested · exercised through the UI on a real copy · not used by the owner.
 
+## L-2026-11-67 · Dialogue sounded assembled because the mix timed file edges: a 40 ms latch was heard after 273 ms, and an interruption never overlapped
+
+**Question.** Why do quick exchanges and interruptions in Creator productions sound like takes put next to each
+other, even with tight timing (owner, 2026-11-29)?
+
+**Evidence** (the owner's store read only; word times from the cached forced alignment, ADR-0013):
+
+- *Castle Victoria*, one cut, 452 aligned takes. Time from the last word of a line to the first word of the next
+  against the pause the mix asked for: `latch` (n = 55) asked 40 ms, heard median 273 ms (min 121, q1 214, q3 357,
+  max 1001); ordinary turns between characters (n = 67) asked 230–301 ms, heard median 506 ms (q1 428, q3 571). The
+  difference is the take's own edges: silence before the first word median about 100 ms (sd about 100), audio after
+  the last word median about 140 ms (sd about 110); `mix.trim` pads 50 ms and 100 ms by design.
+- Test scene *Der Umzug* (German, three designed voices, 21 lines; the director set 5 interruptions, 6 latches and a
+  heated tempo by itself), classic mix: the five interruptions were heard at −99 … +73 ms, median +7 ms — the voice
+  that cuts in starts when the last word is over; latches 101–303 ms (median 151); heated turns asked 135 ms,
+  heard 287 ms; the line after the turn of the scene ("Das hast du mir nie gesagt.") after 287 ms.
+
+**Change** (ADR-0015, experimental, per work): `played` dialogue places turns and entries from word to word, adds
+the entry `beat`, keeps a heated tempo away from lines directed as quiet, and renders an interrupted line with an
+unheard continuation that is cut where the other voice comes in.
+
+**Result on the same scene** (real stack, the Creator's own routes, a scratch store): heard pause = asked pause on
+every turn (latch 40 ms, beats 700 and 900 ms, heated turns 135 ms, quiet lines 300 ms); interruptions overlap
+the last written word by 220 ms and the interrupted voice runs on 0.13–0.41 s past its text (in four of five lines
+to the end of one continuation word). Word times against the mixed audio: 167 of 167 words measured, none starting
+in silence, every heard word on screen at its time, no word of a continuation in captions or manifest; control
+scene 116 of 118 measured, 2 estimated and marked. The classic mix made by the changed code is bit-identical to
+the mix made before the change (same takes, 1,474,920 samples).
+
+**Cost** (one run each): switching the scene to `played` 42 s (one assistant call, 5 of 21 lines rendered again and
+aligned, mix); a `played` re-mix of the calm control 4 s (6 takes aligned). Word alignment on demand: 8 takes in
+2.7 s at the first subtitle export, 0.5 s for the next export; a plain audio production aligns nothing.
+
+**Not shown.** That it sounds better. No measure here hears acting; the blind A/B `dialogue-played` (8 trials) is
+unanswered. One listener-independent risk is known: one word that is not in the script is usually audible under
+the voice that cuts in.
+
+**Status.** implemented · technically tested · produced on ROCm through the product path · **not listened**.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

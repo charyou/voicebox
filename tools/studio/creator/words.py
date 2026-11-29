@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import itertools
 import json
 import re
 from pathlib import Path
@@ -55,13 +56,71 @@ def take_words(store: st.CreatorStore, vb, work_id: str, take_id: str, text: str
     return doc
 
 
+def cue_text(cue: dict) -> str:
+    """The text a cue's take was rendered from - what its words are aligned with. A run-on take (an interrupted
+    line rendered with a continuation nobody hears) carries its own text; any other take spoke the passage."""
+    return (cue.get("take") or {}).get("text") or cue.get("spoken") or cue.get("text") or ""
+
+
+def speech_bounds(doc: dict | None, said: int | None = None) -> dict | None:
+    """Where the speech sits in a take, from its aligned words: ``{"start", "end", "stops"}`` in seconds of the take.
+
+    ``start``: the first sure word. ``end``: the end of the last sure word - with ``said`` (a run-on take: the number
+    of words that belong to the text) the end of the text's last word, which must itself be sure or be followed by a
+    sure word, otherwise ``end`` is ``None``: nobody may guess where an unheard continuation begins. ``stops``: where
+    the words after the text end. ``None`` when the take has no sure word at all.
+    """
+    words = (doc or {}).get("words") or []
+    sure = [w for w in words if w.get("reliable") and w.get("start") is not None]
+    if not sure:
+        return None
+    if said is None:
+        return {"start": sure[0]["start"], "end": sure[-1]["end"], "stops": []}
+    if not 0 < said <= len(words):
+        return {"start": sure[0]["start"], "end": None, "stops": []}
+    last, after = words[said - 1], words[said:]
+    end = None
+    if last.get("reliable") and last.get("end") is not None:
+        end = last["end"]
+        if after and after[0].get("reliable") and after[0].get("start") is not None:
+            end = min(end, after[0]["start"])  # never into the first word of the continuation
+    elif after and after[0].get("reliable") and after[0].get("start") is not None:
+        end = after[0]["start"]
+    return {"start": sure[0]["start"], "end": end,
+            "stops": [w["end"] for w in after if w.get("reliable") and w.get("end") is not None]}
+
+
+def heard_timing(store: st.CreatorStore, work_id: str, sheet: dict) -> dict[str, dict]:
+    """What a mix actually does between its lines: ``{segment id: {"asked_ms", "heard_ms"}}`` - the pause the mix
+    asked for and the time from the last word of the line before to the first word of this one (negative: it starts
+    while the other still speaks). From the cut's own speech marks or the cached word times; lines whose words are
+    not known are left out. Never calls the server."""
+    spans = []
+    for cue in sheet.get("cues") or []:
+        if cue.get("speech_start") is not None and cue.get("speech_end") is not None:
+            spans.append((cue, cue["speech_start"], min(cue["speech_end"], cue["end"])))
+            continue
+        take = cue.get("take") or {}
+        bounds = speech_bounds(cached(store, work_id, take["id"], cue_text(cue)), take.get("runon_words")) if take.get("id") else None
+        if bounds is None or bounds["end"] is None:
+            spans.append((cue, None, None))
+            continue
+        shift = cue["start"] - float(take.get("offset_s") or 0.0)
+        spans.append((cue, bounds["start"] + shift, min(bounds["end"] + shift, cue["end"])))
+    out = {}
+    for (_before, _start, before_end), (cue, start, _end) in itertools.pairwise(spans):
+        if before_end is not None and start is not None:
+            out[cue["segment"]] = {"asked_ms": cue.get("gap_ms"), "heard_ms": round((start - before_end) * 1000)}
+    return out
+
+
 def ensure(store: st.CreatorStore, vb, work_id: str, sheet: dict, audio_of, progress=None) -> dict:
     """Align every take of a cut that is not aligned yet. ``audio_of(take_id) -> Path``. Never raises for a take:
     a take that cannot be aligned keeps estimated word times."""
-    cues = [cue for cue in sheet["cues"] if (cue.get("spoken") or cue.get("text") or "").strip()]
+    cues = [cue for cue in sheet["cues"] if cue_text(cue).strip()]
     aligned = missing = 0
     for index, cue in enumerate(cues):
-        text = cue.get("spoken") or cue["text"]
+        text = cue_text(cue)
         if cached(store, work_id, cue["take"]["id"], text) is None and progress:
             progress(index, len(cues))
         try:
@@ -121,7 +180,8 @@ def cue_words(cue: dict, doc: dict | None) -> list[dict] | None:
     if doc is None:
         return None
     displayed = cue["text"].split()
-    matched = _to_displayed(doc["words"], displayed)
+    said = (cue.get("take") or {}).get("runon_words")  # a run-on take: only the words of the text are ever shown
+    matched = _to_displayed(doc["words"][:said] if said else doc["words"], displayed)
     offset = float(cue["take"].get("offset_s") or 0.0)
     shift = cue["start"] - offset
     out = []
@@ -146,7 +206,7 @@ def cut_words(store: st.CreatorStore, work_id: str, sheet: dict) -> dict[str, li
     """Every aligned cue of a cut: ``{segment id: words}`` (cache only; ``ensure`` aligns what is missing)."""
     out = {}
     for cue in sheet["cues"]:
-        text = cue.get("spoken") or cue.get("text") or ""
+        text = cue_text(cue)
         if not text.strip():
             continue
         words = cue_words(cue, cached(store, work_id, cue["take"]["id"], text))

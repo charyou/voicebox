@@ -227,13 +227,31 @@ BROKEN_OFF = "Breaks off abruptly at the end, as if cut off mid-sentence: no fal
 BROKEN_OFF_ONLY = "Natural, then breaks off abruptly at the end, as if cut off mid-sentence: no falling cadence."
 
 
-def compiled_instruct(work: dict, seg: dict) -> str:
+def dialogue_timing(work: dict) -> str:
+    """How dialogue is timed and interruptions are made: ``classic`` (the proven way, the default) or ``played``
+    (experimental, ADR-0015: turns from word to word, interrupted lines performed in full flow)."""
+    return "played" if (work.get("settings") or {}).get("dialogue") == "played" else "classic"
+
+
+def runon_more(work: dict, seg: dict) -> str:
+    """The unheard continuation of an interrupted line, when it is to be performed in full flow: only in played
+    dialogue, only for a line someone interrupts, only while the continuation was written for these very words."""
+    more = seg.get("runon") or {}
+    if dialogue_timing(work) != "played" or not seg.get("broken_off") or (seg.get("direction") or {}).get("event"):
+        return ""
+    return str(more.get("text") or "").strip() if more.get("for") == st.fingerprint(spoken(seg)) else ""
+
+
+def compiled_instruct(work: dict, seg: dict, broken_off: bool | None = None) -> str:
     """The direction as it is sent to the speech model: the line's direction, shaped by the character's range; a
-    line that someone interrupts is performed as broken off."""
+    line that someone interrupts is performed as broken off (unless it is rendered with a continuation: then the
+    voice simply keeps talking and the mix does the interrupting)."""
     direction = seg.get("direction") or {}
     instruct = (direction.get("instruct") or "").strip()
     character = st.character(work, seg.get("speaker"))
-    if seg.get("broken_off") and "break" not in instruct.lower() and "cut off" not in instruct.lower():
+    if broken_off is None:
+        broken_off = bool(seg.get("broken_off"))
+    if broken_off and "break" not in instruct.lower() and "cut off" not in instruct.lower():
         instruct = f"{instruct.rstrip('.')}, then breaks off abruptly at the end as if cut off: no falling cadence." if instruct else BROKEN_OFF_ONLY
     if not instruct:
         return ""
@@ -296,11 +314,13 @@ def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
     text = spoken(seg)
     if not text:
         return None
-    instruct = compiled_instruct(work, seg)
+    more = runon_more(work, seg)
+    broken_off = bool(seg.get("broken_off")) and not more
+    instruct = compiled_instruct(work, seg, broken_off)
     path = (paths or {}).get(seg.get("speaker") or "", "identity" if (character or {}).get("role") == "narrator" else "mixed")
     threshold = 2 if path == "storyteller" else 3
     if path in {"identity", "narration", "storyteller"} and instruct and "direction" not in (seg.get("locked") or []) \
-            and int((seg.get("direction") or {}).get("intensity") or 1) < threshold and not seg.get("broken_off"):
+            and int((seg.get("direction") or {}).get("intensity") or 1) < threshold and not broken_off:
         instruct = ""  # light colour is not worth leaving the voice's own, most faithful rendering
     if path == "directed" and not instruct:
         instruct = NEUTRAL_INSTRUCT
@@ -311,8 +331,15 @@ def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
         return {"profile_id": voice["profile_id"], "engine": EXPRESSIVE_ENGINE, "text": text, "instruct": compiled_instruct(work, seg),
                 "event": event, "language": work.get("language") or "en"}
     engine = DIRECTED_ENGINE if (instruct or preset) else FAITHFUL_ENGINE
-    return {"profile_id": voice["profile_id"], "engine": engine, "text": text, "instruct": instruct if engine == DIRECTED_ENGINE else "",
+    plan = {"profile_id": voice["profile_id"], "engine": engine, "text": text, "instruct": instruct if engine == DIRECTED_ENGINE else "",
             "language": work.get("language") or "en"}
+    if more:
+        # performed in full flow: the text, then words nobody is meant to hear. ``runon.words`` says how many words
+        # belong to the text; the mix never lets the take run past them by more than a breath (mix.RUNON_MAX_S).
+        said = text.rstrip(RUNON_STRIP)
+        if said.split():
+            plan.update(text=f"{said} {more}", runon={"words": len(said.split())})
+    return plan
 
 
 def event_of(work: dict, seg: dict) -> str:
@@ -324,6 +351,7 @@ def event_of(work: dict, seg: dict) -> str:
 
 
 _DASH_END = ("—", "–", "-", "--")
+RUNON_STRIP = " \t-–—…,.;:!?\"'”’»«)]"  # what a broken-off line may end with before its continuation is joined on
 
 
 def _spoken_neighbours(work: dict, part: dict) -> list[tuple[dict, dict]]:
@@ -407,6 +435,8 @@ def rejected(take: dict | None) -> bool:
 def _why_stale(take: dict, plan: dict) -> str:
     if take.get("profile_id") != plan["profile_id"]:
         return "voice"
+    if bool(take.get("runon")) != bool(plan.get("runon")):
+        return "interruption"  # performed as broken off <-> performed in full flow
     if (take.get("text") or "") != plan["text"]:
         return "text"
     return "direction"
@@ -562,6 +592,8 @@ def cut_signature(work: dict, part: dict) -> str:
                 row = (*row, s.get("entry"), s.get("entry_ms"))
             rows.append(row)
     extra = [(s["id"], s["tempo"]) for s in part.get("scenes", []) if s.get("tempo")]
+    if dialogue_timing(work) == "played":
+        extra.append(("dialogue", "played"))  # another way of timing turns is another mix
     music = music_signature(work, part)  # only cues that have a track change the mix
     if extra or music:
         return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0), extra, music)

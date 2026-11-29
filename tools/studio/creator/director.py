@@ -67,7 +67,9 @@ TELLINGS = {
                   "narration atom is directed, with wide contrasts in pace, loudness and colour (intensity 2-4)."),
 }
 TEMPOS = ("relaxed", "natural", "brisk", "heated")
-ENTRIES = ("latch", "overlap", "interrupt", "together")  # how a line comes in after the one before (mix.ENTRY_MS)
+# How a line comes in after the one before (mix.ENTRY_MS). "beat" - a held moment before the line - is honoured by
+# played dialogue only (mix.PLAYED_ENTRY_MS, ADR-0015); the classic mix treats it as an ordinary turn.
+ENTRIES = ("latch", "overlap", "interrupt", "together", "beat")
 
 
 # ── context blocks ───────────────────────────────────────────────────────
@@ -147,7 +149,8 @@ _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST
    "x": "whisper" | "laugh" | "cry" (an event, only where the text calls for one; omit otherwise),
    "t": how this line comes in after the line before, only when it is not an ordinary turn:
         "latch" (right on the last word, no pause), "overlap" (starts over the last words of the other speaker, who
-        finishes), "interrupt" (cuts the other speaker off; they stop), "together" (both speak at the same time) - omit otherwise,
+        finishes), "interrupt" (cuts the other speaker off; they stop), "together" (both speak at the same time),
+        "beat" (a held moment of silence before the line: the speaker is struck, hurt, caught out, or needs to find the words) - omit otherwise,
    "c": your confidence in the speaker, 0-1 (omit when certain), "alt": "second most likely speaker" (only when c < 0.7),
    "say": "reading form" (only when the written form would be read aloud wrongly)}]"""
 
@@ -179,8 +182,10 @@ _LINE_RULES = """- Speakers: quotations (Q) and script lines (L) are spoken by a
 - Timing ("t"): real conversations do not wait politely. Use "interrupt" where a line breaks off with a dash and someone
   else goes on, or the text says someone cuts in; "latch" for quick comebacks, eager answers and banter; "overlap" for
   short reactions over the end of a line ("Yes!", "Mhm", "Exactly") and for impatient speakers; "together" only when the
-  text says two speak at once. Choose by situation and relationship: an argument and a panic have many, a formal or
-  hesitant conversation has few. Most turns stay ordinary - omit "t" there.
+  text says two speak at once; "beat" where silence is the reaction - the line after a blow, a confession, a question
+  nobody wants to answer, the moment a quarrel tips into something quiet. A beat is rare and never follows a beat.
+  Choose by situation and relationship: an argument and a panic have many quick entries, a formal or hesitant
+  conversation has few. Most turns stay ordinary - omit "t" there.
 - "say" is a reading form, not an edit: the same words, written so they are read aloud correctly (a roman numeral as a number word, an abbreviation spelled out). Never use it to improve the text.
 - Give every atom exactly one entry in "lines", in order. Do not skip atoms."""
 
@@ -414,6 +419,69 @@ def direct(assistant, work: dict, part: dict, atoms: list[dict], understanding: 
     return annotations
 
 
+# ── interrupted lines, performed in full flow (ADR-0015) ─────────────────
+
+RUNON_INSTRUCTIONS = """You help record an audio play. Some lines are cut off by the next speaker. A voice that is told to "break off"
+sounds as if it had planned to stop; a real person is interrupted in full flow. So each such line is recorded a little
+longer than written, and the recording is cut where the other voice comes in. Your words are never part of the play:
+they only let the voice keep going.
+
+For every line listed, write what this character would have said next if nobody had cut in:
+- 5 to 9 words that continue the sentence grammatically from its last written word, in the language and register of
+  the line and in this character's manner. The written words stay exactly as they are; do not repeat them.
+- Plain speech only: no stage directions, no quotation marks, no dash, no ellipsis. End without punctuation.
+- Nothing remarkable: no new fact, no name that has not been spoken, no joke, no turn of the plot. The most ordinary
+  way the sentence could have gone on is the right one.
+- Start with a word that flows on from the last written word without a pause (not a new sentence).
+
+Return a JSON object: {"lines": [{"id": the line's id, "more": "the continuation"}]}"""
+
+RUNON_WORDS = (3, 12)
+
+
+def continuation_prompt(work: dict, part: dict, segment_ids: list[str]) -> str:
+    """The interrupted lines with the lines around them (the line before, the line that cuts in)."""
+    spoken = [s for s in part.get("segments", []) if st.is_spoken(s, work)]
+    names = {c["id"]: c.get("name") for c in work.get("characters", [])}
+    blocks = [f"WORK: {work.get('title')} (language {work.get('language')})"]
+    for index, seg in enumerate(spoken):
+        if seg["id"] not in segment_ids:
+            continue
+        lines = [f"LINE {seg['id']}:"]
+        for other in spoken[max(0, index - 2): index]:
+            lines.append(f"  before | {names.get(other.get('speaker')) or other.get('speaker') or '-'}: {other['text']}")
+        lines.append(f"  CUT OFF | {names.get(seg.get('speaker')) or seg.get('speaker') or '-'}: {seg['text']}")
+        if index + 1 < len(spoken):
+            other = spoken[index + 1]
+            lines.append(f"  cuts in | {names.get(other.get('speaker')) or other.get('speaker') or '-'}: {other['text']}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def normalise_continuations(reply: dict, segment_ids: list[str]) -> dict[str, str]:
+    """``{segment id: continuation}``: plain words only, bounded; anything else is dropped (the line is then
+    performed as broken off, as before)."""
+    out: dict[str, str] = {}
+    for raw in reply.get("lines") or []:
+        if not isinstance(raw, dict) or raw.get("id") not in segment_ids or raw["id"] in out:
+            continue
+        more = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(raw.get("more") or ""))
+        more = re.sub(r"[\"“”„«»*_—–…]+", " ", more)
+        more = re.sub(r"\s+", " ", more).strip(" -,.;:!?")
+        words = more.split()
+        if RUNON_WORDS[0] <= len(words) <= RUNON_WORDS[1] and all(any(ch.isalpha() for ch in word) for word in words):
+            out[raw["id"]] = more + "."
+    return out
+
+
+def continuations(assistant, work: dict, part: dict, segment_ids: list[str]) -> dict[str, str]:
+    """What each interrupted line would have gone on to say (never heard as a sentence; see ``mix.RUNON_MAX_S``)."""
+    if not segment_ids:
+        return {}
+    reply = assistant.json("quick", RUNON_INSTRUCTIONS, continuation_prompt(work, part, segment_ids), ("lines",))
+    return normalise_continuations(reply, segment_ids)
+
+
 _ARTICLES = {"the", "a", "an", "der", "die", "das", "den", "dem", "ein", "eine", "mr", "mrs", "ms", "herr", "frau"}
 
 
@@ -640,8 +708,10 @@ What you can change:
 - "retake": true - record the line again without changing anything (the author just wants another take).
 - "gap_ms": the pause before a line in milliseconds (100-3000), for timing notes.
 - "entry": how a line comes in after the line before - "latch" (no pause), "overlap" (over the other's last words, who
-  finishes), "interrupt" (cuts the other off: they stop), "together" (both at once), "normal" (back to an ordinary turn).
-  Add "entry_ms" (50-2500) for how far a line reaches into the one before. For "interrupt" the interrupted line usually
+  finishes), "interrupt" (cuts the other off: they stop), "together" (both at once), "beat" (a held moment of silence
+  before the line), "normal" (back to an ordinary turn).
+  Add "entry_ms" (50-2500) for how far a line reaches into the one before (for "latch" and "beat": how long the pause
+  is). For "interrupt" the interrupted line usually
   needs a direction that it breaks off (e.g. "...then breaks off abruptly mid-sentence, no falling cadence"), and if
   the author wants it cut off earlier than the text does, give it a "say" that stops where it is cut off.
 - "telling": "calm" | "natural" | "lively" | "performed" when the note is about how the whole part is narrated
@@ -668,7 +738,9 @@ Return a JSON object:
  "scene": {...} (optional), "characters": [...] (optional), "telling": "..." (optional), "question": "..." (optional)}"""
 
 
-def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope: str) -> str:
+def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope: str, heard: dict | None = None) -> str:
+    """``heard``: ``{segment id: {"asked_ms", "heard_ms"}}`` from the latest mix (``words.heard_timing``): what the
+    recording actually does, so a timing note ("this reaction comes too late") is answered with a number."""
     segments = part["segments"]
     order = {s["id"]: k for k, s in enumerate(segments)}
     picked = sorted(order[i] for i in selected if i in order)
@@ -704,7 +776,15 @@ def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope:
         mark = ">" if (first <= k <= last) else " "
         current = f"{direction.get('instruct') or 'undirected'} ({direction.get('emotion') or 'neutral'}, {direction.get('intensity') or 1})"
         entry = seg.get("entry") or "normal"
+        measured = (heard or {}).get(seg["id"])
+        if measured and measured.get("heard_ms") is not None:
+            entry += f", heard {measured['heard_ms']} ms after the line before" + (
+                f" (pause asked: {measured['asked_ms']} ms)" if measured.get("asked_ms") is not None else "")
         lines.append(f"{mark} {seg['id']} | {seg.get('speaker') or '-'} | {seg.get('role')} | {current} | {entry} | {seg['text']}")
+    if heard:
+        lines.append("\"heard\" is measured in the current mix: the time from the last word of the line before to the first word of this "
+                     "line (negative: it starts while the other still speaks). For a timing note, change \"entry\"/\"entry_ms\" or "
+                     "\"gap_ms\" by the difference you want to hear.")
     lines.append(f"\nTHE AUTHOR'S NOTE: {note.strip()}")
     return "\n".join(lines)
 

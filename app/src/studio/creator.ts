@@ -13,7 +13,9 @@ export type SegmentStateName = 'silent' | 'unvoiced' | 'missing' | 'pending' | '
 
 export type ExpressiveEvent = 'whisper' | 'laugh' | 'cry';
 export type Telling = 'calm' | 'natural' | 'lively' | 'performed';
-export type Entry = 'latch' | 'overlap' | 'interrupt' | 'together';
+export type Entry = 'latch' | 'overlap' | 'interrupt' | 'together' | 'beat';
+/** How turns are timed and interruptions are made: the proven way, or played dialogue (experimental, ADR-0015). */
+export type DialogueTiming = 'classic' | 'played';
 export type Tempo = 'relaxed' | 'natural' | 'brisk' | 'heated';
 
 export const TELLING_LABELS: Record<Telling, { label: string; hint: string }> = {
@@ -28,6 +30,7 @@ export const ENTRY_LABELS: Record<Entry, { label: string; chip: string; ms: numb
   overlap: { label: 'Over the end of the line before', chip: 'overlaps', ms: 380, unit: 'overlap (ms)' },
   interrupt: { label: 'Cuts the line before off', chip: 'cuts in', ms: 220, unit: 'cuts in (ms before its end)' },
   together: { label: 'At the same time', chip: 'together', ms: 0, unit: 'delay (ms)' },
+  beat: { label: 'After a held moment (played dialogue)', chip: 'holds', ms: 900, unit: 'silence (ms)' },
 };
 export const TEMPO_LABELS: Record<Tempo, string> = { relaxed: 'relaxed', natural: 'natural', brisk: 'brisk', heated: 'heated' };
 
@@ -62,6 +65,8 @@ export interface Take {
   transcript?: string | null;
   /** How the take was made when it is not an ordinary render. */
   method?: 'performance' | 'directed-fallback';
+  /** An interrupted line performed in full flow (played dialogue): the take goes on past the passage's words; the mix cuts it there. */
+  runon?: { words: number; text_end_s?: number; stops?: number[] };
   event?: ExpressiveEvent;
   donor?: { take: string; kind: 'designed' | 'event'; label: string; screen?: string };
   screen?: { level: 'ok' | 'warn' | 'fail'; reasons: ScreenReason[]; measures?: Record<string, number>; words_checked?: boolean };
@@ -333,7 +338,7 @@ export interface Work {
   characters: Character[];
   parts: WorkPartEntry[];
   music?: MusicTrack[];
-  settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast'; expressive?: 'on' | 'off' };
+  settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast'; expressive?: 'on' | 'off'; dialogue?: DialogueTiming };
   updated_at: string;
   created_at: string;
 }
@@ -798,7 +803,7 @@ export function stateLabel(segment: Pick<Segment, 'state'>): string {
       return state.level === 'fail' ? 'Take has a defect' : state.level === 'warn' ? 'Take to check' : state.heard === 'good' ? 'Heard: good' : 'Ready';
     case 'missing': return 'Not rendered yet';
     case 'pending': return 'Rendering';
-    case 'stale': return state.why === 'voice' ? 'Voice changed' : state.why === 'text' ? 'Wording changed' : state.why === 'retake' ? 'Retake requested' : 'Direction changed';
+    case 'stale': return state.why === 'voice' ? 'Voice changed' : state.why === 'text' ? 'Wording changed' : state.why === 'retake' ? 'Retake requested' : state.why === 'interruption' ? 'Interruption changed' : 'Direction changed';
     case 'unvoiced': return 'No voice yet';
     default: return 'Not spoken';
   }
@@ -884,7 +889,8 @@ export function describeChange(change: PlanChange, names: Record<string, string>
 export const EVENT_LABELS: Record<ExpressiveEvent, string> = { whisper: 'whispered', laugh: 'with a laugh', cry: 'crying' };
 
 /** How a take was made, in the words the take list shows. */
-export function takeMethod(take: Pick<Take, 'engine' | 'method' | 'donor'>): string {
+export function takeMethod(take: Pick<Take, 'engine' | 'method' | 'donor' | 'runon'>): string {
+  if (take.runon) return 'in full flow · runs on past the text here, the mix cuts it where the other voice comes in';
   if (take.method === 'performance') return take.donor?.kind === 'event' ? 'performed · a heard event, transferred' : 'performed · a designed donor, transferred';
   if (take.method === 'directed-fallback') return 'directed · expressive method unavailable';
   return take.engine === 'qwen' ? 'faithful' : 'directed';

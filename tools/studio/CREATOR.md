@@ -5,6 +5,7 @@ afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-docume
 [ADR-0010](../../docs/adr/0010-forced-frames-and-expressive-events.md) (whisper, laugh, crying),
 [ADR-0011](../../docs/adr/0011-creator-telling-intake-timing-music.md) (telling, untidy imports, dialogue timing,
 music), [ADR-0012](../../docs/adr/0012-creator-music-sections-and-themes.md) (music as sections and themes),
+[ADR-0015](../../docs/adr/0015-played-dialogue-word-anchored-timing.md) (played dialogue, experimental),
 [ADR-0014](../../docs/adr/0014-creator-history-versions-undo-restore.md) (versions, undo, selective restore, duplicates; reference
 [`docs/creator/versions.md`](../../docs/creator/versions.md)). Export schema:
 [`docs/creator/export-format.md`](../../docs/creator/export-format.md). Field reports and open questions:
@@ -32,6 +33,7 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | An untidy paste (PDF, e-book) | Nothing to do: page numbers, running heads, split words, broken lines and speakers written as `ANNA` on its own line, `Anna – …` or `[Anna] …` are tidied before the text is read; no word changes. The part overview (*Imported text*) lists what was uncertain, each with a button to undo it, and *Tidy* takes a note ("speakers are in square brackets"). |
 | A story told with life | Nothing to do: the director decides how a part is told (*calm · natural · lively · performed*) and shows it in the part overview; fairy tales and children's stories are told lively. Choose another telling there and *Interpret* again to change it. |
 | People who interrupt each other | Nothing to do for scripts with dashes (`ANNA: I only wanted–`): the next line cuts in and the line before is performed as broken off. A note works too ("let them talk over each other here"), and the inspector has *Comes in*: after a pause, right on the last word, over the end, cuts the line before off, at the same time. Each scene has a tempo (relaxed · natural · brisk · heated). |
+| Dialogue that sounds played (experimental) | *Cast & world* → *Dialogue* → **Played**. Turns between characters are timed from the last word to the first word (what the direction asks for is what you hear), a line can come in *after a held moment*, quiet lines are not rushed by a heated scene, and a line someone interrupts is recorded in full flow and overlapped by the voice that cuts in. Only the interrupted lines are recorded again; *Classic* brings the earlier takes and timing back. Listening comparison: Research → Listening Lab → *Dialoge, die gespielt klingen*. |
 | Music | *Music* tab → *Develop a musical idea*. The director lays the part out in **sections** (what the music does where, and why — or why there is none; the script shows where each starts) and **themes** (the pieces of music, written as a family, each with a prompt for a generator such as Gemini and the length it needs). Generate a theme elsewhere and *Import for this theme*, or import your own tracks; they stay with the work for every episode. *Under the voices*: lower the music while someone speaks (on by default) and the music level as a slider in dB; each theme and each section can be quieter or louder on top of it. Try another layout without losing the sections: *One theme throughout*, *A theme per section*, *As the director proposed*, *No music*. Changing music remixes in seconds; no voice is recorded again. |
 | Changing things safely | **↶ ↷** (Ctrl+Z) undo one logical step; **Versions** saves, names, pins, restores and deletes whole states; *What differs* → *Bring back* returns one decision (a voice, the music, a passage) and keeps everything done since; the Cast card offers earlier voices. Safety points are made before big changes without asking. Takes are never lost; nothing is rendered again that already exists. |
 | Two interpretations, or cleaning up | ⋯ → *Duplicate…* makes an independent work (every take, the current mix, a fresh history); ⋯ → *Delete this work…* and *Remove this episode…* show what goes and keep exported files unless told otherwise. |
@@ -52,7 +54,7 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | `mix.py` | montage: trim, level, gaps, stage-direction pauses, scene tempo, entries (latch, overlap, interrupt, together), loudness, limiter; cue sheet |
 | `music.py` | tracks of a work, the score of a part (sections, themes, mix; the first cue format is read too), quick layouts, the music director's prompt and generator guide, beds (one per run of sections with the same theme: loop, fades, crossfades, ducking, section levels) and the stereo master |
 | `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut; the expressive method (`_render_expressive`, `expressive_donor`) |
-| `words.py` | word times: the server's forced alignment of each take (`POST /align`, cached in `works/<w>/words/`), moved onto a cut's timeline; unsure words estimated and marked (ADR-0013) |
+| `words.py` | word times: the server's forced alignment of each take (`POST /align`, cached in `works/<w>/words/`, found when something needs words), moved onto a cut's timeline; unsure words estimated and marked (ADR-0013); where the speech sits in a take, where a run-on take's text ends, what a mix is heard to do between lines (ADR-0015) |
 | `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP (word times where aligned); video through `tools/studio/audiogram.py` (`docs/creator/video.md`) |
 | `history.py` | versions, undo steps and restore: content-addressed JSON states, aspects and their difference, applying an earlier state with merged takes, safety points, kept mixes (ADR-0014) |
 | `service.py` | the operations behind the routes (the same ones the UI uses); every edit records an undo step |
@@ -69,7 +71,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET voices` | saved voices usable in a production, with where they are cast |
 | `GET/PATCH settings` | Studio-wide defaults for every work: `video_line` (the small print in a video; `{date}`, `{work}`, `{part}` are filled in) |
 | `POST create` | `{text | premise, title?, kind?, language?, minutes?, note?, auto}` → new work + part + pipeline job |
-| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible, settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`) · soft delete |
+| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible, settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`, `dialogue: classic|played`) · soft delete |
 | `POST works/<w>/parts` | add a chapter or episode (same body as `create`) |
 | `POST works/<w>/cast` | cast open characters (`characters?`, `note?`, `design?`) |
 | `POST/PATCH/DELETE works/<w>/characters[/<c>]` | add · edit (fields, `range`, `voice: {profile_id} | {confirm: true} | null`) · remove |
@@ -83,14 +85,14 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST …/parts/<p>/score` `{section, patch} | {split: {section, at}} | {merge: section} | {theme, patch} | {add_theme} | {remove_theme} | {mix: {duck, level}} | {quick: one|each|proposed|none} | {score} | {restore: true}` · `POST …/parts/<p>/score/idea` `{note?}` | edit the score without losing its structure · the director's musical idea (job; the previous score is kept for `restore`) |
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
-| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|null`, `entry_ms`) · beats |
+| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|beat|null`, `entry_ms`) · beats |
 | `POST …/parts/<p>/heard` `{verdicts: [{segment, take?, verdict: good|again|wrong|null, note?}], apply?}` | store listening verdicts on takes (default: the pick); `apply` starts one job that records "again" passages once more and applies the notes of "wrong" ones |
 | `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses); the mix it supersedes is replaced when nothing keeps it (no export, no version, no running job) |
 | `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
 | `GET …/parts/<p>/cuts` | every mix of the part, newest first, with the files exported from each |
 | `POST …/parts/<p>/export` `{formats, mp3_kbps?, cut?}` · `video` `{format, cut?, disclosure?}` | build exports · render a video (job; drawn by several processes, cancellable; the light ring by a numba kernel when numba is importable, else numpy, and the job log says which; two processes while voices are being rendered; `VOICEBOX_STUDIO_VIDEO_WORKERS` and `VOICEBOX_STUDIO_VIDEO_STAGE=numpy` override). Both default to the newest cut; `cut` exports an earlier one. The video line is `disclosure`, else the work's `settings.disclosure`, else the Studio-wide `video_line` |
-| `GET works/<w>/takes/<generation>.wav` | a take's audio |
+| `GET works/<w>/takes/<generation>.wav` | a take's audio as it is heard by itself (a run-on take ends with its written words) |
 | `GET works/<w>/history` · `POST …/history/versions` `{name?, pinned?}` · `PATCH/DELETE …/history/versions/<v>` | versions (newest first, with their mixes and exports) and recent undo steps · save · rename/pin · delete (pinned ones refuse) |
 | `GET …/history/versions/<v>/diff` · `POST …/history/restore` `{version | step, aspects?}` | what differs from now, item by item · restore all or the given aspects (a safety version first; one undo step; takes merged; refused with 409 while a job edits the work) |
 | `POST …/history/undo` · `POST …/history/redo` · `GET …/history/voices` | undo/redo one logical step · earlier voices per character |
@@ -159,6 +161,35 @@ research events once). Without them every event falls back to directed speech.
   to the speech, `swell_db` 7); `proposed` (the director's assignment). `part.score_previous` for *Previous idea*. The
   view adds `to` and `seconds` to sections and `sections` and `seconds` (how long its music has to run) to themes.
   Consecutive sections with the same theme are one bed; a theme without a track changes nothing in the mix.
+
+## Played dialogue (experimental, 2026-11-29, ADR-0015)
+
+- **Switch.** `work.settings.dialogue`: `classic` (default; the unchanged path, bit-identical mixes) or `played`.
+  Part of the cut's signature; the cue sheet says `timing: "played"`.
+- **Timing.** `mix.assemble(timing="played")`: a turn between two characters in a scene and every entry are placed
+  from the last word of one line to the first word of the next (`cue.speech_start`, `speech_end`, `heard_gap_ms`).
+  The numbers are the same as before (`gap_ms`, `ENTRY_MS`), they now mean what is heard. `beat` (900 ms) exists
+  only here; the classic mix treats it as an ordinary turn. A line whose register is soft, sad or a whisper ignores
+  a brisk or heated scene tempo. Narration, tags and one voice carrying on are placed as in the classic mix.
+- **Interruptions.** `segment.runon` (`text`, `for`: the fingerprint of the words it was written for, `by`, `at`)
+  is written at the start of *Produce* for lines someone interrupts (`director.continuations`, one assistant call
+  per part). Such a line is routed with `text = written words + continuation`, without "breaks off", and its take
+  carries `runon` (`words`: how many words are the text, `text_end_s`, `stops`). A take whose text end cannot be
+  found fails the screen (`runon_unsure`). In the mix the voice that cuts in starts `entry_ms` (220) before the end
+  of the last written word; the interrupted voice runs on at least 0.35 s after that and 0.12 s past its text, to
+  the end of a continuation word if one ends within 0.65 s (`mix.RUNON_MAX_S`), falling to −6 dB, then fades in
+  70 ms. `cue.runon_s` says how far it ran on. A run-on take that nobody interrupts, or that is mixed the classic
+  way, ends with its written words.
+- **Word times.** Found on demand and cached per take: by a `played` mix for the takes around turns, at screening
+  for run-on takes, before a video, subtitles, the production JSON or the take archive. A plain audio production
+  does not align.
+- **Notes about timing.** The assistant sees, per line, the pause asked for and the pause heard in the current mix
+  (`Creator.heard_timing`), when the mix is current and its words are known.
+- **Without the assistant or without `word_alignment` on the server:** interrupted lines are performed as broken
+  off; timing falls back to the takes' padded edges; the job log says so.
+- **Limits.** Not listened to by the owner. Usually one word that is not in the script is audible under the voice
+  that cuts in. A continuation is written for the line as it is; editing the line's words drops it (a new one is
+  written at the next *Produce*). Lines with a whisper, laugh or crying event are never run-on.
 
 ## Known limits (2026-11-25)
 

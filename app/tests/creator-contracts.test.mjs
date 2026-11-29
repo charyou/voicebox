@@ -133,6 +133,10 @@ test('A director plan is described the way the review list shows it', () => {
   assert.equal(takeMethod({ engine: 'qwen_hybrid', method: 'performance', donor: { take: 't', kind: 'event', label: 'x' } }), 'performed · a heard event, transferred');
   assert.equal(takeMethod({ engine: 'qwen_custom_voice', method: 'directed-fallback' }), 'directed · expressive method unavailable');
   assert.equal(takeMethod({ engine: 'qwen' }), 'faithful');
+  // played dialogue (ADR-0015): a run-on take says that it goes on past the text, and a held moment has a label
+  assert.match(takeMethod({ engine: 'qwen_custom_voice', runon: { words: 7, text_end_s: 2.1 } }), /^in full flow · runs on past the text/);
+  assert.equal(describeChange({ id: 's1', entry: 'beat' }, names), 'after a held moment (played dialogue)');
+  assert.equal(stateLabel({ state: { state: 'stale', why: 'interruption' } }), 'Interruption changed');
 });
 
 test('The listening queue holds what the screen cannot decide, in reading order, with the passage before it', () => {

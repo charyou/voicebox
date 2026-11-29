@@ -25,10 +25,11 @@ from . import exports as ex
 from . import history as hs
 from . import mix as mx
 from . import music as mu
+from . import screen as sc
 from . import store as st
 from . import text as tx
 from . import words as wd
-from .production import Flows, Job, Jobs
+from .production import Flows, Job, Jobs, runon_end
 
 FOLLOW_UP_NOTES = 12  # notes turned into direction by one follow-up job (the rest is simply recorded again)
 
@@ -113,7 +114,8 @@ def _work_label(_self, _work_id: str, patch: dict) -> str:
         return "Title"
     if "bible" in patch:
         return "World"
-    names = {"pace": "Pace", "expressive": "Whisper, laugh, crying", "render": "Rendering", "disclosure": "Video line", "speaker_tags": "Speaker names"}
+    names = {"pace": "Pace", "expressive": "Whisper, laugh, crying", "render": "Rendering", "disclosure": "Video line", "speaker_tags": "Speaker names",
+             "dialogue": "Dialogue timing"}
     settings = patch.get("settings") if isinstance(patch.get("settings"), dict) else {}
     return next((names[k] for k in settings if k in names), "Settings" if settings else "Work")
 
@@ -427,6 +429,9 @@ class Creator:
                     settings["disclosure"] = str(patch["settings"]["disclosure"] or "")[:200]
                 if patch["settings"].get("expressive") in {"on", "off"}:
                     settings["expressive"] = patch["settings"]["expressive"]
+                if patch["settings"].get("dialogue") in {"classic", "played"}:
+                    # played dialogue (experimental, ADR-0015); classic stays the default and is never changed by it
+                    settings["dialogue"] = patch["settings"]["dialogue"]
                 if patch["settings"].get("render") in {"safe", "fast"}:
                     settings["render"] = patch["settings"]["render"]
                 if "pace" in patch["settings"]:
@@ -792,6 +797,7 @@ class Creator:
                         audio = self.store.audio_path(work_id, take["id"])
                         freed += st.freeable_bytes(audio)
                         audio.unlink(missing_ok=True)
+                        audio.with_name(f"{audio.stem}.heard.wav").unlink(missing_ok=True)  # a run-on take's audition copy
                         (self.store.work_dir(work_id) / "words" / f"{take['id']}.json").unlink(missing_ok=True)
         self.store.log(work_id, "part.purged", {"part": part_id, "title": part.get("title"), "forgot_versions": forget, "kept_exports": kept})
         return {**self.work(work_id), "kept_exports": kept, "freed_bytes": freed, "takes_kept": not forget}
@@ -992,7 +998,8 @@ class Creator:
                     job.progress("revise", f"Reading your note {index + 1} of {len(notes)}")
                     current_work, current_part = self.store.work(work_id), self.store.part(work_id, part_id)
                     reply = self.assistant.json("revise", director.REVISE_INSTRUCTIONS,
-                                                director.revise_prompt(current_work, current_part, note, [segment_id], "selection"), ("changes",))
+                                                director.revise_prompt(current_work, current_part, note, [segment_id], "selection",
+                                                                       self.heard_timing(work_id, current_part)), ("changes",))
                     plan = director.normalise_revision(reply, current_work, current_part)
                     plan["note"] = note
                     changed = self._apply(work_id, part_id, plan) if plan["changes"] else []
@@ -1247,6 +1254,16 @@ class Creator:
         return {"job": self.jobs.start("music", "Music idea", flow, work_id=work_id, part_id=part_id)}
 
     # ── revise in natural language ───────────────────────────────────────
+    def heard_timing(self, work_id: str, part: dict) -> dict:
+        """What the newest mix of a part actually does between its lines (``words.heard_timing``), for the director:
+        a timing note is answered from what is heard, not from what was asked for. Empty when the mix is out of date
+        or its words are not known; never calls the server."""
+        cuts = part.get("cuts") or []
+        if not cuts or cuts[-1].get("signature") != doc.cut_signature(self.store.work(work_id), part):
+            return {}
+        sheet = st.read_json(self.store.cut_dir(work_id, part["id"], cuts[-1]["id"]) / "cut.json")
+        return wd.heard_timing(self.store, work_id, sheet) if isinstance(sheet, dict) else {}
+
     def revise(self, work_id: str, part_id: str, payload: dict) -> dict:
         """A note on a passage -> a plan of changes (a job; the plan is its result and is applied with ``apply``)."""
         note = str(payload.get("note") or "").strip()
@@ -1259,7 +1276,8 @@ class Creator:
         def flow(job: Job) -> None:
             work, part = self.store.work(work_id), self.store.part(work_id, part_id)
             job.progress("revise", "Reading your note")
-            reply = self.assistant.json("revise", director.REVISE_INSTRUCTIONS, director.revise_prompt(work, part, note, selected, scope), ("changes",))
+            reply = self.assistant.json("revise", director.REVISE_INSTRUCTIONS,
+                                        director.revise_prompt(work, part, note, selected, scope, self.heard_timing(work_id, part)), ("changes",))
             plan = director.normalise_revision(reply, work, part)
             plan["note"] = note
             if plan.get("scene"):
@@ -1319,6 +1337,31 @@ class Creator:
         if not path.is_file():
             self.store.put_audio(work_id, generation_id, self.vb.audio(generation_id))
         return path
+
+    def audition_path(self, work_id: str, generation_id: str) -> Path:
+        """What is heard when a take is played by itself (the script, the take list, the listening queue). A run-on
+        take - an interrupted line performed with a continuation nobody is meant to hear (ADR-0015) - is served up to
+        the end of its written words; the raw take stays what exports of raw takes and the aligner read."""
+        path = self.take_path(work_id, generation_id)
+        take = self._runon_takes(work_id).get(generation_id)
+        if take is None:
+            return path
+        heard = path.with_name(f"{path.stem}.heard.wav")
+        if not heard.is_file():
+            samples, rate = sc.read_wav(path.read_bytes())
+            end, _sure = runon_end(take, len(samples) / rate)
+            fade = int(mx.RUNON_SAFE_FADE_S * rate)
+            st.atomic_write_bytes(heard, mx.wav_bytes(mx.faded(samples[: min(len(samples), int(end * rate) + fade)], fade), rate))
+        return heard
+
+    def _runon_takes(self, work_id: str) -> dict[str, dict]:
+        work = self.store.work(work_id)
+        key = (work_id, work.get("revision"), work.get("updated_at"))
+        if getattr(self, "_runon_cache", (None, {}))[0] != key:
+            takes = {take["id"]: take for entry in work.get("parts", []) for seg in self.store.part(work_id, entry["id"])["segments"]
+                     for take in seg.get("takes", []) if take.get("runon")}
+            self._runon_cache = (key, takes)
+        return self._runon_cache[1]
 
     def _cut_dir(self, work_id: str, part_id: str, cut_id: str | None) -> Path:
         part = self.store.part(work_id, part_id)

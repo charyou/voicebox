@@ -28,6 +28,21 @@ ENTRY_MS = {"latch": 40, "overlap": 380, "interrupt": 220, "together": 0}
 INTERRUPT_HOLD_S = 0.14  # an interrupted voice runs on this long under the one that cuts in, then stops
 INTERRUPT_FADE_S = 0.06
 
+# Played dialogue (ADR-0015, experimental): turns are timed from word to word, not from file edge to file edge.
+# Measured on a real production (L-2026-11-67): a "latch" asked for 40 ms and was heard after 273 ms (121-1001),
+# an ordinary turn asked for 230-300 ms and was heard after 506 ms, because a take carries a soft start and a
+# tail the listener does not hear as speech. ``beat`` exists only here: a held moment before a line.
+PLAYED_ENTRY_MS = {**ENTRY_MS, "beat": 900}
+EDGE_LEAD_S, EDGE_TAIL_S = 0.05, 0.10  # where the speech sits in a trimmed take whose words are not known (trim's padding)
+# A line that is interrupted and was rendered with a continuation nobody is meant to hear (a "run-on" take): the
+# voice is in full flow at the last word of the text, runs on under the voice that cuts in and gives way.
+RUNON_AFTER_ENTRY_S = 0.35   # it keeps talking at least this long after the other voice has started ...
+RUNON_PAST_TEXT_S = 0.12     # ... and at least this far past the last word of the text,
+RUNON_MAX_S = 0.65           # but never further than this past it: the continuation is never heard as a sentence
+RUNON_FADE_S = 0.07
+RUNON_YIELD = 0.5            # giving way: down to -6 dB while it runs on
+RUNON_SAFE_FADE_S = 0.03     # a run-on take nobody interrupts ends right after the last word of the text
+
 
 def active_db(samples, rate: int) -> float:
     import numpy as np
@@ -153,18 +168,129 @@ def limit(samples, knee: float = 0.7, ceiling: float = 0.89):
     return out
 
 
-def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, level: bool = True, head_s: float = 0.0, tail_s: float = 0.0):
+def is_turn(previous: dict | None, current: dict) -> bool:
+    """One character answering another inside a scene: the transitions played dialogue times from word to word."""
+    return (previous is not None and previous.get("role") == "speech" and current.get("role") == "speech"
+            and previous.get("speaker") != current.get("speaker") and previous.get("scene") == current.get("scene"))
+
+
+def faded(samples, fade: int):
+    import numpy as np
+
+    out = samples.copy()
+    ramp = min(fade, len(out))
+    if ramp > 0:
+        out[len(out) - ramp:] *= np.linspace(1.0, 0.0, ramp, dtype=np.float32)
+    return out
+
+
+def _place_played(item: dict, previous: dict | None, gained, cut_start: int, offset: float, rate: int, pace: float, cursor: int,
+                  pieces: list, cues: list, marks: list):
+    """Where a piece goes in played timing: ``(start, file gap in ms, entry, mark, extra cue fields)``.
+
+    A turn between two characters and every entry are placed from word to word; anything else (narration, tags, one
+    voice carrying on) keeps the classic placement after the end of the piece before.
+    """
+    n = len(gained)
+
+    def inside(seconds) -> int:  # a time of the take -> a sample of the trimmed piece
+        return min(n, max(0, round((float(seconds) - cut_start / rate - offset) * rate)))
+
+    lead = inside(item["speech_start_s"]) if item.get("speech_start_s") is not None else min(n, int(EDGE_LEAD_S * rate))
+    speech_end = inside(item["speech_end_s"]) if item.get("speech_end_s") is not None else n - int(EDGE_TAIL_S * rate)
+    speech_end = min(n, max(speech_end, lead))
+    mark = {"lead": lead, "speech_end": speech_end, "placed": gained, "full": None, "stops": []}
+    runon = item.get("runon")
+    if runon is not None:
+        # the continuation is not part of the piece: by default the take ends right after the last word of its text
+        safe = int(RUNON_SAFE_FADE_S * rate)
+        mark["placed"] = faded(gained[: min(n, speech_end + safe)], safe)
+        if not runon.get("unsure"):
+            mark.update(full=gained, stops=sorted(inside(t) for t in runon.get("stops") or []))
+    entry = item.get("entry") if (pieces and item.get("entry") in PLAYED_ENTRY_MS) else None
+    if not pieces or (entry is None and not is_turn(previous, item)):
+        gap = gap_ms(previous, item, pace) + int(item.get("music_pause_ms") or 0)
+        return cursor + int(gap / 1000 * rate), gap, None, mark, {}
+    prev_start, prev = pieces[-1][0], marks[-1]
+    prev_end = prev_start + len(pieces[-1][1])
+    prev_speech_start, prev_speech_end = prev_start + prev["lead"], prev_start + prev["speech_end"]
+    if entry is None:
+        # a line directed as quiet, soft or sad does not rush in, however heated the scene is around it
+        calm = item.get("register") in {"soft", "sad", "whisper"} and TEMPO_FACTOR.get(item.get("tempo") or "", 1.0) < 1.0
+        turn = gap_ms(previous, {**item, "tempo": None} if calm else item, pace)
+        speech_at = prev_speech_end + int((turn + int(item.get("music_pause_ms") or 0)) / 1000 * rate)
+    else:
+        ms = PLAYED_ENTRY_MS[entry] if item.get("entry_ms") is None else max(0, int(item["entry_ms"]))
+        reach = int(ms / 1000 * rate)
+        if entry in ("latch", "beat"):
+            speech_at = prev_speech_end + reach
+        elif entry == "together":
+            speech_at = prev_speech_start + reach
+        else:  # overlap, interrupt: into the end of the line before, never into its first words
+            speech_at = max(prev_speech_end - reach, prev_speech_start + int(0.15 * (prev_speech_end - prev_speech_start)))
+    start = max(0, speech_at - lead)
+    speech_at = start + lead
+    if entry == "interrupt":
+        _give_way(pieces, cues, marks, speech_at, rate)
+    return start, round((start - prev_end) / rate * 1000), entry, mark, {"heard_gap_ms": round((speech_at - prev_speech_end) / rate * 1000)}
+
+
+def _give_way(pieces: list, cues: list, marks: list, speech_at: int, rate: int) -> None:
+    """An interruption in played timing: the voice before stops shortly after the other one has started to speak.
+
+    A run-on take keeps talking into its unheard continuation - to the end of a word where one ends in time - while
+    it gives way in level; any other take is cut ``INTERRUPT_HOLD_S`` after the entry, as in the classic timing.
+    """
+    import numpy as np
+
+    prev_start, placed = pieces[-1]
+    prev = marks[-1]
+    boundary = prev_start + prev["speech_end"]
+    if prev["full"] is not None:
+        full = prev["full"]
+        latest = boundary + int(RUNON_MAX_S * rate)
+        earliest = min(latest, max(boundary + int(RUNON_PAST_TEXT_S * rate), speech_at + int(RUNON_AFTER_ENTRY_S * rate)))
+        word_ends = [prev_start + s + int(0.03 * rate) for s in prev["stops"] if earliest <= prev_start + s + int(0.03 * rate) <= latest]
+        stop = min(word_ends[0] if word_ends else earliest, prev_start + len(full))
+        kept = full[: stop - prev_start].copy()
+        begin = min(len(kept), max(0, speech_at - prev_start))
+        if len(kept) > begin:
+            kept[begin:] *= np.linspace(1.0, RUNON_YIELD, len(kept) - begin, dtype=np.float32)
+        kept = faded(kept, int(RUNON_FADE_S * rate))
+        cues[-1]["runon_s"] = round(max(0, stop - boundary) / rate, 3)
+    else:
+        stop = speech_at + int(INTERRUPT_HOLD_S * rate)
+        if stop >= prev_start + len(placed):
+            return
+        kept = faded(placed[: max(0, stop - prev_start)], max(1, int(INTERRUPT_FADE_S * rate)))
+    pieces[-1] = (prev_start, kept)
+    prev["placed"] = kept
+    cues[-1]["end"] = round((prev_start + len(kept)) / rate, 3)
+    cues[-1]["cut_off"] = True
+
+
+def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, level: bool = True, head_s: float = 0.0, tail_s: float = 0.0,
+             timing: str = "classic"):
     """Montage of ``items`` in order.
 
     Each item: ``{"id", "samples", "rate", "speaker", "role", "paragraph", "scene", "text", "register"?, "gap_ms"?,
     "trim_start_s"?, "trim_end_s"?, "entry"?, "entry_ms"?, "tempo"?, "music_pause_ms"?}``. ``head_s``/``tail_s``: room
     for music before the first and after the last words. Returns ``(samples, rate, cues)``; a cue is
     ``{"id", "start", "end", "gap_ms", "gain_db", "take_offset_s", "entry"?, "cut_off"?}`` in seconds of the piece.
+
+    ``timing="played"`` (experimental, ADR-0015): turns between characters and every entry are placed from the last
+    word of one line to the first word of the next. Items may then carry ``speech_start_s`` / ``speech_end_s`` (seconds
+    of the take: its first word and the last word of its *text*) and ``runon`` (``{"stops": [seconds of the take
+    where a word of the unheard continuation ends]}``); a take with ``runon`` is never heard past ``RUNON_MAX_S``
+    after ``speech_end_s``, whoever follows it. Cues gain ``speech_start``, ``speech_end`` and, on a turn,
+    ``heard_gap_ms``. Everything else, and every item in the default ``classic`` timing, is placed as before.
     """
     import numpy as np
 
     rate = rate or (items[0]["rate"] if items else 24000)
+    played = timing == "played"
     pieces, cues = [], []
+    marks: list[dict] = []  # played timing: where the speech sits in each placed piece
     cursor = int((LEAD_IN_S + head_s) * rate)
     previous = None
     fade = max(1, int(INTERRUPT_FADE_S * rate))
@@ -180,6 +306,17 @@ def assemble(items: list[dict], *, rate: int | None = None, pace: float = 1.0, l
             continue
         gain = 10 ** ((target_db(item) - active_db(trimmed, rate)) / 20) if level else 1.0
         gain = float(min(gain, 10 ** (18 / 20)))  # never lift a near-silent take by more than 18 dB
+        if played:
+            start, gap, entry, mark, extra = _place_played(item, previous, trimmed * gain, cut_start, offset, rate, pace, cursor, pieces, cues, marks)
+            pieces.append((start, mark["placed"]))
+            marks.append(mark)
+            cues.append({"id": item["id"], "start": round(start / rate, 3), "end": round((start + len(mark["placed"])) / rate, 3),
+                         "gap_ms": gap, "gain_db": round(20 * float(np.log10(gain + 1e-9)), 1),
+                         "take_offset_s": round(cut_start / rate + offset, 3), **({"entry": entry} if entry else {}),
+                         "speech_start": round((start + mark["lead"]) / rate, 3), "speech_end": round((start + mark["speech_end"]) / rate, 3), **extra})
+            cursor = max(int((LEAD_IN_S + head_s) * rate), *(s + len(x) for s, x in pieces))
+            previous = item
+            continue
         entry = item.get("entry") if (pieces and item.get("entry") in ENTRY_MS) else None
         if entry is None:
             gap = gap_ms(previous, item, pace) + int(item.get("music_pause_ms") or 0)

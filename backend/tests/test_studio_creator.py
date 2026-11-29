@@ -84,7 +84,7 @@ class FakeVoicebox:
         return True
 
     def capabilities(self):
-        return {"voice_design": True, "expressive_frames": self.expressive, "hybrid_engine": True}
+        return {"voice_design": True, "expressive_frames": self.expressive, "hybrid_engine": True, "word_alignment": self.aligns}
 
     def expression_assets(self):
         return list(self.assets)
@@ -190,6 +190,8 @@ class FakeAssistant:
         self.calls.append((task, prompt))
         if task in {"understand", "direct"}:
             return self._interpret(prompt, "summary" in instructions)
+        if task == "quick" and "cut off by the next speaker" in instructions:
+            return {"lines": [{"id": line, "more": "you should listen to me for once"} for line in re.findall(r"^LINE (s\d{4}):", prompt, flags=re.M)]}
         if task == "cast":
             wanted = re.findall(r"^- (\w+) \| ", prompt.split("CHARACTERS THAT NEED A VOICE")[1].split("SAVED VOICES")[0], flags=re.M)
             voices = re.findall(r"^(\d+) \| ([^|]+) \|", prompt.split("SAVED VOICES")[1], flags=re.M)
@@ -1379,16 +1381,19 @@ def test_words_spoken_differently_from_the_caption_are_matched_or_estimated():
     assert words[1]["end"] <= words[2]["start"] < words[2]["end"] <= words[3]["start"]
 
 
-def test_a_mix_aligns_each_take_once_and_exports_use_the_word_times(creator):
+def test_word_times_are_found_when_an_export_needs_them_and_then_reused(creator):
     made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
     wait_for(creator, made["job"])
     work_id, part_id = made["work_id"], made["part_id"]
+    assert creator.vb.aligned == 0  # a plain audio production never asks the aligner (ADR-0015)
+    assert not list((creator.store.work_dir(work_id) / "words").glob("*.json"))
+    creator.export(work_id, part_id, {"formats": ["srt"]})
     first = creator.vb.aligned
-    assert first > 0
+    assert first > 0  # the first export that shows words aligns each take once ...
     assert list((creator.store.work_dir(work_id) / "words").glob("*.json"))
     wait_for(creator, creator.recut(work_id, part_id)["job"])
     result = creator.export(work_id, part_id, {"formats": ["manifest", "srt"]})
-    assert creator.vb.aligned == first  # cached per take: another mix and an export align nothing again
+    assert creator.vb.aligned == first  # ... and it is cached per take: another mix and another export align nothing again
     folder = Path(result["folder"])
     manifest = json.loads((folder / next(f["name"] for f in result["files"] if f["kind"] == "manifest")).read_text(encoding="utf-8"))
     assert manifest["timing"]["word_times"].startswith("forced alignment for")
@@ -1402,12 +1407,261 @@ def test_a_mix_aligns_each_take_once_and_exports_use_the_word_times(creator):
 def test_without_the_aligner_word_times_stay_estimated_and_say_so(creator):
     creator.vb.aligns = False
     made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
-    job = wait_for(creator, made["job"])
+    wait_for(creator, made["job"])
     result = creator.export(made["work_id"], made["part_id"], {"formats": ["manifest"]})
     manifest = json.loads((Path(result["folder"]) / result["files"][0]["name"]).read_text(encoding="utf-8"))
     assert manifest["timing"]["word_times"] is None
     assert not any("words" in seg for seg in manifest["segments"])
-    assert any("Word times are estimated" in entry["message"] for entry in job["log"])
+    assert "not provided" in manifest["timing"]["word_times_note"]
+
+
+# ── played dialogue: word-to-word timing, beats, run-on interruptions (ADR-0015) ──
+
+pr = C["production"]
+
+
+def _spoken_items(first: str = "A fairly long line that somebody will answer.", second: str = "Wait!", **second_fields) -> list[dict]:
+    """Two takes by two speakers; the fake take speaks from 0.2 s to len(text) / 15 s later."""
+    rate = 24000
+    a, _ = sc.read_wav(speech(first))
+    b, _ = sc.read_wav(speech(second))
+    return [{"id": "a", "samples": a, "rate": rate, "speaker": "ann", "role": "speech", "paragraph": 0, "scene": "sc01", "text": first,
+             "speech_start_s": 0.2, "speech_end_s": 0.2 + len(first) / 15.0},
+            {"id": "b", "samples": b, "rate": rate, "speaker": "ben", "role": "speech", "paragraph": 1, "scene": "sc01", "text": second,
+             "speech_start_s": 0.2, "speech_end_s": 0.2 + len(second) / 15.0, **second_fields}]
+
+
+def test_the_classic_mix_does_not_change_and_ignores_what_only_played_dialogue_knows():
+    plain = mx.assemble(_spoken_items())
+    explicit = mx.assemble(_spoken_items(), timing="classic")
+    with_beat = mx.assemble(_spoken_items(entry="beat"))  # a beat is an ordinary turn in the classic mix
+    assert np.array_equal(plain[0], explicit[0])
+    assert plain[2] == explicit[2]
+    assert np.array_equal(plain[0], with_beat[0])
+    assert plain[2] == with_beat[2]
+    assert "speech_start" not in plain[2][0]
+    assert "heard_gap_ms" not in plain[2][1]
+
+
+def test_played_dialogue_times_a_turn_from_the_last_word_to_the_first_word():
+    _, _, classic = mx.assemble(_spoken_items())
+    asked = classic[1]["gap_ms"]
+    _, _, played = mx.assemble(_spoken_items(), timing="played")
+    assert played[1]["heard_gap_ms"] == asked  # what the mix asks for is what is heard
+    assert abs((played[1]["speech_start"] - played[0]["speech_end"]) * 1000 - asked) <= 2
+    assert played[1]["start"] < classic[1]["start"]  # the silent edges of the two takes no longer add to the pause
+    _, _, latch = mx.assemble(_spoken_items(entry="latch"), timing="played")
+    assert latch[1]["heard_gap_ms"] == 40
+    _, _, beat = mx.assemble(_spoken_items(entry="beat"), timing="played")
+    assert beat[1]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["beat"]
+    assert beat[1]["entry"] == "beat"
+    _, _, held = mx.assemble(_spoken_items(entry="beat", entry_ms=1500), timing="played")
+    assert held[1]["heard_gap_ms"] == 1500
+    _, _, heated = mx.assemble(_spoken_items(tempo="heated"), timing="played")
+    _, _, quiet = mx.assemble(_spoken_items(tempo="heated", register="soft"), timing="played")
+    assert heated[1]["heard_gap_ms"] < quiet[1]["heard_gap_ms"] == asked  # a quiet line does not rush into a heated scene
+
+
+def test_played_dialogue_leaves_narration_and_a_voice_carrying_on_as_they_were():
+    def items(timing_fields: bool):
+        rows = _spoken_items()
+        rows[0].update(role="narration", speaker="narrator")
+        rows[1].update(role="narration", speaker="narrator")
+        if not timing_fields:
+            for row in rows:
+                row.pop("speech_start_s"), row.pop("speech_end_s")
+        return rows
+
+    classic = mx.assemble(items(False))
+    played = mx.assemble(items(True), timing="played")
+    assert np.array_equal(classic[0], played[0])
+    assert [(c["start"], c["end"], c["gap_ms"]) for c in classic[2]] == [(c["start"], c["end"], c["gap_ms"]) for c in played[2]]
+
+
+def test_a_run_on_take_gives_way_under_the_voice_that_cuts_in_and_never_runs_on_alone():
+    text, more = "I only wanted to tell you that", "you should listen to me for once."
+    end = 0.2 + len(text) / 15.0
+    stops, cursor = [], end + 1 / 15.0
+    for word in more.split():
+        stops.append(round(cursor + len(word) / 15.0, 3))
+        cursor += (len(word) + 1) / 15.0
+
+    def items(entry=None, runon=None):
+        rows = _spoken_items(f"{text} {more}", "Not now!", **({"entry": entry} if entry else {}))
+        rows[0].update(speech_end_s=end, runon=runon if runon is not None else {"stops": stops})
+        return rows
+
+    _, _, alone = mx.assemble(items(), timing="played")
+    assert alone[0]["end"] - alone[0]["speech_end"] <= mx.RUNON_SAFE_FADE_S + 0.005  # nobody cuts in: it ends with its text
+    assert "runon_s" not in alone[0]
+    _, _, cut = mx.assemble(items("interrupt"), timing="played")
+    assert cut[0]["cut_off"]
+    assert 0 < cut[0]["runon_s"] <= mx.RUNON_MAX_S + 0.001
+    assert cut[1]["heard_gap_ms"] == -mx.ENTRY_MS["interrupt"]  # the other voice starts inside the last written word
+    assert cut[0]["end"] - cut[1]["speech_start"] >= mx.RUNON_AFTER_ENTRY_S - 0.005  # and both are heard together for a moment
+    assert any(abs(cut[0]["end"] - cut[0]["start"] - (stop - 0.2 + mx.EDGE_LEAD_S) - 0.03) < 0.02 for stop in stops)  # it stops at the end of a word
+    _, _, unsure = mx.assemble(items("interrupt", {"stops": [], "unsure": True}), timing="played")
+    assert "runon_s" not in unsure[0]
+    assert unsure[0]["end"] <= unsure[0]["speech_end"] + mx.RUNON_SAFE_FADE_S + 0.005
+
+
+def test_where_the_speech_sits_in_a_take_and_where_a_run_on_take_ends():
+    doc_words = _doc(("I", 0.3, 0.4, True), ("only", 0.45, 0.7, True), ("wanted", 0.75, 1.1, True), ("to", 1.15, 1.3, True), ("go", 1.35, 1.6, True))
+    assert wd.speech_bounds(doc_words) == {"start": 0.3, "end": 1.6, "stops": []}
+    assert wd.speech_bounds(doc_words, 3) == {"start": 0.3, "end": 1.1, "stops": [1.3, 1.6]}
+    unsure = _doc(("I", 0.3, 0.4, True), ("only", 0.45, 0.7, True), ("wanted", 0.75, 1.1, False), ("to", 1.15, 1.3, True))
+    assert wd.speech_bounds(unsure, 3)["end"] == 1.15  # the last written word is unsure: the next sure word bounds it
+    lost = _doc(("I", 0.3, 0.4, True), ("only", 0.45, 0.7, False), ("wanted", 0.75, 1.1, False), ("to", 1.15, 1.3, False))
+    assert wd.speech_bounds(lost, 2)["end"] is None  # nobody guesses where an unheard continuation begins
+    assert wd.speech_bounds(_doc(("x", 0.1, 0.2, False))) is None
+    assert pr.runon_end({"text": "I only wanted to go", "runon": {"words": 3, "text_end_s": 1.1}}, 2.0) == (1.1, True)
+    estimate, sure = pr.runon_end({"text": "I only wanted to go", "runon": {"words": 3}}, 2.0)
+    assert not sure
+    assert estimate < 2.0 * 11 / 15
+
+
+def test_an_interrupted_line_is_performed_in_full_flow_only_in_played_dialogue():
+    work = _timing_work()
+    first = _seg("s1", "ann", "speech", "I only wanted to tell you that—")
+    second = _seg("s2", "ben", "speech", "Not now!", entry="interrupt")
+    part = {"segments": [first, second], "paths": {"ann": "directed", "ben": "directed"}, "timing": 1}
+    doc.sync_timing(work, part)
+    first["direction"] = {"instruct": "Gently insistent.", "intensity": 2}
+    first["runon"] = {"text": "you should listen to me for once.", "for": st.fingerprint(doc.spoken(first))}
+    classic = doc.route(work, first, part["paths"])
+    assert "runon" not in classic
+    assert "breaks off" in classic["instruct"]
+    work["settings"]["dialogue"] = "played"
+    played = doc.route(work, first, part["paths"])
+    assert played["text"] == "I only wanted to tell you that you should listen to me for once."
+    assert played["runon"] == {"words": 7}
+    assert "breaks off" not in played["instruct"]
+    assert doc.route_fingerprint(played) != doc.route_fingerprint(classic)
+    assert doc.cut_signature(work, part) != doc.cut_signature({**work, "settings": {}}, part)
+    first["text"] = "I only wanted to ask you whether—"  # other words: the continuation no longer belongs to them
+    stale = doc.route(work, first, part["paths"])
+    assert "runon" not in stale
+    assert "breaks off" in stale["instruct"]
+    second["entry"] = None
+    doc.sync_timing(work, part)
+    first["runon"]["for"] = st.fingerprint(doc.spoken(first))
+    assert "runon" not in doc.route(work, first, part["paths"])  # nobody interrupts: nothing is added
+
+
+def test_the_director_may_hold_a_moment_and_continuations_are_plain_words():
+    atoms = [{"index": 0, "kind": "line", "text": "I am afraid for you.", "paragraph": 0}, {"index": 1, "kind": "line", "text": "You never said.", "paragraph": 1}]
+    lines = director.normalise_lines({"lines": [{"i": 0, "s": "ann", "r": "speech"}, {"i": 1, "s": "ben", "r": "speech", "t": "beat"}]}, atoms, lambda name: name)
+    assert lines[1]["entry"] == "beat"
+    more = director.normalise_continuations({"lines": [
+        {"id": "s0001", "more": "“you should listen to me — for once”…"}, {"id": "s0002", "more": "no"},
+        {"id": "s0003", "more": "(sighs) " + "word " * 20}, {"id": "s0009", "more": "this one was never asked for at all"}]}, ["s0001", "s0002", "s0003"])
+    assert more == {"s0001": "you should listen to me for once."}
+    work = _timing_work()
+    part = {"segments": [_seg("s0001", "ann", "speech", "I only wanted—"), _seg("s0002", "ben", "speech", "Not now!")]}
+    prompt = director.continuation_prompt(work, part, ["s0001"])
+    assert "CUT OFF | Ann: I only wanted—" in prompt
+    assert "cuts in | Ben: Not now!" in prompt
+
+
+INTERRUPTED = "ANN: I only wanted to tell you that—\nBEN: Not now, Ann, I am busy.\nANN: Fine. Then I will say it tomorrow."
+
+
+def test_played_dialogue_end_to_end_and_back_to_classic(creator):
+    made = creator.create({"title": "Kitchen", "text": INTERRUPTED, "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    first = _segs(creator, work_id, part_id)["s0001"]
+    classic_take = first["pick"]
+    assert first["broken_off"]
+    assert "runon" not in first
+    assert creator.vb.aligned == 0
+    assert not any(task == "quick" for task, _ in creator.assistant.calls)  # the classic way asks for no continuation
+    classic_sheet = st.read_json(creator.store.cut_dir(work_id, part_id, creator.part(work_id, part_id)["part"]["cuts"][-1]["id"]) / "cut.json")
+    assert "timing" not in classic_sheet
+    assert all("speech_start" not in cue for cue in classic_sheet["cues"])
+
+    creator.update_work(work_id, {"settings": {"dialogue": "played"}})
+    assert not creator.part(work_id, part_id)["part"]["cut_current"]  # another way of timing is another mix
+    batches = len(creator.vb.batches)
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    assert sum(len(batch["items"]) for batch in creator.vb.batches[batches:]) == 1  # only the interrupted line is recorded again
+    first = _segs(creator, work_id, part_id)["s0001"]
+    take = st.take(first, first["pick"])
+    assert take["id"] != classic_take
+    assert take["text"] == "I only wanted to tell you that you should listen to me for once."
+    assert take["runon"]["words"] == 7
+    assert take["runon"]["text_end_s"] > 0
+    assert take["runon"]["stops"]
+    assert "breaks off" not in take["instruct"]
+    part = creator.part(work_id, part_id)["part"]
+    sheet = st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")
+    cue, cutter = sheet["cues"][0], sheet["cues"][1]
+    assert sheet["timing"] == "played"
+    assert cue["cut_off"]
+    assert 0 < cue["runon_s"] <= mx.RUNON_MAX_S + 0.001
+    assert cutter["heard_gap_ms"] < 0
+    assert cue["take"]["runon_words"] == 7
+    assert sheet["cues"][2]["heard_gap_ms"] > sheet["cues"][2]["gap_ms"] > 0  # an ordinary turn: the asked pause is from word to word
+
+    result = creator.export(work_id, part_id, {"formats": ["manifest", "srt"]})
+    folder = Path(result["folder"])
+    manifest = json.loads((folder / next(f["name"] for f in result["files"] if f["kind"] == "manifest")).read_text(encoding="utf-8"))
+    shown = manifest["segments"][0]["words"]
+    assert [w["text"] for w in shown] == ["I", "only", "wanted", "to", "tell", "you", "that—"]  # the continuation is never shown
+    assert all(not w.get("cut") for w in shown)
+    assert shown[-1]["end"] <= cue["end"]
+    srt = (folder / next(f["name"] for f in result["files"] if f["kind"] == "srt")).read_text(encoding="utf-8")
+    assert "listen to me" not in srt
+    # played by itself (script, take list, listening queue) a run-on take ends with its written words
+    alone, alone_rate = sc.read_wav(creator.audition_path(work_id, take["id"]).read_bytes())
+    whole, _ = sc.read_wav(creator.take_path(work_id, take["id"]).read_bytes())
+    assert len(alone) / alone_rate <= take["runon"]["text_end_s"] + mx.RUNON_SAFE_FADE_S + 0.01 < len(whole) / alone_rate
+    assert creator.audition_path(work_id, classic_take) == creator.take_path(work_id, classic_take)
+
+    # a classic mix of a run-on take (the setting went back, nothing was produced again): the continuation stays out
+    creator.update_work(work_id, {"settings": {"dialogue": "classic"}})
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    part = creator.part(work_id, part_id)["part"]
+    sheet = st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")
+    cue = sheet["cues"][0]
+    assert "timing" not in sheet
+    assert cue["end"] - cue["start"] <= take["runon"]["text_end_s"] - cue["take"]["offset_s"] + mx.EDGE_TAIL_S + 0.11
+    # producing in the classic way takes the earlier take back: going back is free
+    batches = len(creator.vb.batches)
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    assert len(creator.vb.batches) == batches
+    assert _segs(creator, work_id, part_id)["s0001"]["pick"] == classic_take
+
+
+def test_played_dialogue_without_the_assistant_or_the_aligner_falls_back_and_says_so(creator):
+    made = creator.create({"title": "Kitchen", "text": INTERRUPTED, "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    creator.update_work(work_id, {"settings": {"dialogue": "played"}})
+    creator.vb.aligns = False
+    job = wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    assert any("performed as broken off" in entry["message"] for entry in job["log"])
+    first = _segs(creator, work_id, part_id)["s0001"]
+    assert "runon" not in first
+    assert "runon" not in st.take(first, first["pick"])
+    part = creator.part(work_id, part_id)["part"]
+    sheet = st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")
+    assert sheet["timing"] == "played"
+    assert sheet["cues"][0]["cut_off"]
+
+
+def test_the_director_is_told_what_a_mix_actually_does(creator):
+    made = creator.create({"title": "Kitchen", "text": INTERRUPTED, "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    part = creator.part(work_id, part_id)["part"]
+    assert creator.heard_timing(work_id, part) == {}  # no word times yet: nothing is claimed
+    creator.export(work_id, part_id, {"formats": ["srt"]})
+    heard = creator.heard_timing(work_id, part)
+    assert set(heard) == {"s0002", "s0003"}
+    assert all(isinstance(row["heard_ms"], int) for row in heard.values())
+    prompt = director.revise_prompt(creator.work(work_id)["work"], part, "this answer comes too late", ["s0003"], "selection", heard)
+    assert f"heard {heard['s0003']['heard_ms']} ms after the line before" in prompt
 
 
 def test_fewer_video_workers_while_voices_render(monkeypatch):

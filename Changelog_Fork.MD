@@ -6,6 +6,48 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 30 — 2026-11-29 — Creator: played dialogue (word-to-word timing, held moments, interruptions in full flow)
+
+Branch `feature/creator-expressive-engine`. Studio companion + UI + one research builder; no server, engine or
+checkpoint change. Decision: ADR-0015. Findings: L-2026-11-67. Harvest: `docs/harvest/2026-11-29-dialogue-played.md`.
+
+### Changes
+
+- **Diagnosis** on real productions: the montage timed file edges, so every pause was 150–270 ms longer than the
+  direction and random; interruptions never overlapped.
+- **`played` dialogue** per work (experimental; classic is the default and bit-identical): turns and entries placed
+  from the last word to the first word; entry `beat` (a held moment); quiet lines ignore a heated tempo.
+- **Interruptions in full flow:** the assistant writes an unheard continuation per interrupted line; the take is
+  aligned at screening and must contain a findable text end; the mix overlaps and lets the interrupted voice give
+  way; the continuation is never text, never in captions, never heard in an audition or past 0.65 s.
+- **Word alignment on demand** (amends ADR-0013): no alignment in a plain mix; played mixes, run-on takes and
+  exports with words align what they need; the per-take cache is unchanged.
+- **Timing notes:** the director's prompt carries the pause asked for and the pause heard per line.
+- UI: *Cast & world* → *Dialogue*; *After a held moment* in the inspector; "runs on" chip and take label.
+- Listening experiment `dialogue-played` (8 trials) built by `backend/benchmarks/dialogue_played_lab.py`.
+
+### Validation
+
+- 107 tests passed (test_studio_creator 62, test_studio_api, test_alignment, test_studio_lab_store, test_studio_audiogram); 11 new Creator tests (classic unchanged, word-to-word timing, narration untouched, run-on mixing and
+  bounds, routing, director fields, end to end and back to classic, fallbacks, heard timing) + 2 adapted to
+  alignment on demand; contract tests 54; typecheck and Ruff clean.
+- Real stack on an empty scratch store: two scenes through the Creator routes with the real assistant; subtitles and
+  word times checked against the mixed audio; classic mix compared bit by bit with the pre-change baseline.
+
+### Not done
+
+- Listening by the owner. English, a long part, a video of a played cut, the heard-timing prompt with the real
+  assistant. Ensemble takes, added reactions, a review pass over a performance sheet (harvest section 4).
+
+### Files
+
+`tools/studio/creator/{mix,words,document,director,production,service,exports}.py`, `tools/studio/app.py`,
+`app/src/studio/{CreatorPage.tsx,creator.ts}`, `app/tests/creator-contracts.test.mjs`,
+`backend/tests/test_studio_creator.py`, `backend/benchmarks/dialogue_played_lab.py`,
+`docs/adr/0015-played-dialogue-word-anchored-timing.md`, `docs/harvest/2026-11-29-dialogue-played.md`,
+`docs/creator/export-format.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`,
+`CHANGELOG.md`, `HANDSOFF.md`.
+
 ## Session 29 — 2026-11-27 — Creator history: versions, undo, selective restore, duplicate and delete
 
 Branch `feature/creator-expressive-engine`. Studio companion + UI only; no server, engine or checkpoint change.
@@ -77,48 +119,16 @@ Branch `feature/creator-expressive-engine`. Studio companion + UI only.
 
 ## Session 27 — 2026-11-26 — Creator after first use: lively tellings, untidy imports, dialogue timing, music
 
-Branch `feature/creator-expressive-engine`. Studio product code only (companion + UI); no server, engine or
-checkpoint change. Decision: ADR-0011. Reference: `tools/studio/CREATOR.md`.
+Compacted. ADR-0011 and ADR-0012: a telling per part decided by the director (storyteller path for designed
+narrators, L-2026-11-57, refined after the owner's A/B, L-2026-11-60); intake of untidy pastes as a word-checked
+recipe (`creator/intake.py`); dialogue timing as `segment.entry` with broken-off lines and scene tempo; music as
+sections and themes mixed as a layer of the cut (48 kHz stereo, stems); manifest fields `cut.channels`,
+`segments[].entry/cut_off`, `music`. Validation then: Creator tests 37, contract tests 52, a real copy of *Grand
+Slams* with the real assistant.
 
-### Changes
-
-- **How a part is told** (L-2026-11-57). The director decides a telling (calm · natural · lively · performed) from
-  genre and audience before casting; narration is directed by it; a designed narrator of a lively part renders on a
-  new *storyteller* path (directed from intensity 2). Casting rules: expressive range is part of the voice, flat
-  briefs only for flat characters, auditions with life. Part overview: *How it is told*.
-- **Untidy imports** (`creator/intake.py`). Diagnosis, a recipe of six deterministic operations written by the
-  assistant (its own patterns) or derived without it, a word check per operation with one repair round, review
-  items that can be undone one by one, `part.source` kept. Takes survive spans that move.
-- **Dialogue timing.** `segment.entry` (latch, overlap, interrupt, together) by the director, a dash, a note or the
-  inspector; interrupted lines performed as broken off and cut in the mix; scene tempo scales turn gaps.
-- **Music** (`creator/music.py`, *Music* tab). Tracks per work; a score of cues anchored to passages; the music
-  director writes the idea and generator prompts (with the needed length); import into a cue; beds looped, faded,
-  ducked, with intro and tail; 48 kHz stereo master plus `voice.wav` and `music.wav`; a remix never renders a voice.
-- **Exports:** manifest gains `cut.channels`, `segments[].entry/cut_off`, `music` (additive, same schema id).
-
-### Validation
-
-- `backend/tests/test_studio_creator.py` 37 passed (12 new: telling path, director fields, broken-off lines, entries
-  in the mix, unchanged signatures of older parts, intake on a PDF paste, rejected rules, other speaker formats, the
-  assistant's recipe with repair and an undone item, a tidy text left alone, a score mixed without rendering,
-  anchors and bounds); contract tests 52 passed; typecheck and ruff clean.
-- Real stack on a **copy** of the owner's *Grand Slams* (never the live store): the real assistant chose *lively*
-  for "Rotkäppchen hat keine Zeit" without a note (narration directed 39 of 42 passages instead of 7), set latches
-  in the wolf's question-and-answer and a brisk tempo; the music director stopped the music before the punchline
-  once cues could end at a passage; a track imported through the raw-body route and a remix in seconds.
-
-### Later the same day
-
-- The owner's blind A/B: *lively* won the first minute and 5 of 8 passages; *lively* no longer prescribes melody
-  (L-2026-11-60). Listening Lab audio served with HTTP Range (seekable).
-- **Music as sections and themes** (ADR-0012): the cue model replaced after the owner's feedback; script markers,
-  visible ducking, quick layouts, themes as a family; first-format scores are read. After the owner's note the
-  part's music level is a dB slider again (it writes when released), and each theme has quieter/normal/louder.
-
-### Not done
-
-- Listening by the owner (telling A/B, timing, music). Word-level cut points, sound effects, music generation in
-  Studio, MCP tools for the new routes.
+Files: `tools/studio/creator/{director,document,mix,production,service,intake,music,store,exports}.py`,
+`tools/studio/app.py`, `app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`, `app/tests/creator-contracts.test.mjs`,
+`backend/tests/test_studio_creator.py`, `docs/adr/0011…0012`, `tools/studio/CREATOR.md`, docs.
 
 ## Session 26 — 2026-11-25 — Creator: from a text or an idea to a directed, exportable production
 

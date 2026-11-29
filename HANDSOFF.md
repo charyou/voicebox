@@ -1,8 +1,81 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 29 (2026-11-27): Creator history — versions, undo, selective restore
+## Current state — Session 30 (2026-11-29): played dialogue — word-to-word timing, held moments, interruptions in full flow (experimental)
 
-**Read this block first.** Decision: `docs/adr/0014-creator-history-versions-undo-restore.md`; reference
+**Read this block first.** Decision: `docs/adr/0015-played-dialogue-word-anchored-timing.md`; diagnosis, cost and
+the ranked next audio capabilities: `docs/harvest/2026-11-29-dialogue-played.md`; numbers: L-2026-11-67; reference:
+`tools/studio/CREATOR.md` (section *Played dialogue*).
+
+| Item | State | Label |
+|---|---|---|
+| Diagnosis: the mix timed file edges (latch asked 40 ms, heard 273 ms; turn asked 230–300 ms, heard 506 ms); an interruption never overlapped (+7 ms median) | measured on *Castle Victoria* (452 aligned takes, read only) and on a new test scene | measured |
+| `played` dialogue per work (`settings.dialogue`, *Cast & world* → *Dialogue*): turns and entries from word to word, entry `beat`, quiet lines not rushed | `mix.assemble(timing="played")`, `words.speech_bounds` | implemented · tested · produced on ROCm through the Creator routes · **not listened** |
+| Interrupted lines in full flow: continuation by the assistant, take cut where the other voice comes in, gives way | `director.continuations`, `segment.runon`, `take.runon`, `mix._give_way`, `audition_path` | implemented · tested · 5 lines on the real stack · **not listened** |
+| Word alignment on demand (a plain audio production aligns nothing; exports with words align what is missing; cached per take) | `Flows.cut`, `Flows._speech_bounds`; amends ADR-0013 decision 3 | implemented · tested · measured (8 takes 2.7 s, cached 0.5 s) |
+| The director sees asked and heard pauses for a timing note | `Creator.heard_timing`, `director.revise_prompt(heard=…)` | implemented · tested against fakes · **not run with the real assistant** |
+| Classic path | default, same code path; today's classic mix is bit-identical to the one made before the change | verified on real audio and by test |
+
+**What the owner can do now (about 10 minutes, and it decides the default):** Studio → Research → Listening Lab →
+*Dialoge, die gespielt klingen: neues Timing und echte Unterbrechungen* (`dialogue-played`): seven blind A/B trials
+(the quarrel, timing alone on the same takes, the interruption method, how long the interrupted voice runs on, the
+turn of the scene, the whole scene, a calm control) and one rating. To use it on a real production: restart Studio
+(`start-studio.bat`; companion and UI changed), open a work → *Cast & world* → *Dialogue* → *Played (experimental)* →
+*Produce*; *Classic* brings everything back without rendering.
+
+**Decision rule written into the experiment:** `played` wins the quarrel and the whole scene and the control is the
+same or better → default for new works (new ADR superseding ADR-0015 decision 1). Only the timing wins → timing as
+default, run-on stays experimental. The control loses → `played` only for brisk and heated scenes.
+
+**Facts and corrected assumptions.**
+- The director was not the weak layer (it set 5 interruptions, 6 latches and a heated tempo unasked); the montage
+  did not make its decisions audible. "Tight" timing was never tight: the takes' own edges added 150–270 ms.
+- `broken_off` + a cut 220 ms before the end of the *file* removed silence, not speech.
+- A cut used to align every take; nothing in the UI reads word times, only exports do.
+- An author's note outweighs the text's form: a control scene added to a work whose note said "Hörspielszene" had
+  its narration read as stage directions (made as its own work instead).
+
+**Working context.** Scratch store `data/studio-creator-dialogue` (works *Dialogstudie*, *Balkon (Kontrolle)*; about
+40 MB; can be deleted once the experiment is answered — the experiment's audio is separate). Experiment run folder
+`backend/tests/results/expressive/dialogue-20261129/` (ignored; `wav/`, cut sheets, `experiment.json`; rebuild with
+`python -m backend.benchmarks.dialogue_played_lab <folder>`). The dev Studio on port 7861 and the backend on 17493
+were started by this session and are still running; the backend is the owner's ordinary one (ROCm 7.14) and can be
+reused or closed. The owner's store `data/studio-creator` was read (one survey, one cut of *Castle Victoria*),
+never written. Voices used: the saved *Grand Slams 2* voices; no voice was designed or kept. Text sent to the
+assistant: the two test scenes and five continuation requests. **No backup was run** (no migration; new fields
+are additive: `settings.dialogue`, `segment.runon`, `take.runon`, entry `beat`).
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_api.py backend\tests\test_alignment.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator.py backend\benchmarks\dialogue_played_lab.py
+cd app; npm run typecheck; npm run test:studio-contracts
+```
+
+Results: 107 tests passed (test_studio_creator 62, test_studio_api, test_alignment, test_studio_lab_store, test_studio_audiogram); Ruff clean; typecheck clean; 54 contract tests passed. Browser (dev Studio): the *Dialogue*
+switch, the "runs on" chips, *After a held moment* in the inspector, the experiment in the Listening Lab. Not run:
+the broad backend suite (no server code changed), a video of a played cut (subtitles and manifest were checked
+against the audio instead), a production in English, a long part, MCP.
+
+**Risks.**
+- Nothing was heard. A played mix can be worse in ways no measure shows (a cut that sounds chopped, a pause that
+  drags, a voice that gives way too early).
+- Usually one word that is not in the script is audible under the voice that cuts in; bounded to 0.65 s, marked in
+  the cue sheet (`runon_s`), never in text, subtitles or auditions. The A/B asks whether it disturbs.
+- A cut no longer aligns: the first video or subtitle export of a long part now shows "Finding word times" for
+  about 0.3 s per take (once).
+- `beat` is offered to the director for every new interpretation; the classic mix ignores it, the inspector shows
+  it as "(played dialogue)".
+- The raw take of a run-on line in the take archive (ZIP) contains the continuation by design.
+
+**Exact next action:** read the owner's answers to `dialogue-played`
+(`backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only dialogue`) and apply the decision
+rule above. If there are no answers yet: the test in harvest section 4, row 1 (ensemble takes for a heated scene:
+three takes per line of *Der Umzug*, a transition cost from the screen's measures, one more A/B trial).
+
+## Earlier — Session 29 (2026-11-27): Creator history — versions, undo, selective restore
+
+Decision: `docs/adr/0014-creator-history-versions-undo-restore.md`; reference
 `docs/creator/versions.md`; findings L-2026-11-66.
 
 | Item | State | Label |

@@ -733,7 +733,7 @@ def _backend_control_handler(
             elif count == 5 and rest[0] == "characters" and rest[2] == "candidates" and rest[4] == "keep" and method == "POST":
                 self._send(200, service.keep_voice_candidate(work, rest[1], rest[3]))
             elif count == 2 and rest[0] == "takes" and method == "GET":
-                self._send_file(service.take_path(work, rest[1].removesuffix(".wav")), "audio/wav")
+                self._send_file(service.audition_path(work, rest[1].removesuffix(".wav")), "audio/wav")
             elif count >= 2 and rest[0] == "parts":
                 part, tail = rest[1], rest[2:]
                 if not tail:
