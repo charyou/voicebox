@@ -243,6 +243,121 @@ export interface Score {
   proposed?: Record<string, { music: boolean; theme: string | null }>;
 }
 
+/** How much of the sound design is heard (`tools/studio/creator/sound.py`): a filter over one plan. */
+export type SoundStance = 'off' | 'subtle' | 'atmospheric' | 'cinematic';
+
+/** What a work keeps about a recording it uses: enough to show it, play it and credit it. */
+export interface SoundAssetInfo {
+  id: string;
+  title: string;
+  duration_s: number;
+  tags?: string[];
+  check?: 'ok' | 'warn' | 'fail';
+  reasons?: string[];
+  license?: string;
+  creator?: string;
+  page?: string;
+  attribution?: string;
+  provider?: string;
+}
+
+/** Another recording a sound could have: an asset of the library (`asset`) or a search result not fetched yet (`url`). */
+export interface SoundAlternative {
+  asset?: string;
+  id?: string;
+  url?: string;
+  title: string;
+  duration_s: number;
+  tags?: string[];
+  license?: string;
+  creator?: string;
+  page?: string;
+}
+
+/** A place or a thing of the work that has a sound: the same entry, and therefore the same recording, wherever it
+ * returns. */
+export interface SoundEntry {
+  id: string;
+  kind: 'ambience' | 'event';
+  name: string;
+  description: string;
+  query: string;
+  /** How long an event is heard, in seconds. */
+  seconds?: number;
+  asset: string | null;
+  asset_info: SoundAssetInfo | null;
+  alternatives?: SoundAlternative[];
+  level: SectionLevel;
+  /** The author chose this recording. */
+  locked?: boolean;
+  problem?: string;
+  by?: 'assistant' | 'author';
+}
+
+/** Why an item of the plan is not heard right now. */
+export type SoundSilence = 'off' | 'muted' | 'stance' | 'dry' | 'waiting' | null;
+
+/** A stretch of passages and the place that is heard there - or deliberately nothing. Lasts until the next begins. */
+export interface Ambience {
+  id: string;
+  from: string;
+  to?: string;
+  sound: string | null;
+  why: string;
+  tier: 1 | 2;
+  level: SectionLevel;
+  on: boolean | null;
+  lead_in_s: number;
+  tail_s: number;
+  plays?: boolean;
+  why_not?: SoundSilence;
+}
+
+/** One sound at a passage. `tier`: 1 the story needs it, 2 atmosphere, 3 ornament. */
+export interface SoundEvent {
+  id: string;
+  at: string;
+  where: 'before' | 'under' | 'after';
+  sound: string;
+  quote: string;
+  why: string;
+  tier: 1 | 2 | 3;
+  level: SectionLevel;
+  on: boolean | null;
+  offset_ms: number;
+  plays?: boolean;
+  why_not?: SoundSilence;
+  /** Where it sits in the newest mix, in seconds. */
+  at_s?: number;
+}
+
+export interface Soundscape {
+  idea: string;
+  stance: SoundStance | null;
+  stance_why: string;
+  ambiences: Ambience[];
+  events: SoundEvent[];
+  mix: { ambience_db: number; events_db: number; duck: boolean };
+  by: 'assistant' | 'author';
+  /** The stance that is heard, and whose it is. */
+  effective_stance: SoundStance;
+  stance_by: 'author' | 'director';
+}
+
+/** A sound of the Studio-wide library, with where it comes from and which works use it. */
+export interface LibrarySound {
+  id: string;
+  title: string;
+  kind: 'ambience' | 'event';
+  tags: string[];
+  duration_s: number;
+  bytes: number;
+  added_at: string;
+  checks: { level: 'ok' | 'warn' | 'fail'; reasons: Array<{ code: string; level: string; detail: string }> };
+  source: { provider?: string; via?: string; page?: string; creator?: string; license?: string; attribution?: string; file?: string };
+  used_in: Array<{ work: string; title: string; sound: string }>;
+}
+
 export interface Part {
   id: string;
   work_id: string;
@@ -262,6 +377,11 @@ export interface Part {
   intake?: IntakeRecord;
   score?: Score;
   score_previous?: Score;
+  /** What is heard beside the voices and the music (ADR-0016). */
+  soundscape?: Soundscape;
+  soundscape_previous?: Soundscape;
+  /** What the newest mix is made of besides the voices. */
+  mix_layers?: { music: boolean; sound: boolean; stance?: SoundStance | null };
   /** How the part is told; decided by the assistant unless the author chose it (`telling_locked`). */
   telling?: Telling | '';
   telling_why?: string;
@@ -334,11 +454,15 @@ export interface Work {
   title: string;
   kind: WorkKind;
   language: string;
-  bible: { premise: string; style: string; narration: string; format: string; notes: string; locked?: string[] };
+  bible: { premise: string; style: string; narration: string; format: string; notes: string; sound?: string; locked?: string[] };
   characters: Character[];
   parts: WorkPartEntry[];
   music?: MusicTrack[];
-  settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast'; expressive?: 'on' | 'off'; dialogue?: DialogueTiming };
+  /** The sound world: places and things with a sound, shared by every chapter or episode. */
+  sounds?: SoundEntry[];
+  settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast'; expressive?: 'on' | 'off'; dialogue?: DialogueTiming;
+    /** The author's amount of sound; absent: the director's proposal is heard. */
+    sound?: SoundStance };
   updated_at: string;
   created_at: string;
 }
@@ -431,6 +555,10 @@ export interface CueSheet {
   cues: Array<{ segment: string; speaker: string | null; start: number; end: number; text: string }>;
   envelope: number[];
   music?: Array<{ cue: string; track: string; title?: string; start: number; end: number }>;
+  sound?: Array<{ kind: 'ambience' | 'event'; id: string; sound: string; name: string; title?: string; start: number; end: number; level_db: number; license?: string }>;
+  sound_stance?: SoundStance;
+  stems?: { voice?: string; music?: string; sound?: string };
+  credits?: Array<{ asset: string; title?: string; creator?: string; license?: string; source?: string; credit: string | null }>;
 }
 
 export interface Overview {
@@ -496,6 +624,8 @@ export interface CreateRequest {
   minutes?: number;
   note?: string;
   auto: boolean;
+  /** Let the director develop the sound of the part too, before it is produced. */
+  sound?: boolean;
 }
 
 export const creatorApi = {
@@ -547,6 +677,34 @@ export const creatorApi = {
    * `quick` (one | each | proposed | none), or `restore` the score before the last idea. */
   updateScore: (work: string, part: string, payload: Record<string, unknown>) => call<{ part: Part }>(`${partPath(work, part)}/score`, 'POST', payload),
   scoreIdea: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/score/idea`, 'POST', { note }),
+  /** The director develops the sound of the part, or revises it from a note; finds the recordings; mixes again.
+   * `music`: a musical idea first, in the same job. */
+  soundIdea: (work: string, part: string, payload: { note?: string; music?: boolean }) => call<{ job: CreatorJob }>(`${partPath(work, part)}/sound/idea`, 'POST', payload),
+  /** Edit the soundscape: an `event` or `ambience` (+ `patch`), `add_event`, `remove_event`, `add_ambience`,
+   * `remove_ambience`, `mix`, `restore` the design before the last idea, or `clear`. */
+  updateSoundscape: (work: string, part: string, payload: Record<string, unknown>) =>
+    call<{ part: Part; work: Work; created: string[] }>(`${partPath(work, part)}/sound`, 'POST', payload),
+  updateSound: (work: string, sound: string, patch: Record<string, unknown>) => call<{ work: Work }>(`${workPath(work)}/sounds/${enc(sound)}`, 'PATCH', patch),
+  deleteSound: (work: string, sound: string) => call<{ work: Work }>(`${workPath(work)}/sounds/${enc(sound)}`, 'DELETE'),
+  /** Look for recordings: for what `part` plays and has none, or again for one `sound` (with other `query` words). */
+  findSounds: (work: string, payload: { sound?: string; query?: string; part?: string }) => call<{ job: CreatorJob }>(`${workPath(work)}/sounds/find`, 'POST', payload),
+  /** Give a sound another recording: one of its alternatives (by position) or an asset of the library. */
+  useSound: (work: string, sound: string, payload: { alternative?: number; asset?: string }) =>
+    call<{ work: Work }>(`${workPath(work)}/sounds/${enc(sound)}/use`, 'POST', payload),
+  importSound: async (work: string, file: File, options: { sound?: string; kind?: string } = {}) => {
+    const query = new URLSearchParams({ name: file.name, ...(options.sound ? { sound: options.sound } : {}), ...(options.kind ? { kind: options.kind } : {}) });
+    let response: Response;
+    try {
+      response = await fetch(`${BASE}${workPath(work)}/sounds?${query}`, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+    } catch {
+      throw new CreatorError('Studio is not reachable. Start it with tools/studio/app.py.', 'unreachable', 0);
+    }
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new CreatorError(String(payload.detail || `Import failed (${response.status})`), String(payload.code || 'error'), response.status);
+    return payload as { work: Work; asset: LibrarySound };
+  },
+  soundLibrary: () => call<{ assets: LibrarySound[]; sources: Array<{ name: string; label: string }>; licences: Record<string, string> }>('/sounds'),
+  deleteLibrarySound: (asset: string) => call<{ assets: LibrarySound[] }>(`/sounds/${enc(asset)}`, 'DELETE'),
   /** Tidy the imported text again (a note for the assistant, items to keep as they were). Words never change. */
   tidy: (work: string, part: string, payload: { note?: string; keep?: string[] }) => call<{ job: CreatorJob }>(`${partPath(work, part)}/tidy`, 'POST', payload),
   rewrite: (work: string, part: string, payload: { note?: string; premise?: string; minutes?: number }) =>
@@ -618,7 +776,7 @@ export interface Version {
   cuts: Record<string, string>; mixes: VersionMix[]; current: boolean; parts: string[];
 }
 export interface HistoryView extends HistoryBrief { versions: Version[]; steps: HistoryStep[]; redo_steps: HistoryStep[] }
-export type DiffKind = 'voice' | 'character' | 'work' | 'music' | 'script' | 'part' | 'segment';
+export type DiffKind = 'voice' | 'character' | 'work' | 'music' | 'sound' | 'script' | 'part' | 'segment';
 export interface DiffItem {
   key: string; kind: DiffKind; part: string | null; part_title: string | null; title: string; then: string; now: string;
   character?: string; segment?: string; fields?: string[];
@@ -717,6 +875,7 @@ export function stepTitle(step: HistoryStep | null, verb: 'Undo' | 'Redo'): stri
 }
 
 export const musicUrl = (work: string, track: string) => `${BASE}${workPath(work)}/music/${enc(track)}/audio`;
+export const soundUrl = (asset: string) => `${BASE}/sounds/${enc(asset)}/audio`;
 export const takeUrl = (work: string, take: string) => `${BASE}${workPath(work)}/takes/${enc(take)}.wav`;
 export const cutFileUrl = (work: string, part: string, cut: string, name: string, download = false) =>
   `${BASE}${partPath(work, part)}/cuts/${enc(cut)}/files/${enc(name)}${download ? '?download=1' : ''}`;
@@ -909,6 +1068,55 @@ export function intakeSummary(record: Pick<IntakeRecord, 'summary'>): string {
 /** The music's level under the voices, as the companion names it (music.MIX_LEVELS). */
 export const MIX_LEVELS: Array<[number, string]> = [[-19, 'Low'], [-15, 'Medium'], [-11, 'High']];
 export const SECTION_LEVEL_LABELS: Record<SectionLevel, string> = { quieter: 'quieter', normal: 'normal', louder: 'louder' };
+
+// ── sound direction (ADR-0016) ───────────────────────────────────────────
+
+export const STANCES: SoundStance[] = ['off', 'subtle', 'atmospheric', 'cinematic'];
+export const STANCE_LABELS: Record<SoundStance, string> = { off: 'Voices only', subtle: 'Subtle', atmospheric: 'Atmospheric', cinematic: 'Cinematic' };
+export const STANCE_HINTS: Record<SoundStance, string> = {
+  off: 'No sound design is heard. The plan stays.',
+  subtle: 'The places, quietly, and only the sounds the story needs.',
+  atmospheric: 'The places and the sounds that add atmosphere.',
+  cinematic: 'Everything the director planned, a little fuller.',
+};
+export const TIER_LABELS: Record<number, string> = { 1: 'the story needs it', 2: 'atmosphere', 3: 'ornament' };
+/** The lowest stance at which an event of this tier is heard by itself. */
+export const TIER_STANCE: Record<number, SoundStance> = { 1: 'subtle', 2: 'atmospheric', 3: 'cinematic' };
+export const WHERE_LABELS: Record<SoundEvent['where'], string> = { before: 'before the line', under: 'under the line', after: 'after the line' };
+export const LICENCE_LABELS: Record<string, string> = { cc0: 'CC0', pdm: 'Public domain', by: 'CC BY', own: 'Your file' };
+
+/** Why an item is silent, in words for the author. */
+export function silenceReason(item: { why_not?: SoundSilence; tier?: number }): string {
+  switch (item.why_not) {
+    case 'off': return 'sound is off';
+    case 'muted': return 'switched off';
+    case 'stance': return `heard from “${STANCE_LABELS[TIER_STANCE[item.tier ?? 3]]}”`;
+    case 'waiting': return 'waiting for a recording';
+    case 'dry': return 'no sound here';
+    default: return '';
+  }
+}
+
+/** The sounds this part would play at the current stance that have no recording yet. */
+export function missingSounds(work: Pick<Work, 'sounds'>, scape: Soundscape | undefined): SoundEntry[] {
+  if (!scape) return [];
+  const waiting = new Set([...scape.ambiences, ...scape.events].filter((item) => item.why_not === 'waiting').map((item) => item.sound));
+  return (work.sounds ?? []).filter((entry) => waiting.has(entry.id));
+}
+
+/** Ambiences and events grouped by the scene their passage is in, in the order of the text. */
+export function soundByScene(part: Pick<Part, 'scenes' | 'segments' | 'score'>, scape: Soundscape | undefined):
+  Array<{ scene: Scene; sections: ScoreSection[]; ambiences: Ambience[]; events: SoundEvent[] }> {
+  const sceneOf = new Map(part.segments.map((segment) => [segment.id, segment.scene]));
+  const index = new Map(part.segments.map((segment, k) => [segment.id, k]));
+  const at = (id: string) => index.get(id) ?? 0;
+  return part.scenes.map((scene) => ({
+    scene,
+    sections: (part.score?.sections ?? []).filter((section) => sceneOf.get(section.from) === scene.id),
+    ambiences: (scape?.ambiences ?? []).filter((item) => sceneOf.get(item.from) === scene.id),
+    events: (scape?.events ?? []).filter((item) => sceneOf.get(item.at) === scene.id).sort((a, b) => at(a.at) - at(b.at)),
+  }));
+}
 
 export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };
 export const partNoun = (kind: WorkKind): string => (kind === 'podcast' || kind === 'drama' ? 'episode' : kind === 'book' ? 'chapter' : 'part');

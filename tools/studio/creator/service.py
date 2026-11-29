@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import time
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -359,6 +360,8 @@ class Creator:
 
         ``{"text"? , "premise"?, "work_id"?, "title"?, "kind"?, "language"?, "minutes"?, "note"?, "auto": bool}``.
         ``auto`` produces audio without stopping for review; otherwise the pipeline stops after the casting proposal.
+        ``sound``: the director also develops the sound of the part (and finds its recordings) before anything is
+        produced, so the first mix already has it; without it a part is voices only until somebody asks.
         """
         raw = str(payload.get("text") or "")
         text = tx.normalise(raw)
@@ -390,11 +393,12 @@ class Creator:
         if text:
             self.store.update_part(work["id"], part["id"], lambda p: p.update({"source": raw.replace("\r\n", "\n")}))
         job = self.pipeline(work["id"], part["id"], write=bool(premise and not text), premise=premise, auto=bool(payload.get("auto")),
-                            minutes=float(payload.get("minutes") or 3), note=str(payload.get("note") or ""), kind=kind)
+                            minutes=float(payload.get("minutes") or 3), note=str(payload.get("note") or ""), kind=kind,
+                            sound=_truthy(payload.get("sound")))
         return {"work_id": work["id"], "part_id": part["id"], **job}
 
     def pipeline(self, work_id: str, part_id: str, *, write: bool = False, premise: str = "", auto: bool = False, minutes: float = 3.0,
-                 note: str = "", kind: str = "", interpret: bool = True) -> dict:
+                 note: str = "", kind: str = "", interpret: bool = True, sound: bool = False) -> dict:
         def flow(job: Job) -> None:
             if write:
                 self.flows.write(job, work_id, part_id, premise, kind=kind, minutes=minutes, note=note)
@@ -407,6 +411,13 @@ class Creator:
             else:
                 self.flows.cast(job, work_id)
             job.check()
+            if sound and self.assistant.status()["ready"] and self.store.part(work_id, part_id).get("segments"):
+                # the sound is read from the interpretation, like the direction: it needs no audio, so it is planned
+                # before the voices are recorded and the first mix is made with it
+                self.flows.sound_direction(job, work_id, part_id)
+                job.check()
+                self.flows.source_sounds(job, work_id, part_id=part_id)
+                job.check()
             if auto:
                 self.flows.produce(job, work_id, part_id, reason="first")
             else:
@@ -732,6 +743,8 @@ class Creator:
                 sheet = ex.load_cut(self.store.cut_dir(work_id, part_id, view["cuts"][-1]["id"]))
             except (OSError, ValueError):
                 sheet = None
+        if sheet is not None:
+            view["mix_layers"] = {"music": bool(sheet.get("music")), "sound": bool(sheet.get("sound")), "stance": sheet.get("sound_stance")}
         if view.get("soundscape"):
             # every ambience and event with whether it is heard at the current stance, and why not
             view["soundscape"] = sd.annotate(work, view, sheet)
@@ -1659,9 +1672,40 @@ class Creator:
         directory = self._cut_dir(work_id, part_id, None if cut_id == "latest" else cut_id)
         if name in {"master.wav", "cut.json"}:
             return directory / name
+        if name in {"voice.wav", "music.wav", "sound.wav"}:  # the layers of a mix with music or sound: for comparing by ear
+            if not (directory / name).is_file():
+                raise st.CreatorError("This mix has no such layer.", 404)
+            return directory / name
+        if name == "without-sound.wav":
+            return self._without_sound(directory)
         path = (directory / "exports" / name).resolve()
         if path.parent != (directory / "exports").resolve() or not path.is_file():
             raise st.CreatorError("This file does not exist.", 404)
+        return path
+
+    @staticmethod
+    def _without_sound(directory: Path) -> Path:
+        """The same mix without its sound design: the same takes at the same places, the music as it is. Made the
+        first time somebody wants to compare (a mix with voices only is its ``voice.wav``), then kept beside the
+        mix; it is a listening aid, never an export."""
+        if not (directory / "sound.wav").is_file():
+            raise st.CreatorError("This mix has no sound design to leave out.", 404)
+        if not (directory / "music.wav").is_file():
+            return directory / "voice.wav"
+        path = directory / "without-sound.wav"
+        if not path.is_file():
+            import numpy as np
+
+            def layer(name: str):
+                with wave.open(str(directory / name), "rb") as handle:
+                    data = np.frombuffer(handle.readframes(handle.getnframes()), dtype="<i2").astype(np.float32) / 32768.0
+                    return data.reshape(-1, handle.getnchannels())
+
+            voice, music = layer("voice.wav"), layer("music.wav")
+            out = np.zeros((max(len(voice), len(music)), 2), dtype=np.float32)
+            out[: len(voice)] += voice
+            out[: len(music)] += music
+            st.atomic_write_bytes(path, mu.wav_bytes(mx.limit(out), mu.MASTER_RATE))
         return path
 
     def cuts(self, work_id: str, part_id: str) -> dict:

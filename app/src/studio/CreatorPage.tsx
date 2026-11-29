@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  AudioLines,
   BookOpen,
   Bookmark,
   Check,
@@ -14,6 +15,7 @@ import {
   FolderOpen,
   History,
   Lightbulb,
+  MapPin,
   LoaderCircle,
   Lock,
   Mic2,
@@ -37,6 +39,7 @@ import {
   VolumeX,
   WandSparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -52,6 +55,7 @@ import {
   MIX_LEVELS,
   SECTION_LEVEL_LABELS,
   TELLING_LABELS,
+  WHERE_LABELS,
   TEMPO_LABELS,
   VERSION_KINDS,
   creatorApi,
@@ -117,6 +121,8 @@ import type {
   Work,
   WorkKind,
 } from './creator';
+import { SoundTab } from './CreatorSound';
+import { InlineText } from './creatorWidgets';
 import './creator.css';
 
 type Tab = 'script' | 'cast' | 'music' | 'export';
@@ -298,8 +304,8 @@ function AssistantChip({ notify, onChange }: { notify: (message: string) => void
 
 // ── home ─────────────────────────────────────────────────────────────────
 
-interface Draft { input: string; mode: 'text' | 'idea' | null; target: string; kind: WorkKind | ''; language: string; minutes: number; title: string; note: string }
-const EMPTY_DRAFT: Draft = { input: '', mode: null, target: '', kind: '', language: '', minutes: 3, title: '', note: '' };
+interface Draft { input: string; mode: 'text' | 'idea' | null; target: string; kind: WorkKind | ''; language: string; minutes: number; title: string; note: string; sound: boolean }
+const EMPTY_DRAFT: Draft = { input: '', mode: null, target: '', kind: '', language: '', minutes: 3, title: '', note: '', sound: false };
 
 function loadDraft(): Draft {
   try {
@@ -337,11 +343,11 @@ function Composer({ works, fixedWork, notify, onStarted, assistantReady }: {
       const payload = {
         ...(mode === 'text' ? { text: draft.input } : { premise: draft.input }),
         ...(target ? { work_id: target, part_title: draft.title } : { title: draft.title }),
-        kind: draft.kind, language: draft.language, minutes: draft.minutes, note: draft.note, auto,
+        kind: draft.kind, language: draft.language, minutes: draft.minutes, note: draft.note, auto, sound: draft.sound && assistantReady,
       };
       const started = target ? await creatorApi.addPart(target, payload) : await creatorApi.create(payload);
-      setDraftState(EMPTY_DRAFT);
-      try { localStorage.removeItem(DRAFT_KEY); } catch { /* nothing to clear */ }
+      setDraftState({ ...EMPTY_DRAFT, sound: draft.sound });  // the text is used up; how you like to work is not
+      try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ sound: draft.sound })); } catch { /* a preference only */ }
       onStarted(started.work_id, started.part_id);
     } catch (error) {
       notify((error as Error).message);
@@ -413,6 +419,10 @@ function Composer({ works, fixedWork, notify, onStarted, assistantReady }: {
           <input value={draft.note} placeholder="optional: tone, casting wishes, what matters to you" onChange={(event) => setDraft({ note: event.target.value })} />
         </Field>
       </div>
+      <label className="cr-check-row cr-compose-sound" title="The director decides from the text how much sound it should have - often little, sometimes none. Recordings come from open libraries. You can change or switch it off at any time; no voice is recorded again for that.">
+        <input type="checkbox" checked={draft.sound && assistantReady} disabled={!assistantReady} onChange={(event) => setDraft({ sound: event.target.checked })} />
+        <AudioLines size={13} /> Let the director add places and sounds where the text asks for them
+      </label>
       {needsAssistant && <Notice tone="warning">Writing from an idea needs the assistant. Connect ChatGPT (top right), or paste a finished text.</Notice>}
       {mode === 'text' && !assistantReady && draft.input.trim() && <Notice>Without the assistant a script is voiced as written (speakers from its names, no direction). Connect ChatGPT for interpretation, casting and direction.</Notice>}
       <div className="cr-compose-actions">
@@ -630,7 +640,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
           <InlineText value={work.title} className="cr-title-input" onSave={(title) => void act(() => creatorApi.updateWork(workId, { title }))} />
         </div>
         <div className="segmented cr-tabs" role="tablist">
-          {([['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['music', 'Music', Music], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
+          {([['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['music', 'Sound', AudioLines], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={route.tab === id} className={route.tab === id ? 'active' : ''} onClick={() => go({ tab: id })}>
               <Icon size={14} /> {label}
               {id === 'cast' && (uncast + proposed > 0) && <em>{uncast + proposed}</em>}
@@ -676,7 +686,8 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
             : <p className="cr-empty">{work.parts.length ? 'Opening…' : `This work has no ${noun}s yet.`}</p>)}
           {route.tab === 'cast' && <CastTab work={work} colours={colours} act={act} notify={notify} busy={editing.length > 0} assistantReady={assistantReady} />}
           {route.tab === 'music' && (part
-            ? <MusicTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady} go={go} />
+            ? <SoundTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady}
+              music={<MusicTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady} go={go} />} />
             : <p className="cr-empty">Add a {noun} first.</p>)}
           {route.tab === 'export' && (part ? <ExportTab work={work} part={part} act={act} notify={notify} jobs={Object.values(jobs)} /> : <p className="cr-empty">Nothing to export yet.</p>)}
         </div>
@@ -712,18 +723,6 @@ function JobBanner({ job, onStop }: { job: CreatorJob; onStop: () => void }) {
       <Button variant="ghost" onClick={onStop}><Square size={13} /> Stop</Button>
     </div>
   );
-}
-
-function InlineText({ value, onSave, className = '', placeholder, multiline = false }: {
-  value: string; onSave: (value: string) => void; className?: string; placeholder?: string; multiline?: boolean;
-}) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const commit = () => { if (text.trim() !== value.trim()) onSave(text.trim()); };
-  return multiline
-    ? <textarea className={`cr-inline ${className}`} value={text} rows={2} placeholder={placeholder} onChange={(event) => setText(event.target.value)} onBlur={commit} />
-    : <input className={`cr-inline ${className}`} value={text} placeholder={placeholder} onChange={(event) => setText(event.target.value)} onBlur={commit}
-      onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); }} />;
 }
 
 // ── script ───────────────────────────────────────────────────────────────
@@ -795,6 +794,18 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   const empty = part.segments.length === 0;
   const musicStarts = useMemo(() => Object.fromEntries((part.score?.sections ?? []).map((section) => [section.from, section])), [part.score]);
   const themeNames = useMemo(() => Object.fromEntries((part.score?.themes ?? []).map((theme) => [theme.id, theme.name])), [part.score]);
+  const soundNames = useMemo(() => Object.fromEntries((work.sounds ?? []).map((entry) => [entry.id, entry.name])), [work.sounds]);
+  const soundMarks = useMemo(() => {
+    const marks: Record<string, Array<{ key: string; place: boolean; plays: boolean; label: string; why: string }>> = {};
+    for (const item of part.soundscape?.ambiences ?? []) {
+      if (!item.sound && !item.why) continue;
+      (marks[item.from] ??= []).push({ key: item.id, place: true, plays: !!item.plays, label: item.sound ? soundNames[item.sound] ?? 'Place' : 'dry', why: item.why });
+    }
+    for (const item of part.soundscape?.events ?? []) {
+      (marks[item.at] ??= []).push({ key: item.id, place: false, plays: !!item.plays, label: `${soundNames[item.sound] ?? 'Sound'} · ${WHERE_LABELS[item.where]}`, why: item.why });
+    }
+    return marks;
+  }, [part.soundscape, soundNames]);
 
   return (
     <div className="cr-script-layout">
@@ -889,6 +900,13 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                     {musicStarts[segment.id].music ? <Music size={12} /> : <VolumeX size={12} />}
                     <strong>{musicStarts[segment.id].title || (musicStarts[segment.id].music ? 'Music' : 'Without music')}</strong>
                     <span>{musicStarts[segment.id].music ? `♪ ${themeNames[musicStarts[segment.id].theme ?? ''] ?? ''}` : 'no music'}{musicStarts[segment.id].function ? ` · ${musicStarts[segment.id].function}` : ''}</span>
+                  </button>
+                )}
+                {soundMarks[segment.id] && filter === 'all' && (
+                  <button type="button" className="cr-sound-mark" onClick={() => go({ tab: 'music' })} title="Open the sound of this part">
+                    {soundMarks[segment.id].map((mark) => (
+                      <span key={mark.key} className={mark.plays ? 'on' : 'off'} title={mark.why || undefined}>{mark.place ? <MapPin size={11} /> : <Zap size={11} />} {mark.label}</span>
+                    ))}
                   </button>
                 )}
                 <SegmentRow
@@ -1816,7 +1834,8 @@ const EXPORTS: Array<[string, string, string]> = [
   ['srt', 'Subtitles (SRT)', 'Captions in time with the audio.'],
   ['vtt', 'Subtitles (WebVTT)', 'The same captions for the web.'],
   ['transcript', 'Transcript', 'Who says what, with time marks.'],
-  ['stems', 'Raw takes (ZIP)', 'Every take as its own WAV plus the manifest, to remix elsewhere.'],
+  ['stems', 'Raw takes (ZIP)', 'Every take as its own WAV plus the manifest, to remix elsewhere. With music or sound: the voices, the music and the sound as separate files too.'],
+  ['credits', 'Sound credits', 'The recordings this mix uses and the credit each licence asks for. Written by itself whenever a credit is required.'],
 ];
 
 // ── music ────────────────────────────────────────────────────────────────
@@ -1864,14 +1883,9 @@ function MusicTab({ work, part, act, notify, busy, assistantReady, go }: {
         <div className="cr-section-head">
           <div>
             <h2>Music for “{part.title}”</h2>
-            <p>The director lays the music out in <strong>sections</strong> (what the music does where, and why) and <strong>themes</strong> (the pieces you generate or import). Change either at any time: the mix follows in seconds, no voice is recorded again.</p>
+            <p>The director lays the music out in <strong>sections</strong> (what the music does where, and why) and <strong>themes</strong> (the pieces you generate or import). Change either at any time: the mix above follows in seconds, no voice is recorded again.</p>
           </div>
-          {lastCut && !part.cut_current && part.counts.ok > 0 && (
-            <Button variant="primary" disabled={busy} onClick={() => void act(() => creatorApi.recut(work.id, part.id))}><Scissors size={15} /> Update the mix</Button>
-          )}
         </div>
-        {lastCut && <audio controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} className="cr-export-audio" />}
-        {lastCut && !part.cut_current && <p className="studio-hint">The mix above does not include your latest changes yet.</p>}
         <div className="cr-row-actions cr-music-idea">
           <Field label="Musical idea" className="cr-wide" hint={assistantReady ? 'From the interpretation: the dramaturgy, the sections and a family of themes with prompts for a music generator (Gemini and others).' : 'Connect the assistant for a musical idea; sections and themes can always be laid out by hand.'}>
             <input value={note} placeholder="optional: “one theme throughout”, “sparse piano only”, “no music under the dialogue”" onChange={(event) => setNote(event.target.value)} disabled={!assistantReady} />
