@@ -172,9 +172,10 @@ research events once). Without them every event falls back to directed speech.
   1.5, natural 1.2, brisk 0.8, heated 0.6) and is never quicker than 200 ms (`played_turn_ms`); a pause the user
   set is taken as it is. Entries: latch 80 ms, overlap 380, interrupt 220, beat 900 (`PLAYED_ENTRY_MS`). `beat`
   exists only here; the classic mix treats it as an ordinary turn. A line whose register is soft, sad or a whisper
-  ignores a brisk or heated scene tempo. A speaker who was just cut off and speaks next takes at least 500 ms
-  (`PLAYED_RECOVER_MS`) unless an entry or a pause is set for the line. Narration, tags and one voice carrying on
-  are placed as in the classic mix, and so is a latch on a narrator's tag.
+  ignores a brisk or heated scene tempo. Whether a speaker who was just cut off fires back or collects himself
+  is the director's decision (`latch` or `beat`); the mix has no rule for it and only makes such a `beat` short
+  (500 ms, `PLAYED_RECOVER_MS`). Narration, tags and one voice carrying on are placed as in the classic mix, and
+  so is a latch on a narrator's tag.
 - **Interruptions.** `segment.runon` (`text`, `for`: the fingerprint of the words it was written for, `by`, `at`)
   is written at the start of *Produce* for lines someone interrupts (`director.continuations`, one assistant call
   per part). Such a line is routed with `text = written words + continuation`, without "breaks off", and its take
@@ -198,7 +199,8 @@ research events once). Without them every event falls back to directed speech.
   preferred). Repaired the same day from these notes (numbers above) and **heard again**: the repaired mix won
   against the first and won the calm control; the whole scene went to played hesitantly ("not really decidable");
   the owner will try it in his own productions. Known wish: a speaker who was just cut off should collect himself
-  before he answers (built the same day as a rule, not heard: `dialogue-played-3`). Still experimental and opt-in.
+  before he answers — heard and chosen in `dialogue-played-3`, and made the director's decision instead of a rule
+  (it is wrong for a real exchange of blows). Still experimental and opt-in.
 - **On an existing work:** *Played* times turns from word to word and records interrupted lines again; held
   moments (`beat`) exist only in parts interpreted since 2026-11-29 (*Interpret again*, or set *Comes in* by hand),
   and parts interpreted before 2026-11-26 carry no entries at all.

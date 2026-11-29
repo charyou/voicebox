@@ -42,12 +42,13 @@ checkpoint change. Decision: ADR-0015. Findings: L-2026-11-67. Harvest: `docs/ha
   floor, classic placement of a latch on a narrator's tag; the director may hold a moment where a line should
   stand in the room. Follow-up experiment `dialogue-played-2` (`dialogue_played_lab --followup`). Classic unchanged.
 
-- `dialogue-played-2` answered: the repaired mix preferred, the whole scene hesitantly. Recovery rule added (a
-  speaker just cut off answers after at least 500 ms; `dialogue-played-3`, `--recovery`).
+- `dialogue-played-2` answered: the repaired mix preferred, the whole scene hesitantly. A speaker who was just cut
+  off collects himself: built as a mix rule, chosen by the owner in `dialogue-played-3`, then made the director's
+  decision at his objection (wrong for a real exchange of blows); the mix only shortens such a beat to 500 ms.
 
 ### Not done
 
-- Listening to the recovery rule. English, a long part, a video of a played cut, the heard-timing prompt with the
+- The owner's trial of played on real productions. English, a long part, a video of a played cut, the heard-timing prompt with the
   real assistant. Style per scene, `beat` in the classic mix, everything in the North-Star harvest.
 
 ### Files

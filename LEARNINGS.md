@@ -2239,6 +2239,16 @@ was just cut off and who is the next to speak comes in after at least 500 ms fro
 (`mix.PLAYED_RECOVER_MS`), unless the direction or the user sets how the line comes in. In the test scene this
 changes exactly one pause (Jäger after "Nein.": 200 → 500 ms). 500 ms is a guess.
 
+**Heard and corrected, 2026-11-29.** `dialogue-played-3` (one blind trial): the owner chose the version in which
+Jäger collects himself (500 ms) [H, one trial]. Before that he objected to the rule as such: right for this
+scene, wrong as a standing rule for a real exchange of blows. The standing rule was therefore removed the same
+day. It is now the director's decision: its rules say that a speaker who was just cut off either fires back
+(`latch`) or, if hesitant or thrown, collects himself (`beat`); the mix only makes such a beat short
+(`PLAYED_RECOVER_MS`, 500 ms instead of 900). On a copy of the scene the real assistant made exactly that
+distinction in two interpretations: `beat` on Jäger's line after "Nein.", `latch` on Rike's retort after Hedwig
+cut her off. With that beat the mix is byte-identical to the one the owner chose. General lesson: a timing habit
+that belongs to a character is a direction, not a constant of the montage.
+
 ## L-2026-11-68 · Stored listening verdicts against the screen: every heard take the screen had failed was judged good; the word check uses the work's language
 
 **Evidence** (owner's store read only, 2026-11-29; works without copies; n = 50 verdicts, one listener):

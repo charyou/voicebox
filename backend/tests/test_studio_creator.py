@@ -1472,7 +1472,7 @@ def test_played_dialogue_times_a_turn_from_the_last_word_to_the_first_word():
     assert mx.assemble(short, timing="played")[2][1]["heard_gap_ms"] == mx.PLAYED_TURN_FLOOR_MS  # the floor under quick turns
 
 
-def test_a_speaker_who_was_just_cut_off_collects_himself_before_he_answers():
+def test_collecting_oneself_after_being_cut_off_is_the_directors_decision():
     rate = 24000
 
     def scene(third_speaker="ann", **third):
@@ -1484,14 +1484,16 @@ def test_a_speaker_who_was_just_cut_off_collects_himself_before_he_answers():
 
     _, _, cues = mx.assemble(scene(), timing="played")
     assert cues[0]["cut_off"]
-    assert cues[2]["heard_gap_ms"] == mx.PLAYED_RECOVER_MS  # the one who was cut off does not answer at the pace of the quarrel
-    _, _, other = mx.assemble(scene("cat"), timing="played")
-    assert other[2]["heard_gap_ms"] < mx.PLAYED_RECOVER_MS  # somebody else may jump in
-    _, _, directed = mx.assemble(scene(entry="latch"), timing="played")
-    assert directed[2]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["latch"]  # the direction decides when it says something
-    _, _, set_by_hand = mx.assemble(scene(gap_ms=150), timing="played")
-    assert set_by_hand[2]["heard_gap_ms"] == 150
-    assert np.array_equal(mx.assemble(scene())[0], mx.assemble(scene(), timing="classic")[0])  # the classic mix knows nothing of it
+    assert cues[2]["heard_gap_ms"] < mx.PLAYED_RECOVER_MS  # no standing rule: in an exchange of blows nobody collects himself
+    _, _, collects = mx.assemble(scene(entry="beat"), timing="played")
+    assert collects[2]["heard_gap_ms"] == mx.PLAYED_RECOVER_MS  # the director's beat on the one who was cut off is a short moment
+    _, _, long = mx.assemble(scene(entry="beat", entry_ms=1200), timing="played")
+    assert long[2]["heard_gap_ms"] == 1200  # unless a length is given
+    _, _, other = mx.assemble(scene("cat", entry="beat"), timing="played")
+    assert other[2]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["beat"]  # somebody else's held moment is an ordinary beat
+    _, _, fires_back = mx.assemble(scene(entry="latch"), timing="played")
+    assert fires_back[2]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["latch"]
+    assert np.array_equal(mx.assemble(scene(entry="beat"))[0], mx.assemble(scene())[0])  # the classic mix knows nothing of it
 
 
 def test_played_dialogue_leaves_narration_and_a_voice_carrying_on_as_they_were():

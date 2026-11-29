@@ -102,15 +102,17 @@ backend with word alignment). Held moments exist only in parts interpreted since
 again* (unchanged passages keep their takes where the direction stays the same) or set *Comes in → After a held
 moment* by hand. *Classic* brings the earlier takes and mix back without rendering.
 
-**Recovery rule built at the owner's request (same day; played only, mix only; not heard):** a speaker whose
-line was just cut off and who speaks next takes at least 500 ms from word to word (`mix.PLAYED_RECOVER_MS`),
-unless an entry or a pause is set. One blind trial waits: Listening Lab → *Played: nach dem „Nein" kurz sammeln*
-(`dialogue-played-3`; folder `…/dialogue-20261129c/`, `dialogue_played_lab <folder> --recovery`). Its decision
-rule: wins → stays; too long → 350 ms; disturbs → remove and leave the moment to the director.
+**Collecting oneself after being cut off (same day):** first built as a standing rule of the played mix, heard
+in `dialogue-played-3` (the owner chose the version with the 500 ms pause) — and removed as a rule at his
+objection that it is wrong for a real exchange of blows. It is the director's decision now (`latch`: fires back;
+`beat`: collects himself; the mix makes that beat 500 ms, `PLAYED_RECOVER_MS`). Checked with the real assistant on
+a copy, two interpretations: `beat` for the hesitant Jäger, `latch` for Rike's retort; the resulting mix is
+byte-identical to the one the owner chose. Detail: L-2026-11-67 (*Heard and corrected*).
 
-**Exact next action:** read the answer to `dialogue-played-3` and apply its rule. Then, once the owner has tried
-played on real productions: the style per scene decided by the director (staged or real) and how long an
-interrupted voice holds on (`runon.hold`). Independent of all this and still first by value: C1 of the North-Star
+**Exact next action:** nothing is waiting in the Listening Lab. The owner tries played on real productions (see
+above). After that: the style per scene decided by the director (staged or real) and how long an interrupted
+voice holds on (`runon.hold`) — both follow the same lesson: what belongs to a character or a scene is a
+direction, not a constant of the mix. Independent of all this and still first by value: C1 of the North-Star
 harvest (the screen against the stored verdicts, word check in the line's language). The ensemble-takes test is
 withdrawn as a next step (North-Star harvest, A3).
 

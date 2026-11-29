@@ -41,8 +41,9 @@ PLAYED_ENTRY_MS = {**ENTRY_MS, "latch": 80, "beat": 900}
 PLAYED_TEMPO_FACTOR = {"relaxed": 1.5, "natural": 1.2, "": 1.2, "brisk": 0.8, "heated": 0.6}
 PLAYED_TURN_FLOOR_MS = 200   # an ordinary turn is never quicker than this from word to word (a latch is asked for)
 # Heard twice on 2026-11-29: after the "Nein." that cut him off, the interrupted speaker answered too quickly - "he
-# would collect himself first". A speaker whose line was just cut off and who is the next to speak takes at least
-# this long, unless the direction or the user says how the line comes in.
+# would collect himself first". That is true of a hesitant character and wrong for a real exchange of blows, so
+# the mix has no standing rule: the director decides (a ``beat`` on the line, or a latch when the character fires
+# back). The mix only knows how long such a moment is: a beat of a speaker who was just cut off is this short.
 PLAYED_RECOVER_MS = 500
 EDGE_LEAD_S, EDGE_TAIL_S = 0.05, 0.10  # where the speech sits in a trimmed take whose words are not known (trim's padding)
 # A line that is interrupted and was rendered with a continuation nobody is meant to hear (a "run-on" take): the
@@ -240,13 +241,12 @@ def _place_played(item: dict, previous: dict | None, gained, cut_start: int, off
     prev_end = prev_start + len(pieces[-1][1])
     prev_speech_start, prev_speech_end = prev_start + prev["lead"], prev_start + prev["speech_end"]
     if entry is None:
-        turn = played_turn_ms(previous, item, pace)
-        cut_off_before = len(cues) >= 2 and cues[-2].get("cut_off") and cues[-1].get("entry") == "interrupt"
-        if cut_off_before and marks[-2]["speaker"] == item.get("speaker") and item.get("gap_ms") is None:
-            turn = max(turn, PLAYED_RECOVER_MS)  # just cut off: collects himself before he answers
-        speech_at = prev_speech_end + int((turn + int(item.get("music_pause_ms") or 0)) / 1000 * rate)
+        speech_at = prev_speech_end + int((played_turn_ms(previous, item, pace) + int(item.get("music_pause_ms") or 0)) / 1000 * rate)
     else:
         ms = PLAYED_ENTRY_MS[entry] if item.get("entry_ms") is None else max(0, int(item["entry_ms"]))
+        just_cut_off = len(cues) >= 2 and cues[-2].get("cut_off") and cues[-1].get("entry") == "interrupt" and marks[-2]["speaker"] == item.get("speaker")
+        if entry == "beat" and item.get("entry_ms") is None and just_cut_off:
+            ms = PLAYED_RECOVER_MS  # collecting oneself after being cut off: a short moment, not a dramatic silence
         reach = int(ms / 1000 * rate)
         if entry == "latch" and previous.get("role") != "speech":
             # right on a narrator's tag (", she asked."): as close as the classic mix puts it - the reply answers

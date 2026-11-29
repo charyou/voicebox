@@ -187,6 +187,9 @@ _LINE_RULES = """- Speakers: quotations (Q) and script lines (L) are spoken by a
   nobody wants to answer, the moment a quarrel tips into something quiet - and where the line before should stand in
   the room before anyone answers: a weighty statement, a memory, a remark that lands. A quick, easy answer (an
   agreement, a joke returned) gets no beat. A beat is rare - a few in a scene - and never follows a beat.
+  When someone has just been cut off and is the next to speak, decide by character and moment: a person who fights
+  for the floor fires straight back ("latch"); a hesitant, polite or thrown person collects themselves first
+  ("beat" - it is short there). In a real exchange of blows nobody collects themselves.
   Choose by situation and relationship: an argument and a panic have many quick entries, a formal or hesitant
   conversation has few. Most turns stay ordinary - omit "t" there.
 - "say" is a reading form, not an edit: the same words, written so they are read aloud correctly (a roman numeral as a number word, an abbreviation spelled out). Never use it to improve the text.
