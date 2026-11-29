@@ -6,6 +6,54 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 31 — 2026-11-29 — Creator sound direction: places, sounds and silence as a layer of the mix
+
+Branch `feature/creator-sound-direction` (from `feature/creator-expressive-engine`). Studio companion + UI + one
+research builder; no server, engine or checkpoint change. Decision: ADR-0016. Findings: L-2026-11-69. Harvest:
+`docs/harvest/2026-11-29-creator-sound-direction.md`.
+
+### Changes
+
+- **Sound world, soundscape, stance** (`creator/sound.py`): a work's places and things with a sound, a part's
+  ambiences and events anchored to passages with tiers and the words of the text they come from, and
+  `off | subtle | atmospheric | cinematic` as a filter over one plan.
+- **Sound library and source** (`creator/soundlib.py`): one Studio-wide library, content-addressed, with origin,
+  licence and measures; a technical check on arrival; Openverse (Freesound, Wikimedia Commons; CC0 / CC BY; no key)
+  as the one real source; local files.
+- **The sound director**: one assistant call per part, a note revises the design and keeps ids and the author's
+  settings; events need evidence in the text; music changes asked for in a note go through the score.
+- **Finding recordings**: library first (only a sure match), progressive search, the assistant orders candidates
+  and proposes other words, a clean recording preferred, only what the stance plays is fetched, alternatives kept.
+- **The sound layer of a cut**: beds and events beside voice and music, `sound.wav`, cue sheet rows and credits;
+  a part without sound keeps its signature and its path.
+- History aspect `sound:<part>`; exports with `sound`, `credits`, `…_credits.txt`; `without-sound.wav` for
+  comparing; `create` with `sound`.
+- UI: the *Music* tab became *Sound* (hub with the mix and a by-ear comparison, amount of sound, note; *Scene by
+  scene*; *Sounds of this work*; the music cards); marks in the script; an option in the composer.
+- Listening experiment `sound-direction` (8 A/B trials and a rating) built by
+  `backend/benchmarks/sound_direction_lab.py`.
+
+### Validation
+
+Studio suites 119 passed (test_studio_creator 62, test_studio_creator_sound 11, test_studio_api, test_alignment,
+test_studio_lab_store, test_studio_audiogram); Ruff clean; typecheck clean; 55 contract tests passed. Real stack:
+three copies of real productions through the Creator routes and the UI (plan, sourcing, mix, stance, note,
+comparison), mixes measured. Not run: the broad backend suite (no server code changed), a production from scratch
+with `sound` on the real stack (tested against fakes), English beyond *Castle Victoria*, a video of a cut with sound.
+
+### Not done
+
+- The owner's listening (`sound-direction`). Sound on a word, room acoustics on voices, a generator as a second
+  source, a library page, MCP tools (harvest, section 5).
+
+### Files
+
+`tools/studio/creator/{sound,soundlib}.py` (new), `tools/studio/creator/{production,service,document,director,history,exports,music,store}.py`,
+`tools/studio/app.py`, `app/src/studio/{CreatorSound.tsx,creatorWidgets.tsx}` (new), `app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`,
+`backend/tests/test_studio_creator_sound.py` (new), `backend/benchmarks/sound_direction_lab.py` (new),
+`docs/adr/0016-creator-sound-direction.md`, `docs/harvest/2026-11-29-creator-sound-direction.md`, `docs/creator/export-format.md`,
+`tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`.
+
 ## Session 30 — 2026-11-29 — Creator: played dialogue (word-to-word timing, held moments, interruptions in full flow)
 
 Branch `feature/creator-expressive-engine`. Studio companion + UI + one research builder; no server, engine or
@@ -99,26 +147,9 @@ Decision: ADR-0014. Reference: `docs/creator/versions.md`, `tools/studio/CREATOR
 
 ## Session 28 — 2026-11-27 — Creator exports: faster video, own video line, earlier mixes
 
-Branch `feature/creator-expressive-engine`. Studio companion + UI only.
-
-### Changes
-
-- Video rendering split into drawing and encoding; parallel worker processes with per-frame seeded noise, silent
-  segments joined without re-encoding, sound added once, metadata (title, album, AI note); cancellable, eager
-  fallback (L-2026-11-62).
-- Video line: Studio-wide default template (`creator/settings`), per-work override, `{date}` `{work}` `{part}`.
-- Music level default -15 dB (low -19, high -11).
-- Video jobs no longer lock the part in the UI.
-- Export tab: version select over all mixes (newest by default), earlier mixes' files grouped by mix, exports and
-  videos from an earlier mix; `GET …/parts/<p>/cuts`.
-- E2E fixes: concat list moved to the temp folder (Windows MAX_PATH), SRT sidecar written before the render, only a
-  finished video is moved into place.
-- Word times: server `POST /align` (MMS_FA), Creator `words.py` (per-take cache, cut mapping, honest estimates),
-  used by video, SRT/VTT and the manifest (ADR-0013, L-2026-11-63).
-- Research: renderer prototypes and concurrency with TTS (L-2026-11-64); concepts `docs/creator/versions.md`,
-  `docs/creator/video.md`.
-- Video stage in numba with numpy fallback, two workers while voices render (L-2026-11-65): 68 s instead of 188 s
-  for a 3:16 short; `tools/studio/audiogram.py`, `creator/{exports,service}.py`, tests.
+Parallel, cancellable video rendering with a numba stage (68 s instead of 188 s for a 3:16 short; L-2026-11-62,
+-64, -65); a Studio-wide video line with per-work override; exports and videos from earlier mixes; word times from
+the server's forced alignment, cached per take (ADR-0013, L-2026-11-63); music level default −15 dB.
 
 ### Files
 

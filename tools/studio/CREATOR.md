@@ -6,6 +6,7 @@ afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-docume
 [ADR-0011](../../docs/adr/0011-creator-telling-intake-timing-music.md) (telling, untidy imports, dialogue timing,
 music), [ADR-0012](../../docs/adr/0012-creator-music-sections-and-themes.md) (music as sections and themes),
 [ADR-0015](../../docs/adr/0015-played-dialogue-word-anchored-timing.md) (played dialogue, experimental),
+[ADR-0016](../../docs/adr/0016-creator-sound-direction.md) (sound direction: places, sounds, silence),
 [ADR-0014](../../docs/adr/0014-creator-history-versions-undo-restore.md) (versions, undo, selective restore, duplicates; reference
 [`docs/creator/versions.md`](../../docs/creator/versions.md)). Export schema:
 [`docs/creator/export-format.md`](../../docs/creator/export-format.md). Field reports and open questions:
@@ -35,9 +36,10 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | People who interrupt each other | Nothing to do for scripts with dashes (`ANNA: I only wanted–`): the next line cuts in and the line before is performed as broken off. A note works too ("let them talk over each other here"), and the inspector has *Comes in*: after a pause, right on the last word, over the end, cuts the line before off, at the same time. Each scene has a tempo (relaxed · natural · brisk · heated). |
 | Dialogue that sounds played (experimental) | *Cast & world* → *Dialogue* → **Played**. Turns between characters are timed from the last word to the first word (what the direction asks for is what you hear), a line can come in *after a held moment*, quiet lines are not rushed by a heated scene, and a line someone interrupts is recorded in full flow and overlapped by the voice that cuts in. Only the interrupted lines are recorded again; *Classic* brings the earlier takes and timing back. Listening comparison: Research → Listening Lab → *Dialoge, die gespielt klingen*. |
 | Music | *Music* tab → *Develop a musical idea*. The director lays the part out in **sections** (what the music does where, and why — or why there is none; the script shows where each starts) and **themes** (the pieces of music, written as a family, each with a prompt for a generator such as Gemini and the length it needs). Generate a theme elsewhere and *Import for this theme*, or import your own tracks; they stay with the work for every episode. *Under the voices*: lower the music while someone speaks (on by default) and the music level as a slider in dB; each theme and each section can be quieter or louder on top of it. Try another layout without losing the sections: *One theme throughout*, *A theme per section*, *As the director proposed*, *No music*. Changing music remixes in seconds; no voice is recorded again. |
+| Sound (2026-11-29, not listened to by the owner yet) | *Sound* tab → **Develop the sound**. The director reads the text for what should be heard beside the voices: places (a kitchen, a river), the few single sounds the text names (a telephone, three steps), where it stays dry and why - and proposes how much of it should be heard. Recordings are found by themselves in open libraries and checked; the part is mixed again from the same takes. **Amount of sound** (*Director · Voices only · Subtle · Atmospheric · Cinematic*) turns the same plan up, down or off with one click. *Compare by ear* plays the same mix without its sound design or with the voices alone. A note changes the design ("only the quiet room, no single sounds", "the steps should be stronger", "this scene without music, keep the rain"); *Scene by scene* shows every place and sound with its reason and a switch; *Sounds of this work* holds the recordings, their alternatives and your own files. A new production can ask for it from the start (*Let the director add places and sounds…*). |
 | Changing things safely | **↶ ↷** (Ctrl+Z) undo one logical step; **Versions** saves, names, pins, restores and deletes whole states; *What differs* → *Bring back* returns one decision (a voice, the music, a passage) and keeps everything done since; the Cast card offers earlier voices. Safety points are made before big changes without asking. Takes are never lost; nothing is rendered again that already exists. |
 | Two interpretations, or cleaning up | ⋯ → *Duplicate…* makes an independent work (every take, the current mix, a fresh history); ⋯ → *Delete this work…* and *Remove this episode…* show what goes and keep exported files unless told otherwise. |
-| Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. With music the mix is stereo and the voices and the music are also kept apart (`voice.wav`, `music.wav`). |
+| Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. With music or sound the mix is stereo and the layers are also kept apart (`voice.wav`, `music.wav`, `sound.wav`). A recording that asks for a credit travels with it: `…_credits.txt` is written beside every export. |
 
 ## Modules (`tools/studio/creator/`)
 
@@ -53,6 +55,8 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | `screen.py` | take measures and verdicts with reasons; ranking |
 | `mix.py` | montage: trim, level, gaps, stage-direction pauses, scene tempo, entries (latch, overlap, interrupt, together), loudness, limiter; cue sheet |
 | `music.py` | tracks of a work, the score of a part (sections, themes, mix; the first cue format is read too), quick layouts, the music director's prompt and generator guide, beds (one per run of sections with the same theme: loop, fades, crossfades, ducking, section levels) and the stereo master |
+| `sound.py` | the sound world of a work (`work.sounds`), the soundscape of a part (ambiences, events, tiers), the stance as a filter, the sound director's prompt and the checks of its answer (evidence in the text, ids kept), what plays (`plan`), room in the speech (`pauses`), places in the cut (`placements`), the sound layer (`render`), the cue sheet rows and credits |
+| `soundlib.py` | the Studio-wide sound library (`<store>/sounds/`: one file per sound, origin, licence, measures), the technical check of a recording (`measure`), ranking search results by their descriptions (`fit`), the Openverse source (`search`, `fetch`), credit lines |
 | `production.py` | jobs and flows: write, understand, direct, cast, design voices, produce (render → screen → retake → pick → coherence), cut; the expressive method (`_render_expressive`, `expressive_donor`) |
 | `words.py` | word times: the server's forced alignment of each take (`POST /align`, cached in `works/<w>/words/`, found when something needs words), moved onto a cut's timeline; unsure words estimated and marked (ADR-0013); where the speech sits in a take, where a run-on take's text ends, what a mix is heard to do between lines (ADR-0015) |
 | `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP (word times where aligned); video through `tools/studio/audiogram.py` (`docs/creator/video.md`) |
@@ -70,8 +74,8 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET/POST assistant` | provider status · settings (`provider`, `models`, `api: {base_url, model, api_key}`) |
 | `GET voices` | saved voices usable in a production, with where they are cast |
 | `GET/PATCH settings` | Studio-wide defaults for every work: `video_line` (the small print in a video; `{date}`, `{work}`, `{part}` are filled in) |
-| `POST create` | `{text | premise, title?, kind?, language?, minutes?, note?, auto}` → new work + part + pipeline job |
-| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible, settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`, `dialogue: classic|played`) · soft delete |
+| `POST create` | `{text | premise, title?, kind?, language?, minutes?, note?, auto, sound?}` → new work + part + pipeline job (`sound`: the sound is planned and its recordings found before the voices are recorded) |
+| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible (incl. `sound`: how the work sounds), settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`, `dialogue: classic|played`, `sound: off|subtle|atmospheric|cinematic|auto`) · soft delete |
 | `POST works/<w>/parts` | add a chapter or episode (same body as `create`) |
 | `POST works/<w>/cast` | cast open characters (`characters?`, `note?`, `design?`) |
 | `POST/PATCH/DELETE works/<w>/characters[/<c>]` | add · edit (fields, `range`, `voice: {profile_id} | {confirm: true} | null`) · remove |
@@ -83,13 +87,17 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `PATCH …/parts/<p>` `{telling}` · `{scenes: [{id, tempo}]}` | the author's telling (`calm`, `natural`, `lively`, `performed`; anything else returns it to the director) · a scene's tempo |
 | `PUT works/<w>/music?name=&title=&theme=&part=` (raw file body) · `PATCH/DELETE works/<w>/music/<t>` · `GET …/music/<t>/audio` | import a track (as that theme's track when `theme` and `part` are given) · rename, describe, remove from the library (not while a theme uses it; the file stays for earlier versions) · play |
 | `POST …/parts/<p>/score` `{section, patch} | {split: {section, at}} | {merge: section} | {theme, patch} | {add_theme} | {remove_theme} | {mix: {duck, level}} | {quick: one|each|proposed|none} | {score} | {restore: true}` · `POST …/parts/<p>/score/idea` `{note?}` | edit the score without losing its structure · the director's musical idea (job; the previous score is kept for `restore`) |
+| `POST …/parts/<p>/sound/idea` `{note?, music?}` | the sound director develops or revises the soundscape, recordings are found for what plays, the part is mixed again (job; `music`: a musical idea first; the previous design is kept) |
+| `POST …/parts/<p>/sound` `{event, patch} | {ambience, patch} | {add_event} | {remove_event} | {add_ambience} | {remove_ambience} | {mix: {ambience_db, events_db, duck}} | {restore: true} | {clear: true}` | edit the soundscape by hand; a name that is not a sound of the work yet becomes one (`created`) |
+| `PUT works/<w>/sounds?name=&sound=&kind=` (raw file body) · `PATCH/DELETE works/<w>/sounds/<s>` · `POST …/sounds/<s>/use` `{alternative | asset}` · `POST works/<w>/sounds/find` `{sound?, query?, part?}` | the author's own file as a recording · name, description, search words, seconds, level · another recording (an alternative by position, or a library asset) · look for recordings (job): for what `part` plays and has none, or again for one sound |
+| `GET sounds` · `GET sounds/<asset>/audio` · `DELETE sounds/<asset>` | the Studio-wide sound library with origin, licence, check and the works that use each sound · play · remove (refused while a work uses it) |
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
 | `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|beat|null`, `entry_ms`) · beats |
 | `POST …/parts/<p>/heard` `{verdicts: [{segment, take?, verdict: good|again|wrong|null, note?}], apply?}` | store listening verdicts on takes (default: the pick); `apply` starts one job that records "again" passages once more and applies the notes of "wrong" ones |
 | `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses); the mix it supersedes is replaced when nothing keeps it (no export, no version, no running job) |
-| `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported) |
+| `GET …/parts/<p>/cuts/<cut|latest>` · `…/files/<name>` | cue sheet + file list · a file (HTTP Range supported): an export, `master.wav`, the layers `voice.wav` / `music.wav` / `sound.wav`, or `without-sound.wav` (the same mix without its sound design, made on first request) |
 | `GET …/parts/<p>/cuts` | every mix of the part, newest first, with the files exported from each |
 | `POST …/parts/<p>/export` `{formats, mp3_kbps?, cut?}` · `video` `{format, cut?, disclosure?}` | build exports · render a video (job; drawn by several processes, cancellable; the light ring by a numba kernel when numba is importable, else numpy, and the job log says which; two processes while voices are being rendered; `VOICEBOX_STUDIO_VIDEO_WORKERS` and `VOICEBOX_STUDIO_VIDEO_STAGE=numpy` override). Both default to the newest cut; `cut` exports an earlier one. The video line is `disclosure`, else the work's `settings.disclosure`, else the Studio-wide `video_line` |
 | `GET works/<w>/takes/<generation>.wav` | a take's audio as it is heard by itself (a run-on take ends with its written words) |
@@ -162,6 +170,59 @@ research events once). Without them every event falls back to directed speech.
   view adds `to` and `seconds` to sections and `sections` and `seconds` (how long its music has to run) to themes.
   Consecutive sections with the same theme are one bed; a theme without a track changes nothing in the mix.
 
+## Sound (2026-11-29, ADR-0016)
+
+Maturity: **beta** (implemented · technically tested · run through the UI and the routes on copies of three real
+productions with the real assistant and real recordings · **not listened to by the owner**: no level and no
+choice of a recording is proven).
+
+- **Three objects.** `work.sounds` — the sound world: entries `{id, kind: ambience|event, name, description, query,
+  seconds?, asset, asset_info, alternatives, level, locked?, problem?}`; `work.bible.sound` — the acoustic identity
+  in words. `part.soundscape` — `{idea, stance, stance_why, ambiences, events, mix: {ambience_db, events_db, duck},
+  by}`; an ambience `{id, from, sound | null, why, tier, level, on, lead_in_s, tail_s}` lasts until the next begins
+  (`sound: null` is a dry stretch); an event `{id, at, where: before|under|after, sound, quote, why, tier, level, on,
+  offset_ms}`. `part.soundscape_previous` for *Previous design*. The library: `<store>/sounds/library.json` +
+  `files/<id>.<ext>`, one asset per content (`title`, `kind`, `tags`, `duration_s`, `active_db`, `span`, `parts`,
+  `checks`, `source: {provider, id, via, page, url, creator, license, attribution}`).
+- **Stance.** `off` plays nothing; `subtle` the places (−3 dB) and events of tier 1 (−2 dB); `atmospheric` places and
+  tiers 1–2; `cinematic` everything (places +3 dB, events +1.5 dB). The author's `settings.sound` outranks the
+  director's `soundscape.stance`; an item's `on` (true/false) outranks the tiers, `null` follows them; `off` silences
+  everything, whatever an item says. The view adds
+  `plays` and `why_not` (`off`, `muted`, `stance`, `dry`, `waiting`, `passage`) to every item.
+- **The director** sees the passages that are in the production (muted ones are left out; stage directions are
+  passages), the scenes, the sound world, the score's sections, the current design and the note. What it is told:
+  sound serves the words, silence is a tool, never illustrate; a stance by what the text is (factual: off; prose a
+  narrator carries: subtle; stories told with life: atmospheric; played scenes: cinematic); plan the full design
+  with tiers; reuse the ids of the sound world; search words as a recordist would title a file. Checked: an event
+  whose quote does not stand in its passage or a neighbour is dropped; ids of repeated items keep what the author
+  set; a sound nobody uses is not added to the world.
+- **Finding recordings** (`Flows.source_sounds`). Per sound: the library first (reused without a search only when
+  every word that names the thing matches; "room tone", "quiet", "ambience" do not count), then the source —
+  the phrase, then without describing words, then the thing itself. The assistant orders the list by titles, tags
+  and lengths, and proposes other words for an empty list; without the assistant the best match by description is
+  taken. Up to three files are fetched per sound: a file that fails the check is dropped, one without a warning is
+  preferred. Only what the part plays at its current stance is fetched. What was not chosen stays as
+  alternatives; the previous recording of a sound stays among them.
+- **The check** (`soundlib.measure`): fails — unreadable, shorter than 0.12 s, silent, more than 2 % clipped
+  samples; warns — clipped peaks, DC offset, a very quiet recording, an event longer than 15 s or steady, an
+  ambience shorter than 6 s or with moments 14 dB above its background. Nothing checks whether a recording fits.
+- **In the mix.** Levels relative to the speech: places −20 dB, events −7 dB (events under a line −4 dB more),
+  each ±4 dB by `level`, plus the stance. A place rises 3 dB in pauses when `duck` is on; consecutive stretches of
+  the same place are one bed; a bed fades in 1.5 s and out 2.5 s; `lead_in_s` / `tail_s` give a place room alone.
+  An event *before* or *after* a line widens that pause (at most 2.2 s; a longer sound carries on under the line,
+  4 dB lower); an event is played from where its sound begins to a natural gap near `seconds × 1.6 + 0.3 s`
+  (`event_window`), else faded; its peaks are held near −8 dBFS at the default level. An event of a muted passage
+  is not heard. `cut.json` gains `sound`, `sound_stance`, `credits`, `stems.sound`.
+- **Without the assistant** places and sounds are added by hand (*Add a place or a sound*); the search, the check,
+  the mix and the stance work the same. **Without a connection** a sound says so and waits; a file of the author's
+  can take its place.
+- **Listening comparison:** Research → Listening Lab → *Klangregie: dieselben Takes mit und ohne Sounddesign*
+  (`sound-direction`; built by `backend/benchmarks/sound_direction_lab.py` from mixes made through these routes).
+- **Limits.** Freesound recordings arrive as 128 kbit/s MP3 previews. Whether a recording is the right one is not
+  checked by anything; candidates are chosen from their descriptions. A sound cannot be placed on a word. No room
+  acoustics on voices, no stereo placement. A mix with sound adds a file as long as the master (18 min: about
+  200 MB). The owner has not listened.
+
 ## Played dialogue (experimental, 2026-11-29, ADR-0015)
 
 - **Switch.** `work.settings.dialogue`: `classic` (default; the unchanged path, bit-identical mixes) or `played`.
@@ -229,5 +290,5 @@ research events once). Without them every event falls back to directed speech.
 - One user, one companion process: the store has a process lock, not a multi-writer protocol.
 - Not yet exposed as MCP tools (the routes are the agent surface today).
 - (2026-11-26) Interruptions are cut at the end of the interrupted take, not at a chosen word (no word timings);
-  `entry_ms` moves the cut earlier. Music is mixed by the cue sheet, not by measured loudness; no sound effects; no
-  music generation inside Studio. Lively tellings and timing are **not listened to by the owner yet**.
+  `entry_ms` moves the cut earlier. Music is mixed by the cue sheet, not by measured loudness; no
+  music generation inside Studio. (Sound effects exist since 2026-11-29: section *Sound*.) Lively tellings and timing are **not listened to by the owner yet**.

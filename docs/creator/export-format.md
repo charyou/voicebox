@@ -9,6 +9,9 @@ data/studio-creator/works/<work>/cuts/<part>/
   c003/
     master.wav                     the finished mix (mono, 24 kHz, 16-bit; with music: stereo, 48 kHz, 16-bit)
     voice.wav, music.wav           only in a cut with music: the voices alone (mono 48 kHz) and the music bed (stereo)
+    sound.wav                      only in a cut with sound design (ADR-0016): places and single sounds (stereo 48 kHz);
+                                   voice.wav is kept beside it too. Each layer is as long as the master.
+    without-sound.wav              a listening aid, made when somebody compares in the UI: the mix without sound.wav
     cut.json                       the cue sheet the exports are made from (internal; includes a draw envelope)
     exports/
       <work>_<part>_c003.wav       the mix again under a publishable name
@@ -17,7 +20,9 @@ data/studio-creator/works/<work>/cuts/<part>/
       <work>_<part>_c003.srt       subtitles (SubRip)
       <work>_<part>_c003.vtt       subtitles (WebVTT)
       <work>_<part>_c003_transcript.md
-      <work>_<part>_c003_takes.zip raw takes + production.json + master.wav (+ voice.wav, music.wav) + README.txt
+      <work>_<part>_c003_takes.zip raw takes + production.json + master.wav (+ voice.wav, music.wav, sound.wav) + README.txt
+      <work>_<part>_c003_credits.txt the recordings of the sound design and the credit each licence asks for; written
+                                   beside every export of a cut that owes a credit, or on request (`credits`)
       <work>_<part>_c003_<format>.mp4 (+ .srt)   video: landscape | short | square
 ```
 
@@ -66,6 +71,19 @@ A pipeline that always wants the newest state reads `latest.json`, then the mani
     {"cue": "b01", "theme": "t01", "sections": ["a01"], "track": "m01", "title": "Puls", "start": 0.0, "end": 83.49,
      "fade_in_s": 2.5, "fade_out_s": 3.5, "level_db": -21, "duck": true, "swell_db": 7, "offset_s": 0,
      "levels": [[122.47, 147.87, -4]]}   // stretches where a section is quieter or louder (seconds, dB)
+  ],
+  "sound": [                         // empty without sound design (ADR-0016), sorted by start
+    {"kind": "ambience", "id": "b01", "sound": "fx02", "name": "Hedwigs Küche", "asset": "99254eae2a7dee1c",
+     "title": "room tone medium apartment kitchen night quiet", "start": 78.95, "end": 209.6, "level_db": -23.0,
+     "items": ["m03"], "license": "cc0", "source": "https://freesound.org/people/…/sounds/…"},
+    {"kind": "event", "id": "e01", "sound": "fx03", "name": "Festnetzklingeln", "asset": "…", "title": "Phone Old Landline Ringing",
+     "start": 79.85, "end": 80.92, "level_db": -13.0, "segment": "s0026", "where": "under",   // before | under | after
+     "license": "cc0", "source": "https://freesound.org/…"}
+  ],                                 // level_db: relative to the active level of the speech
+  "credits": [                       // one entry per recording of the sound design
+    {"asset": "53075881ad16d8f1", "title": "small cafe ambience", "creator": "Tomlija", "license": "by",
+     "source": "https://freesound.org/people/Tomlija/sounds/99632",
+     "credit": "\"small cafe ambience.wav\" by Tomlija is licensed under CC BY 3.0. …"}   // null: nothing has to be said
   ],
   "timing": {
     "unit": "seconds",

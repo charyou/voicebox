@@ -53,7 +53,7 @@ EVENT_MAX_S = 8.0           # longer sounds are faded out here
 EVENT_ROOM_S = 2.2          # the most a pause is widened for one event; a longer sound carries on under the line
 EVENT_GAP_S = 0.15          # between the end of an event's room and the first word
 EVENT_AFTER_S = 0.25        # between the last word and an event placed after it
-EVENT_PEAK = 0.7
+EVENT_PEAK_DB = -1.0        # an event's peaks relative to its level: at the default level they stay near -8 dBFS, under the voices' own
 MAX_AMBIENCES, MAX_EVENTS, MAX_SOUNDS = 24, 60, 120
 
 SOUND_INSTRUCTIONS = """You are the sound director of an audio production: a narrated story, an audio play, an audiobook chapter or a podcast episode. The
@@ -620,7 +620,9 @@ def render(placed: dict, assets: dict[str, dict], load, duration_s: float, rate:
         mono = piece.mean(axis=1)
         gain = 10 ** ((speech_level_db + event["level_db"] - mx.active_db(mono, rate)) / 20)
         peak = float(np.max(np.abs(piece))) or 1.0
-        gain = min(gain, EVENT_PEAK / peak)  # a transient is never pushed into the limiter
+        # A sparse, clicking sound (a dog lapping, a latch) has little level and high peaks: levelled by its level alone
+        # it peaked above the voices (measured on a real mix: 0.70 against about 0.5). Its peaks are held under theirs.
+        gain = min(gain, min(0.8, 10 ** ((event["level_db"] + EVENT_PEAK_DB) / 20)) / peak)
         envelope = np.full(frames, gain, dtype=np.float32)
         fade_in = min(int(0.005 * rate), frames)
         if fade_in:

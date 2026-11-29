@@ -41,7 +41,8 @@ place left silent because one search phrase had no results, and places mixed 31 
 3. **The stance is a filter over one plan, not a new plan.** Every item carries a tier (1 the story needs it, 2
    atmosphere, 3 ornament). `off | subtle | atmospheric | cinematic` decide which tiers are heard and shift the two
    levels. The director proposes a stance per part; `work.settings.sound` is the author's choice and outranks it;
-   an item the author switched on or off follows the author. Turning the sound down, up or off therefore needs no
+   an item the author switched on or off follows the author (`off` silences everything). Turning the sound down, up or
+   off therefore needs no
    assistant and no voice — a new mix, and a search only for what a fuller stance newly plays.
 4. **Sound is a layer of the cut** (as music is, ADR-0011). `production.cut` asks `sound.plan` what plays, widens
    pauses for sounds that need room, renders ambience beds (looped, faded, a little lower under speech) and events

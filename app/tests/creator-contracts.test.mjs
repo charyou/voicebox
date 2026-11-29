@@ -16,10 +16,14 @@ import {
   musicUrl,
   listenQueue,
   listenSeconds,
+  missingSounds,
   partProgress,
   pickedTake,
   relativeTime,
   restoreMessage,
+  silenceReason,
+  soundByScene,
+  soundUrl,
   speakerColours,
   stateLabel,
   stepTitle,
@@ -268,4 +272,59 @@ test('The versions panel folds quiet safety points and words what a restore did'
   assert.equal(relativeTime('2026-11-27T11:59:40Z', now), 'just now');
   assert.equal(relativeTime('2026-11-27T11:48:00Z', now), '12 min ago');
   assert.equal(relativeTime('2026-11-27T09:00:00Z', now), '3 h ago');
+});
+
+test('Sound direction: the documented routes, what is silent and why, and the scene view (ADR-0016)', async () => {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET', body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
+    return new Response(JSON.stringify({ job: { id: 'j1', status: 'running' }, created: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    await creatorApi.soundIdea('w', 'p001', { note: 'only the quiet room' });
+    await creatorApi.updateSoundscape('w', 'p001', { event: 'e01', patch: { on: false } });
+    await creatorApi.updateSound('w', 'fx01', { query: 'wooden door creak' });
+    await creatorApi.findSounds('w', { sound: 'fx01', part: 'p001' });
+    await creatorApi.useSound('w', 'fx01', { alternative: 0 });
+    await creatorApi.deleteSound('w', 'fx01');
+    await creatorApi.soundLibrary();
+    await creatorApi.updateWork('w', { settings: { sound: 'auto' } });
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(calls.map((call) => `${call.method} ${call.url.split('/creator')[1]}`), [
+    'POST /works/w/parts/p001/sound/idea', 'POST /works/w/parts/p001/sound', 'PATCH /works/w/sounds/fx01', 'POST /works/w/sounds/find',
+    'POST /works/w/sounds/fx01/use', 'DELETE /works/w/sounds/fx01', 'GET /sounds', 'PATCH /works/w',
+  ]);
+  assert.deepEqual(calls[0].body, { note: 'only the quiet room' });
+  assert.deepEqual(calls[7].body, { settings: { sound: 'auto' } });
+  assert.ok(soundUrl('abc123').endsWith('/creator/sounds/abc123/audio'));
+  assert.ok(cutFileUrl('w', 'p001', 'c003', 'without-sound.wav').endsWith('/cuts/c003/files/without-sound.wav'));
+
+  // why an item is silent, in the author's words
+  assert.equal(silenceReason({ why_not: 'stance', tier: 2 }), 'heard from “Atmospheric”');
+  assert.equal(silenceReason({ why_not: 'stance', tier: 3 }), 'heard from “Cinematic”');
+  assert.equal(silenceReason({ why_not: 'waiting' }), 'waiting for a recording');
+  assert.equal(silenceReason({ why_not: 'passage' }), 'its passage is muted');
+  assert.equal(silenceReason({ why_not: null }), '');
+
+  // what the scene view shows: music sections, places and sounds by the scene of their passage, in the order of the text
+  const part = {
+    scenes: [{ id: 'sc01', title: 'Café', mood: '', direction: '' }, { id: 'sc02', title: 'Kitchen', mood: '', direction: '' }],
+    segments: [{ id: 's0001', scene: 'sc01' }, { id: 's0002', scene: 'sc01' }, { id: 's0003', scene: 'sc02' }, { id: 's0004', scene: 'sc02' }],
+    score: { sections: [{ id: 'a01', from: 's0001', music: true }, { id: 'a02', from: 's0003', music: false }] },
+  };
+  const scape = {
+    ambiences: [{ id: 'm01', from: 's0001', sound: 'fx01', plays: true }, { id: 'm02', from: 's0003', sound: 'fx02', plays: false, why_not: 'waiting' }],
+    events: [{ id: 'e02', at: 's0004', sound: 'fx04', plays: false, why_not: 'stance', tier: 3 }, { id: 'e01', at: 's0003', sound: 'fx03', plays: true, tier: 1 }],
+  };
+  const groups = soundByScene(part, scape);
+  assert.deepEqual(groups.map((group) => [group.scene.id, group.sections.map((s) => s.id), group.ambiences.map((a) => a.id), group.events.map((e) => e.id)]),
+    [['sc01', ['a01'], ['m01'], []], ['sc02', ['a02'], ['m02'], ['e01', 'e02']]]);
+  assert.deepEqual(soundByScene(part, undefined).map((group) => group.events.length), [0, 0]);
+  // only a sound the part would play now and that has no recording is asked for
+  const work = { sounds: [{ id: 'fx01', name: 'Café' }, { id: 'fx02', name: 'Kitchen' }, { id: 'fx04', name: 'Letter' }] };
+  assert.deepEqual(missingSounds(work, scape).map((entry) => entry.name), ['Kitchen']);
+  assert.deepEqual(missingSounds(work, undefined), []);
 });

@@ -2265,6 +2265,47 @@ doubted takes first, so takes the screen passed and the owner would reject are u
 
 **Status.** measured (counts) · no change made. Consequences and tests: `docs/harvest/2026-11-29-north-star-audio-product-service.md`, thesis C1.
 
+## L-2026-11-69 · Sound direction on three real productions: the plan was good from the first call; lengths, reuse, search and levels were not
+
+**Setup** (2026-11-29; copies of *Rotkäppchen hat keine Zeit* (spoken-word thriller, 65 passages, 3:32, with music),
+*Castle Victoria (copy)* (first-person account, 452 passages, 18:08, played dialogue, music in two sections) and
+*Eine Stadt lang* (fairy tale, 30 of 88 passages in the production, 3:16, with music) in a scratch store; the
+originals were only read; every mix from the existing takes, no voice rendered; assistant: ChatGPT; source:
+Openverse → Freesound; mixes measured with a script, **nothing listened to**).
+
+**The plan.** First calls: all three got `subtle`, 2–4 places and 0–4 events, each event with words of the text,
+dry stretches with reasons; no event was dropped by the evidence check in any real run. With the stance described
+by what a text is, the fairy tale went to `atmospheric`, the other two stayed `subtle`. A second plan from scratch
+named the same places and kept their recordings (29–32 s instead of 86–155 s for the job).
+
+**What was wrong after the plan, as measured.**
+- Levels: places at −50 dBFS with the voices at −19 (31 dB under): `subtle` −4, the director's `quieter` −5 and a
+  default of −22 stacked. Now default −20, steps of 4, `subtle` −3: −41 to −46 dBFS in the final mixes.
+- Length: "one short ring" got a 10.1 s recording and played 8 s under three lines. With the wanted length from
+  the director and the stretches of sound in the file: 1.07 s (one ring); a click 0.62 s from a 13.9 s file; a
+  5.2 s handling noise 1.1 s.
+- Reuse: "ballroom room tone" took "Interior sparse cafe with soda machines room tone" from the library (2 of 3
+  words matched). Words that only describe a recording no longer count.
+- Search: "distant reception hall murmur" had no results and the place stayed silent; retried without the
+  describing words it had results.
+- Peaks: a dog lapping (level −32.6 dBFS over 2.5 s) peaked at 0.70 against a master peak of 0.85; held to 0.40.
+- Muted passages: 58 of 88 passages of *Eine Stadt lang* are muted by the author; the director had planned steps
+  and a page turn for them and the mix had moved both behind the last spoken line.
+- A note asking for another character of three places returned the same three recordings.
+
+**Cost.** First sound job 2:05–2:35 (plan, choice among candidates, up to three fetches per sound, mix); the mix of
+the 18-minute part is about 90 s of it. A stance change on the 3:32 part: about 3 s. A cut with sound of 18 minutes
+is about 200 MB more (`sound.wav`). Openverse: anonymous, 100 requests a minute, 1000 a day (checked 2026-11-29);
+Freesound files arrive as 128 kbit/s MP3 previews; licences fetched: CC0, public domain, CC BY.
+
+**Reading.** The assistant can read a sound design out of a text and is restrained without being told twice; what
+decides quality is everything between the plan and the mix, and none of that was visible without measuring a real
+mix. **Limits:** three works, one assistant, one day; every number is a level or a duration — whether a recording
+is the right one, and whether these levels are "a room" or "nothing", is unheard.
+
+**Status.** implemented · technically tested · measured (levels, durations) · **not listened**. Listening:
+`sound-direction` (9 trials). Decision: ADR-0016.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what

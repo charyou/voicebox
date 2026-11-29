@@ -15,6 +15,13 @@ without guessing from GPU vendor or server version.
 
 ### Studio
 
+- **Creator: sound direction (beta).** The director can now read a text for what should be
+  heard beside the voices - places, the few single sounds the text names, and where it
+  should stay dry - and proposes how much of it a piece bears. Recordings are found by
+  themselves in open libraries (CC0 and CC BY, with their credits), kept once for all your
+  works, and mixed beside voice and music. One control turns the same plan up, down or
+  off; a note changes it; nothing of this records a voice again. The Music tab became
+  *Sound*, with a by-ear comparison of the same mix with and without its sound design.
 - **Creator: dialogue that sounds played (experimental).** A work can time its dialogue from
   the last word of one line to the first word of the next, hold a moment before a line, and
   record a line that someone interrupts in full flow so that the two voices really overlap.

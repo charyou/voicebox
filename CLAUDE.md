@@ -156,7 +156,7 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
 |---|---|---|
 | Voicebox server (`backend/`, upstream-shaped) | engines, model residency, profiles/samples, generation + history, the serial GPU queue, capability reporting, engine-level batching, speaker conditioning, speaker space + voice recipes (`generations.conditioning`) | workflow drafts, editorial state, exports/mixing, cloud LLM calls |
 | ROCm acceleration (`backend/backends/qwen_*`, `benchmarks/`, runtimes) | CodePredictor/Talker modes, graph capture, runtime selection, qualification harnesses | product workflows, Studio state |
-| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, the Creator (works, interpretation, casting, production documents, cuts, music, exports; ADR-0009, ADR-0011), Podcast jobs/mixing/export (legacy), assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
+| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, the Creator (works, interpretation, casting, production documents, cuts, music, sound direction and the sound library, exports; ADR-0009, ADR-0011, ADR-0016), Podcast jobs/mixing/export (legacy), assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
 
 - The only Studio→server dependency is the versioned HTTP contract plus the
   capability document. Capability negotiation describes observable API
@@ -304,6 +304,12 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   undoable step, merges takes instead of replacing them, and is refused while a job edits the work; versions are
   JSON states, never audio copies; the only automatic removal is a draft mix superseded by a newer one (nothing
   exported from it, no version naming it); deleting a version never frees files by itself.
+- Sound direction (ADR-0016) is a layer of the cut, like music: a change of sound, of the amount of sound or of a
+  recording makes a new cut from the same takes and never renders a voice; a part without sound, or with the sound
+  switched off, takes the unchanged path and keeps its mix signature. A sound belongs to a passage and names the
+  words it comes from; a recording is stored once for all works with its origin and licence, and a licence that
+  asks for a credit carries it into the cue sheet and the exports. No check claims that a recording fits a scene:
+  that is the author's ear. Sources that cost money per call are never called without the owner's approval.
 - Played dialogue (ADR-0015) is experimental and opt-in per work: the classic mix must stay bit-identical for the same
   takes; words a model wrote so that an interrupted line can be performed in full flow are never text of the work -
   not shown, not exported as words, never heard past `mix.RUNON_MAX_S` after the written words, in any mix or
@@ -339,7 +345,7 @@ UX, persistence, supervision or its HTTP contracts also read
 | `ROADMAP.md` / `ROADMAP-STATUS.md` | ROCm research plan / phase evidence |
 | `tools/studio/HANDOFF.md` | Studio product reasoning and failure lessons |
 | `tools/studio/LAB.md` | Voice Lab / Listening Lab files, schemas, agent access |
-| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, played dialogue, limits; export schema in `docs/creator/export-format.md`; versions and undo in `docs/creator/versions.md` |
+| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, sound direction, played dialogue, limits; export schema in `docs/creator/export-format.md`; versions and undo in `docs/creator/versions.md` |
 | `docs/harvest/` | dated session harvests: pitfalls, opportunities, retrospectives (immutable; items graduate to `HANDSOFF.md`/ADRs) |
 | `docs/research/` | research work orders for the owner and `model-artifacts.json`, the manifest that pins checkpoints, the Hybrid recipe and learned artefacts (ADR-0008) |
 | `CHANGELOG.md` | generated release notes; edit only `[Unreleased]` |

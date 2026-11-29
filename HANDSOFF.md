@@ -1,8 +1,97 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 30 (2026-11-29): played dialogue — word-to-word timing, held moments, interruptions in full flow (experimental)
+## Current state — Session 31 (2026-11-29): Creator sound direction — places, sounds and silence as a layer of the mix (beta, not listened)
 
-**Read this block first.** Decision: `docs/adr/0015-played-dialogue-word-anchored-timing.md`; diagnosis, cost and
+**Read this block first.** Decision: `docs/adr/0016-creator-sound-direction.md`; theses, what the real runs taught
+and what is open: `docs/harvest/2026-11-29-creator-sound-direction.md`; numbers: L-2026-11-69; reference:
+`tools/studio/CREATOR.md` (section *Sound*). Branch `feature/creator-sound-direction` (from
+`feature/creator-expressive-engine` at `c3353ed`; nothing pushed).
+
+| Item | State | Label |
+|---|---|---|
+| Sound world per work, soundscape per part (ambiences, events, tiers, evidence), stance as a filter | `creator/sound.py` | implemented · tested · run on three real copies |
+| Sound director (one call per part; a note revises and keeps ids, the author's settings and the previous design) | `sound.SOUND_INSTRUCTIONS`, `Flows.sound_direction` | implemented · tested · run with the real assistant |
+| Sound library for all works, technical check, Openverse source (CC0 / CC BY, no key), own files | `creator/soundlib.py`, `<store>/sounds/` | implemented · tested · 17 real recordings fetched and kept |
+| Finding recordings (library first, progressive search, the assistant's order, clean before warned, only what is heard) | `Flows.source_sounds` | implemented · tested · run on the real source |
+| Sound as a layer of the cut (`sound.wav`, cue sheet rows, credits), exports, history aspect | `production.cut`, `exports.py`, `history.py` | implemented · tested · measured on real mixes |
+| A part without sound, or with the sound off, is the piece it was | signature test; on *Rotkäppchen* the off mix is byte-identical to the owner's original mix (master, voice, music) | verified on real audio and by test |
+| UI: *Sound* tab (mix + by-ear comparison, amount of sound, note, scene by scene, sounds of the work, music), script marks, composer option | `CreatorSound.tsx` | implemented · used in the browser on the copies |
+| Listening experiment `sound-direction` (8 A/B trials, 1 rating, the same takes with and without sound) | `backend/benchmarks/sound_direction_lab.py` | built · **not listened** |
+
+**What the owner can do now (about 15 minutes, and it decides the default):** Studio → Research → Listening Lab →
+*Klangregie: dieselben Takes mit und ohne Sounddesign* (`sound-direction`). The first trial of each work matters
+most (`rot-anruf`, `stadt-anfang`, `castle-ankunft`). To use it: restart Studio (`start-studio.bat`; companion and UI
+changed), open a work → *Sound* → *Develop the sound*; *Amount of sound* → *Voices only* brings the piece back as it
+was; ↶ undoes the design. Nothing is migrated; existing works are untouched until somebody asks for sound.
+
+**Decision rule written into the experiment:** the fairy tale wins with sound and `subtle` is the same or better
+on the slam poem and on *Castle Victoria* → the composer's option is preselected for new works. `subtle` loses →
+levels and selection are corrected from the notes before anything becomes a default. Single recordings fail →
+selection improves (an audition before acceptance); the plan stays.
+
+**Facts and corrected assumptions.**
+- The assistant was not the weak layer: its first plans were restrained and argued (a dry opening, a ring that
+  takes the cut from the café to the kitchen). Everything after the plan was: lengths, reuse, search, levels,
+  peaks — each found by measuring a real mix (table in the harvest).
+- "A provider abstraction" turned out to be two functions (`search`, `fetch`) on one object. "A library first, a
+  generator later" held; a generator was not needed to make the slice real.
+- The director proposed `subtle` for everything until it was told what each stance is for.
+- One of the three reference productions has two thirds of its passages muted by the author: sound has to respect
+  what is in the production, not what is in the text.
+- The owner's `Castle Victoria (copy)` uses played dialogue and music; sound mixes with both without a change to
+  either (word times were cached; nothing was aligned again).
+
+**Working context.** Scratch store `data/studio-creator-sound` (copies of *Castle Victoria (copy)*, *Grand Slams*,
+*Die Frau, die für alle einen Platz fand*; about 6 GB with the mixes made here; its own sound library of 17 recordings, 31 MB; can be deleted once the experiment
+is answered — the experiment's audio is separate). Experiment run folder
+`backend/tests/results/expressive/sound-20261129/` (ignored; `wav/`, `experiment.json`; the copied mixes under
+`src/` were deleted after the excerpts were cut — to rebuild, make the mixes again through the routes and run
+`python -m backend.benchmarks.sound_direction_lab <folder>`). The dev Studio on port 7862 was started by this
+session and is still running; the backend on 17493 was already running and was only used for nothing but health
+(no voice rendered, no profile created). The owner's store `data/studio-creator` was read (a survey, three
+copies, one byte comparison), never written. Sent to the assistant: the text of the three parts (as for an
+interpretation) and titles and tags of search results. Sent to Openverse: search words such as "quiet kitchen
+room tone" with a generic client name. **No backup was run** (no migration; new fields are additive:
+`work.sounds`, `work.bible.sound`, `settings.sound`, `part.soundscape`, `part.soundscape_previous`, `<store>/sounds/`).
+`.claude/launch.json` is local (excluded in `.git/info/exclude`).
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_creator_sound.py backend\tests\test_studio_api.py backend\tests\test_alignment.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator.py backend\tests\test_studio_creator_sound.py backend\benchmarks\sound_direction_lab.py
+cd app; npm run typecheck; npm run test:studio-contracts
+backend\venv\Scripts\python.exe -m backend.benchmarks.sound_direction_lab backend\tests\results\expressive\sound-20261129
+```
+
+Results: 119 tests passed (test_studio_creator 62, test_studio_creator_sound 11, test_studio_api, test_alignment,
+test_studio_lab_store, test_studio_audiogram); Ruff clean; typecheck clean; 55 contract tests passed. Browser (dev Studio on the copies): the
+*Sound* tab, a stance change that fetched a missing recording and mixed again, a note to the sound director, another
+recording by *Use*, the marks in the script. Not run: the broad backend suite (no server code changed), a
+production from scratch with the composer's sound option on the real stack (tested against fakes; it would render
+voices), a video or an export of a cut with sound on the real stack (exports tested against fakes), English beyond
+*Castle Victoria*, a part longer than 18 minutes, MCP.
+
+**Risks.**
+- Nothing was heard. The levels (places 20–27 dB under the voices) are a guess with a measurement; a recording is
+  chosen from its title. Two choices I would check first by ear: "a hall at a mausoleum" as the gala's entrance
+  hall, and "answering machine beeps clicks phone line hum" as a click on the line.
+- Freesound files are 128 kbit/s MP3 previews.
+- The search needs a connection and Openverse's anonymous limits (100 a minute, 1000 a day); without either a sound
+  says so and waits.
+- A cut with sound is 48 kHz stereo and one file more: an 18-minute mix grows by about 200 MB (drafts are replaced
+  as before; G: has 57 GB free).
+- `director.work_context` now carries the work's sound style into every assistant call of a work that has one.
+- The tab is called *Sound* now; the music cards are its third view. A link with `tab=music` opens it.
+
+**Exact next action:** the owner listens to `sound-direction`. After the verdict: apply the decision rule above,
+then the first item of the harvest's section 5 that the notes point to (an audition before acceptance if
+recordings failed; sound on a word if timing was the complaint; room on the voices if "voices in front of a
+tape" was).
+
+## Earlier — Session 30 (2026-11-29): played dialogue — word-to-word timing, held moments, interruptions in full flow (experimental)
+
+**Decision: `docs/adr/0015-played-dialogue-word-anchored-timing.md`; diagnosis, cost and
 the ranked next audio capabilities: `docs/harvest/2026-11-29-dialogue-played.md`; numbers: L-2026-11-67; reference:
 `tools/studio/CREATOR.md` (section *Played dialogue*).
 

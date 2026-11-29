@@ -195,6 +195,9 @@ class Openverse:
         licence = str(raw.get("license") or "").lower()
         if licence not in LICENCES:
             return None
+        # the catalogue also holds spoken words (pronunciation recordings), music and programmes: none is a sound
+        if str(raw.get("category") or "").lower() in {"pronunciation", "music", "audiobook", "podcast", "news"} or str(raw.get("title") or "").startswith("LL-Q"):
+            return None
         size = int(raw.get("filesize") or 0)
         seconds = float(raw.get("duration") or 0) / 1000.0
         if size > MAX_BYTES or seconds > MAX_AMBIENCE_S:

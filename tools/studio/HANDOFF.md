@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-11-26
+**Updated:** 2026-11-29
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,37 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-11-29 Creator: sound direction
+
+Decision: [ADR-0016](../../docs/adr/0016-creator-sound-direction.md); routes and fields in [CREATOR.md](CREATOR.md)
+(section *Sound*). New HTTP surface: `POST …/parts/<p>/sound`, `POST …/parts/<p>/sound/idea`, `PUT works/<w>/sounds`
+(raw file body, up to 120 MB), `PATCH/DELETE works/<w>/sounds/<s>`, `POST …/sounds/<s>/use`, `POST works/<w>/sounds/find`,
+`GET sounds`, `GET sounds/<asset>/audio`, `DELETE sounds/<asset>`; `…/cuts/<c>/files/` also serves the layers and
+`without-sound.wav`.
+
+**A new boundary: the companion now talks to the internet for one purpose.** Looking for a sound sends a few English
+search words to `api.openverse.org` and fetches the chosen file over https from the host that catalogue names
+(Freesound's CDN, Wikimedia). Nothing else leaves: no text of a work, no audio, no account, a generic client name
+(`soundlib.USER_AGENT`). It happens only when somebody asks for a sound design or a search, never in the
+background; without a connection every other part of the Creator works and a sound says that it waits. The UI
+plays a search result that is not fetched yet straight from its host, so the browser tells that host this page's
+local origin. Fetched files are decoded by ffmpeg like imported music and stay under 16 MB each.
+
+Lessons:
+
+- **Plan rich, play restrained.** One plan with tiers and a filter beats a plan per taste: the amount of sound is
+  then a control, not a conversation, and "off" is exactly the piece that existed before.
+- **Measure a real mix before trusting a level.** Every number that was wrong (places 31 dB under the voices, a
+  ring of eight seconds, a click louder than speech) passed its unit test and was plain on the first real mix.
+- **What a model chose from a title must be one click from an ear.** The recording by itself, its alternatives and
+  the same mix without sound are each one click; the check says only what it measured.
+- **Reuse by identity, not by similarity.** "Room tone" is not a place. A library that reuses loosely makes every
+  hall sound like the first café it met.
+- **A sound belongs to its passage.** Mute the passage and the sound goes with it; never let an anchor fall
+  through to the nearest thing that is audible.
+- **Develop on the owner's real productions, on copies.** Two thirds of one reference production were muted by its
+  author; no fixture had that.
 
 ## 2026-11-26 Creator: telling, intake, dialogue timing, music
 
