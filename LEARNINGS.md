@@ -2233,6 +2233,12 @@ the mix: Jäger's "Ich wollte nur sagen ..." 200 ms after the "Nein." that cut h
 this round. Status of played: experimental and opt-in, heard twice, **promising and usable for trial in real
 productions; not a default**.
 
+**Changed after the second listening, 2026-11-29** (at the owner's request; played only, mix only; classic still
+bit-identical on the real scene; **not heard**, one-trial experiment `dialogue-played-3`): a speaker whose line
+was just cut off and who is the next to speak comes in after at least 500 ms from word to word
+(`mix.PLAYED_RECOVER_MS`), unless the direction or the user sets how the line comes in. In the test scene this
+changes exactly one pause (Jäger after "Nein.": 200 → 500 ms). 500 ms is a guess.
+
 ## L-2026-11-68 · Stored listening verdicts against the screen: every heard take the screen had failed was judged good; the word check uses the work's language
 
 **Evidence** (owner's store read only, 2026-11-29; works without copies; n = 50 verdicts, one listener):

@@ -7,7 +7,8 @@ Input is a run folder with mixes made by the product's own cut flow (``<name>.cu
 
     backend\\venv\\Scripts\\python.exe -m backend.benchmarks.dialogue_played_lab backend\\tests\\results\\expressive\\dialogue-20261129
 
-``--followup`` builds the second round (``dialogue-played-2``) from a folder of its own; see ``build_followup``.
+``--followup`` builds the second round (``dialogue-played-2``) and ``--recovery`` the one-trial check of the
+recovery rule (``dialogue-played-3``), each from a folder of its own.
 """
 
 # ruff: noqa: RUF001 - the questions are German prose for the listener
@@ -185,6 +186,38 @@ def build_followup(run: Path) -> dict:
     }
 
 
+def build_recovery(run: Path) -> dict:
+    """One trial (2026-11-29): the interrupted speaker collects himself before he answers. Needs ``umzug-played-v2``
+    and ``umzug-played-v3`` in ``run`` (the same takes; only one pause differs)."""
+    takes = []
+    for take_id, arm, label, name in (("nein-v2", "played-v2", "ohne Sammeln", "umzug-played-v2"), ("nein-v3", "played-v3", "mit Sammeln", "umzug-played-v3")):
+        info = _excerpt(run, name, "s0005", "s0012", f"{take_id}.wav")
+        takes.append({"id": take_id, "arm": arm, "label": f"Um das „Nein“ · {label}", "audio": {"file": info["file"]},
+                      "metrics": {"seconds": info["seconds"], "timing": info["timing"]}})
+    return {
+        "schema_version": 1, "kind": "probe-run", "status": "needs-listening", "id": "dialogue-played-3", "priority": 13,
+        "title": "Played: nach dem „Nein“ kurz sammeln",
+        "hypothesis": "L-2026-11-67",
+        "question": "Wirkt Jägers Antwort nach dem „Nein“, das ihn abschneidet, jetzt richtig - oder ist die Pause zu lang?",
+        "why": "Deine Anmerkung aus der zweiten Runde, zweimal: nach dem „Nein“ hätte sich der andere erst kurz gesammelt; es wirkte "
+               "noch etwas zu schnell.",
+        "baseline": "Die nachgebesserte Fassung, die du zuletzt gehört hast (Antwort 200 ms nach dem „Nein“).",
+        "novelty": "Neue Regel im Played-Mix: Wer gerade unterbrochen wurde und als Nächster spricht, kommt frühestens nach 500 ms von "
+                   "Wort zu Wort - außer die Regie oder du legen den Einsatz fest. In dieser Szene ändert das genau eine Pause.",
+        "listen_for": ["Sammelt sich Jäger hörbar - oder fällt die Szene an dieser Stelle aus dem Tempo?"],
+        "promising_if": "Die Fassung mit Sammeln gewinnt.",
+        "decision": "Gewinnt sie → Regel bleibt. Zu lang → kürzer (350 ms). Stört sie → Regel raus, die Regie setzt dort einen Moment.",
+        "automated": {"summary": "Gleiche Takes; einzige Änderung: Antwort 500 statt 200 ms nach dem „Nein“. Classic bitgenau unverändert."},
+        "publishable": True,
+        "arms": [{"id": "played-v2", "label": "ohne Sammeln", "role": "baseline", "description": "Die Fassung der zweiten Runde."},
+                 {"id": "played-v3", "label": "mit Sammeln", "role": "candidate", "description": "Wer unterbrochen wurde, antwortet frühestens nach 500 ms."}],
+        "takes": takes,
+        "trials": [{"id": "nein", "kind": "ab", "a": "nein-v2", "b": "nein-v3", "blind": True, "criterion": "preference",
+                    "question": "Rund um das „Nein“ (ca. 20 s): In welcher Fassung reagiert Jäger glaubwürdiger darauf, dass er abgeschnitten wurde?"}],
+    }
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
-    print(write_experiment(folder, build_followup(folder) if "--followup" in sys.argv else build(folder)))
+    builder = build_recovery if "--recovery" in sys.argv else build_followup if "--followup" in sys.argv else build
+    print(write_experiment(folder, builder(folder)))

@@ -40,6 +40,10 @@ INTERRUPT_FADE_S = 0.06
 PLAYED_ENTRY_MS = {**ENTRY_MS, "latch": 80, "beat": 900}
 PLAYED_TEMPO_FACTOR = {"relaxed": 1.5, "natural": 1.2, "": 1.2, "brisk": 0.8, "heated": 0.6}
 PLAYED_TURN_FLOOR_MS = 200   # an ordinary turn is never quicker than this from word to word (a latch is asked for)
+# Heard twice on 2026-11-29: after the "Nein." that cut him off, the interrupted speaker answered too quickly - "he
+# would collect himself first". A speaker whose line was just cut off and who is the next to speak takes at least
+# this long, unless the direction or the user says how the line comes in.
+PLAYED_RECOVER_MS = 500
 EDGE_LEAD_S, EDGE_TAIL_S = 0.05, 0.10  # where the speech sits in a trimmed take whose words are not known (trim's padding)
 # A line that is interrupted and was rendered with a continuation nobody is meant to hear (a "run-on" take): the
 # voice is in full flow at the last word of the text, runs on under the voice that cuts in and gives way.
@@ -220,7 +224,7 @@ def _place_played(item: dict, previous: dict | None, gained, cut_start: int, off
     lead = inside(item["speech_start_s"]) if item.get("speech_start_s") is not None else min(n, int(EDGE_LEAD_S * rate))
     speech_end = inside(item["speech_end_s"]) if item.get("speech_end_s") is not None else n - int(EDGE_TAIL_S * rate)
     speech_end = min(n, max(speech_end, lead))
-    mark = {"lead": lead, "speech_end": speech_end, "placed": gained, "full": None, "stops": []}
+    mark = {"lead": lead, "speech_end": speech_end, "placed": gained, "full": None, "stops": [], "speaker": item.get("speaker")}
     runon = item.get("runon")
     if runon is not None:
         # the continuation is not part of the piece: by default the take ends right after the last word of its text
@@ -236,7 +240,11 @@ def _place_played(item: dict, previous: dict | None, gained, cut_start: int, off
     prev_end = prev_start + len(pieces[-1][1])
     prev_speech_start, prev_speech_end = prev_start + prev["lead"], prev_start + prev["speech_end"]
     if entry is None:
-        speech_at = prev_speech_end + int((played_turn_ms(previous, item, pace) + int(item.get("music_pause_ms") or 0)) / 1000 * rate)
+        turn = played_turn_ms(previous, item, pace)
+        cut_off_before = len(cues) >= 2 and cues[-2].get("cut_off") and cues[-1].get("entry") == "interrupt"
+        if cut_off_before and marks[-2]["speaker"] == item.get("speaker") and item.get("gap_ms") is None:
+            turn = max(turn, PLAYED_RECOVER_MS)  # just cut off: collects himself before he answers
+        speech_at = prev_speech_end + int((turn + int(item.get("music_pause_ms") or 0)) / 1000 * rate)
     else:
         ms = PLAYED_ENTRY_MS[entry] if item.get("entry_ms") is None else max(0, int(item["entry_ms"]))
         reach = int(ms / 1000 * rate)

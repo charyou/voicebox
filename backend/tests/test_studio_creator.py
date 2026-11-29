@@ -1472,6 +1472,28 @@ def test_played_dialogue_times_a_turn_from_the_last_word_to_the_first_word():
     assert mx.assemble(short, timing="played")[2][1]["heard_gap_ms"] == mx.PLAYED_TURN_FLOOR_MS  # the floor under quick turns
 
 
+def test_a_speaker_who_was_just_cut_off_collects_himself_before_he_answers():
+    rate = 24000
+
+    def scene(third_speaker="ann", **third):
+        rows = _spoken_items("I only wanted to say that the flat is really very", "No.", entry="interrupt", tempo="heated")
+        sample, _ = sc.read_wav(speech("I only wanted to say one thing."))
+        rows.append({"id": "c", "samples": sample, "rate": rate, "speaker": third_speaker, "role": "speech", "paragraph": 2, "scene": "sc01",
+                     "text": "I only wanted to say one thing.", "speech_start_s": 0.2, "speech_end_s": 0.2 + 31 / 15.0, "tempo": "heated", **third})
+        return rows
+
+    _, _, cues = mx.assemble(scene(), timing="played")
+    assert cues[0]["cut_off"]
+    assert cues[2]["heard_gap_ms"] == mx.PLAYED_RECOVER_MS  # the one who was cut off does not answer at the pace of the quarrel
+    _, _, other = mx.assemble(scene("cat"), timing="played")
+    assert other[2]["heard_gap_ms"] < mx.PLAYED_RECOVER_MS  # somebody else may jump in
+    _, _, directed = mx.assemble(scene(entry="latch"), timing="played")
+    assert directed[2]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["latch"]  # the direction decides when it says something
+    _, _, set_by_hand = mx.assemble(scene(gap_ms=150), timing="played")
+    assert set_by_hand[2]["heard_gap_ms"] == 150
+    assert np.array_equal(mx.assemble(scene())[0], mx.assemble(scene(), timing="classic")[0])  # the classic mix knows nothing of it
+
+
 def test_played_dialogue_leaves_narration_and_a_voice_carrying_on_as_they_were():
     def items(timing_fields: bool):
         rows = _spoken_items()

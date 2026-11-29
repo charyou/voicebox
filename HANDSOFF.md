@@ -102,10 +102,14 @@ backend with word alignment). Held moments exist only in parts interpreted since
 again* (unchanged passages keep their takes where the direction stays the same) or set *Comes in → After a held
 moment* by hand. *Classic* brings the earlier takes and mix back without rendering.
 
-**Exact next action** (small, played only; ask the owner first — he called it "not a matter of the build"): a
-recovery rule — a speaker whose line was just cut off and who speaks next does not come in at the pace of the
-quarrel (a director's `beat` there, or a floor of about half a second in `mix.played_turn_ms`). Then, once he has
-tried played on real productions: the style per scene decided by the director (staged or real) and how long an
+**Recovery rule built at the owner's request (same day; played only, mix only; not heard):** a speaker whose
+line was just cut off and who speaks next takes at least 500 ms from word to word (`mix.PLAYED_RECOVER_MS`),
+unless an entry or a pause is set. One blind trial waits: Listening Lab → *Played: nach dem „Nein" kurz sammeln*
+(`dialogue-played-3`; folder `…/dialogue-20261129c/`, `dialogue_played_lab <folder> --recovery`). Its decision
+rule: wins → stays; too long → 350 ms; disturbs → remove and leave the moment to the director.
+
+**Exact next action:** read the answer to `dialogue-played-3` and apply its rule. Then, once the owner has tried
+played on real productions: the style per scene decided by the director (staged or real) and how long an
 interrupted voice holds on (`runon.hold`). Independent of all this and still first by value: C1 of the North-Star
 harvest (the screen against the stored verdicts, word check in the line's language). The ensemble-takes test is
 withdrawn as a next step (North-Star harvest, A3).
