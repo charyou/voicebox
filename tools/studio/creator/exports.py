@@ -26,7 +26,7 @@ from . import store as st
 MANIFEST_SCHEMA = "voicebox-creator-production/1"
 CAPTION_CHARS = 84
 SPEAKER_COLOURS = ["#9b8cff", "#54d6ad", "#f3ba63", "#68a8ff", "#ff8fb1", "#7ee0e8", "#c9e265", "#ff9d6c", "#b7a0ff", "#8fd3a4"]
-FORMATS = ("mp3", "wav", "manifest", "srt", "vtt", "transcript", "stems")
+FORMATS = ("mp3", "wav", "manifest", "srt", "vtt", "transcript", "stems", "credits")
 MIME = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".json": "application/json", ".srt": "application/x-subrip", ".vtt": "text/vtt",
         ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".zip": "application/zip", ".mp4": "video/mp4"}
 
@@ -151,6 +151,23 @@ def transcript(sheet: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def credits(sheet: dict) -> str:
+    """The recordings a cut uses besides the voices, and the credit each licence asks for."""
+    lines = [f"{sheet['work']['title']} – {sheet['part']['title']}", "", "Sounds in this production", ""]
+    owed = [c for c in sheet.get("credits") or [] if c.get("credit")]
+    free = [c for c in sheet.get("credits") or [] if not c.get("credit")]
+    if owed:
+        lines += ["Credit required (include these lines where you publish the audio):", ""]
+        lines += [f"- {c['credit']}" for c in owed]
+        lines.append("")
+    if free:
+        lines += ["No credit required (public domain or your own files):", ""]
+        lines += [f"- “{c.get('title')}”" + (f" by {c['creator']}" if c.get("creator") else "") + (f" ({str(c.get('license')).upper()})" if c.get("license") else "")
+                  + (f", {c['source']}" if c.get("source") else "") for c in free]
+        lines.append("")
+    return "\n".join(lines)
+
+
 # ── manifest ─────────────────────────────────────────────────────────────
 
 
@@ -176,6 +193,9 @@ def manifest(sheet: dict, files: dict[str, str], words: dict | None = None) -> d
             **({"words": words[cue["segment"]]} if cue["segment"] in words else {}),
         } for k, cue in enumerate(sheet["cues"])],
         "music": sheet.get("music", []),
+        # sound design (ADR-0016): every ambience and event with its place in the audio and the recording it uses;
+        # credits: one entry per recording, with the line its licence asks for (null when nothing has to be said)
+        "sound": sheet.get("sound", []), "credits": sheet.get("credits", []),
         "timing": {"unit": "seconds", "segment_times": "measured (positions in the finished audio)",
                    "caption_times": "from word times where segments have them, else shared out by characters",
                    "word_times": f"forced alignment for {aligned} of {len(sheet['cues'])} segments" if aligned else None,
@@ -228,6 +248,10 @@ def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audi
     if "transcript" in wanted:
         made["transcript"] = out / f"{name}_transcript.md"
         st.atomic_write(made["transcript"], transcript(sheet))
+    if sheet.get("credits") and ("credits" in wanted or any(c.get("credit") for c in sheet["credits"])):
+        # a recording under an attribution licence travels with its credit: written beside every export of the cut
+        made["credits"] = out / f"{name}_credits.txt"
+        st.atomic_write(made["credits"], credits(sheet))
     files = {key: path.name for key, path in made.items()}
     if "stems" in wanted:
         files["stems"] = f"{name}_takes.zip"
@@ -242,7 +266,7 @@ def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audi
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("production.json", json.dumps(document, ensure_ascii=False, indent=1))
             archive.write(directory / "master.wav", "master.wav")
-            for stem in ("voice.wav", "music.wav"):
+            for stem in ("voice.wav", "music.wav", "sound.wav"):
                 if (directory / stem).is_file():
                     archive.write(directory / stem, stem)
             archive.writestr("README.txt", STEMS_README)
@@ -272,6 +296,8 @@ def listing(directory: Path) -> list[dict]:
             return "manifest"
         if suffix == ".md":
             return "transcript"
+        if suffix == ".txt":
+            return "credits"
         return suffix.lstrip(".")
 
     return [describe(path, "video" if path.suffix.lower() == ".mp4" else kind(path)) for path in sorted(out.iterdir()) if path.is_file()]
@@ -282,6 +308,7 @@ STEMS_README = """Raw takes of one cut, produced with Voicebox Studio.
 production.json  the manifest (schema voicebox-creator-production/1): every segment with speaker, text, direction,
                  its position in master.wav (start/end in seconds) and its take file
 master.wav       the finished mix
+voice.wav, music.wav, sound.wav   the layers of a mix with music or sound design, each as long as the master
 takes/           one WAV per segment, exactly as rendered: untrimmed, unlevelled. To rebuild the mix, start each take
                  at take.offset_s, apply gain_db and place it at the segment's start.
 """

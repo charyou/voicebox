@@ -595,6 +595,9 @@ def cut_signature(work: dict, part: dict) -> str:
     if dialogue_timing(work) == "played":
         extra.append(("dialogue", "played"))  # another way of timing turns is another mix
     music = music_signature(work, part)  # only cues that have a track change the mix
+    sound = sound_signature(work, part)  # only what is heard at the current stance (ADR-0016)
+    if sound:
+        return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0), extra, music, sound)
     if extra or music:
         return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0), extra, music)
     return st.fingerprint(rows, (work.get("settings") or {}).get("pace", 1.0))
@@ -612,6 +615,14 @@ def music_signature(work: dict, part: dict) -> list:
     return [(b["theme"], b["track"], tracks[b["track"]].get("sha"), b["from"], b["to"], b["level_db"], b["fade_in_s"], b["fade_out_s"],
              b["lead_in_s"], b["tail_s"], b["offset_s"], b["duck"], b["swell_db"], [list(level) for level in b["levels"]])
             for b in mu.beds(score, part, tracks)]
+
+
+def sound_signature(work: dict, part: dict) -> list:
+    """What the soundscape adds to a mix: the ambiences and events that are heard at the current stance, and the
+    recordings they use. A part without sound, or with the sound switched off, keeps the signature it had."""
+    from . import sound as sd
+
+    return sd.signature(work, part)
 
 
 def view(work: dict, part: dict) -> dict:

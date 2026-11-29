@@ -31,7 +31,7 @@ from typing import Any
 SCHEMA_VERSION = 1
 FEATURES = (
     "works", "parts", "analysis", "casting", "voice-design", "production", "screening", "retakes",
-    "revise", "write", "cuts", "exports", "video", "jobs", "providers",
+    "revise", "write", "cuts", "exports", "video", "jobs", "providers", "sound",
 )
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 WORK_KINDS = ("story", "book", "podcast", "drama", "other")

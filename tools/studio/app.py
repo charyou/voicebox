@@ -661,6 +661,13 @@ def _backend_control_handler(
                     self._send(200, service.settings() if method == "GET" else service.update_settings(body()))
                 elif method == "POST" and parts == ["create"]:
                     self._send(200, service.create(body()))
+                elif method == "GET" and parts == ["sounds"]:
+                    self._send(200, service.sound_library())
+                elif count == 3 and parts[0] == "sounds" and parts[2] == "audio" and method == "GET":
+                    path = service.library_sound_path(parts[1])
+                    self._send_file(path, mimetypes.guess_type(path.name)[0] or "application/octet-stream")
+                elif count == 2 and parts[0] == "sounds" and method == "DELETE":
+                    self._send(200, service.delete_library_sound(parts[1]))
                 elif method == "GET" and parts == ["jobs"]:
                     self._send(200, service.job_list(query.get("work")))
                 elif count == 2 and parts[0] == "jobs" and method == "GET":
@@ -710,6 +717,19 @@ def _backend_control_handler(
                     raise assist.AssistError("invalid_request", "This file is too large (300 MB at most).", 413)
                 data = self.rfile.read(length) if length else b""
                 self._send(200, service.import_music(work, data, query.get("name", ""), query.get("title", ""), query.get("theme") or query.get("cue", ""), query.get("part", "")))
+            elif rest == ["sounds"] and method == "PUT":
+                # a sound file as the raw body, for the library and (with ``sound``) as that sound's recording
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > 120_000_000:
+                    raise assist.AssistError("invalid_request", "This file is too large for a sound (120 MB at most).", 413)
+                data = self.rfile.read(length) if length else b""
+                self._send(200, service.import_sound(work, data, query.get("name", ""), query.get("sound", ""), query.get("kind", ""), query.get("title", "")))
+            elif rest == ["sounds", "find"] and method == "POST":
+                self._send(200, service.find_sounds(work, body()))
+            elif count == 2 and rest[0] == "sounds" and method in {"PATCH", "DELETE"}:
+                self._send(200, service.update_sound(work, rest[1], body()) if method == "PATCH" else service.delete_sound(work, rest[1]))
+            elif count == 3 and rest[0] == "sounds" and rest[2] == "use" and method == "POST":
+                self._send(200, service.use_sound(work, rest[1], body()))
             elif count == 2 and rest[0] == "music" and method in {"PATCH", "DELETE"}:
                 self._send(200, service.update_music(work, rest[1], body()) if method == "PATCH" else service.delete_music(work, rest[1]))
             elif count == 3 and rest[0] == "music" and rest[2] == "audio" and method == "GET":
@@ -750,6 +770,7 @@ def _backend_control_handler(
                         "interpret": lambda: service.interpret(work, part, body()),
                         "tidy": lambda: service.tidy(work, part, body()),
                         "score": lambda: service.update_score(work, part, body()),
+                        "sound": lambda: service.update_soundscape(work, part, body()),
                         "rewrite": lambda: service.rewrite(work, part, body()),
                         "produce": lambda: service.produce(work, part, body()),
                         "cut": lambda: service.recut(work, part),
@@ -768,6 +789,8 @@ def _backend_control_handler(
                         self._send(200, action())
                 elif tail == ["score", "idea"] and method == "POST":
                     self._send(200, service.score_idea(work, part, body()))
+                elif tail == ["sound", "idea"] and method == "POST":
+                    self._send(200, service.sound_idea(work, part, body()))
                 elif len(tail) == 3 and tail[0] == "segments" and method == "POST" and tail[2] in {"split", "merge"}:
                     self._send(200, service.split_segment(work, part, tail[1], body()) if tail[2] == "split" else service.merge_segment(work, part, tail[1]))
                 elif tail == ["cuts"] and method == "GET":

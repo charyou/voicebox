@@ -27,6 +27,8 @@ from . import intake as ik
 from . import mix as mx
 from . import music as mu
 from . import screen as sc
+from . import sound as sd
+from . import soundlib as sl
 from . import store as st
 from . import text as tx
 from . import words as wd
@@ -177,6 +179,8 @@ class Flows:
         self.jobs = jobs
         self.history: hs.History | None = None  # set by the Creator: mixes record their state and keep what versions name
         self._asr_model: str | None = None
+        self.library = sl.Library(store)       # every sound ever found or imported, shared by all works (ADR-0016)
+        self.sources: list = [sl.Openverse()]  # where sounds are looked for; each has ``search`` and ``fetch``
 
     # ── write ────────────────────────────────────────────────────────────
     def write(self, job: Job, work_id: str, part_id: str, premise: str, *, kind: str = "", minutes: float = 3.0, note: str = "") -> None:
@@ -1063,6 +1067,194 @@ class Flows:
 
         self.store.update_part(work_id, part_id, change)
 
+    # ── sound (ADR-0016) ─────────────────────────────────────────────────
+    def sound_direction(self, job: Job, work_id: str, part_id: str, note: str = "") -> dict:
+        """The director decides what is heard beside the voices: a stance, the places, the events and where it is
+        dry - from the interpretation, the work's sound world and the music. With a note it revises the current
+        design and keeps what the note does not touch. Returns what ``sound.from_assistant`` returned."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        if not part.get("segments"):
+            raise st.CreatorError("Interpret the text first: the sound follows its passages.", 400)
+        job.progress("sound", "Reading the text for what should be heard")
+        view = dict(part)
+        view["score"] = mu.normalise_score(part.get("score") or {}, part, {t["id"]: t for t in work.get("music", [])})
+        view["soundscape"] = sd.normalise(part.get("soundscape"), part, sd.palette(work)) if part.get("soundscape") else None
+        reply = self.assistant.json("sound", sd.SOUND_INSTRUCTIONS, sd.sound_prompt(director.work_context(work, part), work, view, note), ("stance",))
+        result = sd.from_assistant(reply, work, part, note)
+        music_notes: list[str] = []
+
+        def change(target_work: dict, target_part: dict) -> None:
+            known = {e["id"]: e for e in target_work.get("sounds") or []}
+            target_work["sounds"] = [e if e["id"] in result["changed"] or e["id"] not in known else known[e["id"]] for e in result["sounds"]]
+            bible = target_work.setdefault("bible", {})
+            if result["style"] and not (bible.get("sound") or "").strip():
+                bible["sound"] = result["style"]
+            if not sd.empty(target_part.get("soundscape")):
+                target_part["soundscape_previous"] = target_part["soundscape"]
+            target_part["soundscape"] = result["soundscape"]
+            if result["music"] and (target_part.get("score") or {}).get("sections"):
+                tracks = {t["id"]: t for t in target_work.get("music", [])}
+                score = mu.normalise_score(target_part["score"], target_part, tracks)
+                music_notes[:] = mu.adjust(score, result["music"])
+                if music_notes:
+                    target_part["score"] = mu.normalise_score(score, target_part, tracks)
+
+        self.store.update_both(work_id, part_id, change)
+        scape = result["soundscape"]
+        places = sum(1 for a in scape["ambiences"] if a["sound"])
+        self.store.log(work_id, "sound.proposed", {"part": part_id, "stance": scape["stance"], "ambiences": places, "events": len(scape["events"]),
+                                                   "dropped": len(result["dropped"]), "note": note[:200]}, by="assistant")
+        stance = sd.STANCE_WORDS.get(scape["stance"] or "off", "Voices only")
+        if places or scape["events"]:
+            job.log(f"Sound: {stance.lower()} - {places} place{'s' if places != 1 else ''}, {len(scape['events'])} event{'s' if len(scape['events']) != 1 else ''}."
+                    + (f" {scape['stance_why']}" if scape.get("stance_why") else ""))
+        else:
+            job.log(f"The director suggests no sound for this part. {scape.get('stance_why') or ''}".strip())
+        if result["dropped"]:
+            job.log(f"{len(result['dropped'])} suggested sound{'s' if len(result['dropped']) != 1 else ''} left out: the text does not name them.")
+        for line in music_notes:
+            job.log(line)
+        return result
+
+    def _search(self, query: str, kind: str) -> tuple[list[dict], str]:
+        """Candidates from the sources for these words, and what went wrong if nothing could be asked."""
+        problem = ""
+        for source in self.sources:
+            try:
+                found = source.search(query, kind)
+            except sl.SourceError as error:
+                problem = str(error)
+                continue
+            if found:
+                return found, ""
+        return [], problem
+
+    def fetch_candidate(self, candidate: dict, kind: str, found_for: str = "") -> dict:
+        """A search result as an asset of the library: fetched once, measured, kept with where it comes from."""
+        existing = self.library.from_source(candidate.get("provider") or "", candidate.get("id") or "")
+        if existing is not None:
+            return existing
+        source = next((s for s in self.sources if s.name == candidate.get("provider")), None)
+        if source is None:
+            raise st.CreatorError("This sound source is not available.", 409)
+        try:
+            data = source.fetch(candidate)
+        except sl.SourceError as error:
+            raise st.CreatorError(str(error), 502, "sound_source") from error
+        origin = {key: candidate.get(key) for key in ("provider", "id", "via", "page", "url", "creator", "creator_url", "license", "license_version",
+                                                      "license_url", "attribution")}
+        return self.library.add(data, f"{candidate.get('title') or 'sound'}{candidate.get('suffix') or '.mp3'}", kind=kind, title=candidate.get("title") or "",
+                                tags=candidate.get("tags"), source=origin, found_for=found_for)
+
+    def source_sounds(self, job: Job, work_id: str, sound_ids: list[str] | None = None, *, again: bool = False) -> dict:
+        """Give every sound of the work that has no recording one (or look again for the given ones): first what
+        the library already holds, then the sources. The assistant orders the candidates by their descriptions when
+        it is connected; a recording that fails the technical check is not used. What was not chosen stays with
+        the sound as alternatives. Returns ``{"found": n, "missing": [names]}``."""
+        work = self.store.work(work_id)
+        wanted = [e for e in work.get("sounds") or [] if (e["id"] in sound_ids if sound_ids is not None else not e.get("asset"))]
+        if not wanted:
+            return {"found": 0, "missing": []}
+        style = ((work.get("bible") or {}).get("sound") or "").strip()
+        results: dict[str, dict] = {}
+        searching: list[tuple[dict, list[dict]]] = []
+        problem = ""
+        for number, entry in enumerate(wanted):
+            job.check()
+            job.progress("sound", f"Looking for “{entry['name']}”", number, len(wanted))
+            query = entry.get("query") or entry.get("name") or ""
+            skip = set(entry.get("rejected") or []) | ({entry["asset"]} if entry.get("asset") else set())
+            own = [] if again else self.library.find(query, entry["kind"], exclude=skip)
+            if own:
+                results[entry["id"]] = {"asset": own[0], "alternatives": [{"asset": a["id"], **sl.brief(a)} for a in own[1:]], "reused": True}
+                continue
+            found, trouble = self._search(query, entry["kind"])
+            if not found and len(sl.tokens(query)) > 2:  # fewer words find more: the thing itself, and "ambience" for a place
+                words = sl.tokens(query)[:2] + (["ambience"] if entry["kind"] == "ambience" else [])
+                found, trouble = self._search(" ".join(words), entry["kind"])
+            problem = problem or trouble
+            taken = {(a.get("source") or {}).get("id") for a in self.library.assets() if a["id"] in skip}
+            searching.append((entry, [c for c in sl.ranked(found, query, entry["kind"]) if c["id"] not in taken][:8]))
+        choosable = [(entry, found) for entry, found in searching if len(found) > 1]
+        if choosable and self.assistant.status()["ready"]:
+            job.progress("sound", "Choosing among what was found")
+            try:
+                reply = self.assistant.json("quick", sl.CHOOSE_INSTRUCTIONS, sl.choose_prompt(choosable, style), ("choices",))
+            except LLMError as error:
+                job.log(f"The assistant could not order the candidates ({error}); the best match by description is used.")
+                reply = {}
+            lists = {entry["id"]: found for entry, found in searching}
+            kinds = {entry["id"]: entry["kind"] for entry, _found in searching}
+            for choice in reply.get("choices") or []:
+                if not isinstance(choice, dict) or choice.get("sound") not in lists:
+                    continue
+                found = lists[choice["sound"]]
+                order = [int(n) - 1 for n in choice.get("order") or [] if str(n).isdigit() and 0 < int(n) <= len(found)]
+                if order:
+                    found[:] = [found[k] for k in dict.fromkeys(order)] + [c for k, c in enumerate(found) if k not in order]
+                elif isinstance(choice.get("query"), str) and choice["query"].strip():
+                    better, _trouble = self._search(choice["query"], kinds[choice["sound"]])
+                    if better:
+                        found[:] = sl.ranked(better, choice["query"], kinds[choice["sound"]])[:8]
+                        results.setdefault(choice["sound"], {})["query"] = sd._clip(choice["query"], 120)
+        for number, (entry, found) in enumerate(searching):
+            job.check()
+            job.progress("sound", f"Fetching “{entry['name']}”", number, len(searching))
+            chosen, tried, rejected = None, 0, []
+            for candidate in found:
+                if tried >= 3:
+                    break
+                tried += 1
+                try:
+                    asset = self.fetch_candidate(candidate, entry["kind"], entry.get("query") or "")
+                except st.CreatorError as error:
+                    problem = problem or str(error)
+                    continue
+                if (asset.get("checks") or {}).get("level") == "fail":
+                    rejected.append(asset["id"])
+                    self.library.remove(asset["id"])  # a damaged or silent file is not kept
+                    continue
+                chosen = (asset, candidate)
+                break
+            outcome = results.setdefault(entry["id"], {})
+            outcome["rejected"] = rejected
+            if chosen is not None:
+                outcome["asset"] = chosen[0]
+                outcome["alternatives"] = [c for c in found if c is not chosen[1]][:6]
+        missing: list[str] = []
+        asked = {e["id"] for e in wanted}
+
+        def change(target: dict) -> None:
+            for entry in target.get("sounds") or []:
+                if entry["id"] not in asked:
+                    continue
+                outcome = results.get(entry["id"]) or {}
+                if outcome.get("query"):
+                    entry["query"] = outcome["query"]
+                if outcome.get("rejected"):
+                    entry["rejected"] = list(dict.fromkeys([*(entry.get("rejected") or []), *outcome["rejected"]]))[-20:]
+                if outcome.get("asset"):
+                    alternatives = outcome.get("alternatives", [])
+                    if entry.get("asset") and entry["asset"] != outcome["asset"]["id"] and entry.get("asset_info"):
+                        alternatives = [{"asset": entry["asset"], **entry["asset_info"]}, *alternatives][:7]  # the one it had stays a click away
+                    entry["asset"], entry["asset_info"], entry["alternatives"] = outcome["asset"]["id"], sl.brief(outcome["asset"]), alternatives
+                    entry.pop("locked", None)
+                    entry.pop("problem", None)
+                elif not entry.get("asset"):
+                    entry["problem"] = problem or "Nothing fitting was found for these search words."
+                    missing.append(entry.get("name") or entry["id"])
+
+        self.store.update_work(work_id, change)
+        found_count = sum(1 for outcome in results.values() if outcome.get("asset"))
+        reused = sum(1 for outcome in results.values() if outcome.get("reused"))
+        self.store.log(work_id, "sound.sourced", {"found": found_count, "reused": reused, "missing": missing}, by="system")
+        if found_count:
+            job.log(f"{found_count} sound{'s' if found_count != 1 else ''} ready" + (f" ({reused} from your library)" if reused else "") + ".")
+        if missing:
+            job.log(f"No recording yet for: {', '.join(missing[:6])}{'…' if len(missing) > 6 else ''}. {problem}".strip()
+                    + " Change the search words or import a file.")
+        return {"found": found_count, "missing": missing}
+
     # ── cut ──────────────────────────────────────────────────────────────
     def cut(self, job: Job | None, work_id: str, part_id: str) -> dict:
         """Mix the picked takes into a new immutable cut. Returns the cut record."""
@@ -1075,6 +1267,12 @@ class Flows:
         tracks = {t["id"]: t for t in work.get("music", []) if self.store.music_path(work_id, t).is_file()}
         score = mu.normalise_score(part.get("score") or {}, part, tracks)
         music_pause, head_s, tail_s = mu.pauses(score, part, tracks)
+        # sound (ADR-0016): what is heard at the current stance, limited to recordings that are really there. A part
+        # without sound adds nothing here and takes exactly the path it took before.
+        assets = self.library.available() if part.get("soundscape") else {}
+        planned = sd.plan(work, part, set(assets)) if assets else {"stance": "off", "beds": [], "events": []}
+        sound_pause, sound_head, sound_tail = sd.pauses(planned, part)
+        head_s, tail_s = max(head_s, sound_head), max(tail_s, sound_tail)
         timing = doc.dialogue_timing(work)
         for seg in part["segments"]:
             if seg.get("role") == "stage":
@@ -1093,7 +1291,7 @@ class Flows:
                           "register": mx.register_of(seg.get("direction")), "gap_ms": seg.get("gap_ms"),
                           "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause,
                           "entry": seg.get("entry"), "entry_ms": seg.get("entry_ms"), "tempo": tempo.get(seg.get("scene")),
-                          "music_pause_ms": music_pause.get(seg["id"], 0)})
+                          "music_pause_ms": music_pause.get(seg["id"], 0) + sound_pause.get(seg["id"], 0)})
             if take.get("runon"):
                 # whatever the mix: a run-on take is never heard past the written words by more than a breath
                 end, sure = runon_end(take, len(samples) / rate)
@@ -1112,19 +1310,30 @@ class Flows:
         cut_id, directory = self.store.new_cut_dir(work_id, part)
         timeline = [{"id": c["id"], "start": c["start"], "end": c["end"]} for c in cues]
         placed = mu.placements(score, part, tracks, timeline)
-        speech_rate, music_record = rate, []
-        if placed:
-            # music: the voice and the bed are kept apart beside the master, so either can be replaced later
-            if job:
-                job.progress("cut", "Mixing the music")
-            duration = max(len(audio) / rate, *(p["end"] + p["fade_out_s"] for p in placed))
-            bed = mu.render_bed(placed, tracks, lambda track: mu.decode(self.store.music_path(work_id, track)), duration)
-            stereo, voice = mu.master(audio, rate, bed)
+        heard = sd.placements(planned, part, timeline)
+        speech_rate, music_record, sound_record, credits = rate, [], [], []
+        if placed or heard["beds"] or heard["events"]:
+            # music and sound: the voice and each layer are kept apart beside the master, so any can be replaced later
+            duration = max(len(audio) / rate, *(p["end"] + p["fade_out_s"] for p in placed), *(b["end"] + b["fade_out_s"] for b in heard["beds"]),
+                           *(e["end"] + 0.1 for e in heard["events"]))
+            layers = None
+            if placed:
+                if job:
+                    job.progress("cut", "Mixing the music")
+                layers = mu.render_bed(placed, tracks, lambda track: mu.decode(self.store.music_path(work_id, track)), duration)
+                st.atomic_write_bytes(directory / "music.wav", mu.wav_bytes(layers, mu.MASTER_RATE))
+                music_record = [{k: v for k, v in p.items() if k != "speech"} | {"title": tracks[p["track"]].get("title")} for p in placed]
+            if heard["beds"] or heard["events"]:
+                if job:
+                    job.progress("cut", "Mixing the sound")
+                sound = sd.render(heard, assets, lambda asset: mu.decode(self.library.path(asset)), duration)
+                st.atomic_write_bytes(directory / "sound.wav", mu.wav_bytes(sound, mu.MASTER_RATE))
+                layers = sound if layers is None else layers + sound
+                sound_record, credits = sd.record(heard, sd.palette(work))
+            stereo, voice = mu.master(audio, rate, layers)
             st.atomic_write_bytes(directory / "voice.wav", mu.wav_bytes(voice, mu.MASTER_RATE))
-            st.atomic_write_bytes(directory / "music.wav", mu.wav_bytes(bed, mu.MASTER_RATE))
             st.atomic_write_bytes(directory / "master.wav", mu.wav_bytes(stereo, mu.MASTER_RATE))
             audio, rate = stereo.mean(axis=1), mu.MASTER_RATE
-            music_record = [{k: v for k, v in p.items() if k != "speech"} | {"title": tracks[p["track"]].get("title")} for p in placed]
         else:
             st.atomic_write_bytes(directory / "master.wav", mx.wav_bytes(audio, rate))
         characters = {c["id"]: c for c in work["characters"]}
@@ -1132,9 +1341,12 @@ class Flows:
             "schema": "voicebox-creator-cut/1", "cut": cut_id, "work": {"id": work["id"], "title": work["title"], "kind": work.get("kind"), "language": work.get("language")},
             "part": {"id": part["id"], "title": part["title"], "kind": part.get("kind"), "revision": part.get("revision")},
             "created_at": st.now(), "sample_rate": rate, "duration": round(len(audio) / rate, 3), "audio": "master.wav",
-            "channels": 2 if music_record else 1, "speech_rate": speech_rate,
+            "channels": 2 if music_record or sound_record else 1, "speech_rate": speech_rate,
             **({"timing": "played"} if timing == "played" else {}),
-            **({"music": music_record, "stems": {"voice": "voice.wav", "music": "music.wav"}} if music_record else {}),
+            **({"music": music_record} if music_record else {}),
+            **({"sound": sound_record, "sound_stance": planned["stance"], "credits": credits} if sound_record else {}),
+            **({"stems": {"voice": "voice.wav", **({"music": "music.wav"} if music_record else {}), **({"sound": "sound.wav"} if sound_record else {})}}
+               if music_record or sound_record else {}),
             "speakers": {cid: {"name": characters[cid]["name"], "role": characters[cid].get("role"),
                                "voice": (characters[cid].get("voice") or {}).get("profile_name"),
                                "voice_id": (characters[cid].get("voice") or {}).get("profile_id"),
@@ -1179,7 +1391,8 @@ class Flows:
             self.replace_draft_mix(work_id, part_id, previous[0]["id"], cut_id)
         if job:
             job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes"
-                    + (f" and {len(music_record)} stretch{'es' if len(music_record) != 1 else ''} of music." if music_record else "."))
+                    + (f", {len(music_record)} stretch{'es' if len(music_record) != 1 else ''} of music" if music_record else "")
+                    + (f", {len(sound_record)} sound{'s' if len(sound_record) != 1 else ''} ({sd.STANCE_WORDS[planned['stance']].lower()})" if sound_record else "") + ".")
             job.result(cut=cut_id, duration=sheet["duration"])
         # Word times are not found here: a take is aligned when something needs its words - played dialogue (above),
         # a video, subtitles, the production JSON, the take archive - and then cached per take for every later

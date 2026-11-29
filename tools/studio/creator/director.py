@@ -82,6 +82,8 @@ def work_context(work: dict, part: dict | None = None, *, earlier: int = 6) -> s
     for key, label in (("premise", "Premise"), ("style", "Tone and style"), ("narration", "Narration"), ("format", "Format"), ("notes", "Notes from the author")):
         if (bible.get(key) or "").strip():
             lines.append(f"{label}: {bible[key].strip()}")
+    if (bible.get("sound") or "").strip():
+        lines.append(f"Sound world: {bible['sound'].strip()}")
     telling = (part or {}).get("telling") or bible.get("telling")
     if telling in TELLINGS:
         lines.append(f"Telling: {telling}")

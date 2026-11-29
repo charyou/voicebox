@@ -298,6 +298,29 @@ def quick(score: dict, how: str) -> dict:
     return score
 
 
+def adjust(score: dict, changes: dict) -> list[str]:
+    """Changes to an existing score asked for in a note about the whole sound ("the music is too dominant here",
+    "this scene without music"): the level under the voices and single sections. Returns what was done, in words."""
+    done = []
+    step = {"quieter": -4.0, "louder": 3.0}.get(str(changes.get("level") or ""))
+    if step:
+        score["mix"]["level_db"] = min(-4.0, max(-36.0, float(score["mix"].get("level_db", DEFAULTS["level_db"])) + step))
+        done.append(f"Music {'lower' if step < 0 else 'higher'} under the voices ({score['mix']['level_db']:+g} dB).")
+    sections = {s["id"]: s for s in score.get("sections", [])}
+    for entry in changes.get("sections") or []:
+        section = sections.get(str(entry.get("id") or "")) if isinstance(entry, dict) else None
+        if section is None:
+            continue
+        name = section.get("title") or section["id"]
+        if isinstance(entry.get("music"), bool) and entry["music"] != section["music"] and (section.get("theme") or not entry["music"]):
+            section["music"] = entry["music"]
+            done.append(f"“{name}”: {'with' if entry['music'] else 'without'} music.")
+        if entry.get("level") in SECTION_LEVELS and entry["level"] != section.get("level"):
+            section["level"] = entry["level"]
+            done.append(f"“{name}”: music {entry['level']}.")
+    return done
+
+
 def estimate_seconds(part: dict, span: dict, sheet: dict | None) -> float:
     """How long the music of a span (``from``, ``to``) has to run: from the cut when there is one, else from the text
     (about 14 characters a second); lead-in and tail included."""

@@ -18,6 +18,7 @@ Restoring never overwrites history. It applies *aspects* of an earlier state ont
     script:<part>         the passages themselves (text and interpretation); covers part:<part> and its segments
     segment:<part>:<seg>  one passage's decisions: speaker, direction, take, pause, timing, reading form
     music:<part>          the episode's score
+    sound:<part>          the episode's soundscape (ambiences, events, their mix)
 
 Takes are merged, never replaced: a restored passage keeps every take made since (as long as it is the same text),
 so nothing rendered is lost and going back is free. Characters and episodes added since are kept. Whether a take
@@ -43,7 +44,7 @@ from . import store as st
 
 VOLATILE = ("revision", "updated_at")
 WORK_SKIP = frozenset({"characters", "parts", "next_part", "next_track", "revision", "updated_at", "created_at", "schema", "id", "deleted_at"})
-PART_SKIP = frozenset({"segments", "score", "score_previous", "cuts", "next_cut", "next_segment", "status", "revision", "updated_at",
+PART_SKIP = frozenset({"segments", "score", "score_previous", "soundscape", "soundscape_previous", "cuts", "next_cut", "next_segment", "status", "revision", "updated_at",
                        "created_at", "schema", "id", "work_id", "paths"})
 COALESCE_S = 120  # edits of the same thing within two minutes are one undo step
 IDLE_S = 45 * 60  # the first edit after a pause keeps the state before it as an automatic version
@@ -87,6 +88,7 @@ def aspects(work: dict, parts: dict[str, dict]) -> dict[str, Any]:
         out[f"script:{part_id}"] = [[s["id"], s.get("text"), s.get("start"), s.get("end")] for s in part.get("segments", [])]
         out[f"part:{part_id}"] = {k: v for k, v in part.items() if k not in PART_SKIP}
         out[f"music:{part_id}"] = {"score": part.get("score"), "score_previous": part.get("score_previous")}
+        out[f"sound:{part_id}"] = {"soundscape": part.get("soundscape"), "soundscape_previous": part.get("soundscape_previous")}
         for seg in part.get("segments", []):
             out[f"segment:{part_id}:{seg['id']}"] = {k: v for k, v in seg.items() if k != "takes"}
     return out
@@ -118,7 +120,7 @@ def restorable(source: dict, current: dict) -> list[str]:
     """What restoring ``source`` would change. Things added since (characters, episodes) are kept, not removed."""
     keys = [k for k in changed(current, source) if k in source]
     missing = {key_part(k) for k in keys if k.startswith("script:") and k not in current}
-    return [k for k in keys if not (k.startswith("music:") and key_part(k) in missing)]
+    return [k for k in keys if not (k.startswith(("music:", "sound:")) and key_part(k) in missing)]
 
 
 # ── applying an earlier state ────────────────────────────────────────────
@@ -175,16 +177,36 @@ def _apply_music(work: dict, source_work: dict, part: dict, source: dict) -> Non
             work.setdefault("music", []).append(copy.deepcopy(track))
 
 
+def _apply_sound(work: dict, source_work: dict, part: dict, source: dict) -> None:
+    for key in ("soundscape", "soundscape_previous"):
+        if key in source:
+            part[key] = copy.deepcopy(source[key])
+        else:
+            part.pop(key, None)
+    # a restored soundscape needs its sounds in the work's sound world (one removed since comes back)
+    scape = part.get("soundscape") or {}
+    wanted = {item.get("sound") for group in ("ambiences", "events") for item in scape.get(group) or [] if item.get("sound")}
+    have = {e["id"] for e in work.get("sounds") or []}
+    for entry in source_work.get("sounds") or []:
+        if entry["id"] in wanted and entry["id"] not in have:
+            work.setdefault("sounds", []).append(copy.deepcopy(entry))
+
+
 def _apply_work(work: dict, source: dict) -> None:
-    for key in [k for k in work if k not in WORK_SKIP and k not in source]:
+    for key in [k for k in work if k not in WORK_SKIP and k not in source and k != "sounds"]:
         del work[key]
     current_tracks = work.get("music", [])
+    current_sounds = work.get("sounds") or []
     for key, value in source.items():
         if key not in WORK_SKIP:
             work[key] = copy.deepcopy(value)
     # the library only grows: a track imported since stays (a current score may use it)
     known = {t["id"] for t in work.get("music", [])}
     work["music"] = [*work.get("music", []), *[t for t in current_tracks if t["id"] not in known]]
+    # so does the sound world: a sound added since stays (a current soundscape may use it)
+    if "sounds" in source or current_sounds:
+        known = {e["id"] for e in source.get("sounds") or []}
+        work["sounds"] = [*copy.deepcopy(source.get("sounds") or []), *[e for e in current_sounds if e["id"] not in known]]
     work["next_track"] = max(int(work.get("next_track") or 1), int(source.get("next_track") or 1))
 
 
@@ -542,6 +564,9 @@ class History:
                 elif kind == "music":
                     _apply_music(work, source_work, parts[part_id], source_parts[part_id])
                     touched.add(part_id)
+                elif kind == "sound":
+                    _apply_sound(work, source_work, parts[part_id], source_parts[part_id])
+                    touched.add(part_id)
                 elif kind == "segment":
                     segment_id = rest.split(":", 1)[1]
                     source = st.segment(source_parts[part_id], segment_id)
@@ -664,6 +689,14 @@ def _level(score: dict | None) -> str:
     return " · ".join(parts)
 
 
+def _sound_words(scape: dict | None) -> str:
+    places = sum(1 for a in (scape or {}).get("ambiences") or [] if a.get("sound"))
+    events = len((scape or {}).get("events") or [])
+    if not places and not events:
+        return "no sound"
+    return f"{places} place{'s' if places != 1 else ''}, {events} event{'s' if events != 1 else ''}"
+
+
 def describe_item(key: str, source_work: dict, source_parts: dict, work: dict, parts: dict) -> dict:
     kind, _, rest = key.partition(":")
     part_id = key_part(key)
@@ -683,10 +716,12 @@ def describe_item(key: str, source_work: dict, source_parts: dict, work: dict, p
         then = {k: v for k, v in source_work.items() if k not in WORK_SKIP}
         now = {k: v for k, v in work.items() if k not in WORK_SKIP}
         fields = [f for f in sorted(set(then) | set(now)) if _dump(then.get(f)) != _dump(now.get(f))]
-        names = {"bible": "world", "music": "music library", "settings": "settings"}
+        names = {"bible": "world", "music": "music library", "settings": "settings", "sounds": "sound world"}
         item.update(title="Work: " + ", ".join(names.get(f, f) for f in fields), then=_short(then.get("title")), now=_short(now.get("title")))
     elif kind == "music":
         item.update(title="Music", then=_level((source_parts[part_id] or {}).get("score")), now=_level((parts.get(part_id) or {}).get("score")))
+    elif kind == "sound":
+        item.update(title="Sound", then=_sound_words((source_parts[part_id] or {}).get("soundscape")), now=_sound_words((parts.get(part_id) or {}).get("soundscape")))
     elif kind == "script":
         then, now = source_parts.get(part_id) or {}, parts.get(part_id)
         count = lambda p: sum(1 for s in (p or {}).get("segments", []) if not s.get("silent"))

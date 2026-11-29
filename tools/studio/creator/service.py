@@ -26,6 +26,8 @@ from . import history as hs
 from . import mix as mx
 from . import music as mu
 from . import screen as sc
+from . import sound as sd
+from . import soundlib as sl
 from . import store as st
 from . import text as tx
 from . import words as wd
@@ -50,8 +52,9 @@ WORK_ONLY = "\x00"  # a history scope that matches no part: the step covers the 
 # jobs that change the documents as one user action: one undo step each, and a safety version first when there is
 # something to protect (ADR-0014). Producing, mixing and video are not steps: their picks follow the user's decisions.
 RECORDED_JOBS = {"pipeline": "Interpretation", "interpret": "Interpretation", "tidy": "Tidying the text", "cast": "Casting",
-                 "music": "Music idea", "revise": "Direction by note", "listen": "After listening", "design": "Voice alternatives"}
-SAFETY_JOBS = {"pipeline", "interpret", "tidy", "cast", "music", "revise", "listen"}
+                 "music": "Music idea", "revise": "Direction by note", "listen": "After listening", "design": "Voice alternatives",
+                 "sound": "Sound direction", "sounds": "Sound search"}
+SAFETY_JOBS = {"pipeline", "interpret", "tidy", "cast", "music", "revise", "listen", "sound"}
 
 
 def _shape(value: Any, depth: int = 0) -> str:
@@ -102,6 +105,18 @@ def _score_label(_self, _work_id: str, _part_id: str, payload: dict) -> str:
     return "Music"
 
 
+def _sound_label(_self, _work_id: str, _part_id: str, payload: dict) -> str:
+    if payload.get("restore"):
+        return "Previous sound design"
+    if payload.get("clear"):
+        return "Sound design removed"
+    if isinstance(payload.get("mix"), dict):
+        return "Sound level"
+    if payload.get("event") or payload.get("add_event") or payload.get("remove_event"):
+        return "Sound event"
+    return "Ambience" if payload.get("ambience") or payload.get("add_ambience") or payload.get("remove_ambience") else "Sound"
+
+
 def _part_label(_self, _work_id: str, _part_id: str, patch: dict) -> str:
     for key, word in (("title", "Episode title"), ("telling", "Telling"), ("scenes", "Scene tempo"), ("text", "Text"), ("text_locked", "Text protection")):
         if key in patch:
@@ -115,7 +130,7 @@ def _work_label(_self, _work_id: str, patch: dict) -> str:
     if "bible" in patch:
         return "World"
     names = {"pace": "Pace", "expressive": "Whisper, laugh, crying", "render": "Rendering", "disclosure": "Video line", "speaker_tags": "Speaker names",
-             "dialogue": "Dialogue timing"}
+             "dialogue": "Dialogue timing", "sound": "Amount of sound"}
     settings = patch.get("settings") if isinstance(patch.get("settings"), dict) else {}
     return next((names[k] for k in settings if k in names), "Settings" if settings else "Work")
 
@@ -415,7 +430,7 @@ class Creator:
             if isinstance(patch.get("language"), str) and re.fullmatch(r"[a-z]{2}", patch["language"]):
                 work["language"] = patch["language"]
             if isinstance(patch.get("bible"), dict):
-                for key in ("premise", "style", "narration", "format", "notes"):
+                for key in ("premise", "style", "narration", "format", "notes", "sound"):
                     if key in patch["bible"]:
                         work["bible"][key] = str(patch["bible"][key] or "")[:4000]
                         locked = work["bible"].setdefault("locked", [])
@@ -432,6 +447,12 @@ class Creator:
                 if patch["settings"].get("dialogue") in {"classic", "played"}:
                     # played dialogue (experimental, ADR-0015); classic stays the default and is never changed by it
                     settings["dialogue"] = patch["settings"]["dialogue"]
+                if "sound" in patch["settings"]:
+                    # how much of the sound design is heard (ADR-0016); anything else gives the choice back to the director
+                    if patch["settings"]["sound"] in sd.STANCES:
+                        settings["sound"] = patch["settings"]["sound"]
+                    else:
+                        settings.pop("sound", None)
                 if patch["settings"].get("render") in {"safe", "fast"}:
                     settings["render"] = patch["settings"]["render"]
                 if "pace" in patch["settings"]:
@@ -550,7 +571,7 @@ class Creator:
                 folder = source_dir / "cuts" / part["id"] / record["id"]
                 if not folder.is_dir():
                     continue
-                for name in ("master.wav", "voice.wav", "music.wav"):
+                for name in ("master.wav", "voice.wav", "music.wav", "sound.wav"):
                     bring(f"cuts/{part['id']}/{record['id']}/{name}")
                 sheet = st.read_json(folder / "cut.json")
                 if isinstance(sheet, dict):
@@ -565,7 +586,7 @@ class Creator:
             bring(f"music/{Path(str(track.get('file') or '')).name}")
 
         def fill(work: dict) -> None:
-            for key in ("bible", "characters", "settings", "music", "next_track", "next_part"):
+            for key in ("bible", "characters", "settings", "music", "sounds", "next_track", "next_part"):
                 if key in source:
                     work[key] = copy.deepcopy(source[key])
             work["parts"] = entries
@@ -705,13 +726,16 @@ class Creator:
     def part(self, work_id: str, part_id: str) -> dict:
         work = self.store.work(work_id)
         view = doc.view(work, self.store.part(work_id, part_id))
+        sheet = None
+        if (view.get("score") or view.get("soundscape")) and view.get("cuts"):
+            try:
+                sheet = ex.load_cut(self.store.cut_dir(work_id, part_id, view["cuts"][-1]["id"]))
+            except (OSError, ValueError):
+                sheet = None
+        if view.get("soundscape"):
+            # every ambience and event with whether it is heard at the current stance, and why not
+            view["soundscape"] = sd.annotate(work, view, sheet)
         if view.get("score"):
-            sheet = None
-            if view.get("cuts"):
-                try:
-                    sheet = ex.load_cut(self.store.cut_dir(work_id, part_id, view["cuts"][-1]["id"]))
-                except (OSError, ValueError):
-                    sheet = None
             # sections with their length, themes with the sections they serve and how long their music has to run
             score = mu.normalise_score(view["score"], view, {t["id"]: t for t in work.get("music", [])})
             view["score"] = mu.annotate(score, view, sheet)
@@ -1215,8 +1239,9 @@ class Creator:
         score is kept for ``restore``."""
         if not self.assistant.status()["ready"]:
             raise st.CreatorError("A musical idea needs the assistant. You can still lay out sections and themes by hand.", 401, "assistant_required")
-        note = str(payload.get("note") or "")
+        return {"job": self.jobs.start("music", "Music idea", self._music_flow(work_id, part_id, str(payload.get("note") or "")), work_id=work_id, part_id=part_id)}
 
+    def _music_flow(self, work_id: str, part_id: str, note: str = ""):
         def flow(job: Job) -> None:
             work, part = self.store.work(work_id), self.store.part(work_id, part_id)
             if not part.get("segments"):
@@ -1251,7 +1276,262 @@ class Creator:
                 job.log("The director suggests no music for this part.")
             job.result(sections=len(score["sections"]), themes=len(score["themes"]), waiting=waiting)
 
-        return {"job": self.jobs.start("music", "Music idea", flow, work_id=work_id, part_id=part_id)}
+        return flow
+
+    # ── sound (ADR-0016) ─────────────────────────────────────────────────
+    def _remix(self, job: Job, work_id: str, part_id: str) -> None:
+        """A new mix when there is audio and the last mix no longer says what the documents say."""
+        view = doc.view(self.store.work(work_id), self.store.part(work_id, part_id))
+        if view["counts"]["ok"] > 0 and not view["cut_current"] and view["counts"]["pending"] == 0:
+            self.flows.cut(job, work_id, part_id)
+
+    def sound_idea(self, work_id: str, part_id: str, payload: dict) -> dict:
+        """The director develops what is heard beside the voices - or revises it from a note ("only a quiet forest,
+        no single sounds", "the steps should be stronger", "this scene without music, keep the rain") - then every
+        sound of the plan gets a recording (the library first, then the sources) and the part is mixed again from
+        the same takes. ``music``: develop a musical idea first, in the same job. The previous design is kept for
+        ``restore``."""
+        if not self.assistant.status()["ready"]:
+            raise st.CreatorError("Developing the sound needs the assistant. You can still add places and sounds by hand.", 401, "assistant_required")
+        note = str(payload.get("note") or "")
+        with_music = _truthy(payload.get("music"))
+
+        def flow(job: Job) -> None:
+            if with_music:
+                self._music_flow(work_id, part_id)(job)
+                job.check()
+            self.flows.sound_direction(job, work_id, part_id, note)
+            job.check()
+            self.flows.source_sounds(job, work_id)
+            job.check()
+            self._remix(job, work_id, part_id)
+
+        title = "Sound by note" if note.strip() else ("Sound and music" if with_music else "Sound direction")
+        return {"job": self.jobs.start("sound", title, flow, work_id=work_id, part_id=part_id)}
+
+    @recorded(_sound_label, scope="all", coalesce=lambda work_id, part_id, payload: f"sound:{part_id}:{payload.get('event') or payload.get('ambience') or ''}:{_shape(payload)}")
+    def update_soundscape(self, work_id: str, part_id: str, payload: dict) -> dict:
+        """Edit the soundscape by hand.
+
+        ``{"event": id, "patch"}`` (on, level, where, at, tier, why, offset_ms, sound | name + query) · ``{"add_event":
+        {at, where, sound | name + query, why?}}`` · ``{"remove_event": id}`` · ``{"ambience": id, "patch"}`` (on, level,
+        from, lead_in_s, tail_s, why, sound | name + query | sound: null) · ``{"add_ambience": {from, sound | name +
+        query}}`` · ``{"remove_ambience": id}`` · ``{"mix": {ambience_db, events_db, duck}}`` · ``{"restore": true}`` the
+        design before the last idea · ``{"clear": true}`` no sound design. A name that is not a sound of the work yet
+        becomes one (``created``); it plays once it has a recording."""
+        created: list[str] = []
+
+        def change(work: dict, part: dict) -> None:
+            if payload.get("restore") and part.get("soundscape_previous"):
+                part["soundscape"], part["soundscape_previous"] = part["soundscape_previous"], part.get("soundscape")
+                return
+            if payload.get("clear"):
+                if not sd.empty(part.get("soundscape")):
+                    part["soundscape_previous"] = part["soundscape"]
+                part.pop("soundscape", None)
+                return
+            sounds = work.setdefault("sounds", [])
+
+            def sound_for(spec: dict, kind: str) -> str | None:
+                known = next((e for e in sounds if e["id"] == spec.get("sound") and e["kind"] == kind), None)
+                if known is not None:
+                    return known["id"]
+                name = str(spec.get("name") or "").strip()
+                if not name:
+                    return None
+                entry = sd.new_sound(sounds, kind, name, str(spec.get("description") or ""), str(spec.get("query") or name))
+                sounds.append(entry)
+                created.append(entry["id"])
+                return entry["id"]
+
+            scape = sd.normalise(part.get("soundscape"), part, sd.palette(work))
+            order = [s["id"] for s in part.get("segments", [])]
+            if not scape["ambiences"] and order:
+                scape["ambiences"] = [{"id": "", "from": order[0], "sound": None}]
+            if scape["stance"] is None:
+                scape["stance"] = "atmospheric"  # a design made by hand is meant to be heard
+            patch = payload.get("patch") if isinstance(payload.get("patch"), dict) else {}
+            if payload.get("event"):
+                event = next((e for e in scape["events"] if e["id"] == payload["event"]), None)
+                if event is None:
+                    raise st.CreatorError("This sound event does not exist.", 404)
+                event.update({k: patch[k] for k in ("on", "level", "where", "at", "tier", "why", "offset_ms") if k in patch})
+                if "sound" in patch or "name" in patch:
+                    event["sound"] = sound_for(patch, "event") or event["sound"]
+            if isinstance(payload.get("add_event"), dict):
+                spec = payload["add_event"]
+                sound_id = sound_for(spec, "event")
+                if sound_id is None or spec.get("at") not in order:
+                    raise st.CreatorError("Say which sound, and at which passage.", 400)
+                scape["events"].append({"at": spec["at"], "where": spec.get("where"), "sound": sound_id, "why": spec.get("why"), "tier": 1, "on": True})
+            if payload.get("remove_event"):
+                scape["events"] = [e for e in scape["events"] if e["id"] != payload["remove_event"]]
+            if payload.get("ambience"):
+                ambience = next((a for a in scape["ambiences"] if a["id"] == payload["ambience"]), None)
+                if ambience is None:
+                    raise st.CreatorError("This ambience does not exist.", 404)
+                ambience.update({k: patch[k] for k in ("on", "level", "lead_in_s", "tail_s", "why") if k in patch})
+                if patch.get("from") in order and ambience is not scape["ambiences"][0]:
+                    ambience["from"] = patch["from"]
+                if "sound" in patch or "name" in patch:
+                    ambience["sound"] = sound_for(patch, "ambience")  # no sound: this stretch is dry
+            if isinstance(payload.get("add_ambience"), dict):
+                spec = payload["add_ambience"]
+                if spec.get("from") not in order:
+                    raise st.CreatorError("Say where the ambience begins.", 400)
+                fresh = {"from": spec["from"], "sound": sound_for(spec, "ambience"), "why": spec.get("why"), "on": True}
+                scape["ambiences"] = [a for a in scape["ambiences"] if a["from"] != spec["from"]] + [fresh]
+            if payload.get("remove_ambience"):
+                first = scape["ambiences"][0]["id"] if scape["ambiences"] else None
+                if payload["remove_ambience"] == first:
+                    scape["ambiences"][0]["sound"] = None  # the first stretch cannot go, but it can be dry
+                else:
+                    scape["ambiences"] = [a for a in scape["ambiences"] if a["id"] != payload["remove_ambience"]]
+            if isinstance(payload.get("mix"), dict):
+                scape["mix"].update({k: v for k, v in payload["mix"].items() if k in {"ambience_db", "events_db", "duck"}})
+            part["soundscape"] = sd.normalise(scape, part, sd.palette(work))
+
+        self.store.update_both(work_id, part_id, change)
+        return {**self.part(work_id, part_id), "work": self.store.work(work_id), "created": created}
+
+    @recorded("Sound of the work", scope="work", coalesce=lambda work_id, sound_id, patch: f"sound-entry:{sound_id}:{_shape(patch)}")
+    def update_sound(self, work_id: str, sound_id: str, patch: dict) -> dict:
+        def change(work: dict) -> None:
+            entry = sd.palette(work).get(sound_id)
+            if entry is None:
+                raise st.CreatorError("This sound is not part of the work.", 404)
+            if isinstance(patch.get("name"), str) and patch["name"].strip():
+                entry["name"] = patch["name"].strip()[:60]
+            for key, limit in (("description", 300), ("query", 120)):
+                if isinstance(patch.get(key), str):
+                    entry[key] = " ".join(patch[key].split())[:limit]
+            if patch.get("level") in sd.LEVELS:
+                entry["level"] = patch["level"]
+
+        self.store.update_work(work_id, change)
+        return self.work(work_id)
+
+    def _sound_users(self, work_id: str, sound_id: str) -> list[str]:
+        used = []
+        for entry in self.store.work(work_id).get("parts", []):
+            scape = self.store.part(work_id, entry["id"]).get("soundscape") or {}
+            if any(item.get("sound") == sound_id for group in ("ambiences", "events") for item in scape.get(group) or []):
+                used.append(entry.get("title") or entry["id"])
+        return used
+
+    @recorded("Sound removed", scope="work")
+    def delete_sound(self, work_id: str, sound_id: str) -> dict:
+        used = self._sound_users(work_id, sound_id)
+        if used:
+            raise st.CreatorError(f"“{used[0]}” still uses this sound. Take it out there first.", 409)
+        self.store.update_work(work_id, lambda w: w.update({"sounds": [e for e in w.get("sounds") or [] if e["id"] != sound_id]}))
+        return self.work(work_id)
+
+    def find_sounds(self, work_id: str, payload: dict) -> dict:
+        """Look for recordings: for every sound that has none, or again for one (``sound``, optionally with new
+        search ``query`` words; the recording it has stays among its alternatives). ``part``: mix that part again."""
+        sound_id = payload.get("sound")
+        query = " ".join(str(payload.get("query") or "").split())[:120]
+        part_id = payload.get("part")
+        if sound_id:
+            if sound_id not in sd.palette(self.store.work(work_id)):
+                raise st.CreatorError("This sound is not part of the work.", 404)
+            if query:
+                self.store.update_work(work_id, lambda w: sd.palette(w)[sound_id].update({"query": query}))
+
+        def flow(job: Job) -> None:
+            self.flows.source_sounds(job, work_id, [sound_id] if sound_id else None, again=bool(sound_id))
+            if part_id:
+                job.check()
+                self._remix(job, work_id, part_id)
+
+        return {"job": self.jobs.start("sounds", "Sound search", flow, work_id=work_id, part_id=part_id or None)}
+
+    @recorded("Sound recording", scope="work")
+    def use_sound(self, work_id: str, sound_id: str, payload: dict) -> dict:
+        """Give a sound another recording: one of its ``alternative``s (by position; fetched now if it is a search
+        result) or an ``asset`` of the library. The one it had stays among the alternatives; the author's choice is
+        not replaced by a later search unless they ask."""
+        entry = sd.palette(self.store.work(work_id)).get(sound_id)
+        if entry is None:
+            raise st.CreatorError("This sound is not part of the work.", 404)
+        alternatives = list(entry.get("alternatives") or [])
+        if payload.get("asset"):
+            asset = self.flows.library.get(str(payload["asset"]))
+        else:
+            try:
+                chosen = alternatives.pop(int(payload.get("alternative")))
+            except (TypeError, ValueError, IndexError):
+                raise st.CreatorError("This alternative does not exist any more.", 404) from None
+            asset = self.flows.library.get(chosen["asset"]) if chosen.get("asset") else self.flows.fetch_candidate(chosen, entry["kind"], entry.get("query") or "")
+        if asset is None or not self.flows.library.path(asset).is_file():
+            raise st.CreatorError("This recording is not in the library any more.", 404)
+
+        def change(work: dict) -> None:
+            target = sd.palette(work)[sound_id]
+            rest = [a for a in alternatives if a.get("asset") != asset["id"]]
+            if target.get("asset") and target["asset"] != asset["id"] and target.get("asset_info"):
+                rest = [{"asset": target["asset"], **target["asset_info"]}, *rest]
+            target.update({"asset": asset["id"], "asset_info": sl.brief(asset), "alternatives": rest[:7], "locked": True})
+            target.pop("problem", None)
+
+        self.store.update_work(work_id, change)
+        return self.work(work_id)
+
+    @recorded("Imported sound", scope="work")
+    def import_sound(self, work_id: str, data: bytes, filename: str, sound_id: str = "", kind: str = "", title: str = "") -> dict:
+        """A file of the author's for the library; with ``sound_id`` it becomes that sound's recording."""
+        work = self.store.work(work_id)
+        entry = sd.palette(work).get(sound_id) if sound_id else None
+        if sound_id and entry is None:
+            raise st.CreatorError("This sound is not part of the work.", 404)
+        if len(data) > sl.MAX_IMPORT_BYTES:
+            raise st.CreatorError("This file is too large for a sound (120 MB at most).", 413)
+        asset = self.flows.library.add(data, filename, kind=(entry or {}).get("kind") or (kind if kind in sd.KINDS else "event"), title=title)
+        if entry is not None:
+            def change(target_work: dict) -> None:
+                target = sd.palette(target_work)[sound_id]
+                rest = list(target.get("alternatives") or [])
+                if target.get("asset") and target["asset"] != asset["id"] and target.get("asset_info"):
+                    rest = [{"asset": target["asset"], **target["asset_info"]}, *rest]
+                target.update({"asset": asset["id"], "asset_info": sl.brief(asset), "alternatives": rest[:7], "locked": True})
+                target.pop("problem", None)
+
+            self.store.update_work(work_id, change)
+        self.store.log(work_id, "sound.imported", {"asset": asset["id"], "title": asset["title"], "sound": sound_id or None})
+        return {"asset": asset, **self.work(work_id)}
+
+    def _asset_users(self) -> dict[str, list[dict]]:
+        users: dict[str, list[dict]] = {}
+        for listed in self.store.list_works():
+            try:
+                work = self.store.work(listed["id"])
+            except st.CreatorError:
+                continue
+            for entry in work.get("sounds") or []:
+                if entry.get("asset"):
+                    users.setdefault(entry["asset"], []).append({"work": work["id"], "title": work.get("title"), "sound": entry.get("name")})
+        return users
+
+    def sound_library(self) -> dict:
+        """Every sound Studio holds, newest first, with where it comes from and which works use it."""
+        users = self._asset_users()
+        assets = [{**asset, "used_in": users.get(asset["id"], [])} for asset in self.flows.library.assets() if self.flows.library.path(asset).is_file()]
+        return {"assets": sorted(assets, key=lambda a: a.get("added_at") or "", reverse=True), "sources": [{"name": s.name, "label": s.label} for s in self.flows.sources],
+                "licences": sl.LICENCE_NAMES}
+
+    def library_sound_path(self, asset_id: str) -> Path:
+        asset = self.flows.library.get(st.check_id(asset_id, "sound"))
+        if asset is None or not self.flows.library.path(asset).is_file():
+            raise st.CreatorError("This sound is not in the library.", 404)
+        return self.flows.library.path(asset)
+
+    def delete_library_sound(self, asset_id: str) -> dict:
+        used = self._asset_users().get(asset_id)
+        if used:
+            raise st.CreatorError(f"“{used[0]['title']}” uses this sound ({used[0]['sound']}). Give that sound another recording first.", 409)
+        self.flows.library.remove(st.check_id(asset_id, "sound"))
+        return self.sound_library()
 
     # ── revise in natural language ───────────────────────────────────────
     def heard_timing(self, work_id: str, part: dict) -> dict:
