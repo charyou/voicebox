@@ -34,10 +34,18 @@ checkpoint change. Decision: ADR-0015. Findings: L-2026-11-67. Harvest: `docs/ha
 - Real stack on an empty scratch store: two scenes through the Creator routes with the real assistant; subtitles and
   word times checked against the mixed audio; classic mix compared bit by bit with the pre-change baseline.
 
+### After the owner's listening (same day)
+
+- `dialogue-played` answered: promising, not a default (L-2026-11-67); North-Star harvest
+  `docs/harvest/2026-11-29-north-star-audio-product-service.md` and L-2026-11-68 (verdicts against the screen).
+- Played repaired from the notes, mix only: short and firmer run-on, latch 80 ms, own tempo table with a 200 ms
+  floor, classic placement of a latch on a narrator's tag; the director may hold a moment where a line should
+  stand in the room. Follow-up experiment `dialogue-played-2` (`dialogue_played_lab --followup`). Classic unchanged.
+
 ### Not done
 
-- Listening by the owner. English, a long part, a video of a played cut, the heard-timing prompt with the real
-  assistant. Ensemble takes, added reactions, a review pass over a performance sheet (harvest section 4).
+- Listening to the repaired mix. English, a long part, a video of a played cut, the heard-timing prompt with the
+  real assistant. Style per scene, `beat` in the classic mix, everything in the North-Star harvest.
 
 ### Files
 

@@ -32,15 +32,24 @@ INTERRUPT_FADE_S = 0.06
 # Measured on a real production (L-2026-11-67): a "latch" asked for 40 ms and was heard after 273 ms (121-1001),
 # an ordinary turn asked for 230-300 ms and was heard after 506 ms, because a take carries a soft start and a
 # tail the listener does not hear as speech. ``beat`` exists only here: a held moment before a line.
-PLAYED_ENTRY_MS = {**ENTRY_MS, "beat": 900}
+# Heard by the owner on 2026-11-29: better in the quarrel and at the turn of the scene, but some turns too fast, a
+# calm opening a little rushed, the interrupted voice talking on too long and too softly. Hence: a latch that is
+# still a latch but not a collision, a tempo table of its own with a floor (a turn of 135 ms from word to word was
+# too fast; the classic mix was heard at about 250 ms more than it asked for, and part of that room was wanted), and
+# a short, firm run-on. None of these numbers is proven; they are what the next listening comparison tests.
+PLAYED_ENTRY_MS = {**ENTRY_MS, "latch": 80, "beat": 900}
+PLAYED_TEMPO_FACTOR = {"relaxed": 1.5, "natural": 1.2, "": 1.2, "brisk": 0.8, "heated": 0.6}
+PLAYED_TURN_FLOOR_MS = 200   # an ordinary turn is never quicker than this from word to word (a latch is asked for)
 EDGE_LEAD_S, EDGE_TAIL_S = 0.05, 0.10  # where the speech sits in a trimmed take whose words are not known (trim's padding)
 # A line that is interrupted and was rendered with a continuation nobody is meant to hear (a "run-on" take): the
 # voice is in full flow at the last word of the text, runs on under the voice that cuts in and gives way.
-RUNON_AFTER_ENTRY_S = 0.35   # it keeps talking at least this long after the other voice has started ...
-RUNON_PAST_TEXT_S = 0.12     # ... and at least this far past the last word of the text,
-RUNON_MAX_S = 0.65           # but never further than this past it: the continuation is never heard as a sentence
-RUNON_FADE_S = 0.07
-RUNON_YIELD = 0.5            # giving way: down to -6 dB while it runs on
+RUNON_AFTER_ENTRY_S = 0.30   # it keeps talking at least this long after the other voice has started ...
+RUNON_PAST_TEXT_S = 0.08     # ... and at least this far past the last word of the text: then it stops (the default).
+RUNON_MAX_S = 0.65           # Never further than this past the text, whatever is asked: never heard as a sentence
+RUNON_FADE_S = 0.05
+RUNON_YIELD = 0.35           # giving way: down to -9 dB while it runs on
+# ``runon.hold == "word"``: a voice that holds the floor runs on to the end of the next word (within RUNON_MAX_S) -
+# the first version's behaviour, heard as "sometimes almost better" for a heated debate and too long as a rule.
 RUNON_SAFE_FADE_S = 0.03     # a run-on take nobody interrupts ends right after the last word of the text
 
 
@@ -79,7 +88,19 @@ def trim(samples, rate: int, pad_s: float = 0.05):
     return out, start / rate
 
 
-def gap_ms(previous: dict | None, current: dict, pace: float = 1.0) -> int:
+def played_turn_ms(previous: dict | None, current: dict, pace: float = 1.0) -> int:
+    """The pause of an ordinary turn in played timing, from the last word to the first word: the classic table read
+    with the played tempo factors, never below the floor. A pause the user set is taken as it is; a line directed as
+    quiet, soft or sad does not rush in, however quick the scene is around it."""
+    if current.get("gap_ms") is not None:
+        return gap_ms(previous, current, pace)
+    quick = PLAYED_TEMPO_FACTOR.get(current.get("tempo") or "", 1.0) < 1.0
+    calm = quick and current.get("register") in {"soft", "sad", "whisper"}
+    turn = gap_ms(previous, {**current, "tempo": "natural"} if calm else current, pace, PLAYED_TEMPO_FACTOR)
+    return max(turn, PLAYED_TURN_FLOOR_MS + int(current.get("stage_pause_ms") or 0))
+
+
+def gap_ms(previous: dict | None, current: dict, pace: float = 1.0, tempo_factor: dict | None = None) -> int:
     """The pause before ``current``. Items carry ``paragraph``, ``scene``, ``speaker``, ``role``, ``kind``, ``text``."""
     if current.get("gap_ms") is not None:
         return max(0, int(current["gap_ms"]))
@@ -104,7 +125,7 @@ def gap_ms(previous: dict | None, current: dict, pace: float = 1.0) -> int:
         gap = 330 if (short and both_speech) else (430 if both_speech else 560)
     if current.get("speaker") != previous.get("speaker") and current.get("scene") == previous.get("scene") \
             and current.get("role") == "speech" and previous.get("role") == "speech":
-        gap = int(gap * TEMPO_FACTOR.get(current.get("tempo") or "", 1.0))  # a heated scene does not wait
+        gap = int(gap * (tempo_factor or TEMPO_FACTOR).get(current.get("tempo") or "", 1.0))  # a heated scene does not wait
     tail = (previous.get("text") or "").rstrip("\"'”’»« ")
     if tail.endswith(("—", "–", "-")) and previous.get("role") == "speech":
         gap = min(gap, 120)  # cut off mid-sentence: the next voice comes in at once
@@ -206,7 +227,7 @@ def _place_played(item: dict, previous: dict | None, gained, cut_start: int, off
         safe = int(RUNON_SAFE_FADE_S * rate)
         mark["placed"] = faded(gained[: min(n, speech_end + safe)], safe)
         if not runon.get("unsure"):
-            mark.update(full=gained, stops=sorted(inside(t) for t in runon.get("stops") or []))
+            mark.update(full=gained, stops=sorted(inside(t) for t in runon.get("stops") or []), hold=runon.get("hold"))
     entry = item.get("entry") if (pieces and item.get("entry") in PLAYED_ENTRY_MS) else None
     if not pieces or (entry is None and not is_turn(previous, item)):
         gap = gap_ms(previous, item, pace) + int(item.get("music_pause_ms") or 0)
@@ -215,14 +236,15 @@ def _place_played(item: dict, previous: dict | None, gained, cut_start: int, off
     prev_end = prev_start + len(pieces[-1][1])
     prev_speech_start, prev_speech_end = prev_start + prev["lead"], prev_start + prev["speech_end"]
     if entry is None:
-        # a line directed as quiet, soft or sad does not rush in, however heated the scene is around it
-        calm = item.get("register") in {"soft", "sad", "whisper"} and TEMPO_FACTOR.get(item.get("tempo") or "", 1.0) < 1.0
-        turn = gap_ms(previous, {**item, "tempo": None} if calm else item, pace)
-        speech_at = prev_speech_end + int((turn + int(item.get("music_pause_ms") or 0)) / 1000 * rate)
+        speech_at = prev_speech_end + int((played_turn_ms(previous, item, pace) + int(item.get("music_pause_ms") or 0)) / 1000 * rate)
     else:
         ms = PLAYED_ENTRY_MS[entry] if item.get("entry_ms") is None else max(0, int(item["entry_ms"]))
         reach = int(ms / 1000 * rate)
-        if entry in ("latch", "beat"):
+        if entry == "latch" and previous.get("role") != "speech":
+            # right on a narrator's tag (", she asked."): as close as the classic mix puts it - the reply answers
+            # the question before the tag, and from word to word it would trip over the narrator
+            speech_at = prev_end + reach + lead
+        elif entry in ("latch", "beat"):
             speech_at = prev_speech_end + reach
         elif entry == "together":
             speech_at = prev_speech_start + reach
@@ -238,8 +260,9 @@ def _place_played(item: dict, previous: dict | None, gained, cut_start: int, off
 def _give_way(pieces: list, cues: list, marks: list, speech_at: int, rate: int) -> None:
     """An interruption in played timing: the voice before stops shortly after the other one has started to speak.
 
-    A run-on take keeps talking into its unheard continuation - to the end of a word where one ends in time - while
-    it gives way in level; any other take is cut ``INTERRUPT_HOLD_S`` after the entry, as in the classic timing.
+    A run-on take keeps talking into its unheard continuation for a moment while it gives way in level (to the end
+    of the next word only when it holds the floor); any other take is cut ``INTERRUPT_HOLD_S`` after the entry, as in
+    the classic timing.
     """
     import numpy as np
 
@@ -250,7 +273,8 @@ def _give_way(pieces: list, cues: list, marks: list, speech_at: int, rate: int) 
         full = prev["full"]
         latest = boundary + int(RUNON_MAX_S * rate)
         earliest = min(latest, max(boundary + int(RUNON_PAST_TEXT_S * rate), speech_at + int(RUNON_AFTER_ENTRY_S * rate)))
-        word_ends = [prev_start + s + int(0.03 * rate) for s in prev["stops"] if earliest <= prev_start + s + int(0.03 * rate) <= latest]
+        holds = prev.get("hold") == "word"  # a voice that holds the floor: to the end of the next word
+        word_ends = [prev_start + s + int(0.03 * rate) for s in prev["stops"] if holds and earliest <= prev_start + s + int(0.03 * rate) <= latest]
         stop = min(word_ends[0] if word_ends else earliest, prev_start + len(full))
         kept = full[: stop - prev_start].copy()
         begin = min(len(kept), max(0, speech_at - prev_start))

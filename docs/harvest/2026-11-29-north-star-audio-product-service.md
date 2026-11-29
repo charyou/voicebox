@@ -374,7 +374,8 @@ What it does to this document:
 Re-ranked audio list: (1) repair played from the notes — short run-on by default and a firmer give-way, a floor
 under quick turns, calm and relaxed scenes keep the room the classic mix was heard to have; (2) `beat` in the
 classic mix, if the owner agrees; (3) style per scene decided by the director; (4) C1; then the rest as listed.
-None of this is implemented.
+Item (1) was built the same day at the owner's request (mix only, not heard: experiment `dialogue-played-2`); the
+rest is not implemented.
 
 ## Appendix — facts gathered for this document (2026-11-29, read only)
 

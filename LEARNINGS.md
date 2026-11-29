@@ -2204,6 +2204,17 @@ to classic). What it adds: classic and played are heard as two *styles* (a stage
 conversation), not as worse and better; how long an interrupted voice holds on may belong to the character
 (dominance). The decision rule of ADR-0015 gives no default: classic stays, played stays experimental.
 
+**Changed after this listening, 2026-11-29** (played only, mix only; the classic mix is still bit-identical on the
+real scene; **not heard**, experiment `dialogue-played-2`): the interrupted voice stops 0.08 s past its text
+(0.30 s of overlap; to the end of the next word only with `runon.hold = "word"`, kept for the dominance
+hypothesis) and gives way to -9 dB; a latch is 80 ms instead of 40; ordinary turns use a tempo table of their own
+(relaxed 1.5, natural 1.2, brisk 0.8, heated 0.6 of the classic table) with a floor of 200 ms from word to word;
+a latch on a narrator's tag keeps the classic placement; the director may hold a moment where the line before
+should stand in the room. On copies of both scenes the real assistant then set the beats by itself at the turn of
+the quarrel (both lines the first mix had by hand) and before "Und jetzt?" in the calm scene (one run each).
+Heard pauses of the repaired mix: latch 80 ms, quick turns 200 ms, tentative lines 360 ms, the turn 700/900 ms;
+calm scene 645 ms, 495 ms and beats of 900 ms. These numbers are guesses to be judged, not findings.
+
 ## L-2026-11-68 · Stored listening verdicts against the screen: every heard take the screen had failed was judged good; the word check uses the work's language
 
 **Evidence** (owner's store read only, 2026-11-29; works without copies; n = 50 verdicts, one listener):

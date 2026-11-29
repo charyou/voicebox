@@ -168,17 +168,21 @@ research events once). Without them every event falls back to directed speech.
   Part of the cut's signature; the cue sheet says `timing: "played"`.
 - **Timing.** `mix.assemble(timing="played")`: a turn between two characters in a scene and every entry are placed
   from the last word of one line to the first word of the next (`cue.speech_start`, `speech_end`, `heard_gap_ms`).
-  The numbers are the same as before (`gap_ms`, `ENTRY_MS`), they now mean what is heard. `beat` (900 ms) exists
-  only here; the classic mix treats it as an ordinary turn. A line whose register is soft, sad or a whisper ignores
-  a brisk or heated scene tempo. Narration, tags and one voice carrying on are placed as in the classic mix.
+  An ordinary turn takes the classic pause table with tempo factors of its own (`mix.PLAYED_TEMPO_FACTOR`: relaxed
+  1.5, natural 1.2, brisk 0.8, heated 0.6) and is never quicker than 200 ms (`played_turn_ms`); a pause the user
+  set is taken as it is. Entries: latch 80 ms, overlap 380, interrupt 220, beat 900 (`PLAYED_ENTRY_MS`). `beat`
+  exists only here; the classic mix treats it as an ordinary turn. A line whose register is soft, sad or a whisper
+  ignores a brisk or heated scene tempo. Narration, tags and one voice carrying on are placed as in the classic
+  mix, and so is a latch on a narrator's tag.
 - **Interruptions.** `segment.runon` (`text`, `for`: the fingerprint of the words it was written for, `by`, `at`)
   is written at the start of *Produce* for lines someone interrupts (`director.continuations`, one assistant call
   per part). Such a line is routed with `text = written words + continuation`, without "breaks off", and its take
   carries `runon` (`words`: how many words are the text, `text_end_s`, `stops`). A take whose text end cannot be
   found fails the screen (`runon_unsure`). In the mix the voice that cuts in starts `entry_ms` (220) before the end
-  of the last written word; the interrupted voice runs on at least 0.35 s after that and 0.12 s past its text, to
-  the end of a continuation word if one ends within 0.65 s (`mix.RUNON_MAX_S`), falling to −6 dB, then fades in
-  70 ms. `cue.runon_s` says how far it ran on. A run-on take that nobody interrupts, or that is mixed the classic
+  of the last written word; the interrupted voice runs on 0.30 s after that and at least 0.08 s past its text
+  while it falls to −9 dB, then fades in 50 ms (changed after the first listening: the first version ran on to the
+  end of the next word and was heard as too long and too soft; `runon.hold = "word"` in the mix still does that,
+  never past 0.65 s, `mix.RUNON_MAX_S`). `cue.runon_s` says how far it ran on. A run-on take that nobody interrupts, or that is mixed the classic
   way, ends with its written words.
 - **Word times.** Found on demand and cached per take: by a `played` mix for the takes around turns, at screening
   for run-on takes, before a video, subtitles, the production JSON or the take archive. A plain audio production
@@ -190,7 +194,8 @@ research events once). Without them every event falls back to directed speech.
 - **Heard once (2026-11-29, L-2026-11-67): promising, not a default.** The quarrel, the timing alone and the turn
   of the scene went to played; the whole scene to publish went to classic ("more pleasant, cleaner"); some turns
   are too fast, a calm opening a little rushed, the interrupted voice talks on too long (the short run-on was
-  preferred). Use it for quick scenes and listen.
+  preferred). Use it for quick scenes and listen. Repaired the same day from these notes (numbers above); the
+  repaired mix is **not heard yet** (Listening Lab: *Played, nachgebessert*, `dialogue-played-2`).
 - **Limits.** Usually one word that is not in the script is audible under the voice
   that cuts in. A continuation is written for the line as it is; editing the line's words drops it (a new one is
   written at the next *Produce*). Lines with a whisper, laugh or crying event are never run-on.

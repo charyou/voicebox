@@ -1444,14 +1444,21 @@ def test_the_classic_mix_does_not_change_and_ignores_what_only_played_dialogue_k
 
 
 def test_played_dialogue_times_a_turn_from_the_last_word_to_the_first_word():
+    rows = _spoken_items()
     _, _, classic = mx.assemble(_spoken_items())
-    asked = classic[1]["gap_ms"]
+    asked = mx.played_turn_ms(rows[0], rows[1])
+    assert asked == int(classic[1]["gap_ms"] * mx.PLAYED_TEMPO_FACTOR["natural"])  # the classic table, the played tempo
     _, _, played = mx.assemble(_spoken_items(), timing="played")
     assert played[1]["heard_gap_ms"] == asked  # what the mix asks for is what is heard
     assert abs((played[1]["speech_start"] - played[0]["speech_end"]) * 1000 - asked) <= 2
     assert played[1]["start"] < classic[1]["start"]  # the silent edges of the two takes no longer add to the pause
     _, _, latch = mx.assemble(_spoken_items(entry="latch"), timing="played")
-    assert latch[1]["heard_gap_ms"] == 40
+    assert latch[1]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["latch"]
+    tagged = _spoken_items(entry="latch")
+    tagged[0].update(role="tag", speaker="narrator")  # a latch on a narrator's tag stays where the classic mix puts it
+    assert mx.assemble(tagged, timing="played")[2][1]["start"] == mx.assemble(tagged)[2][1]["start"] + round((80 - 40) / 1000, 3)
+    _, _, own = mx.assemble(_spoken_items(gap_ms=120), timing="played")
+    assert own[1]["heard_gap_ms"] == 120  # a pause the user set is taken as it is, below the floor too
     _, _, beat = mx.assemble(_spoken_items(entry="beat"), timing="played")
     assert beat[1]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["beat"]
     assert beat[1]["entry"] == "beat"
@@ -1459,7 +1466,10 @@ def test_played_dialogue_times_a_turn_from_the_last_word_to_the_first_word():
     assert held[1]["heard_gap_ms"] == 1500
     _, _, heated = mx.assemble(_spoken_items(tempo="heated"), timing="played")
     _, _, quiet = mx.assemble(_spoken_items(tempo="heated", register="soft"), timing="played")
-    assert heated[1]["heard_gap_ms"] < quiet[1]["heard_gap_ms"] == asked  # a quiet line does not rush into a heated scene
+    assert mx.PLAYED_TURN_FLOOR_MS <= heated[1]["heard_gap_ms"] < quiet[1]["heard_gap_ms"]  # quick, never a collision
+    assert quiet[1]["heard_gap_ms"] == asked  # a quiet line does not rush into a heated scene
+    short = _spoken_items("No.", "Yes.", tempo="heated")
+    assert mx.assemble(short, timing="played")[2][1]["heard_gap_ms"] == mx.PLAYED_TURN_FLOOR_MS  # the floor under quick turns
 
 
 def test_played_dialogue_leaves_narration_and_a_voice_carrying_on_as_they_were():
@@ -1499,7 +1509,10 @@ def test_a_run_on_take_gives_way_under_the_voice_that_cuts_in_and_never_runs_on_
     assert 0 < cut[0]["runon_s"] <= mx.RUNON_MAX_S + 0.001
     assert cut[1]["heard_gap_ms"] == -mx.ENTRY_MS["interrupt"]  # the other voice starts inside the last written word
     assert cut[0]["end"] - cut[1]["speech_start"] >= mx.RUNON_AFTER_ENTRY_S - 0.005  # and both are heard together for a moment
-    assert any(abs(cut[0]["end"] - cut[0]["start"] - (stop - 0.2 + mx.EDGE_LEAD_S) - 0.03) < 0.02 for stop in stops)  # it stops at the end of a word
+    assert abs(cut[0]["runon_s"] - mx.RUNON_PAST_TEXT_S) < 0.005  # by default it stops a breath past its text (heard 2026-11-29)
+    _, _, holds = mx.assemble(items("interrupt", {"stops": stops, "hold": "word"}), timing="played")
+    assert cut[0]["runon_s"] < holds[0]["runon_s"] <= mx.RUNON_MAX_S + 0.001  # a voice that holds the floor: to the end of a word
+    assert any(abs(holds[0]["end"] - holds[0]["start"] - (stop - 0.2 + mx.EDGE_LEAD_S) - 0.03) < 0.02 for stop in stops)
     _, _, unsure = mx.assemble(items("interrupt", {"stops": [], "unsure": True}), timing="played")
     assert "runon_s" not in unsure[0]
     assert unsure[0]["end"] <= unsure[0]["speech_end"] + mx.RUNON_SAFE_FADE_S + 0.005

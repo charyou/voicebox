@@ -6,6 +6,8 @@ Input is a run folder with mixes made by the product's own cut flow (``<name>.cu
 (schema: ``tools/studio/LAB.md``), so the experiment appears in Studio -> Research -> Listening Lab.
 
     backend\\venv\\Scripts\\python.exe -m backend.benchmarks.dialogue_played_lab backend\\tests\\results\\expressive\\dialogue-20261129
+
+``--followup`` builds the second round (``dialogue-played-2``) from a folder of its own; see ``build_followup``.
 """
 
 # ruff: noqa: RUF001 - the questions are German prose for the listener
@@ -121,6 +123,68 @@ def build(run: Path) -> dict:
     }
 
 
+def build_followup(run: Path) -> dict:
+    """The second round (2026-11-29): played as repaired after the owner's first answers, against played as he heard
+    it and against classic. Needs ``umzug-classic``, ``umzug-played-runon``, ``umzug-played-v2``, ``balkon-classic``,
+    ``balkon-played-v2`` in ``run`` (the same takes in every mix; nothing was rendered for it)."""
+    takes, trials = [], []
+
+    def take(take_id: str, arm: str, label: str, name: str, first: str | None, last: str | None) -> str:
+        info = _excerpt(run, name, first, last, f"{take_id}.wav")
+        takes.append({"id": take_id, "arm": arm, "label": label, "audio": {"file": info["file"]},
+                      "metrics": {"seconds": info["seconds"], "timing": info["timing"],
+                                  **({"runs_on_s": info["runon_s"]} if info["runon_s"] else {})}})
+        return take_id
+
+    def ab(trial_id: str, a: str, b: str, question: str, criterion: str = "preference") -> None:
+        trials.append({"id": trial_id, "kind": "ab", "a": a, "b": b, "blind": True, "criterion": criterion, "question": question})
+
+    q_v1 = take("streit-played-v1", "played-v1", "Streit · played, wie gehört", "umzug-played-runon", "s0003", "s0017")
+    q_v2 = take("streit-played-v2", "played-v2", "Streit · played, nachgebessert", "umzug-played-v2", "s0003", "s0017")
+    ab("streit-nachgebessert", q_v1, q_v2, "Der Streit, zweimal „played“: Welche Fassung ist sauberer und trotzdem lebendig? Achte auf die "
+       "Unterbrechungen (redet die unterbrochene Stimme noch zu lange nach?) und darauf, ob Wechsel noch zu schnell kommen.")
+    w_classic = take("szene-classic", "classic", "Ganze Szene · bisher", "umzug-classic", None, None)
+    w_v2 = take("szene-played-v2", "played-v2", "Ganze Szene · played, nachgebessert", "umzug-played-v2", None, None)
+    ab("szene-veroeffentlichen", w_classic, w_v2, "Die ganze Szene (1 min), dieselbe Frage wie beim ersten Mal: Welche würdest du veröffentlichen?")
+    c_classic = take("balkon-classic", "classic", "Kontrolle · bisher", "balkon-classic", None, None)
+    c_v2 = take("balkon-played-v2", "played-v2", "Kontrolle · played, nachgebessert", "balkon-played-v2", None, None)
+    ab("kontrolle-raum", c_classic, c_v2, "Die ruhige Szene: Ist der Anfang noch gehetzt? Bekommt das Gesagte den Raum, „im Raum zu stehen“ - "
+       "und bleibt die zweite Hälfte so gut wie zuvor?")
+    trials.append({"id": "szene-note", "kind": "rate", "take": w_v2, "criteria": ["naturalness", "expressiveness", "usability"],
+                   "question": "Die nachgebesserte Fassung für sich: Wie natürlich wirkt das Zusammenspiel jetzt?"})
+    return {
+        "schema_version": 1, "kind": "probe-run", "status": "needs-listening", "id": "dialogue-played-2", "priority": 13,
+        "title": "Played, nachgebessert: fester unterbrochen, nicht mehr zu schnell, mehr Raum",
+        "hypothesis": "L-2026-11-67",
+        "question": "Beheben die Nachbesserungen, was du an „played“ gehört hast - ohne zu verlieren, was besser war?",
+        "why": "Dein erstes Urteil: Streit, Timing und Wende gingen an played, die ganze Szene zum Veröffentlichen an classic "
+               "(„angenehmer, sauberer“). Anmerkungen: manche Wechsel zu schnell, die unterbrochene Stimme redet zu lange und zu weich "
+               "nach, der ruhige Anfang wirkt etwas gehetzt.",
+        "baseline": "Classic wie bisher, und played so, wie du es beim ersten Mal gehört hast. Dieselben Aufnahmen in allen Fassungen.",
+        "novelty": "Nur neu gemischt, nichts neu aufgenommen: die unterbrochene Stimme verstummt einen Atemzug (0,08 s) nach ihrem Text "
+                   "und weicht schneller (-9 dB); ein normaler Wechsel ist nie schneller als 200 ms von Wort zu Wort, ein direkter "
+                   "Anschluss 80 statt 40 ms; ruhige und natürliche Szenen bekommen mehr Raum (eigene Tempo-Tabelle); die Regie hält "
+                   "jetzt auch dort einen Moment, wo das Gesagte im Raum stehen soll (in der ruhigen Szene vor „Und jetzt?“).",
+        "listen_for": ["Sind die Unterbrechungen jetzt fest genug - oder zu hart?",
+                       "Gibt es noch Wechsel, die zu schnell kommen? Wo fehlt umgekehrt jetzt Tempo?",
+                       "Klingt die ganze Szene so sauber wie die klassische Fassung?",
+                       "Ruhige Szene: steht „Ein Haus merkt, wenn man geht“ im Raum, bevor „Und jetzt?“ kommt?"],
+        "promising_if": "Die nachgebesserte Fassung gewinnt gegen die erste und die ganze Szene geht nicht mehr an classic.",
+        "decision": "Gewinnt sie auch die ganze Szene und die Kontrolle → played wird für Szenen mit schnellem Tempo empfohlen und der "
+                    "nächste Schritt ist der Stil pro Szene durch die Regie. Geht die ganze Szene wieder an classic → played bleibt ein "
+                    "Werkzeug für einzelne Stellen; dann zuerst den gehaltenen Moment in den klassischen Mix übernehmen.",
+        "automated": {"summary": "Gleiche Takes in allen Fassungen; gehörte Abstände in der nachgebesserten Fassung: Anschluss 80 ms, "
+                                 "schnelle Wechsel 200 ms, zögernde Zeilen 360 ms, Wende 700/900 ms; Überlappung bei Unterbrechungen "
+                                 "0,30 s. Der klassische Mix ist bitgenau unverändert. Ob es besser klingt, misst nichts davon."},
+        "publishable": True,
+        "arms": [ARMS[0],
+                 {"id": "played-v1", "label": "played, wie gehört", "role": "baseline", "description": "Die Fassung aus dem ersten Hörvergleich."},
+                 {"id": "played-v2", "label": "played, nachgebessert", "role": "candidate",
+                  "description": "Kurzes, festeres Weiterlaufen; Untergrenze für schnelle Wechsel; mehr Raum in ruhigen Szenen."}],
+        "takes": takes, "trials": trials,
+    }
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
-    print(write_experiment(folder, build(folder)))
+    print(write_experiment(folder, build_followup(folder) if "--followup" in sys.argv else build(folder)))

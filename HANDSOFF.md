@@ -80,13 +80,22 @@ against the audio instead), a production in English, a long part, MCP.
   it as "(played dialogue)".
 - The raw take of a run-on line in the take archive (ZIP) contains the continuation by design.
 
-**Exact next action** (needs the owner's go-ahead; nothing of it is built): repair played from his notes and give
-him one short A/B of the repaired mix against today's — (a) the short run-on as the default and a firmer
-give-way (`mix.RUNON_*`), (b) a floor under quick turns (a heated turn was 135 ms from word to word: too fast in
-places), (c) natural and relaxed scenes keep the room the classic mix was heard to have. All three are mix-only
-on the existing takes of *Der Umzug* and *Auf dem Balkon*. Separately his decision: honour `beat` in the classic
-mix for parts interpreted from then on (the clearest heard win). The ensemble-takes test is withdrawn as the
-next step (North-Star harvest, A3).
+**Repair after the verdict (same day, at the owner's request; played only, mix only, nothing rendered):** short
+and firmer run-on (0.08 s past the text, −9 dB), latch 80 ms, a tempo table of its own for ordinary turns with a
+floor of 200 ms, classic placement for a latch on a narrator's tag, and the director may hold a moment where the
+line before should stand in the room (checked with the real assistant on copies: it set the beats at the turn of
+the quarrel by itself). Numbers and what was observed: L-2026-11-67 (*Changed after this listening*). Classic is
+still bit-identical on the real scene. **The repaired mix is not heard**: Listening Lab → *Played, nachgebessert*
+(`dialogue-played-2`, three blind A/B trials and one rating, about five minutes; run folder
+`backend/tests/results/expressive/dialogue-20261129b/`, built with `dialogue_played_lab <folder> --followup`).
+
+**Exact next action:** read the owner's answers to `dialogue-played-2`
+(`backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only dialogue-played-2`). If the repaired
+mix wins the whole scene and the control: recommend played for quick scenes and let the director choose the style
+per scene (staged or real) and how long an interrupted voice holds on (`runon.hold`, the owner's dominance
+hypothesis). If the whole scene goes to classic again: keep played as a tool and ask the owner whether `beat` is
+to be honoured by the classic mix for parts interpreted from then on (the clearest heard win of the first round).
+The ensemble-takes test is withdrawn as a next step (North-Star harvest, A3).
 
 ## Earlier — Session 29 (2026-11-27): Creator history — versions, undo, selective restore
 

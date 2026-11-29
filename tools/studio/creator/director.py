@@ -150,7 +150,8 @@ _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST
    "t": how this line comes in after the line before, only when it is not an ordinary turn:
         "latch" (right on the last word, no pause), "overlap" (starts over the last words of the other speaker, who
         finishes), "interrupt" (cuts the other speaker off; they stop), "together" (both speak at the same time),
-        "beat" (a held moment of silence before the line: the speaker is struck, hurt, caught out, or needs to find the words) - omit otherwise,
+        "beat" (a held moment of silence before the line: the speaker is struck, hurt, caught out, needs to find the
+        words - or what was just said should stand in the room for a moment) - omit otherwise,
    "c": your confidence in the speaker, 0-1 (omit when certain), "alt": "second most likely speaker" (only when c < 0.7),
    "say": "reading form" (only when the written form would be read aloud wrongly)}]"""
 
@@ -183,7 +184,9 @@ _LINE_RULES = """- Speakers: quotations (Q) and script lines (L) are spoken by a
   else goes on, or the text says someone cuts in; "latch" for quick comebacks, eager answers and banter; "overlap" for
   short reactions over the end of a line ("Yes!", "Mhm", "Exactly") and for impatient speakers; "together" only when the
   text says two speak at once; "beat" where silence is the reaction - the line after a blow, a confession, a question
-  nobody wants to answer, the moment a quarrel tips into something quiet. A beat is rare and never follows a beat.
+  nobody wants to answer, the moment a quarrel tips into something quiet - and where the line before should stand in
+  the room before anyone answers: a weighty statement, a memory, a remark that lands. A quick, easy answer (an
+  agreement, a joke returned) gets no beat. A beat is rare - a few in a scene - and never follows a beat.
   Choose by situation and relationship: an argument and a panic have many quick entries, a formal or hesitant
   conversation has few. Most turns stay ordinary - omit "t" there.
 - "say" is a reading form, not an edit: the same words, written so they are read aloud correctly (a roman numeral as a number word, an abbreviation spelled out). Never use it to improve the text.
