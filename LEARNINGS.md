@@ -2215,6 +2215,24 @@ the quarrel (both lines the first mix had by hand) and before "Und jetzt?" in th
 Heard pauses of the repaired mix: latch 80 ms, quick turns 200 ms, tentative lines 360 ms, the turn 700/900 ms;
 calm scene 645 ms, 495 ms and beats of 900 ms. These numbers are guesses to be judged, not findings.
 
+**Heard again, 2026-11-29** (`dialogue-played-2`, the repaired mix, the same takes; one listener, one scene, one
+control):
+
+| Trial | Choice | In the owner's words (shortened) |
+|---|---|---|
+| the quarrel, played as first heard against repaired | **repaired** | "viel besser"; after Hedwig's "Nein." the next line needs a pause, room — "a small thing, not a matter of the build" |
+| the whole scene, classic against repaired, which to publish | **repaired, hesitantly** (chosen, changed to classic, changed back) | "not really decidable": some things better in classic, some in played; "ich muss das mal in meinen Produktionen testen" |
+| calm control, classic against repaired | **repaired** | — |
+| repaired by itself | 4 / 5 / 5 (naturalness / expressiveness / usability; first round 4 / 5 / 4) | "sehr sehr gut"; only the "Nein" wants more room: the one who was cut off would collect himself before he answers; "wirkt noch etwas zu schnell" |
+
+Reading: the repair fixed what the first round named (run-on too long, turns too fast, the calm opening) — the
+repaired mix won against the first and won the control that was undecided before. The whole scene is no longer
+lost to classic but is not a clear win either; the owner wants to judge it in his own productions. One new
+observation, named twice: **a speaker who has just been cut off does not answer at the pace of the quarrel** (in
+the mix: Jäger's "Ich wollte nur sagen ..." 200 ms after the "Nein." that cut him off). Nothing was changed after
+this round. Status of played: experimental and opt-in, heard twice, **promising and usable for trial in real
+productions; not a default**.
+
 ## L-2026-11-68 · Stored listening verdicts against the screen: every heard take the screen had failed was judged good; the word check uses the work's language
 
 **Evidence** (owner's store read only, 2026-11-29; works without copies; n = 50 verdicts, one listener):

@@ -89,13 +89,26 @@ still bit-identical on the real scene. **The repaired mix is not heard**: Listen
 (`dialogue-played-2`, three blind A/B trials and one rating, about five minutes; run folder
 `backend/tests/results/expressive/dialogue-20261129b/`, built with `dialogue_played_lab <folder> --followup`).
 
-**Exact next action:** read the owner's answers to `dialogue-played-2`
-(`backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only dialogue-played-2`). If the repaired
-mix wins the whole scene and the control: recommend played for quick scenes and let the director choose the style
-per scene (staged or real) and how long an interrupted voice holds on (`runon.hold`, the owner's dominance
-hypothesis). If the whole scene goes to classic again: keep played as a tool and ask the owner whether `beat` is
-to be honoured by the classic mix for parts interpreted from then on (the clearest heard win of the first round).
-The ensemble-takes test is withdrawn as a next step (North-Star harvest, A3).
+**`dialogue-played-2` answered (2026-11-29; table: L-2026-11-67, *Heard again*):** the repaired mix won against
+the first ("viel besser") and won the calm control; the whole scene went to the repaired mix hesitantly ("not
+really decidable ... ich muss das mal in meinen Produktionen testen"); rating 4 / 5 / 5. One wish, named twice:
+after the "Nein." that cuts him off, the interrupted speaker should collect himself before he answers (200 ms is
+too quick there). Nothing was changed after this round. Played stays experimental and opt-in; classic stays the
+default.
+
+**For the owner's trial in real productions:** restart Studio (`start-studio.bat`), work → *Cast & world* →
+*Dialogue* → *Played (experimental)* → *Produce* (records only interrupted lines again; needs the assistant and a
+backend with word alignment). Held moments exist only in parts interpreted since 2026-11-29: use *Interpret
+again* (unchanged passages keep their takes where the direction stays the same) or set *Comes in → After a held
+moment* by hand. *Classic* brings the earlier takes and mix back without rendering.
+
+**Exact next action** (small, played only; ask the owner first — he called it "not a matter of the build"): a
+recovery rule — a speaker whose line was just cut off and who speaks next does not come in at the pace of the
+quarrel (a director's `beat` there, or a floor of about half a second in `mix.played_turn_ms`). Then, once he has
+tried played on real productions: the style per scene decided by the director (staged or real) and how long an
+interrupted voice holds on (`runon.hold`). Independent of all this and still first by value: C1 of the North-Star
+harvest (the screen against the stored verdicts, word check in the line's language). The ensemble-takes test is
+withdrawn as a next step (North-Star harvest, A3).
 
 ## Earlier — Session 29 (2026-11-27): Creator history — versions, undo, selective restore
 

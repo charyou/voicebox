@@ -194,8 +194,13 @@ research events once). Without them every event falls back to directed speech.
 - **Heard once (2026-11-29, L-2026-11-67): promising, not a default.** The quarrel, the timing alone and the turn
   of the scene went to played; the whole scene to publish went to classic ("more pleasant, cleaner"); some turns
   are too fast, a calm opening a little rushed, the interrupted voice talks on too long (the short run-on was
-  preferred). Use it for quick scenes and listen. Repaired the same day from these notes (numbers above); the
-  repaired mix is **not heard yet** (Listening Lab: *Played, nachgebessert*, `dialogue-played-2`).
+  preferred). Repaired the same day from these notes (numbers above) and **heard again**: the repaired mix won
+  against the first and won the calm control; the whole scene went to played hesitantly ("not really decidable");
+  the owner will try it in his own productions. Known wish: a speaker who was just cut off should collect himself
+  before he answers. Still experimental and opt-in.
+- **On an existing work:** *Played* times turns from word to word and records interrupted lines again; held
+  moments (`beat`) exist only in parts interpreted since 2026-11-29 (*Interpret again*, or set *Comes in* by hand),
+  and parts interpreted before 2026-11-26 carry no entries at all.
 - **Limits.** Usually one word that is not in the script is audible under the voice
   that cuts in. A continuation is written for the line as it is; editing the line's words drops it (a new one is
   written at the next *Produce*). Lines with a whisper, laugh or crying event are never run-on.
