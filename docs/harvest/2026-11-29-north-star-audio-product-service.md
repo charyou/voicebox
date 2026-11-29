@@ -347,6 +347,35 @@ slice** (a real consumer exists). The last two do not depend on the first.
 
 ---
 
+## Addendum — after the owner's verdict on `dialogue-played` (2026-11-29, same day)
+
+Answers and wording: `LEARNINGS.md` L-2026-11-67. Overall *promising*; played won the quarrel, the timing-only trial
+and the turn of the scene [H]; the whole scene to publish went to **classic** [H]; the interruption method stayed
+undecided, the short run-on was preferred [H]; the calm control was undecided (beginning a little rushed) [H].
+
+What it does to this document:
+
+- **Self-critique confirmed in two points** [H]: the timing numbers do not hold as they are (some turns too fast;
+  in a calm scene the classic's accidental room was partly wanted), and "played" is not a default.
+- **New, and stronger than anything in section 1:** the owner hears classic and played as two *styles* — a staged
+  performance ("als Hörspiel oder Performance", "gespielter, was nicht schlecht sein muss") against a real
+  conversation — and would mix them by scene. The product question is therefore not "which is better" but *who
+  decides the style of a scene*: a property the director sets per scene (and per interruption), not a switch per work.
+- **Held moments are the clearest win** [H] and do not depend on word-to-word timing: a `beat` honoured by the
+  classic mix is the smallest change that carries a heard gain into the standard path. It changes the default for
+  parts interpreted from then on, so it is the owner's decision.
+- **Room wanted, not only removed** [H]: "Aussagen, die im Raum stehen sollen" asks for a hold *after* a line, which
+  no entry expresses yet (a `beat` is silence before a reply). Thesis C2's "edit the moment" gets a concrete case.
+- **A1 (the take is not the line)** is neither confirmed nor dead: full flow is "more real, definitely" and, as
+  built, too long and too soft. Run-in and comping stay behind a repaired interruption.
+- **A new hypothesis from the owner** [P]: how long an interrupted voice holds the floor belongs to the character
+  (dominance) — a director's decision per interruption, with the short run-on as the default.
+
+Re-ranked audio list: (1) repair played from the notes — short run-on by default and a firmer give-way, a floor
+under quick turns, calm and relaxed scenes keep the room the classic mix was heard to have; (2) `beat` in the
+classic mix, if the owner agrees; (3) style per scene decided by the director; (4) C1; then the rest as listed.
+None of this is implemented.
+
 ## Appendix — facts gathered for this document (2026-11-29, read only)
 
 - **Verdicts** in `data/studio-creator` (works without copies): 50 — good 43, again 5, wrong 2. By screen level:

@@ -2179,7 +2179,30 @@ aligned, mix); a `played` re-mix of the calm control 4 s (6 takes aligned). Word
 unanswered. One listener-independent risk is known: one word that is not in the script is usually audible under
 the voice that cuts in.
 
-**Status.** implemented · technically tested · produced on ROCm through the product path · **not listened**.
+**Status.** implemented · technically tested · produced on ROCm through the product path · **heard by the owner
+once (2026-11-29, below): promising, not ready as a default**.
+
+**Heard, 2026-11-29** (`dialogue-played`, 7 blind A/B trials and one rating, one listener, one scene and one control;
+overall verdict *promising*: "im Kern sehr gut und eine deutliche Weiterentwicklung"):
+
+| Trial | Choice | In the owner's words (shortened) |
+|---|---|---|
+| the quarrel, classic against played | **played** | definitely better; timings still unclean; interruptions should be stronger in places; the interrupted voice talks on too long under the other; some turns are now too fast |
+| the same takes, timing only | **played** | definitely better, not everywhere; clearly more dynamic and real; deliberate pauses would sometimes have been right |
+| interruption: broken off and cut, against full flow | **undecided** | full flow is more real; the abrupt change is sometimes better and cleaner, "more acted, which need not be bad"; full flow sometimes too soft, talks on too long; a mix of both by scene |
+| how long the voice runs on | **short** (0.13 s) | the extra word is sometimes almost better (a heated debate), but short is easier to listen to; hypothesis: a less dominant character is interrupted sooner than one who holds the floor |
+| the turn of the scene | **played** | clearly better, "den Raum braucht es" |
+| the whole scene, which to publish | **classic** | more pleasant, as an audio play or performance; played is not as clean; some places in played are good |
+| calm control | **undecided** | the beginning of played is a little rushed: statements that should "stand in the room" want more room; from the middle on played is better |
+| played by itself | 4 / 5 / 4 (naturalness / expressiveness / usability) | "sehr sehr gut ... mit den Anpassungen" |
+
+What this supports: held moments and room at a turn (the clearest win; it does not depend on word-to-word timing);
+word-to-word timing inside a quick exchange. What it refutes or limits: the timing numbers as they are — a heated
+turn of 135 ms from word to word is too fast in places, and in a calm scene the pauses the classic mix happened to
+produce were partly *wanted*; the run-on as built (too long, too soft); played as a default (the whole scene went
+to classic). What it adds: classic and played are heard as two *styles* (a staged performance against a real
+conversation), not as worse and better; how long an interrupted voice holds on may belong to the character
+(dominance). The decision rule of ADR-0015 gives no default: classic stays, played stays experimental.
 
 ## L-2026-11-68 · Stored listening verdicts against the screen: every heard take the screen had failed was judged good; the word check uses the work's language
 

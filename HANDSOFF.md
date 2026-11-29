@@ -21,8 +21,11 @@ director that reads a performance, room before ensemble), the Creator (the open 
 and Voicebox as a production service for agents (the work as session, a timeline contract, a three-tool first
 slice), each marked as independent of or waiting for the owner's verdict on `dialogue-played`. New finding
 L-2026-11-68: the screen's level does not predict the stored verdicts; the word check uses the work's language.
-**The owner has not rated `dialogue-played`** (said again on 2026-11-29): no default, ranking or follow-up
-experiment may assume a result.
+**The owner rated `dialogue-played` on 2026-11-29: promising, not a default** (table and wording: L-2026-11-67;
+consequences: addendum of the North-Star harvest). Played won the quarrel, the timing-only trial and the turn of
+the scene; the whole scene to publish went to classic ("more pleasant, cleaner"); the interruption method is
+undecided, the short run-on preferred; some turns are too fast and a calm opening a little rushed. Classic
+stays the default; nothing was changed after the verdict.
 
 **What the owner can do now (about 10 minutes, and it decides the default):** Studio → Research → Listening Lab →
 *Dialoge, die gespielt klingen: neues Timing und echte Unterbrechungen* (`dialogue-played`): seven blind A/B trials
@@ -77,10 +80,13 @@ against the audio instead), a production in English, a long part, MCP.
   it as "(played dialogue)".
 - The raw take of a run-on line in the take archive (ZIP) contains the continuation by design.
 
-**Exact next action:** read the owner's answers to `dialogue-played`
-(`backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only dialogue`) and apply the decision
-rule above. If there are no answers yet: the test in harvest section 4, row 1 (ensemble takes for a heated scene:
-three takes per line of *Der Umzug*, a transition cost from the screen's measures, one more A/B trial).
+**Exact next action** (needs the owner's go-ahead; nothing of it is built): repair played from his notes and give
+him one short A/B of the repaired mix against today's — (a) the short run-on as the default and a firmer
+give-way (`mix.RUNON_*`), (b) a floor under quick turns (a heated turn was 135 ms from word to word: too fast in
+places), (c) natural and relaxed scenes keep the room the classic mix was heard to have. All three are mix-only
+on the existing takes of *Der Umzug* and *Auf dem Balkon*. Separately his decision: honour `beat` in the classic
+mix for parts interpreted from then on (the clearest heard win). The ensemble-takes test is withdrawn as the
+next step (North-Star harvest, A3).
 
 ## Earlier — Session 29 (2026-11-27): Creator history — versions, undo, selective restore
 

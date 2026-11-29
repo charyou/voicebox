@@ -187,7 +187,11 @@ research events once). Without them every event falls back to directed speech.
   (`Creator.heard_timing`), when the mix is current and its words are known.
 - **Without the assistant or without `word_alignment` on the server:** interrupted lines are performed as broken
   off; timing falls back to the takes' padded edges; the job log says so.
-- **Limits.** Not listened to by the owner. Usually one word that is not in the script is audible under the voice
+- **Heard once (2026-11-29, L-2026-11-67): promising, not a default.** The quarrel, the timing alone and the turn
+  of the scene went to played; the whole scene to publish went to classic ("more pleasant, cleaner"); some turns
+  are too fast, a calm opening a little rushed, the interrupted voice talks on too long (the short run-on was
+  preferred). Use it for quick scenes and listen.
+- **Limits.** Usually one word that is not in the script is audible under the voice
   that cuts in. A continuation is written for the line as it is; editing the line's words drops it (a new one is
   written at the next *Produce*). Lines with a whisper, laugh or crying event are never run-on.
 
