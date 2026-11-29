@@ -1302,7 +1302,7 @@ class Creator:
                 job.check()
             self.flows.sound_direction(job, work_id, part_id, note)
             job.check()
-            self.flows.source_sounds(job, work_id)
+            self.flows.source_sounds(job, work_id, part_id=part_id)
             job.check()
             self._remix(job, work_id, part_id)
 
@@ -1405,6 +1405,8 @@ class Creator:
             for key, limit in (("description", 300), ("query", 120)):
                 if isinstance(patch.get(key), str):
                     entry[key] = " ".join(patch[key].split())[:limit]
+            if entry["kind"] == "event" and patch.get("seconds") is not None:
+                entry["seconds"] = sd._number(patch["seconds"], 0.2, sd.EVENT_MAX_S, sd.EVENT_DEFAULT_S)  # how long it is heard
             if patch.get("level") in sd.LEVELS:
                 entry["level"] = patch["level"]
 
@@ -1440,7 +1442,7 @@ class Creator:
                 self.store.update_work(work_id, lambda w: sd.palette(w)[sound_id].update({"query": query}))
 
         def flow(job: Job) -> None:
-            self.flows.source_sounds(job, work_id, [sound_id] if sound_id else None, again=bool(sound_id))
+            self.flows.source_sounds(job, work_id, [sound_id] if sound_id else None, again=bool(sound_id), part_id=part_id)
             if part_id:
                 job.check()
                 self._remix(job, work_id, part_id)

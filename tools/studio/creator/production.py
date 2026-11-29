@@ -1129,6 +1129,30 @@ class Flows:
                 return found, ""
         return [], problem
 
+    def _candidates(self, query: str, kind: str) -> tuple[list[dict], str]:
+        """Search results for a sound. A library is searched by the words a recordist used, so a phrase that finds
+        little is tried again more plainly: without the words that only describe ("distant", "quiet"), then by the
+        thing itself."""
+        words = sl.tokens(query)
+        specific = [w for w in words if w not in sl._GENERIC]
+        bed = " ambience" if kind == "ambience" else ""
+        variants = [query, " ".join(specific), " ".join(specific[-2:]) + bed, " ".join(specific[-1:]) + bed]
+        found: list[dict] = []
+        problem = ""
+        for variant in dict.fromkeys(" ".join(v.split()) for v in variants if v.strip()):
+            more, trouble = self._search(variant, kind)
+            problem = problem or trouble
+            known = {c["id"] for c in found}
+            found += [c for c in more if c["id"] not in known]
+            if len(found) >= 3:
+                break
+        return found, "" if found else problem
+
+    @staticmethod
+    def _sure(entry: dict, candidate: dict) -> bool:
+        """Whether a single search result names what is looked for (then nobody has to be asked)."""
+        return sl.fit(candidate, entry.get("query") or entry.get("name") or "", entry["kind"], entry.get("seconds")) >= 4.0
+
     def fetch_candidate(self, candidate: dict, kind: str, found_for: str = "") -> dict:
         """A search result as an asset of the library: fetched once, measured, kept with where it comes from."""
         existing = self.library.from_source(candidate.get("provider") or "", candidate.get("id") or "")
@@ -1146,13 +1170,16 @@ class Flows:
         return self.library.add(data, f"{candidate.get('title') or 'sound'}{candidate.get('suffix') or '.mp3'}", kind=kind, title=candidate.get("title") or "",
                                 tags=candidate.get("tags"), source=origin, found_for=found_for)
 
-    def source_sounds(self, job: Job, work_id: str, sound_ids: list[str] | None = None, *, again: bool = False) -> dict:
+    def source_sounds(self, job: Job, work_id: str, sound_ids: list[str] | None = None, *, again: bool = False, part_id: str | None = None) -> dict:
         """Give every sound of the work that has no recording one (or look again for the given ones): first what
         the library already holds, then the sources. The assistant orders the candidates by their descriptions when
         it is connected; a recording that fails the technical check is not used. What was not chosen stays with
-        the sound as alternatives. Returns ``{"found": n, "missing": [names]}``."""
+        the sound as alternatives. With ``part_id`` only what that part plays at its current stance is looked for:
+        a plan made for a fuller staging fetches nothing nobody will hear. Returns ``{"found": n, "missing": [names]}``."""
         work = self.store.work(work_id)
-        wanted = [e for e in work.get("sounds") or [] if (e["id"] in sound_ids if sound_ids is not None else not e.get("asset"))]
+        heard = sd.needed(work, self.store.part(work_id, part_id)) if part_id and sound_ids is None else None
+        wanted = [e for e in work.get("sounds") or [] if (e["id"] in sound_ids if sound_ids is not None else not e.get("asset"))
+                  and (heard is None or e["id"] in heard)]
         if not wanted:
             return {"found": 0, "missing": []}
         style = ((work.get("bible") or {}).get("sound") or "").strip()
@@ -1165,17 +1192,17 @@ class Flows:
             query = entry.get("query") or entry.get("name") or ""
             skip = set(entry.get("rejected") or []) | ({entry["asset"]} if entry.get("asset") else set())
             own = [] if again else self.library.find(query, entry["kind"], exclude=skip)
-            if own:
-                results[entry["id"]] = {"asset": own[0], "alternatives": [{"asset": a["id"], **sl.brief(a)} for a in own[1:]], "reused": True}
+            if own and own[0][0] >= 1.0:  # the library holds exactly this: nothing is looked for or fetched
+                results[entry["id"]] = {"asset": own[0][1], "alternatives": [{"asset": a["id"], **sl.brief(a)} for _hit, a in own[1:]], "reused": True}
                 continue
-            found, trouble = self._search(query, entry["kind"])
-            if not found and len(sl.tokens(query)) > 2:  # fewer words find more: the thing itself, and "ambience" for a place
-                words = sl.tokens(query)[:2] + (["ambience"] if entry["kind"] == "ambience" else [])
-                found, trouble = self._search(" ".join(words), entry["kind"])
+            found, trouble = self._candidates(query, entry["kind"])
             problem = problem or trouble
             taken = {(a.get("source") or {}).get("id") for a in self.library.assets() if a["id"] in skip}
-            searching.append((entry, [c for c in sl.ranked(found, query, entry["kind"]) if c["id"] not in taken][:8]))
-        choosable = [(entry, found) for entry, found in searching if len(found) > 1]
+            fresh = [c for c in sl.ranked(found, query, entry["kind"], entry.get("seconds")) if c["id"] not in taken][:8]
+            # what the library holds that is close goes into the same list: the assistant sees both and may prefer it
+            searching.append((entry, [*fresh, *[{"asset": a["id"], **sl.brief(a)} for _hit, a in own]]))
+        # the assistant reads every list - also an empty one, for which it proposes other search words
+        choosable = [(entry, found) for entry, found in searching if len(found) != 1 or not self._sure(entry, found[0])]
         if choosable and self.assistant.status()["ready"]:
             job.progress("sound", "Choosing among what was found")
             try:
@@ -1185,6 +1212,7 @@ class Flows:
                 reply = {}
             lists = {entry["id"]: found for entry, found in searching}
             kinds = {entry["id"]: entry["kind"] for entry, _found in searching}
+            seconds = {entry["id"]: entry.get("seconds") for entry, _found in searching}
             for choice in reply.get("choices") or []:
                 if not isinstance(choice, dict) or choice.get("sound") not in lists:
                     continue
@@ -1193,9 +1221,9 @@ class Flows:
                 if order:
                     found[:] = [found[k] for k in dict.fromkeys(order)] + [c for k, c in enumerate(found) if k not in order]
                 elif isinstance(choice.get("query"), str) and choice["query"].strip():
-                    better, _trouble = self._search(choice["query"], kinds[choice["sound"]])
+                    better, _trouble = self._candidates(choice["query"], kinds[choice["sound"]])
                     if better:
-                        found[:] = sl.ranked(better, choice["query"], kinds[choice["sound"]])[:8]
+                        found[:] = sl.ranked(better, choice["query"], kinds[choice["sound"]], seconds.get(choice["sound"]))[:8]
                         results.setdefault(choice["sound"], {})["query"] = sd._clip(choice["query"], 120)
         for number, (entry, found) in enumerate(searching):
             job.check()
@@ -1204,18 +1232,26 @@ class Flows:
             for candidate in found:
                 if tried >= 3:
                     break
-                tried += 1
-                try:
-                    asset = self.fetch_candidate(candidate, entry["kind"], entry.get("query") or "")
-                except st.CreatorError as error:
-                    problem = problem or str(error)
-                    continue
-                if (asset.get("checks") or {}).get("level") == "fail":
-                    rejected.append(asset["id"])
-                    self.library.remove(asset["id"])  # a damaged or silent file is not kept
-                    continue
-                chosen = (asset, candidate)
-                break
+                if candidate.get("asset"):
+                    asset = self.library.get(candidate["asset"])
+                    if asset is None:
+                        continue
+                else:
+                    tried += 1
+                    try:
+                        asset = self.fetch_candidate(candidate, entry["kind"], entry.get("query") or "")
+                    except st.CreatorError as error:
+                        problem = problem or str(error)
+                        continue
+                    if (asset.get("checks") or {}).get("level") == "fail":
+                        rejected.append(asset["id"])
+                        self.library.remove(asset["id"])  # a damaged or silent file is not kept
+                        continue
+                if chosen is None:
+                    chosen = (asset, candidate)
+                if (asset.get("checks") or {}).get("level") == "ok":
+                    chosen = (asset, candidate)  # a recording without a warning before one with (clipped peaks, loud moments)
+                    break
             outcome = results.setdefault(entry["id"], {})
             outcome["rejected"] = rejected
             if chosen is not None:

@@ -143,9 +143,11 @@ def test_a_sound_is_checked_when_it_arrives():
     assert silent["checks"]["level"] == "fail"
     event = sl.measure(knock(lead=0.4), RATE, "event")
     assert event["checks"]["level"] == "ok"
-    assert 0.3 < event["span"][0] < 0.42 and event["span"][1] < 1.05  # where the sound sits: not the silence before it
+    assert 0.3 < event["span"][0] < 0.42
+    assert event["span"][1] < 1.05
     clipped = sl.measure(np.clip(ambience(level=3.0), -1, 1), RATE, "ambience")
-    assert [r["code"] for r in clipped["checks"]["reasons"]] == ["clipped"] and clipped["checks"]["level"] == "fail"
+    assert [r["code"] for r in clipped["checks"]["reasons"]] == ["clipped"]
+    assert clipped["checks"]["level"] == "fail"
     bang = ambience(seconds=10)
     bang[5 * RATE: 6 * RATE] *= 12
     assert "jumps" in [r["code"] for r in sl.measure(bang, RATE, "ambience")["checks"]["reasons"]]
@@ -154,7 +156,7 @@ def test_a_sound_is_checked_when_it_arrives():
     hits = [{"title": "Door creak", "tags": ["door", "wood"], "duration_s": 1.5, "license": "cc0"},
             {"title": "Door creak song", "tags": ["music"], "duration_s": 1.5, "license": "cc0"},
             {"title": "Door creaking for a minute", "tags": ["ambience"], "duration_s": 70, "license": "by"}]
-    assert [c["title"] for c in sl.ranked(hits, "wooden door creak", "event")][0] == "Door creak"
+    assert next(c["title"] for c in sl.ranked(hits, "wooden door creak", "event")) == "Door creak"
 
 
 def test_the_director_plans_the_sound_and_the_part_is_mixed_again_from_the_same_takes(creator):
@@ -167,7 +169,9 @@ def test_the_director_plans_the_sound_and_the_part_is_mixed_again_from_the_same_
     wait_for(creator, creator.sound_idea(work_id, part_id, {})["job"])
     work, part = creator.work(work_id)["work"], creator.part(work_id, part_id)["part"]
     scape = part["soundscape"]
-    assert scape["stance"] == "atmospheric" and scape["effective_stance"] == "atmospheric" and scape["stance_by"] == "director"
+    assert scape["stance"] == "atmospheric"
+    assert scape["effective_stance"] == "atmospheric"
+    assert scape["stance_by"] == "director"
     assert work["bible"]["sound"].startswith("Storybook")
     sounds = {e["name"]: e for e in work["sounds"]}
     assert set(sounds) == {"Garden", "Teacup", "Chair"}  # the dragon is not in the text: no event, no sound of the work
@@ -185,23 +189,31 @@ def test_the_director_plans_the_sound_and_the_part_is_mixed_again_from_the_same_
 
     # the job mixed again: the same takes, one more layer, kept apart
     assert len(creator.vb.batches) == renders
-    assert part["cut_current"] and part["cuts"][-1]["id"] != first_cut["id"]
+    assert part["cut_current"]
+    assert part["cuts"][-1]["id"] != first_cut["id"]
     reply = creator.cut(work_id, part_id)
     sheet, folder = reply["cut"], Path(reply["folder"])
-    assert {"master.wav", "voice.wav", "sound.wav"} <= {p.name for p in folder.iterdir()} and not (folder / "music.wav").exists()
-    assert sheet["channels"] == 2 and sheet["stems"] == {"voice": "voice.wav", "sound": "sound.wav"} and sheet["sound_stance"] == "atmospheric"
+    assert {"master.wav", "voice.wav", "sound.wav"} <= {p.name for p in folder.iterdir()}
+    assert not (folder / "music.wav").exists()
+    assert sheet["channels"] == 2
+    assert sheet["stems"] == {"voice": "voice.wav", "sound": "sound.wav"}
+    assert sheet["sound_stance"] == "atmospheric"
     kinds = [row["kind"] for row in sheet["sound"]]
-    assert kinds.count("ambience") == 1 and kinds.count("event") == 2
+    assert kinds.count("ambience") == 1
+    assert kinds.count("event") == 2
     bed = next(row for row in sheet["sound"] if row["kind"] == "ambience")
     first_words = min(c["start"] for c in sheet["cues"])
-    assert bed["start"] == 0.0 and first_words >= 2.2  # the garden is heard alone before the first words (lead-in 2 s)
+    assert bed["start"] == 0.0
+    assert first_words >= 2.2
     cues = {c["segment"]: c for c in sheet["cues"]}
     order = [c["segment"] for c in sheet["cues"]]
     chair = next(row for row in sheet["sound"] if row["name"] == "Chair")
     sat, following = cues[chair["segment"]], cues[order[order.index(chair["segment"]) + 1]]
-    assert sat["end"] < chair["start"] and chair["end"] <= following["start"]  # in the pause after the line, which was widened for it
+    assert sat["end"] < chair["start"]
+    assert chair["end"] <= following["start"]
     cup = next(row for row in sheet["sound"] if row["name"] == "Teacup")
-    assert cup["where"] == "under" and abs(cup["start"] - cues[cup["segment"]]["start"]) < 0.01
+    assert cup["where"] == "under"
+    assert abs(cup["start"] - cues[cup["segment"]]["start"]) < 0.01
     samples, rate = sc.read_wav((folder / "sound.wav").read_bytes())
     at = int((chair["start"] + 0.05) * rate)
     assert float(np.abs(samples[at: at + int(0.2 * rate)]).max()) > 4 * float(np.abs(samples[int(1.0 * rate): int(1.5 * rate)]).max())  # an event stands out of the bed
@@ -211,11 +223,12 @@ def test_the_director_plans_the_sound_and_the_part_is_mixed_again_from_the_same_
     calls, searches = len(creator.assistant.calls), len(source.searches)
     creator.update_work(work_id, {"settings": {"sound": "subtle"}})
     part = creator.part(work_id, part_id)["part"]
-    assert not part["cut_current"] and part["soundscape"]["stance_by"] == "author"
+    assert not part["cut_current"]
+    assert part["soundscape"]["stance_by"] == "author"
     wait_for(creator, creator.recut(work_id, part_id)["job"])
     subtle = creator.cut(work_id, part_id)["cut"]
     assert [row["name"] for row in subtle["sound"] if row["kind"] == "event"] == ["Chair"]
-    assert next(r for r in subtle["sound"] if r["kind"] == "ambience")["level_db"] == bed["level_db"] - 4.0
+    assert next(r for r in subtle["sound"] if r["kind"] == "ambience")["level_db"] == bed["level_db"] + sd.STANCE["subtle"]["ambience_db"]
     creator.update_work(work_id, {"settings": {"sound": "cinematic"}})
     wait_for(creator, creator.recut(work_id, part_id)["job"])
     assert len([row for row in creator.cut(work_id, part_id)["cut"]["sound"] if row["kind"] == "event"]) == 3
@@ -223,7 +236,9 @@ def test_the_director_plans_the_sound_and_the_part_is_mixed_again_from_the_same_
     creator.update_work(work_id, {"settings": {"sound": "off"}})
     wait_for(creator, creator.recut(work_id, part_id)["job"])
     off = creator.cut(work_id, part_id)
-    assert "sound" not in off["cut"] and off["cut"]["channels"] == 1 and not (Path(off["folder"]) / "sound.wav").exists()
+    assert "sound" not in off["cut"]
+    assert off["cut"]["channels"] == 1
+    assert not (Path(off["folder"]) / "sound.wav").exists()
     assert creator.part(work_id, part_id)["part"]["cuts"][-1]["signature"] == first_cut["signature"]
     assert (len(creator.assistant.calls), len(source.searches), len(creator.vb.batches)) == (calls, searches, renders)
     # the choice goes back to the director
@@ -280,7 +295,9 @@ def test_sounds_are_changed_by_hand_and_by_note_without_losing_the_plan(creator)
     fetched = len(source.fetched)
     creator.use_sound(work_id, chair["id"], {"alternative": 0})
     after = next(e for e in creator.work(work_id)["work"]["sounds"] if e["id"] == chair["id"])
-    assert after["asset"] != chair["asset"] and after["locked"] and len(source.fetched) == fetched + 1
+    assert after["asset"] != chair["asset"]
+    assert after["locked"]
+    assert len(source.fetched) == fetched + 1
     assert after["alternatives"][0]["asset"] == chair["asset"]
     creator.use_sound(work_id, chair["id"], {"alternative": 0})
     assert next(e for e in creator.work(work_id)["work"]["sounds"] if e["id"] == chair["id"])["asset"] == chair["asset"]
@@ -288,27 +305,32 @@ def test_sounds_are_changed_by_hand_and_by_note_without_losing_the_plan(creator)
 
     # the author's own file, and a sound of their own at a passage
     imported = creator.import_sound(work_id, wav(knock(seed=9)), "My chair.wav", sound_id=chair["id"])
-    assert imported["asset"]["source"]["license"] == "own" and imported["asset"]["title"] == "My chair"
+    assert imported["asset"]["source"]["license"] == "own"
+    assert imported["asset"]["title"] == "My chair"
     passage = part["segments"][4]["id"]
     made = creator.update_soundscape(work_id, part_id, {"add_event": {"at": passage, "where": "before", "name": "Spoon", "query": "spoon stir cup"}})
     [spoon] = made["created"]
     added = next(e for e in made["part"]["soundscape"]["events"] if e["sound"] == spoon)
-    assert added["why_not"] == "waiting" and added["on"] is True
+    assert added["why_not"] == "waiting"
+    assert added["on"] is True
     wait_for(creator, creator.find_sounds(work_id, {"part": part_id})["job"])
     part = creator.part(work_id, part_id)["part"]
-    assert next(e for e in part["soundscape"]["events"] if e["sound"] == spoon)["plays"] and part["cut_current"]
+    assert next(e for e in part["soundscape"]["events"] if e["sound"] == spoon)["plays"]
+    assert part["cut_current"]
 
     # looking again for one sound keeps the one it had
     wait_for(creator, creator.find_sounds(work_id, {"sound": spoon, "query": "teaspoon stirring"})["job"])
     entry = next(e for e in creator.work(work_id)["work"]["sounds"] if e["id"] == spoon)
-    assert entry["query"] == "teaspoon stirring" and entry["alternatives"][0].get("asset")
+    assert entry["query"] == "teaspoon stirring"
+    assert entry["alternatives"][0].get("asset")
 
     # a note: the director keeps the design and changes what was asked ("only the garden, and the music lower")
     creator.update_work(work_id, {"settings": {"sound": "auto"}})
     wait_for(creator, creator.sound_idea(work_id, part_id, {"note": "Only the garden, no single sounds."})["job"])
     part = creator.part(work_id, part_id)["part"]
     assert part["soundscape"]["stance"] == "subtle"
-    assert all(e["on"] is False and not e["plays"] for e in part["soundscape"]["events"]) and len(part["soundscape"]["events"]) == 4
+    assert all(e["on"] is False and not e["plays"] for e in part["soundscape"]["events"])
+    assert len(part["soundscape"]["events"]) == 4
     assert part["soundscape"]["ambiences"][0]["plays"]
     assert part["soundscape_previous"]["stance"] == "atmospheric"
     sheet = creator.cut(work_id, part_id)["cut"]
@@ -330,14 +352,16 @@ def test_a_damaged_file_is_not_used_and_no_connection_is_said_plainly(creator):
     source.broken = {"teacup-saucer-clink-2"}
     wait_for(creator, creator.sound_idea(work_id, part_id, {})["job"])
     cup = next(e for e in creator.work(work_id)["work"]["sounds"] if e["name"] == "Teacup")
-    assert cup["asset_info"]["title"].endswith(" 1") and len(cup["rejected"]) == 1  # the silent file was fetched, checked and dropped
+    assert cup["asset_info"]["title"].endswith(" 1")
+    assert len(cup["rejected"]) == 1
     assert len(creator.sound_library()["assets"]) == 3
 
     source.offline = True
     made = creator.update_soundscape(work_id, part_id, {"add_event": {"at": creator.part(work_id, part_id)["part"]["segments"][2]["id"], "name": "Bell", "query": "small bell ring"}})
     job = wait_for(creator, creator.find_sounds(work_id, {})["job"])
     bell = next(e for e in creator.work(work_id)["work"]["sounds"] if e["id"] == made["created"][0])
-    assert bell["asset"] is None and "not reachable" in bell["problem"]
+    assert bell["asset"] is None
+    assert "not reachable" in bell["problem"]
     assert any("No recording yet for: Bell" in line["message"] if isinstance(line, dict) else "No recording yet for: Bell" in line for line in job["log"])
 
 
@@ -346,7 +370,8 @@ def test_sound_and_music_share_a_mix_and_exports_carry_the_credits(creator):
     source = creator.flows.sources[0]
     wait_for(creator, creator.sound_idea(work_id, part_id, {"music": True})["job"])
     part = creator.part(work_id, part_id)["part"]
-    assert part["score"]["sections"] and part["soundscape"]["ambiences"]  # one job: a musical idea, then the sound that knows it
+    assert part["score"]["sections"]
+    assert part["soundscape"]["ambiences"]
     assert "MUSIC OF THIS PART (section id" in next(prompt for task, prompt in creator.assistant.calls if task == "sound")
     theme = part["score"]["themes"][0]
     creator.import_music(work_id, base.music_file(), "Tea Party Theme.wav", theme=theme["id"], part_id=part_id)
@@ -359,7 +384,8 @@ def test_sound_and_music_share_a_mix_and_exports_carry_the_credits(creator):
     assert {"master.wav", "voice.wav", "music.wav", "sound.wav"} <= {p.name for p in folder.iterdir()}
     assert sheet["stems"] == {"voice": "voice.wav", "music": "music.wav", "sound": "sound.wav"}
     lengths = {name: len(sc.read_wav((folder / name).read_bytes())[0]) for name in ("master.wav", "voice.wav", "music.wav", "sound.wav")}
-    assert lengths["music.wav"] == lengths["sound.wav"] and abs(lengths["master.wav"] - lengths["sound.wav"]) <= 1
+    assert lengths["music.wav"] == lengths["sound.wav"]
+    assert abs(lengths["master.wav"] - lengths["sound.wav"]) <= 1
     assert sum(1 for c in sheet["credits"] if c["credit"]) == 1
 
     files = creator.export(work_id, part_id, {"formats": ["wav", "manifest", "stems"]})["files"]
@@ -367,9 +393,11 @@ def test_sound_and_music_share_a_mix_and_exports_carry_the_credits(creator):
     assert "credits" in names  # written beside every export when a licence asks for a credit
     out = folder / "exports"
     text = (out / names["credits"]).read_text(encoding="utf-8")
-    assert "by A. Recordist is licensed under CC BY 4.0" in text and "No credit required" in text
+    assert "by A. Recordist is licensed under CC BY 4.0" in text
+    assert "No credit required" in text
     manifest = json.loads((out / names["manifest"]).read_text(encoding="utf-8"))
-    assert [row["kind"] for row in manifest["sound"]].count("ambience") == 1 and manifest["credits"] == sheet["credits"]
+    assert [row["kind"] for row in manifest["sound"]].count("ambience") == 1
+    assert manifest["credits"] == sheet["credits"]
     assert all(row["start"] < row["end"] <= sheet["duration"] + 3 for row in manifest["sound"])
     with zipfile.ZipFile(out / names["stems"]) as archive:
         assert {"voice.wav", "music.wav", "sound.wav"} <= set(archive.namelist())
@@ -382,6 +410,45 @@ def test_sound_and_music_share_a_mix_and_exports_carry_the_credits(creator):
     creator.restore(work_id, {"version": version["id"], "aspects": [f"sound:{part_id}"]})
     assert creator.part(work_id, part_id)["part"]["soundscape"]["ambiences"][0]["sound"] == garden["id"]
     assert source.fetched  # and nothing of the above asked the server for a voice
+
+
+def test_an_event_is_as_long_as_its_moment_and_only_what_is_heard_is_looked_for(creator):
+    # a telephone that rings four times: one ring is one part of the file, and an event stops at a gap near its length
+    ring = np.concatenate([np.concatenate([knock(lead=0.0)[: int(0.9 * RATE)], np.zeros(int(1.1 * RATE), np.float32)]) for _ in range(4)])
+    measured = sl.measure(ring, RATE, "event")
+    assert len(measured["parts"]) == 4
+    start, length, cut = sd.event_window(measured, 1.0)
+    assert start < 0.02
+    assert length < 1.0
+    assert not cut
+    assert sd.event_window(measured, 3.0)[1] > 2.0     # two rings fit a three-second moment
+    steady = sl.measure(ambience(seconds=6), RATE, "event")
+    start, length, cut = sd.event_window(steady, 1.0)
+    assert (start, round(length, 2), cut) == (0.0, 1.9, True)  # nothing to stop at: faded out
+    assert sl.fit({"title": "phone ring", "duration_s": 2.0}, "phone ring", "event", 2.0) > sl.fit({"title": "phone ring", "duration_s": 11.0}, "phone ring", "event", 2.0)
+
+    # a sound nobody hears at the current stance is not fetched; turning the amount up asks for it
+    work_id, part_id = produced(creator)
+    source = creator.flows.sources[0]
+    creator.assistant.stance = "subtle"
+    wait_for(creator, creator.sound_idea(work_id, part_id, {})["job"])
+    sounds = {e["name"]: e for e in creator.work(work_id)["work"]["sounds"]}
+    assert sounds["Garden"]["asset"]
+    assert sounds["Chair"]["asset"]
+    assert sounds["Teacup"]["asset"] is None
+    assert len(source.fetched) == 2
+    creator.update_work(work_id, {"settings": {"sound": "atmospheric"}})
+    events = creator.part(work_id, part_id)["part"]["soundscape"]["events"]
+    assert [e["why_not"] for e in events] == [None, "waiting", "stance"]
+    wait_for(creator, creator.find_sounds(work_id, {"part": part_id})["job"])
+    part = creator.part(work_id, part_id)["part"]
+    assert [e["plays"] for e in part["soundscape"]["events"]] == [True, True, False]
+    assert part["cut_current"]
+    # a cafe is not a ballroom: words every room tone shares do not make two recordings the same sound
+    library = creator.flows.library
+    asset = library.add(wav(ambience(seed=5)), "Interior sparse cafe room tone.wav", kind="ambience", found_for="cafe interior room tone")
+    assert library.find("ballroom room tone", "ambience") == []
+    assert library.find("quiet cafe ambience", "ambience")[0] == (1.0, asset)
 
 
 def test_a_part_without_sound_keeps_its_signature_and_its_path():

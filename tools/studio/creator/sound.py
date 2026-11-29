@@ -33,18 +33,20 @@ STANCES = ("off", "subtle", "atmospheric", "cinematic")
 # What a stance lets through: ambiences at all, events up to which tier, and how it shifts the two levels.
 STANCE = {
     "off": {"ambience": False, "tier": 0, "ambience_db": 0.0, "events_db": 0.0},
-    "subtle": {"ambience": True, "tier": 1, "ambience_db": -4.0, "events_db": -2.0},
+    "subtle": {"ambience": True, "tier": 1, "ambience_db": -3.0, "events_db": -2.0},
     "atmospheric": {"ambience": True, "tier": 2, "ambience_db": 0.0, "events_db": 0.0},
-    "cinematic": {"ambience": True, "tier": 3, "ambience_db": 2.0, "events_db": 1.5},
+    "cinematic": {"ambience": True, "tier": 3, "ambience_db": 3.0, "events_db": 1.5},
 }
 STANCE_WORDS = {"off": "Voices only", "subtle": "Subtle", "atmospheric": "Atmospheric", "cinematic": "Cinematic"}
 KINDS = ("ambience", "event")
 WHERE = ("before", "under", "after")
-LEVELS = {"quieter": -5.0, "normal": 0.0, "louder": 5.0}
-# Levels relative to the speech (its active level), like the music's. Not proven by listening yet: the first
-# productions were mixed with these and are what the owner's verdict will correct.
-DEFAULT_MIX = {"ambience_db": -22.0, "events_db": -8.0, "duck": True}
-UNDER_DB = -5.0             # an event under a voice sits lower than one heard in the clear
+LEVELS = {"quieter": -4.0, "normal": 0.0, "louder": 4.0}
+# Levels relative to the speech (its active level), like the music's. Not proven by listening: the first real mixes
+# (2026-11-29) had the places 31 dB under the voices - "subtle", "quieter" and a cautious default stacked - which
+# measures as inaudible; these are one step up and are what the owner's verdict will correct.
+DEFAULT_MIX = {"ambience_db": -20.0, "events_db": -7.0, "duck": True}
+UNDER_DB = -4.0             # an event under a voice sits lower than one heard in the clear
+EVENT_DEFAULT_S = 3.0       # how long an event is heard when nobody said (the director says it per sound: ``seconds``)
 AMBIENCE_SWELL_DB = 3.0     # how much an ambience rises where nobody speaks (music: 7)
 AMBIENCE_FADE_IN_S, AMBIENCE_FADE_OUT_S = 1.5, 2.5
 EVENT_MAX_S = 8.0           # longer sounds are faded out here
@@ -69,8 +71,9 @@ Think like a director, not like a sound library:
 What you plan:
 1. "stance": how much sound this part should have - "off" (voices only), "subtle" (the places, quietly, and only sounds the story needs),
    "atmospheric" (places and the sounds that add atmosphere), "cinematic" (a fully staged scene). "stance_why": one sentence.
-   Plan the full design in any case and give every item a "tier"; the stance decides how much of it is heard, and the author can change
-   it without asking you again.
+   Plan the full design in any case and give every item a "tier"; the stance decides how much of it is heard, and the author can turn
+   the amount up or down without asking you again. So when you recommend "subtle", still list the tier-2 and tier-3 sounds a fuller
+   staging of this text would use - only where the text really offers them; a text that offers none gets none.
 2. "ambiences": the part cut into consecutive stretches by place, time and weather. Each begins at a passage ("from") and lasts until the
    next begins. "sound": the sound of the place, or null where it should be dry - and "why" says what it does there or why there is
    nothing. One place, one ambience: when the place stays, the ambience stays; do not change it for mood alone. "lead_in_s": seconds the
@@ -87,11 +90,14 @@ What you plan:
    must sound the same in every chapter; never define a second entry for it. Define new ones with a "key". "name" in the language of the
    work ("Schlosskorridor", "Küchentür"). "description": one sentence on how it should sound in the style of this work. "query": two to
    five plain English words as a recordist would title the file in a sound library ("wooden door creak slow", "forest night crickets",
-   "footsteps gravel walking") - the thing and its material or place, no moods, no story words.
+   "footsteps gravel walking") - the thing and its material or place, no moods, no story words. For an event also "seconds": how long it
+   should be heard (0.2-8): a click 0.3, a knock 1, one ring of a telephone 2, a door opening and closing 3, a car driving off 6.
 6. "style": one or two sentences on the acoustic identity of the whole work (realistic and close, or stylised and storybook; dense or
    sparse) - only when SOUND STYLE says "not decided yet"; otherwise "".
 7. "idea": two or three sentences on the acoustic dramaturgy of this part: what the sound does over time, where it stops, how it works
-   with the music.
+   with the music. Only about what is heard beside the voices: you do not edit the text, cast or direct the voices here.
+8. "level" is "normal" unless there is a reason in the scene (a place heard from far away: "quieter"; a sound that must cut through:
+   "louder"). The stance already makes the whole design quieter or fuller.
 
 With music: where music plays, sound stays sparse and does not double what the music already does; where the music is silent on
 purpose, do not fill the gap by reflex.
@@ -106,7 +112,7 @@ Write "name", "description", "why", "idea", "style" and "stance_why" in the lang
 
 Return a JSON object:
 {"stance": "off" | "subtle" | "atmospheric" | "cinematic", "stance_why": "...", "idea": "...", "style": "...",
- "sounds": [{"key": "A", "id": "an existing id, or null", "kind": "ambience" | "event", "name": "...", "description": "...", "query": "...", "change": false}],
+ "sounds": [{"key": "A", "id": "an existing id, or null", "kind": "ambience" | "event", "name": "...", "description": "...", "query": "...", "seconds": 1.5, "change": false}],
  "ambiences": [{"id": "only when repeated", "from": "passage id", "sound": "key, id or null", "why": "...", "tier": 1 | 2, "level": "quieter" | "normal" | "louder", "lead_in_s": 0, "tail_s": 0}],
  "events": [{"id": "only when repeated", "at": "passage id", "where": "before" | "under" | "after", "sound": "key or id", "quote": "...", "why": "...", "tier": 1 | 2 | 3, "level": "quieter" | "normal" | "louder"}]}"""
 
@@ -143,6 +149,24 @@ def new_sound(sounds: list[dict], kind: str, name: str, description: str = "", q
     sound_id = next(f"fx{n:02d}" for n in range(1, 1000) if f"fx{n:02d}" not in taken)
     return {"id": sound_id, "kind": kind if kind in KINDS else "event", "name": _clip(name, 60) or "Sound", "description": _clip(description, 300),
             "query": _clip(query, 120), "asset": None, "asset_info": None, "level": "normal", "by": by}
+
+
+def event_window(info: dict, seconds: float | None) -> tuple[float, float, bool]:
+    """The stretch of a recording an event is played from: ``(start, length, cut)``. A recording is rarely as long as
+    the moment it is for - a telephone rings four times, somebody handles a thing for five seconds. It is played
+    from where its sound begins and stops at a natural gap near the wanted length (``parts``: the stretches of sound
+    in the file); only when there is no gap is it faded out (``cut``)."""
+    span = info.get("span") or [0.0, float(info.get("duration_s") or 0.0)]
+    parts = [p for p in info.get("parts") or [] if isinstance(p, list) and len(p) == 2] or [span]
+    start = float(parts[0][0])
+    limit = min(EVENT_MAX_S, float(seconds or EVENT_DEFAULT_S) * 1.6 + 0.3)
+    end = float(parts[0][1])
+    for part in parts[1:]:
+        if float(part[1]) - start > limit:
+            break
+        end = float(part[1])
+    cut = end - start > limit
+    return start, max(0.05, min(end - start, limit)), cut
 
 
 def stance_of(work: dict, soundscape: dict | None) -> str:
@@ -306,6 +330,8 @@ def from_assistant(reply: dict, work: dict, part: dict, note: str = "") -> dict:
         existing = by_id.get(str(raw.get("id") or "")) or by_name.get((kind, _norm_name(raw.get("name"))))
         if existing is None and len(sounds) < MAX_SOUNDS:
             existing = new_sound(sounds, kind, raw.get("name"), raw.get("description"), raw.get("query"), by="assistant")
+            if kind == "event" and raw.get("seconds") is not None:
+                existing["seconds"] = _number(raw.get("seconds"), 0.2, EVENT_MAX_S, EVENT_DEFAULT_S)
             sounds.append(existing)
             by_id[existing["id"]] = existing
             by_name[(kind, _norm_name(existing["name"]))] = existing
@@ -313,6 +339,8 @@ def from_assistant(reply: dict, work: dict, part: dict, note: str = "") -> dict:
             # the author asked for another character of this place or thing: a new recording is looked for
             existing["description"] = _clip(raw.get("description"), 300) or existing.get("description", "")
             existing["query"] = _clip(raw.get("query"), 120) or existing.get("query", "")
+            if kind == "event" and raw.get("seconds") is not None:
+                existing["seconds"] = _number(raw.get("seconds"), 0.2, EVENT_MAX_S, EVENT_DEFAULT_S)
             existing["asset"], existing["asset_info"] = None, None
             existing.pop("alternatives", None)
             existing.pop("locked", None)
@@ -401,10 +429,9 @@ def plan(work: dict, part: dict, available: set[str] | None = None) -> dict:
         if found is None:
             continue
         entry, info = found
-        span = info.get("span") or [0.0, float(info.get("duration_s") or 0.0)]
-        length = min(EVENT_MAX_S, max(0.05, float(span[1]) - float(span[0])))
+        begin, length, cut = event_window(info, entry.get("seconds"))
         out["events"].append({"id": event["id"], "at": event["at"], "where": event["where"], "sound": event["sound"], "name": entry.get("name"),
-                              "asset": entry["asset"], "from_s": round(float(span[0]), 3), "length_s": round(length, 3), "offset_ms": event["offset_ms"],
+                              "asset": entry["asset"], "from_s": round(begin, 3), "length_s": round(length, 3), "cut": cut, "offset_ms": event["offset_ms"],
                               "level_db": round(mix["events_db"] + rule["events_db"] + LEVELS.get(event.get("level") or "normal", 0.0)
                                                 + LEVELS.get(entry.get("level") or "normal", 0.0) + (UNDER_DB if event["where"] == "under" else 0.0), 1)})
     return out
@@ -419,6 +446,18 @@ def signature(work: dict, part: dict) -> list:
         return []
     return [[(b["sound"], b["asset"], b["from"], b["to"], b["lead_in_s"], b["tail_s"], b["level_db"], b["duck"], b["offset_s"], b["levels"]) for b in planned["beds"]],
             [(e["id"], e["asset"], e["at"], e["where"], e["from_s"], e["length_s"], e["offset_ms"], e["level_db"]) for e in planned["events"]]]
+
+
+def needed(work: dict, part: dict) -> set[str]:
+    """The sounds of the work this part would play at the current stance, whether they have a recording or not:
+    what a search has to find. A plan made for a fuller stance does not fetch what nobody will hear."""
+    sounds = palette(work)
+    scape = normalise(part.get("soundscape"), part, sounds)
+    rule = STANCE[stance_of(work, scape)]
+    if not rule["ambience"]:
+        return set()
+    out = {a["sound"] for a in scape["ambiences"] if a["sound"] and a.get("on") is not False}
+    return out | {e["sound"] for e in scape["events"] if e.get("on") is True or (e.get("on") is None and e["tier"] <= rule["tier"])}
 
 
 def _targets(planned: dict, part: dict) -> list[tuple[dict, str, str, str | None]]:
@@ -534,7 +573,7 @@ def placements(planned: dict, part: dict, cues: list[dict]) -> dict:
         start = max(0.0, start)
         events.append({"id": event["id"], "kind": "event", "sound": event["sound"], "name": event["name"], "asset": event["asset"],
                        "segment": event["at"], "where": event["where"], "start": round(start, 3), "end": round(start + length, 3),
-                       "from_s": event["from_s"], "length_s": length, "level_db": event["level_db"],
+                       "from_s": event["from_s"], "length_s": length, "level_db": event["level_db"], **({"cut": True} if event.get("cut") else {}),
                        **({"duck_at": round(duck_at, 3)} if duck_at is not None else {})})
     events.reverse()
     return {"beds": beds, "events": events}
@@ -570,8 +609,7 @@ def render(placed: dict, assets: dict[str, dict], load, duration_s: float, rate:
         fade_in = min(int(0.005 * rate), frames)
         if fade_in:
             envelope[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)
-        cut_short = begin + frames < len(source) - int(0.05 * rate)
-        fade_out = min(int((0.5 if cut_short else 0.08) * rate), frames)
+        fade_out = min(int((0.45 if event.get("cut") else 0.06) * rate), frames)  # stopped in mid-sound, or at a natural gap
         if fade_out:
             envelope[frames - fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
         if event.get("duck_at") is not None:

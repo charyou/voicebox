@@ -52,6 +52,10 @@ _STOP = {"the", "a", "an", "of", "on", "in", "at", "and", "with", "wav", "mp3", 
 _NOT_A_SOUND = {"music", "song", "remix", "beat", "melody", "synth", "loop120", "bpm", "voice", "vocal", "speech", "talking", "talk", "spoken",
                 "interview", "podcast", "singing", "rap"}
 _BED_WORDS = {"ambience", "ambiance", "ambient", "atmosphere", "atmos", "background", "soundscape", "field"}
+# words that describe a recording without saying what it is of: two files that share only these are not the same sound
+_GENERIC = _BED_WORDS | {"room", "tone", "roomtone", "interior", "exterior", "indoor", "outdoor", "inside", "outside", "quiet", "loud", "soft", "small", "large",
+                         "big", "single", "short", "long", "close", "distant", "far", "old", "new", "light", "heavy", "slow", "fast", "day", "night", "loop",
+                         "general", "medium", "low", "high", "one", "two", "int", "ext"}
 
 
 def tokens(text: Any) -> list[str]:
@@ -80,6 +84,7 @@ def measure(samples, rate: int, kind: str = "event") -> dict:
     peak = float(np.max(np.abs(mono))) if len(mono) else 0.0
     active = mx.active_db(mono, rate) if len(mono) else -60.0
     span = [0.0, round(duration, 3)]
+    parts: list[list[float]] = []
     if duration < 0.12:
         say("empty", "fail", "The file holds no sound.")
     elif active < -58.0 or peak < 0.003:
@@ -92,6 +97,14 @@ def measure(samples, rate: int, kind: str = "event") -> dict:
         loud = np.where(level > top - 40.0)[0]
         if loud.size:
             span = [round(max(0.0, int(loud[0]) * hop / rate - 0.01), 3), round(min(duration, (int(loud[-1]) + 1) * hop / rate + 0.08), 3)]
+            if kind == "event":
+                # the stretches of sound in the file: a telephone that rings four times is four parts. An event is
+                # played up to a gap near the length it is wanted for, not to the end of the file.
+                hear = np.where(level > top - 30.0)[0]
+                gap = max(1, int(0.2 / 0.02))
+                starts = [int(hear[0])] + [int(hear[k]) for k in range(1, len(hear)) if hear[k] - hear[k - 1] > gap]
+                ends = [int(hear[k - 1]) for k in range(1, len(hear)) if hear[k] - hear[k - 1] > gap] + [int(hear[-1])]
+                parts = [[round(max(0.0, a * hop / rate - 0.01), 3), round(min(duration, (b + 1) * hop / rate + 0.06), 3)] for a, b in zip(starts, ends, strict=True)][:16]
         flat = float(np.mean(np.abs(mono) >= 0.985))
         if flat > 0.02:
             say("clipped", "fail", "The recording is badly clipped.")
@@ -118,7 +131,7 @@ def measure(samples, rate: int, kind: str = "event") -> dict:
                     say("jumps", "warn", "Has loud moments that stand out of the background.")
     worst = "fail" if any(r["level"] == "fail" for r in reasons) else ("warn" if reasons else "ok")
     return {"duration_s": round(duration, 2), "active_db": round(active, 1), "peak": round(peak, 3), "span": span,
-            "checks": {"level": worst, "reasons": reasons}}
+            **({"parts": parts} if len(parts) > 1 else {}), "checks": {"level": worst, "reasons": reasons}}
 
 
 # ── sources ──────────────────────────────────────────────────────────────
@@ -198,17 +211,21 @@ class Openverse:
         return self._get(candidate["url"], timeout=60.0, limit=MAX_BYTES)
 
 
-def fit(candidate: dict, query: str, kind: str) -> float:
-    """How well a candidate's description and length fit what is looked for (higher is better). Metadata only:
-    nothing here has heard the sound."""
+def fit(candidate: dict, query: str, kind: str, seconds: float | None = None) -> float:
+    """How well a candidate's description and length fit what is looked for (higher is better). ``seconds``: how long
+    an event should be heard - a recording of about that length needs no cutting. Metadata only: nothing here has
+    heard the sound."""
     wanted = set(tokens(query))
     title, tags = set(tokens(candidate.get("title"))), {w for tag in candidate.get("tags") or [] for w in tokens(tag)}
     score = 2.0 * len(wanted & title) + 1.0 * len(wanted & (tags - title))
     score -= 3.0 * len(((title | tags) & _NOT_A_SOUND) - wanted)
-    seconds = float(candidate.get("duration_s") or 0.0)
+    seconds_wanted, seconds = seconds, float(candidate.get("duration_s") or 0.0)
     if kind == "ambience":
         score += 2.0 if 20 <= seconds <= 300 else (0.5 if 10 <= seconds < 20 or seconds > 300 else -3.0)
         score += 1.0 if (title | tags) & _BED_WORDS else 0.0
+    elif wanted_s := float(seconds_wanted or 0.0):
+        score += 2.5 if 0.5 * wanted_s <= seconds <= 2.5 * wanted_s else (1.0 if seconds <= 5 * wanted_s else (0.0 if seconds <= 12 else -2.5))
+        score -= 1.5 if (title | tags) & _BED_WORDS - wanted else 0.0
     else:
         score += 2.0 if 0.3 <= seconds <= 6 else (0.5 if seconds <= 12 else -2.5)
         score -= 1.5 if (title | tags) & _BED_WORDS - wanted else 0.0
@@ -217,8 +234,8 @@ def fit(candidate: dict, query: str, kind: str) -> float:
     return round(score, 2)
 
 
-def ranked(candidates: list[dict], query: str, kind: str) -> list[dict]:
-    return sorted(candidates, key=lambda c: -fit(c, query, kind))
+def ranked(candidates: list[dict], query: str, kind: str, seconds: float | None = None) -> list[dict]:
+    return sorted(candidates, key=lambda c: -fit(c, query, kind, seconds))
 
 
 CHOOSE_INSTRUCTIONS = """You choose sound effects for an audio production from the search results of a sound library. You cannot hear them: judge by
@@ -227,7 +244,8 @@ title, tags and length, the way a sound editor reads a result list.
 For every sound, order the candidates that fit from best to worst (at most four numbers). Leave out candidates that are something else
 (music, a voice, a different thing with a similar name, a compilation of many sounds, the wrong place or material). An ambience should be a
 continuous background of the place, long enough to run under a scene; an event should be one clear occurrence of the thing, short, without
-a busy background. If no candidate fits, return an empty list and better search words ("query": two to four English words as a recordist
+a busy background, and about as long as asked (a longer file is cut, which may miss the moment). A candidate marked "in the library" was
+used before: prefer it when it fits as well as the others. If no candidate fits, return an empty list and better search words ("query": two to four English words as a recordist
 would title the file).
 
 Return a JSON object: {"choices": [{"sound": "id", "order": [candidate numbers], "query": "only when nothing fits"}]}"""
@@ -236,9 +254,13 @@ Return a JSON object: {"choices": [{"sound": "id", "order": [candidate numbers],
 def choose_prompt(wanted: list[tuple[dict, list[dict]]], style: str = "") -> str:
     lines = [f"SOUND STYLE OF THE WORK: {style or '-'}", ""]
     for entry, candidates in wanted:
-        lines.append(f"SOUND {entry['id']} ({entry['kind']}): {entry.get('name')} - {entry.get('description') or '-'}")
+        wanted_s = f", heard for about {entry['seconds']:g} s" if entry.get("seconds") else ""
+        lines.append(f"SOUND {entry['id']} ({entry['kind']}{wanted_s}): {entry.get('name')} - {entry.get('description') or '-'}")
+        if not candidates:
+            lines.append(f"  (no results for the search words \"{entry.get('query')}\")")
         for number, candidate in enumerate(candidates, start=1):
-            lines.append(f"  {number} | {candidate.get('title')} | {candidate.get('duration_s', 0):.1f} s | tags: {', '.join(candidate.get('tags') or []) or '-'}")
+            lines.append(f"  {number} | {candidate.get('title')} | {float(candidate.get('duration_s') or 0):.1f} s | tags: {', '.join(candidate.get('tags') or []) or '-'}"
+                         f"{' | in the library' if candidate.get('asset') else ''}")
         lines.append("")
     return "\n".join(lines)
 
@@ -250,7 +272,9 @@ def brief(asset: dict) -> dict:
     """What a work keeps about an asset it uses: enough to place it, show it and credit it without the library."""
     source = asset.get("source") or {}
     return {"id": asset["id"], "title": asset.get("title"), "duration_s": asset.get("duration_s"), "span": asset.get("span"),
+            **({"parts": asset["parts"]} if asset.get("parts") else {}), "tags": asset.get("tags") or [],
             "active_db": asset.get("active_db"), "check": (asset.get("checks") or {}).get("level"),
+            "reasons": [r.get("detail") for r in (asset.get("checks") or {}).get("reasons") or []],
             "license": source.get("license"), "creator": source.get("creator"), "page": source.get("page"),
             "attribution": source.get("attribution"), "provider": source.get("provider")}
 
@@ -349,9 +373,11 @@ class Library:
             self._write(document)
             self.path(asset).unlink(missing_ok=True)
 
-    def find(self, query: str, kind: str, exclude: set[str] | None = None, limit: int = 4) -> list[dict]:
-        """Assets that were found or imported before and fit these words: looked at before anything is fetched."""
-        wanted = set(tokens(query))
+    def find(self, query: str, kind: str, exclude: set[str] | None = None, limit: int = 4) -> list[tuple[float, dict]]:
+        """Assets that were found or imported before and fit these words, with how well (1.0: every word that names
+        the thing is there): looked at before anything is fetched. Words every recording shares ("room tone",
+        "ambience", "quiet") do not make two sounds the same - a cafe is not a ballroom."""
+        wanted = set(tokens(query)) - _GENERIC
         if not wanted:
             return []
         scored = []
@@ -361,6 +387,6 @@ class Library:
                 continue
             words = set(tokens(asset.get("title"))) | {w for tag in asset.get("tags") or [] for w in tokens(tag)} | set(tokens(asset.get("found_for")))
             hit = len(wanted & words) / len(wanted)
-            if hit >= 0.6:
+            if hit >= 0.5:
                 scored.append((hit, asset))
-        return [asset for _hit, asset in sorted(scored, key=lambda pair: -pair[0])[:limit]]
+        return sorted(scored, key=lambda pair: -pair[0])[:limit]
