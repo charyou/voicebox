@@ -69,8 +69,14 @@ Think like a director, not like a sound library:
   shot"), for memories told in passing, or for what a voice performs itself (laughing, sighing, shouting, crying belong to the actor).
 
 What you plan:
-1. "stance": how much sound this part should have - "off" (voices only), "subtle" (the places, quietly, and only sounds the story needs),
-   "atmospheric" (places and the sounds that add atmosphere), "cinematic" (a fully staged scene). "stance_why": one sentence.
+1. "stance": how much sound this part should have. Decide it from what the text is, not from caution:
+   - "off" (voices only): factual and argumentative texts, essays, news, lessons, most conversational podcasts.
+   - "subtle" (the places, quietly, and only the sounds the story needs): prose that a narrator carries alone - an audiobook chapter,
+     a first-person account, spoken word, a literary text whose rhythm is its music.
+   - "atmospheric" (places and the sounds that add atmosphere): stories told with life - fairy tales, fables, children's stories,
+     adventure, mystery - and any part where places and weather are part of the telling.
+   - "cinematic" (a fully staged scene): audio plays and script scenes that are played rather than told, with action between the lines.
+   A telling of "lively" or "performed" leans one step fuller than "calm" or "natural". "stance_why": one sentence.
    Plan the full design in any case and give every item a "tier"; the stance decides how much of it is heard, and the author can turn
    the amount up or down without asking you again. So when you recommend "subtle", still list the tier-2 and tier-3 sounds a fuller
    staging of this text would use - only where the text really offers them; a text that offers none gets none.
@@ -103,7 +109,8 @@ With music: where music plays, sound stays sparse and does not double what the m
 purpose, do not fill the gap by reflex.
 
 When there is a CURRENT SOUND DESIGN and a note from the author: change what the note asks for and keep everything else - repeat
-unchanged items with their "id". "on": false silences one item, "on": true brings it back, "level" makes it quieter or louder. To change
+unchanged items with their "id". "on": false silences one item and "on": true brings a silenced one back (leave "on" out otherwise);
+"level" makes an item quieter or louder. To change
 what a place or thing sounds like, repeat its sound with "change": true and a new "description" and "query". If the note is about the
 music, answer in "music": {"level": "quieter" | "louder" | "same", "sections": [{"id": "section id", "music": true | false,
 "level": "quieter" | "normal" | "louder"}]}; otherwise leave "music" out.
@@ -341,6 +348,10 @@ def from_assistant(reply: dict, work: dict, part: dict, note: str = "") -> dict:
             existing["query"] = _clip(raw.get("query"), 120) or existing.get("query", "")
             if kind == "event" and raw.get("seconds") is not None:
                 existing["seconds"] = _number(raw.get("seconds"), 0.2, EVENT_MAX_S, EVENT_DEFAULT_S)
+            if existing.get("asset") and existing.get("asset_info"):
+                # another character means another recording: the one it had is not found again, but stays a click away
+                existing["was"] = {"asset": existing["asset"], **existing["asset_info"]}
+                existing["rejected"] = [*(existing.get("rejected") or []), existing["asset"]][-20:]
             existing["asset"], existing["asset_info"] = None, None
             existing.pop("alternatives", None)
             existing.pop("locked", None)
@@ -354,7 +365,9 @@ def from_assistant(reply: dict, work: dict, part: dict, note: str = "") -> dict:
     def carried(raw: dict) -> dict:
         """What the author set on an item stays unless the answer says otherwise."""
         before = current.get(str(raw.get("id") or "")) or {}
-        return {**raw, "on": raw["on"] if isinstance(raw.get("on"), bool) else before.get("on"),
+        # "on": false silences an item; "on": true only means something for an item that was silenced
+        switch = False if raw.get("on") is False else (True if raw.get("on") is True and before.get("on") is False else before.get("on"))
+        return {**raw, "on": switch,
                 "level": raw.get("level") if raw.get("level") in LEVELS else before.get("level"),
                 "offset_ms": raw.get("offset_ms", before.get("offset_ms"))}
 

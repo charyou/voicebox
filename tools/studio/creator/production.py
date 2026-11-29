@@ -1271,6 +1271,9 @@ class Flows:
                     entry["rejected"] = list(dict.fromkeys([*(entry.get("rejected") or []), *outcome["rejected"]]))[-20:]
                 if outcome.get("asset"):
                     alternatives = outcome.get("alternatives", [])
+                    was = entry.pop("was", None)
+                    if was and was.get("asset") != outcome["asset"]["id"]:
+                        alternatives = [was, *alternatives][:7]  # the recording it had before its character changed
                     if entry.get("asset") and entry["asset"] != outcome["asset"]["id"] and entry.get("asset_info"):
                         alternatives = [{"asset": entry["asset"], **entry["asset_info"]}, *alternatives][:7]  # the one it had stays a click away
                     entry["asset"], entry["asset_info"], entry["alternatives"] = outcome["asset"]["id"], sl.brief(outcome["asset"]), alternatives

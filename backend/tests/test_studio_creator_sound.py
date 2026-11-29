@@ -451,6 +451,48 @@ def test_an_event_is_as_long_as_its_moment_and_only_what_is_heard_is_looked_for(
     assert library.find("quiet cafe ambience", "ambience")[0] == (1.0, asset)
 
 
+def test_a_new_production_can_ask_for_sound_and_gets_it_in_its_first_mix(creator):
+    made = creator.create({"title": "Tea", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True, "sound": True})
+    wait_for(creator, made["job"])
+    part = creator.part(made["work_id"], made["part_id"])["part"]
+    assert len(part["cuts"]) == 1  # planned before the voices were recorded: one mix, and it has the sound
+    assert part["cut_current"]
+    assert part["mix_layers"] == {"music": False, "sound": True, "stance": "atmospheric"}
+    tasks = [task for task, _prompt in creator.assistant.calls]
+    assert tasks.index("sound") > tasks.index("cast")
+    # without the option a production is what it always was
+    plain = creator.create({"title": "Tea, plain", "text": FIXTURE.read_text(encoding="utf-8"), "auto": True})
+    wait_for(creator, plain["job"])
+    assert "soundscape" not in creator.part(plain["work_id"], plain["part_id"])["part"]
+    assert not creator.work(plain["work_id"])["work"].get("sounds")
+
+
+def test_another_character_for_a_sound_means_another_recording():
+    work = {"sounds": [{"id": "fx01", "kind": "ambience", "name": "River", "description": "A real river.", "query": "river gravel", "level": "normal",
+                        "asset": "a1", "asset_info": {"id": "a1", "title": "Stream 2", "duration_s": 50, "span": [0, 50], "active_db": -30}},
+                       {"id": "fx02", "kind": "event", "name": "Steps", "description": "", "query": "footsteps", "level": "normal", "asset": "a2",
+                        "asset_info": {"id": "a2", "title": "Steps", "duration_s": 2, "span": [0, 2], "active_db": -30}}]}
+    part = {"segments": [{"id": "s0001", "text": "The river ran."}, {"id": "s0002", "text": "She took three steps."}],
+            "soundscape": {"stance": "atmospheric", "ambiences": [{"id": "m01", "from": "s0001", "sound": "fx01"}],
+                           "events": [{"id": "e01", "at": "s0002", "where": "after", "sound": "fx02", "tier": 2, "on": None},
+                                      {"id": "e02", "at": "s0001", "where": "under", "sound": "fx02", "tier": 2, "on": False}]}}
+    reply = {"stance": "atmospheric", "sounds": [{"id": "fx01", "kind": "ambience", "name": "River", "description": "A storybook river.", "query": "gentle brook", "change": True}],
+             "ambiences": [{"id": "m01", "from": "s0001", "sound": "fx01"}],
+             "events": [{"id": "e01", "at": "s0002", "where": "after", "sound": "fx02", "tier": 2, "on": True, "level": "louder"},
+                        {"id": "e02", "at": "s0001", "where": "under", "sound": "fx02", "tier": 2, "on": True}]}
+    result = sd.from_assistant(reply, work, part, note="More like a fairy tale, and the steps stronger.")
+    river = next(e for e in result["sounds"] if e["id"] == "fx01")
+    assert result["changed"] == ["fx01"]
+    assert river["asset"] is None
+    assert river["query"] == "gentle brook"
+    assert river["rejected"] == ["a1"]       # the search will not hand the same recording back
+    assert river["was"]["asset"] == "a1"     # and it stays among the alternatives
+    events = {e["id"]: e for e in result["soundscape"]["events"]}
+    assert (events["e01"]["on"], events["e01"]["level"]) == (None, "louder")  # repeated with "on": it still follows the amount of sound
+    assert events["e02"]["on"] is True       # it was silenced: "on" brings it back
+    assert next(e for e in result["sounds"] if e["id"] == "fx02")["asset"] == "a2"  # a sound the note did not touch keeps its recording
+
+
 def test_a_part_without_sound_keeps_its_signature_and_its_path():
     work = {"id": "w", "settings": {}, "characters": [{"id": "narrator", "voice": {"profile_id": "v", "kind": "cloned"}}], "sounds": []}
     part = {"id": "p", "segments": [{"id": "s0001", "text": "One.", "role": "narration", "speaker": "narrator", "pick": "t1", "takes": []}], "scenes": []}
