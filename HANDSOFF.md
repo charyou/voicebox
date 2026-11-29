@@ -15,6 +15,15 @@ the ranked next audio capabilities: `docs/harvest/2026-11-29-dialogue-played.md`
 | The director sees asked and heard pauses for a timing note | `Creator.heard_timing`, `director.revise_prompt(heard=…)` | implemented · tested against fakes · **not run with the real assistant** |
 | Classic path | default, same code path; today's classic mix is bit-identical to the one made before the change | verified on real audio and by test |
 
+**North-Star harvest (same day, nothing implemented or rendered):**
+`docs/harvest/2026-11-29-north-star-audio-product-service.md` — eight theses on audio (the take is not the line, a
+director that reads a performance, room before ensemble), the Creator (the open verdict loop, editing the result)
+and Voicebox as a production service for agents (the work as session, a timeline contract, a three-tool first
+slice), each marked as independent of or waiting for the owner's verdict on `dialogue-played`. New finding
+L-2026-11-68: the screen's level does not predict the stored verdicts; the word check uses the work's language.
+**The owner has not rated `dialogue-played`** (said again on 2026-11-29): no default, ranking or follow-up
+experiment may assume a result.
+
 **What the owner can do now (about 10 minutes, and it decides the default):** Studio → Research → Listening Lab →
 *Dialoge, die gespielt klingen: neues Timing und echte Unterbrechungen* (`dialogue-played`): seven blind A/B trials
 (the quarrel, timing alone on the same takes, the interruption method, how long the interrupted voice runs on, the

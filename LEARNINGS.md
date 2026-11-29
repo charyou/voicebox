@@ -2181,6 +2181,22 @@ the voice that cuts in.
 
 **Status.** implemented · technically tested · produced on ROCm through the product path · **not listened**.
 
+## L-2026-11-68 · Stored listening verdicts against the screen: every heard take the screen had failed was judged good; the word check uses the work's language
+
+**Evidence** (owner's store read only, 2026-11-29; works without copies; n = 50 verdicts, one listener):
+good 43, again 5, wrong 2. By the screen's level: failed → good 17 of 17; warned → good 19, again 3, wrong 1;
+passed → good 7, again 2, wrong 1. Reasons on the 17 failed-and-good takes: `words` 15, `added_sound` 7 — all in
+*PlanetB*, a German work whose lines are English: the word check transcribes in the work's language. Of about 35
+heard takes with a word doubt, 2 were sent back. Over all 1,762 takes: 121 automatic retakes (7 %); failing
+reasons `words` 89, `added_sound` 43, `render` 22, `extra_words` 3. Takes of the same text and voice differ in
+length by 20 % in the median (quartiles 8 % and 37 %, n = 89 passages with two or more takes).
+
+**Reading.** In this sample the screen's level does not predict the ear in either direction; a known cause is
+the language of the word check. **Limits:** small, one work carries the failures, and the listening queue shows
+doubted takes first, so takes the screen passed and the owner would reject are under-counted (3 of 10 heard).
+
+**Status.** measured (counts) · no change made. Consequences and tests: `docs/harvest/2026-11-29-north-star-audio-product-service.md`, thesis C1.
+
 ## How to maintain this document
 
 - **Purpose:** findings that should change future decisions, including what
