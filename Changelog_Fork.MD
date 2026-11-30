@@ -50,7 +50,7 @@ No rendering in this session; no video of a natural cut; no MCP tool for the tem
 `app/src/studio/{CreatorPage.tsx,creator.ts}`, `app/tests/creator-contracts.test.mjs`,
 `backend/tests/test_studio_creator.py`, `backend/benchmarks/dialogue_natural_lab.py`,
 `docs/adr/0017-creator-natural-timing.md`, `docs/harvest/2026-11-30-natural-timing.md`,
-`docs/creator/export-format.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `AGENTS.md` =
+`docs/harvest/2026-11-30-natural-timing-knowledge-and-opportunities.md`, `docs/creator/export-format.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `AGENTS.md` =
 `CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`.
 
 ## Session 31 — 2026-11-29 — Creator sound direction: places, sounds and silence as a layer of the mix

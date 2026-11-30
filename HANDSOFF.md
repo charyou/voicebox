@@ -3,7 +3,9 @@
 ## Current state — Session 32 (2026-11-30): natural timing — one montage for narration, conversation and quarrel (default for new works, not listened)
 
 **Read this block first.** Decision: `docs/adr/0017-creator-natural-timing.md`; evidence: L-2026-11-70; what the
-session taught and what is open: `docs/harvest/2026-11-30-natural-timing.md`; reference: `tools/studio/CREATOR.md`
+session taught and what is open: `docs/harvest/2026-11-30-natural-timing.md`; what was noticed on the way, my own
+decisions challenged, defects found in passing and what the work opens:
+`docs/harvest/2026-11-30-natural-timing-knowledge-and-opportunities.md`; reference: `tools/studio/CREATOR.md`
 (section *Natural timing*). Branch `feature/creator-natural-timing` (from `feature/creator-sound-direction` at
 `26b4342`; nothing pushed).
 
@@ -109,6 +111,17 @@ MCP, the director with the real assistant.
   up to about 150 ms.
 - `classic` and `natural` now both exist; every change to the montage has to keep classic bit-identical until it
   is removed (a test holds numbers made by the old code).
+- Known and not fixed (second harvest, section 2.2): a part with music or sound whose newest mix folder is missing
+  cannot be opened (`Creator.part` does not catch the `CreatorError` of `load_cut`); an ordinary turn can come out
+  longer than a held moment (901 ms against 820 ms in a relaxed exchange after a long, quiet, slowly spoken line);
+  **whoever changes a number of the natural table must raise the generation in `document.cut_signature`**
+  (`("timing", "natural", 1)`), or existing natural mixes stay marked current.
+- The director's new rules also apply when a *classic* work is interpreted again: fewer latches there means
+  ordinary turns where there were quick ones, and tempo marks the classic mix ignores.
+- How to read the verdict: the passage for the trial against played was chosen where played collides most; and if
+  the whole quarrel scene goes to classic again while *Castle Victoria* goes to natural, that points to a style of
+  its own (staged: quick and clean, no overlap), not to a wrong number (second harvest, section 3.1). A lost trial
+  is attributed with mix-only ablation arms before any number is changed (section 3.2).
 
 **Exact next action:** the owner restarts Studio and listens to `dialogue-natural`. After the verdict: apply the
 decision rule above. Independently, as soon as the assistant answers again:
