@@ -1,8 +1,121 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 31 (2026-11-29): Creator sound direction — places, sounds and silence as a layer of the mix (beta, not listened)
+## Current state — Session 32 (2026-11-30): natural timing — one montage for narration, conversation and quarrel (default for new works, not listened)
 
-**Read this block first.** Decision: `docs/adr/0016-creator-sound-direction.md`; theses, what the real runs taught
+**Read this block first.** Decision: `docs/adr/0017-creator-natural-timing.md`; evidence: L-2026-11-70; what the
+session taught and what is open: `docs/harvest/2026-11-30-natural-timing.md`; reference: `tools/studio/CREATOR.md`
+(section *Natural timing*). Branch `feature/creator-natural-timing` (from `feature/creator-sound-direction` at
+`26b4342`; nothing pushed).
+
+| Item | State | Label |
+|---|---|---|
+| Diagnosis: `played` left 174 ms of silence at a turn (classic 365), latches overlapped (−38 ms), 52 of 136 turns started while the line before was still heard; the aligned word edge lies about 90 ms inside the audible voice; `latch` on 44 % of the turns, one tempo for 442 passages | `backend/benchmarks/dialogue_natural_lab.py` on nine real parts (copies), silence measured in the takes | measured |
+| Natural timing: acoustic anchors, one table in heard ms, a turn that reads its context, a latch relative to its exchange, beats / recovering / run-on as before, `pause_why` per cue | `mix.assemble(timing="natural")`, `mix.natural_pause`, `mix.speech_span` | implemented · tested · measured on nine parts (0 unasked collisions; turns near the classic medians; the quarrel within about ±50 ms of the played mix the owner chose) · **not listened** |
+| Tempo of an exchange can change inside a scene | director `"p"`, `segment.tempo`, note `tempo`, inspector *Tempo from here*, script chip | implemented · tested · UI used on a copy · **not run with the real assistant** |
+| Director contract: the mix times ordinary turns; a latch is an exception outside quarrels | `director._LINE_RULES`, `_UNDERSTAND_RULES`, `REVISE_INSTRUCTIONS` | implemented · tested against fakes · **not run with the real assistant** (its usage limit was reached, twice) |
+| New works are natural; a work without the setting stays classic until switched; `played` is read as natural | `store.NEW_WORK_DIALOGUE`, `doc.dialogue_timing`, *Cast & world* → *Timing* | implemented · tested · product path run on a copy (mix with music, exports, undo) |
+| Classic montage | unchanged, bit-identical to the code before on all nine parts (26.7 M samples for the longest) | verified on real audio and by test |
+| Listening experiment `dialogue-natural` (7 blind A/B trials, 1 rating; the same takes in every version) | `backend/tests/results/expressive/natural-20261130/` | built · loads in the Lab · **not listened** |
+
+**What the owner can do now (about 15 minutes, and it decides the default):** restart Studio first
+(`start-studio.bat`; see *Working context*). Research → Listening Lab → *Natürliches Timing: ein Mix für Erzählung,
+Gespräch und Streit* (`dialogue-natural`). The first two trials matter most: the same conversation from *Castle
+Victoria* against classic and against played. To use it on a real production: *Castle Victoria (copy)* shows
+*Update the mix* (it was `played`; the new mix is natural, with its music, in seconds); any other earlier work:
+*Cast & world* → *Timing* → *Natural* → *Update the mix*; *Classic* or ↶ brings the earlier timing back. New works
+are natural without doing anything.
+
+**Decision rule written into the experiment:** natural wins the *Castle Victoria* trials against played clearly
+and is the same or better against classic, and the quarrel and the calm scene are the same or better than played
+→ it stays the default, existing works are switched by hand, classic is removed after a transition. It loses to
+classic in ordinary passages → `store.NEW_WORK_DIALOGUE` back to `classic`, the table corrected from the notes.
+It loses only the quarrel → tighten `heated` and the latch.
+
+**Facts and corrected assumptions.**
+- L-2026-11-67 read the classic mix as "a latch heard after 273 ms (121–1001)". That was from word to word; the
+  silence is 158 ms (130–189). Classic was steadier than assumed, and part of its room was the right amount.
+- The played mix's "heard = asked" was verified against the word times it was built from. Timing is now measured
+  as silence in the takes, by code that does not share the montage's detector.
+- The director was again not the weak layer in what it understood, but in what it was told to mark: its rules
+  asked for a latch on "eager answers", and a scene was its only unit of tempo.
+- No aligner is needed to time a mix. Word times remain necessary only to cut inside a line (run-on takes) and
+  for exports with words.
+
+**What the changes mean for existing productions.**
+- Nothing changes by itself: no migration, no mix replaced, no take rendered. Existing cuts are immutable.
+- A classic work stays classic, its mix stays current. Switching (*Timing* → *Natural*) is one undoable step and
+  one new mix from the same takes; a draft mix nobody exported or versioned is replaced as always (ADR-0014).
+- A `played` work (*Castle Victoria (copy)*, and the two test works) is read as natural: *Update the mix*.
+- Earlier director decisions are kept and read by the new table: a latch becomes a prompt answer (about 125 ms in
+  ordinary conversation, about 55 ms in a heated scene) instead of 158 ms (classic) or an overlap (played); a
+  scene tempo scales turns more gently (brisk ×0.85 instead of ×0.7); beats and interruptions are as in played.
+- Pauses set by hand (`gap_ms`, five in the whole store) and `entry_ms` now mean heard silence: about 130 ms less
+  than the same number gave in a classic mix.
+- Interrupted lines of a work switched to natural are recorded again in full flow at the next *Produce* (needs the
+  assistant and a server with word alignment); until then they are mixed as broken off, as before.
+- Tempo changes inside a scene and the more sparing latches come only with *Interpret again* (takes are kept where
+  the direction stays the same) or by hand.
+
+**Working context.**
+- **The owner's Studio (port 7860, started 10:51) and backend (17493) were running during the whole session.**
+  UI edits in this checkout reached his open Studio through Vite as they were made; his companion kept the Python
+  it had loaded. Mixed states are possible until he restarts (for example: the *Timing* select shows *Natural* for
+  a played work while an old companion would ignore a switch to it). No Creator job ran in his store today. His
+  backend was used for health checks only (a dev Studio on port 7863 on the scratch store reused it and was
+  stopped; the backend was verified alive afterwards). Nothing was rendered. `netstat | grep LISTENING` does not
+  work on this German Windows; use `Get-NetTCPConnection`.
+- Scratch stores (ignored, takes hard-linked to the owner's files, documents copied, no cuts):
+  `data/studio-creator-natural` (eight works; one natural mix of *Castle Victoria (copy)* and one of
+  *Dialogstudie* were made in it through the product path) and `data/studio-creator-natural-director` (six works
+  for the director check; untouched because the assistant refused). Both can be deleted once the experiment is
+  answered and the director check has run.
+- Run folder `backend/tests/results/expressive/natural-20261130/` (ignored; `mix/` whole pieces three ways,
+  `wav/` the excerpts, `measured.json`, `measured.txt`, `experiment.json`; about 400 MB).
+- The owner's store `data/studio-creator` was read (a survey, two cut sheets and the takes of *Castle Victoria*,
+  eight works copied), never written. Sent to the assistant: nothing reached it (four interpret calls were
+  refused with "usage limit for connected apps is reached"). **No backup was run** (no migration; new fields are
+  additive: `settings.dialogue = "natural"`, `segment.tempo`, cue fields `pause_why`).
+- `.claude/launch.json` is local (excluded) and points at this session's scratch launcher.
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_creator_sound.py backend\tests\test_studio_api.py backend\tests\test_alignment.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator.py backend\benchmarks\dialogue_natural_lab.py
+cd app; npm run typecheck; npm run test:studio-contracts
+backend\venv\Scripts\python.exe -m backend.benchmarks.dialogue_natural_lab mix data\studio-creator-natural backend\tests\results\expressive\natural-20261130
+backend\venv\Scripts\python.exe -m backend.benchmarks.dialogue_natural_lab measure backend\tests\results\expressive\natural-20261130
+backend\venv\Scripts\python.exe -m backend.benchmarks.dialogue_natural_lab experiment backend\tests\results\expressive\natural-20261130
+```
+
+Results: 126 Studio tests passed (test_studio_creator 70, test_studio_creator_sound 11, the rest unchanged); Ruff
+clean; typecheck clean; 55 contract tests passed. Browser (dev Studio on the copy): *Update the mix* on a played
+work, the *Timing* select, *Tempo from here* with its chip and the mix going out of date. Not run: the broad
+backend suite (no server code changed), any rendering (a new production from scratch in natural timing ran only
+against fakes), a video of a natural cut, sound events in a natural mix (the scratch store has no sound library),
+MCP, the director with the real assistant.
+
+**Risks.**
+- Nothing was heard. The table reproduces verdicts given on other mixes; every context factor (line length, short
+  reply, loud line, how fast a line was spoken) is a bounded guess. A natural mix can be wrong in ways the silence
+  measure cannot show.
+- New works are natural from now on, before the owner has judged it. One constant reverts it
+  (`store.NEW_WORK_DIALOGUE`); a work goes back with *Timing* → *Classic* and a new mix.
+- The director's new rules are untested with the real assistant: it may set too few latches in a quarrel, or
+  scatter tempo marks. The montage bounds the damage (a latch is never a collision, a turn never under 120 ms).
+- The speech anchor is an energy measure: a soft reverberant tail or a breath around −30 dB can move an edge by
+  up to about 150 ms.
+- `classic` and `natural` now both exist; every change to the montage has to keep classic bit-identical until it
+  is removed (a test holds numbers made by the old code).
+
+**Exact next action:** the owner restarts Studio and listens to `dialogue-natural`. After the verdict: apply the
+decision rule above. Independently, as soon as the assistant answers again:
+`backend\venv\Scripts\python.exe -m backend.benchmarks.dialogue_natural_lab director data\studio-creator-natural-director dialogstudie p001 balkon-kontrolle p001 alice-s-adventures-in-wonderland p002 castle-victoria-copy p001`
+and read what it decided about latches and tempo marks (text only; nothing is rendered).
+
+## Earlier — Session 31 (2026-11-29): Creator sound direction — places, sounds and silence as a layer of the mix (beta, not listened)
+
+Decision: `docs/adr/0016-creator-sound-direction.md`; theses, what the real runs taught
 and what is open: `docs/harvest/2026-11-29-creator-sound-direction.md`; numbers: L-2026-11-69; reference:
 `tools/studio/CREATOR.md` (section *Sound*). Branch `feature/creator-sound-direction` (from
 `feature/creator-expressive-engine` at `c3353ed`; nothing pushed).

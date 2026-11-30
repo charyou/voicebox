@@ -310,11 +310,17 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   words it comes from; a recording is stored once for all works with its origin and licence, and a licence that
   asks for a credit carries it into the cue sheet and the exports. No check claims that a recording fits a scene:
   that is the author's ear. Sources that cost money per call are never called without the owner's approval.
-- Played dialogue (ADR-0015) is experimental and opt-in per work: the classic mix must stay bit-identical for the same
-  takes; words a model wrote so that an interrupted line can be performed in full flow are never text of the work -
-  not shown, not exported as words, never heard past `mix.RUNON_MAX_S` after the written words, in any mix or
-  audition. Word alignment runs when something needs words (a played mix, a run-on take, an export with words),
-  is cached per take, and is never repeated for a mix change.
+- Timing (ADR-0017, natural timing; not confirmed by ear yet): a pause is the silence that is heard, found in the takes
+  themselves - a mix never needs the aligner or a server - and every pause can say why it is as long as it is. What
+  belongs to a scene or a character (the tempo of an exchange, a held moment, firing back or collecting oneself) is a
+  direction, never a constant of the montage; the montage carries ordinary turns without one. A work keeps the timing
+  it was mixed with until its author switches, a change of the montage shows as a mix that is out of date and never
+  changes one silently, and the classic montage stays bit-identical for the same takes while it exists. Timing claims
+  are made in heard silence, measured independently of what a mix says about itself, and are not a listening verdict.
+- Interruptions in full flow (ADR-0015): words a model wrote so that an interrupted line can be performed in full
+  flow are never text of the work - not shown, not exported as words, never heard past `mix.RUNON_MAX_S` after the
+  written words, in any mix or audition. Word alignment runs when something needs words (a run-on take, an export
+  with words), is cached per take, and is never repeated for a mix change.
 - Forced frames (`expression` on a batch row, ADR-0010) are experimental and opt-in per row: a batch without
   one must take the unchanged path, hooks never outlive a batch, no checkpoint is modified. In the Creator an
   expressive take always says how it was made, is always marked for the ear, and falls back to directed speech
@@ -345,7 +351,7 @@ UX, persistence, supervision or its HTTP contracts also read
 | `ROADMAP.md` / `ROADMAP-STATUS.md` | ROCm research plan / phase evidence |
 | `tools/studio/HANDOFF.md` | Studio product reasoning and failure lessons |
 | `tools/studio/LAB.md` | Voice Lab / Listening Lab files, schemas, agent access |
-| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, sound direction, played dialogue, limits; export schema in `docs/creator/export-format.md`; versions and undo in `docs/creator/versions.md` |
+| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, sound direction, natural timing, limits; export schema in `docs/creator/export-format.md`; versions and undo in `docs/creator/versions.md` |
 | `docs/harvest/` | dated session harvests: pitfalls, opportunities, retrospectives (immutable; items graduate to `HANDSOFF.md`/ADRs) |
 | `docs/research/` | research work orders for the owner and `model-artifacts.json`, the manifest that pins checkpoints, the Hybrid recipe and learned artefacts (ADR-0008) |
 | `CHANGELOG.md` | generated release notes; edit only `[Unreleased]` |

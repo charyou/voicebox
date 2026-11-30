@@ -2181,6 +2181,8 @@ the voice that cuts in.
 
 **Status.** implemented · technically tested · produced on ROCm through the product path · **heard by the owner
 once (2026-11-29, below): promising, not ready as a default**.
+*2026-11-30:* superseded as a montage by natural timing (ADR-0017, L-2026-11-70): the pauses "heard" in this entry are
+from word to word; the silence a listener gets is about 90 ms shorter.
 
 **Heard, 2026-11-29** (`dialogue-played`, 7 blind A/B trials and one rating, one listener, one scene and one control;
 overall verdict *promising*: "im Kern sehr gut und eine deutliche Weiterentwicklung"):
@@ -2305,6 +2307,65 @@ is the right one, and whether these levels are "a room" or "nothing", is unheard
 
 **Status.** implemented · technically tested · measured (levels, durations) · **not listened**. Listening:
 `sound-direction` (9 trials). Decision: ADR-0016.
+
+## L-2026-11-70 · Played dialogue was exact on a measure nobody hears: 174 ms of silence at a turn, 38 % of the turns overlapping; classic was steadier than it looked
+
+**Question.** Why does `played` sound rushed and mechanical in ordinary audiobook passages (owner, 2026-11-30),
+when it asks for the pauses the classic mix asked for and was preferred in a constructed quarrel?
+
+**Method.** Nine parts of real productions (copies; the owner's store read only), their picked takes mixed three
+ways, voices only: `classic` (today's code, bit-identical to the code before on all nine: 26,691,914 samples for
+the longest), `played` (the montage of commit `26b4342` with the word cache it used) and `natural` (ADR-0017).
+The silence between two lines is measured in the takes themselves — first and last audio within 30 dB of the
+take's loud level, 5 ms frames — and mapped to the mix; it is not read from what a mix says about itself.
+`backend/benchmarks/dialogue_natural_lab.py` (`mix`, `measure`, `detail`).
+
+**Evidence.**
+
+- *Castle Victoria (copy)*, 452 takes, 136 turns between characters (60 of them `latch`), one scene of 442
+  passages marked brisk:
+
+  | silence, median (quartiles) | classic | played | natural |
+  |---|---|---|---|
+  | ordinary turn (n = 76) | 365 (325–390) | 174 (71–246; min −877) | 374 (336–398) |
+  | latch (n = 60) | 158 (130–189) | −38 (−113–25; min −785) | 124 (115–138) |
+  | around narration (n = 277) | 695 (655–725; max 1420) | 695 | 680 (654–712; max 781) |
+  | lines starting while another is still heard, not asked for | 0 | 52 | 0 |
+  | length of the piece | 1112 s | 1081 s | 1105 s |
+
+  In `played`, 82 of 136 turns left under 100 ms of silence; three turns started 0.7–0.9 s before the line before
+  them was over. From word to word 80, 264 and 324 ms cover 82 % of its turns.
+- The aligned word boundary against the audio (442 takes with a sure word): the voice is still audible 61 ms after
+  the end of the last sure word (median; quartiles 31 and 97; over 250 ms in 15 takes, over 400 ms in 4) and
+  audible 31 ms before the start of the first (quartiles 6 and 65). The last word is unsure in 18 of 452 takes,
+  the first in 15: the played mix then timed from another word.
+- L-2026-11-67 read the classic mix as "latch asked 40 ms, heard 273 ms (121–1001)" from word to word. The same
+  latches leave 158 ms of silence (130–189): two thirds of that spread was the aligner's, not the mix's.
+- Works never mixed otherwise (no tempo, no entries), silence at a turn, classic / played / natural: *Rotkäppchen*
+  398 / 308 / 466, *Die Frau …* 402 / 312 / 454, *Mad Tea-Party* 515 / 451 / 464, *The Bill* 570 / 496 / 467 ms.
+  Played is 60–90 ms tighter than classic there and collides nowhere: the regression is carried by `latch` and by
+  quick tempos, that is, by productions interpreted since 2026-11-26.
+- The quarrel the owner chose (*Der Umzug*, the repaired played mix with Jäger collecting himself), line by line,
+  played → natural: latches 94, 74, 89, −53, −33 → 50, 47, 53, 50, 51 ms; heated turns 200, 123 → 163, 151; quiet
+  lines inside the quarrel 324, 319, 373, 293 → 354, 335, 332, 380; the beat after "Nein." 412 → 420; held moments
+  594 (set to 700 by hand), 853 → 700, 820; interruptions −311…−342 → −300. Calm control: turns 589, 339 → 601, 472;
+  beats 872, 827 → 820, 820.
+- Director (interpretations of 2026-11-26 to 29, old rules): `latch` on 60 of 136 turns in *Castle Victoria*, 5 of
+  9 in *Nicht stumm*, 5 of 14 in the quarrel; no `beat` in parts interpreted before 2026-11-29.
+
+**Reading.** Three causes in three layers (ADR-0017): the anchor (a word's aligned edge is not the edge of the
+voice), the numbers (the classic table minus the takes' edges, made identical), and a director vocabulary written
+for a montage that softened it (a latch on almost every second turn, one tempo for 442 passages). The played mix
+did what it was asked; nobody had measured what a listener gets. Classic's "randomness" was mostly an artefact of
+measuring it with the aligner.
+
+**Limits.** One long production carries the main table; the other eight are short. "Silence" is an energy
+measure: a breath under the threshold counts as silence, a reverberant tail around it moves an edge by up to
+about 150 ms (two detectors disagreed by 80–125 ms on such takes). None of this says what sounds good: the
+natural table is fitted to verdicts given on other mixes, not heard itself.
+
+**Status.** measured (silence, collisions) · natural timing implemented and technically tested · **not
+listened** (`dialogue-natural`, 7 A/B trials and a rating) · director rules **not run with the real assistant**.
 
 ## How to maintain this document
 

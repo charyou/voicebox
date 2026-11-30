@@ -6,6 +6,52 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 32 — 2026-11-30 — Creator: natural timing (one montage, heard pauses, a table that reads its context)
+
+Branch `feature/creator-natural-timing` (from `feature/creator-sound-direction`). Studio companion + UI + one
+research builder; no server, engine or checkpoint change. Decision: ADR-0017 (supersedes ADR-0015, decisions 1 and
+2). Findings: L-2026-11-70. Harvest: `docs/harvest/2026-11-30-natural-timing.md`.
+
+### Changes
+
+- **Diagnosis on real productions** (`backend/benchmarks/dialogue_natural_lab.py`): nine parts mixed three ways
+  from the same takes, the silence between lines measured in the takes themselves. The played mix left 174 ms at
+  a turn (classic 365 ms), its latches overlapped, 52 of 136 turns started while the line before was still heard.
+- **Natural timing** (`creator/mix.py`): every line placed by its heard speech (`speech_span`, no aligner), one
+  table in heard milliseconds for all transitions, a turn shaped by its context (`natural_pause`: tempo of the
+  exchange, the line before, a short reply, register, how fast the lines were spoken), a latch relative to its
+  exchange, beats, recovering and run-on interruptions as in played; cues carry `heard_gap_ms` and `pause_why`.
+- **Removed:** the experimental played montage and the alignment of takes before a mix; `played` is read as
+  `natural`. **Kept:** the classic montage per work as the earlier way, bit-identical.
+- **Default:** new works are created with natural timing; a work without the setting stays classic until its
+  author switches (*Cast & world* → *Timing*); the mix signature carries a generation number for the montage.
+- **Director:** told what the mix does by itself; a latch is an exception outside quarrels and banter; the tempo
+  of an exchange can change inside a scene (`"p"` → `segment.tempo`, also by note and in the inspector).
+- UI: *Timing* select (Natural / Classic), *Tempo from here* in the inspector, a chip in the script.
+- Listening experiment `dialogue-natural` (7 A/B trials and a rating).
+
+### Validation
+
+Studio suites 126 passed (test_studio_creator 70, of which 18 are the timing tests, rewritten for natural timing);
+Ruff clean; typecheck clean; 55 contract tests passed. Real material: nine parts of real productions on copies —
+no unasked collision in a natural mix (played: 55), turns in ordinary conversation near the classic medians, the
+quarrel the owner chose reproduced within about ±50 ms per line; classic bit-identical to the code before on all
+nine. Product path on a copy: a natural mix of an 18-minute part with music, exports with words, the UI.
+
+### Not done
+
+Not listened to. The director's new rules were not run with the real assistant (its usage limit was reached).
+No rendering in this session; no video of a natural cut; no MCP tool for the tempo mark.
+
+### Files
+
+`tools/studio/creator/{mix,production,document,director,service,store,history,exports}.py`,
+`app/src/studio/{CreatorPage.tsx,creator.ts}`, `app/tests/creator-contracts.test.mjs`,
+`backend/tests/test_studio_creator.py`, `backend/benchmarks/dialogue_natural_lab.py`,
+`docs/adr/0017-creator-natural-timing.md`, `docs/harvest/2026-11-30-natural-timing.md`,
+`docs/creator/export-format.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `AGENTS.md` =
+`CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`.
+
 ## Session 31 — 2026-11-29 — Creator sound direction: places, sounds and silence as a layer of the mix
 
 Branch `feature/creator-sound-direction` (from `feature/creator-expressive-engine`). Studio companion + UI + one
@@ -110,40 +156,17 @@ checkpoint change. Decision: ADR-0015. Findings: L-2026-11-67. Harvest: `docs/ha
 
 ## Session 29 — 2026-11-27 — Creator history: versions, undo, selective restore, duplicate and delete
 
-Branch `feature/creator-expressive-engine`. Studio companion + UI only; no server, engine or checkpoint change.
-Decision: ADR-0014. Reference: `docs/creator/versions.md`, `tools/studio/CREATOR.md`. Findings: L-2026-11-66.
+Versions of a whole work as content-addressed JSON states (never audio copies), restore by aspect with merged
+takes, undo/redo of logical steps across restarts, draft mixes replaced instead of accumulated, duplicate and
+delete for works, episodes and exports (ADR-0014, L-2026-11-66; reference `docs/creator/versions.md`).
 
-### Changes
+### Files
 
-- **Versions** of a whole work as content-addressed gzipped JSON (`works/<w>/history/`): save, name, pin, restore,
-  delete; safety points before risky jobs, restores, episode removal and the first edit of a session; an export
-  keeps the state of its mix (`cut.json` records `state`). Deleting a version frees nothing by itself.
-- **Restore by aspect** (work, voice, character, episode fields, script, passage, music): full or selective from a
-  difference list; takes merged; things added since kept; the restored state's picks come back where they fit,
-  else matching takes; a kept mix with a matching signature becomes current. Refused while a job edits the work.
-- **Undo/redo** of logical steps (edits of the same thing within 2 min join; jobs that act as one user action are
-  steps), persisted across restarts; header buttons, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y outside text fields.
-- **Mixes:** a new mix replaces the superseded draft (nothing exported, no version, no running job); the same state
-  mixes to identical audio (test).
-- **Duplicate** a work (all or one episode) with hard-linked files and a fresh history; **delete** a work or an
-  episode for good with an inventory dialog, exports kept in `kept-exports/` unless deleted too; delete single
-  exports; removing a music track keeps its file.
-- UI: Versions panel (folded safety points, *What differs* → *Bring back*), earlier-voice chips in the Cast tab,
-  duplicate/delete dialogs, delete buttons on exported files.
-
-### Validation
-
-- `backend/tests/test_studio_creator.py` 8 new tests (whole restore and undo of it, selective voice restore with an
-  honest dependency, coalesced undo across a restart, jobs refused/stopped, draft mixes and determinism, version
-  deletion and pins, duplicate and delete, episode removal) + 1 adapted; contract tests 2 new.
-- UI on a copy of a real production (audio hard-linked, documents copied; the owner's store unchanged): the whole
-  acceptance scenario incl. 8 renders on ROCm, restart, keyboard undo/redo, duplicate, episode and work deletion.
-  Four defects found that way and fixed (L-2026-11-66).
-
-### Not done
-
-- No storage view to free objects of deleted versions or removed tracks. No A/B listening between versions. An open
-  page does not refresh on changes made elsewhere. Not used by the owner yet.
+`tools/studio/creator/{history,service,store,production,document}.py`, `tools/studio/app.py`,
+`app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`, `app/tests/creator-contracts.test.mjs`,
+`backend/tests/test_studio_creator.py`, `docs/adr/0014-creator-history-versions-undo-restore.md`,
+`docs/creator/versions.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `AGENTS.md` = `CLAUDE.md`, `LEARNINGS.md`,
+`HANDSOFF.md`.
 
 ## Session 28 — 2026-11-27 — Creator exports: faster video, own video line, earlier mixes
 

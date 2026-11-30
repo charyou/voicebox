@@ -22,11 +22,13 @@ without guessing from GPU vendor or server version.
   works, and mixed beside voice and music. One control turns the same plan up, down or
   off; a note changes it; nothing of this records a voice again. The Music tab became
   *Sound*, with a by-ear comparison of the same mix with and without its sound design.
-- **Creator: dialogue that sounds played (experimental).** A work can time its dialogue from
-  the last word of one line to the first word of the next, hold a moment before a line, and
-  record a line that someone interrupts in full flow so that the two voices really overlap.
-  The classic timing stays the default and is unchanged. Word times are now found when a
-  video, subtitles or the production file need them, so a plain audio production is quicker.
+- **Creator: natural timing.** New works are mixed so that every pause is the silence you
+  hear, and its length follows the scene: quick in a quarrel, a prompt answer in ordinary
+  conversation, room after a weighty line, a held moment where the director sets one. A line
+  that someone interrupts is recorded in full flow so that the two voices really overlap, and
+  an exchange can change its tempo inside a scene. Earlier works keep their timing until you
+  switch them (*Cast & world* → *Timing*): one new mix from the same takes. Word times are
+  found when a video, subtitles or the production file need them; a mix never needs them.
 - **Creator (beta): from a text or an idea to a finished production.** Paste a
   poem, a chapter or a script, or describe an idea in a sentence. The
   assistant reads it in the context of the work, finds narrator and

@@ -5,7 +5,8 @@ afterwards. Decision records: [ADR-0009](../../docs/adr/0009-creator-work-docume
 [ADR-0010](../../docs/adr/0010-forced-frames-and-expressive-events.md) (whisper, laugh, crying),
 [ADR-0011](../../docs/adr/0011-creator-telling-intake-timing-music.md) (telling, untidy imports, dialogue timing,
 music), [ADR-0012](../../docs/adr/0012-creator-music-sections-and-themes.md) (music as sections and themes),
-[ADR-0015](../../docs/adr/0015-played-dialogue-word-anchored-timing.md) (played dialogue, experimental),
+[ADR-0015](../../docs/adr/0015-played-dialogue-word-anchored-timing.md) (interruptions in full flow, held moments),
+[ADR-0017](../../docs/adr/0017-creator-natural-timing.md) (natural timing),
 [ADR-0016](../../docs/adr/0016-creator-sound-direction.md) (sound direction: places, sounds, silence),
 [ADR-0014](../../docs/adr/0014-creator-history-versions-undo-restore.md) (versions, undo, selective restore, duplicates; reference
 [`docs/creator/versions.md`](../../docs/creator/versions.md)). Export schema:
@@ -34,7 +35,7 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | An untidy paste (PDF, e-book) | Nothing to do: page numbers, running heads, split words, broken lines and speakers written as `ANNA` on its own line, `Anna – …` or `[Anna] …` are tidied before the text is read; no word changes. The part overview (*Imported text*) lists what was uncertain, each with a button to undo it, and *Tidy* takes a note ("speakers are in square brackets"). |
 | A story told with life | Nothing to do: the director decides how a part is told (*calm · natural · lively · performed*) and shows it in the part overview; fairy tales and children's stories are told lively. Choose another telling there and *Interpret* again to change it. |
 | People who interrupt each other | Nothing to do for scripts with dashes (`ANNA: I only wanted–`): the next line cuts in and the line before is performed as broken off. A note works too ("let them talk over each other here"), and the inspector has *Comes in*: after a pause, right on the last word, over the end, cuts the line before off, at the same time. Each scene has a tempo (relaxed · natural · brisk · heated). |
-| Dialogue that sounds played (experimental) | *Cast & world* → *Dialogue* → **Played**. Turns between characters are timed from the last word to the first word (what the direction asks for is what you hear), a line can come in *after a held moment*, quiet lines are not rushed by a heated scene, and a line someone interrupts is recorded in full flow and overlapped by the voice that cuts in. Only the interrupted lines are recorded again; *Classic* brings the earlier takes and timing back. Listening comparison: Research → Listening Lab → *Dialoge, die gespielt klingen*. |
+| Dialogue and narration that are timed naturally | Nothing to do in a new work: every pause is the silence you hear, and its length follows the scene (quick in a quarrel, room after a weighty line, a held moment where the director sets one); a line someone interrupts is recorded in full flow and overlapped. An earlier work: *Cast & world* → *Timing* → **Natural** → *Update the mix* (the same takes; *Classic* brings the earlier timing back). Where an exchange changes gear inside a scene: select the line → *Tempo from here*, or say it in a note. Listening comparison: Research → Listening Lab → *Natürliches Timing*. |
 | Music | *Music* tab → *Develop a musical idea*. The director lays the part out in **sections** (what the music does where, and why — or why there is none; the script shows where each starts) and **themes** (the pieces of music, written as a family, each with a prompt for a generator such as Gemini and the length it needs). Generate a theme elsewhere and *Import for this theme*, or import your own tracks; they stay with the work for every episode. *Under the voices*: lower the music while someone speaks (on by default) and the music level as a slider in dB; each theme and each section can be quieter or louder on top of it. Try another layout without losing the sections: *One theme throughout*, *A theme per section*, *As the director proposed*, *No music*. Changing music remixes in seconds; no voice is recorded again. |
 | Sound (2026-11-29, not listened to by the owner yet) | *Sound* tab → **Develop the sound**. The director reads the text for what should be heard beside the voices: places (a kitchen, a river), the few single sounds the text names (a telephone, three steps), where it stays dry and why - and proposes how much of it should be heard. Recordings are found by themselves in open libraries and checked; the part is mixed again from the same takes. **Amount of sound** (*Director · Voices only · Subtle · Atmospheric · Cinematic*) turns the same plan up, down or off with one click. *Compare by ear* plays the same mix without its sound design or with the voices alone. A note changes the design ("only the quiet room, no single sounds", "the steps should be stronger", "this scene without music, keep the rain"); *Scene by scene* shows every place and sound with its reason and a switch; *Sounds of this work* holds the recordings, their alternatives and your own files. A new production can ask for it from the start (*Let the director add places and sounds…*). |
 | Changing things safely | **↶ ↷** (Ctrl+Z) undo one logical step; **Versions** saves, names, pins, restores and deletes whole states; *What differs* → *Bring back* returns one decision (a voice, the music, a passage) and keeps everything done since; the Cast card offers earlier voices. Safety points are made before big changes without asking. Takes are never lost; nothing is rendered again that already exists. |
@@ -75,7 +76,7 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET voices` | saved voices usable in a production, with where they are cast |
 | `GET/PATCH settings` | Studio-wide defaults for every work: `video_line` (the small print in a video; `{date}`, `{work}`, `{part}` are filled in) |
 | `POST create` | `{text | premise, title?, kind?, language?, minutes?, note?, auto, sound?}` → new work + part + pipeline job (`sound`: the sound is planned and its recordings found before the voices are recorded) |
-| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible (incl. `sound`: how the work sounds), settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`, `dialogue: classic|played`, `sound: off|subtle|atmospheric|cinematic|auto`) · soft delete |
+| `GET/PATCH/DELETE works/<w>` | the work · title, kind, bible (incl. `sound`: how the work sounds), settings (`speaker_tags`, `pace`, `render`, `disclosure`, `expressive: on|off`, `dialogue: natural|classic`, `sound: off|subtle|atmospheric|cinematic|auto`) · soft delete |
 | `POST works/<w>/parts` | add a chapter or episode (same body as `create`) |
 | `POST works/<w>/cast` | cast open characters (`characters?`, `note?`, `design?`) |
 | `POST/PATCH/DELETE works/<w>/characters[/<c>]` | add · edit (fields, `range`, `voice: {profile_id} | {confirm: true} | null`) · remove |
@@ -223,48 +224,56 @@ choice of a recording is proven).
   acoustics on voices, no stereo placement. A mix with sound adds a file as long as the master (18 min: about
   200 MB). The owner has not listened.
 
-## Played dialogue (experimental, 2026-11-29, ADR-0015)
+## Natural timing (2026-11-30, ADR-0017; interruptions in full flow: ADR-0015)
 
-- **Switch.** `work.settings.dialogue`: `classic` (default; the unchanged path, bit-identical mixes) or `played`.
-  Part of the cut's signature; the cue sheet says `timing: "played"`.
-- **Timing.** `mix.assemble(timing="played")`: a turn between two characters in a scene and every entry are placed
-  from the last word of one line to the first word of the next (`cue.speech_start`, `speech_end`, `heard_gap_ms`).
-  An ordinary turn takes the classic pause table with tempo factors of its own (`mix.PLAYED_TEMPO_FACTOR`: relaxed
-  1.5, natural 1.2, brisk 0.8, heated 0.6) and is never quicker than 200 ms (`played_turn_ms`); a pause the user
-  set is taken as it is. Entries: latch 80 ms, overlap 380, interrupt 220, beat 900 (`PLAYED_ENTRY_MS`). `beat`
-  exists only here; the classic mix treats it as an ordinary turn. A line whose register is soft, sad or a whisper
-  ignores a brisk or heated scene tempo. Whether a speaker who was just cut off fires back or collects himself
-  is the director's decision (`latch` or `beat`); the mix has no rule for it and only makes such a `beat` short
-  (500 ms, `PLAYED_RECOVER_MS`). Narration, tags and one voice carrying on are placed as in the classic mix, and
-  so is a latch on a narrator's tag.
+- **Switch.** `work.settings.dialogue`: `natural` (every new work) or `classic` (the earlier way: pauses between
+  the edges of the takes; bit-identical mixes for the same takes). A work without the setting was made before
+  natural timing and stays classic until its author switches (*Cast & world* → *Timing*); `played`, the
+  experimental first step, is read as `natural`. Part of the cut's signature; the cue sheet says
+  `timing: "natural"`. Switching makes a new mix from the same takes; only lines someone interrupts are recorded
+  again with the next *Produce* (in full flow in natural timing, as broken off in classic).
+- **What a pause is.** `mix.assemble(timing="natural")` places every line — narration, tags, turns — by its heard
+  speech: `mix.speech_span` finds the first and the last stretch within 30 dB of the take's loud level, and the
+  pause is the silence between the last audible speech so far and the line's first sound (`cue.speech_start`,
+  `speech_end`, `heard_gap_ms`; `gap_ms` is the same number). A mix uses no word times and no server.
+- **How long it is** (`mix.natural_pause`, heard ms): scene 1400, heading 1050, paragraph 680, after a tag 600, a
+  voice's own new paragraph 520, a turn 500, narration and speech inside a paragraph 420, one voice carrying on
+  380, after a tag inside a paragraph 350, a tag 260. A turn between two characters is then shaped by its context:
+  the tempo of the exchange (relaxed ×1.25, brisk ×0.85, heated ×0.36; a line directed as quiet inside a quick
+  exchange ×0.7 at least), the length of the line before (×0.88–1.12), a reply of one or two words (×0.88), a
+  quiet line (×1.12) or a loud one (×0.85), and how fast both lines were spoken against their voices' own medians
+  (×0.88–1.15, also for narration); never under 120 ms. After "…" 250 ms more; after a dash at most 90 ms. A pause
+  the user set and the work's pace are taken as they are. `cue.pause_why` names the reasons.
+- **Entries.** `latch`: 0.35 of the ordinary pause at that spot, 40–200 ms (about 55 ms in a quarrel, 125–165 ms
+  elsewhere; on a narrator's tag half the ordinary pause, 60–250 ms). `beat`: 820 ms; 420 ms for a speaker who was
+  just cut off and is the next to speak (the director decides between `latch` and `beat` there). `overlap` 380 ms
+  and `interrupt` 220 ms into the end of the line before, `together` with its start. `entry_ms` overrides each.
+  A line never starts while a longer line before it is still heard unless its entry says so.
+- **Tempo.** A scene has a tempo; `segment.tempo` on a line changes it from that line on, until the next mark or
+  the end of the scene (the director's `"p"`, a note's `tempo`, the inspector's *Tempo from here*; shown in the
+  script as "⇢ heated from here"). The classic mix knows one tempo per scene.
 - **Interruptions.** `segment.runon` (`text`, `for`: the fingerprint of the words it was written for, `by`, `at`)
   is written at the start of *Produce* for lines someone interrupts (`director.continuations`, one assistant call
   per part). Such a line is routed with `text = written words + continuation`, without "breaks off", and its take
   carries `runon` (`words`: how many words are the text, `text_end_s`, `stops`). A take whose text end cannot be
-  found fails the screen (`runon_unsure`). In the mix the voice that cuts in starts `entry_ms` (220) before the end
-  of the last written word; the interrupted voice runs on 0.30 s after that and at least 0.08 s past its text
-  while it falls to −9 dB, then fades in 50 ms (changed after the first listening: the first version ran on to the
-  end of the next word and was heard as too long and too soft; `runon.hold = "word"` in the mix still does that,
-  never past 0.65 s, `mix.RUNON_MAX_S`). `cue.runon_s` says how far it ran on. A run-on take that nobody interrupts, or that is mixed the classic
-  way, ends with its written words.
-- **Word times.** Found on demand and cached per take: by a `played` mix for the takes around turns, at screening
-  for run-on takes, before a video, subtitles, the production JSON or the take archive. A plain audio production
-  does not align.
-- **Notes about timing.** The assistant sees, per line, the pause asked for and the pause heard in the current mix
-  (`Creator.heard_timing`), when the mix is current and its words are known.
+  found fails the screen (`runon_unsure`). In the mix the voice that cuts in starts 220 ms before the end of the
+  last written word; the interrupted voice runs on 0.30 s after that and at least 0.08 s past its text while it
+  falls to −9 dB, then fades in 50 ms, never past 0.65 s (`mix.RUNON_MAX_S`). `cue.runon_s` says how far it ran
+  on. A run-on take that nobody interrupts, or that is mixed the classic way, ends with its written words.
+- **Word times.** Found on demand and cached per take: at screening for run-on takes, before a video, subtitles,
+  the production JSON or the take archive. A mix never aligns.
+- **Notes about timing.** The assistant sees, per line, the pause heard in the current mix
+  (`Creator.heard_timing`: from a natural mix always, from a classic mix when its words are known).
 - **Without the assistant or without `word_alignment` on the server:** interrupted lines are performed as broken
-  off; timing falls back to the takes' padded edges; the job log says so.
-- **Heard once (2026-11-29, L-2026-11-67): promising, not a default.** The quarrel, the timing alone and the turn
-  of the scene went to played; the whole scene to publish went to classic ("more pleasant, cleaner"); some turns
-  are too fast, a calm opening a little rushed, the interrupted voice talks on too long (the short run-on was
-  preferred). Repaired the same day from these notes (numbers above) and **heard again**: the repaired mix won
-  against the first and won the calm control; the whole scene went to played hesitantly ("not really decidable");
-  the owner will try it in his own productions. Known wish: a speaker who was just cut off should collect himself
-  before he answers — heard and chosen in `dialogue-played-3`, and made the director's decision instead of a rule
-  (it is wrong for a real exchange of blows). Still experimental and opt-in.
-- **On an existing work:** *Played* times turns from word to word and records interrupted lines again; held
-  moments (`beat`) exist only in parts interpreted since 2026-11-29 (*Interpret again*, or set *Comes in* by hand),
-  and parts interpreted before 2026-11-26 carry no entries at all.
+  off and the job log says so; the timing is unaffected.
+- **Evidence.** Measured on nine real productions (L-2026-11-70): no line starts while another is still heard
+  unless asked (the played mix: 55 such lines), turns in ordinary conversation near the classic medians, quarrel
+  and held moments near the played mix the owner chose. **Not listened to**: Research → Listening Lab →
+  *Natürliches Timing* (`dialogue-natural`). The director's new rules were not run with the real assistant.
+- **On an existing work:** nothing changes by itself. A classic work: *Cast & world* → *Timing* → *Natural* →
+  *Update the mix*. A `played` work shows *Update the mix* and mixes naturally. Latches and tempos of an earlier
+  interpretation are kept and read by the new table; tempo changes inside a scene and the more sparing latches of
+  the new rules come with *Interpret again*. Held moments exist in parts interpreted since 2026-11-29.
 - **Limits.** Usually one word that is not in the script is audible under the voice
   that cuts in. A continuation is written for the line as it is; editing the line's words drops it (a new one is
   written at the next *Produce*). Lines with a whisper, laugh or crying event are never run-on.

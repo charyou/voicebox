@@ -110,13 +110,16 @@ Word times come from forced alignment of each take's spoken text (MMS_FA in the 
 cached under `works/<work>/words/`); without an aligning server they are absent and captions inside a segment are
 an estimate that says so. Not in the manifest: the assistant's internal prompts, voice reference audio.
 
-## Played dialogue (experimental, ADR-0015)
+## Natural timing (ADR-0017, ADR-0015)
 
-A cut mixed with played dialogue says so in `cut.json` (`"timing": "played"`) and its cues carry `speech_start`
-and `speech_end` (seconds of the piece: the first word and the last *written* word), on a turn `heard_gap_ms` (from
-the last word of the line before to the first word of this line; negative when both speak), and `runon_s` on an
+A cut mixed with natural timing says so in `cut.json` (`"timing": "natural"`; a cut of the experimental first step
+says `"played"`) and its cues carry `speech_start` and `speech_end` (seconds of the piece: where the heard speech
+of the line begins and ends; for an interrupted line the end of its last *written* word), `heard_gap_ms` (the
+silence before the line, from the last audible speech before it; negative when it starts while another voice is
+still heard) with `pause_why` (the reasons, e.g. `["turn", "brisk", "short reply"]`), and `runon_s` on an
 interrupted line that was performed in full flow (how long the voice went on past its written words, under the
-voice that cut in). Such a line's take was rendered from more words than the passage has: `take.text` is what was
+voice that cut in). `pause_before_ms` in the manifest (`gap_ms` in the cue sheet) is that heard silence; in a
+classic cut it is the gap between the edges of the two takes, which is about 130 ms less than what is heard. Such a line's take was rendered from more words than the passage has: `take.text` is what was
 rendered, `take.runon_words` how many of its words are the passage. `segments[].words`, subtitles and the
 transcript contain the passage's words only. A raw take in the take archive is the whole take, continuation
 included; rebuild a mix from `start`, `end` and the take's `offset_s`, never from the whole file.

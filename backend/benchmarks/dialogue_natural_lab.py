@@ -11,15 +11,20 @@ only, so nothing but the timing differs:
     backend\\venv\\Scripts\\python.exe -m backend.benchmarks.dialogue_natural_lab mix <store> <run folder>
     backend\\venv\\Scripts\\python.exe -m backend.benchmarks.dialogue_natural_lab measure <run folder>
     backend\\venv\\Scripts\\python.exe -m backend.benchmarks.dialogue_natural_lab experiment <run folder>
+    backend\\venv\\Scripts\\python.exe -m backend.benchmarks.dialogue_natural_lab detail <run folder> <name> [<first> <last>]
+    backend\\venv\\Scripts\\python.exe -m backend.benchmarks.dialogue_natural_lab director <store> <work> <part> [...]
 
 ``measure`` reports the silence that is actually between the lines - found in the takes themselves, independently of
 what a mix says about itself. ``experiment`` cuts excerpts and writes ``experiment.json`` (schema:
-``tools/studio/LAB.md``) so the comparison appears in Studio -> Research -> Listening Lab.
+``tools/studio/LAB.md``) so the comparison appears in Studio -> Research -> Listening Lab. ``director`` interprets
+parts of a copy again with the signed-in assistant (text only, nothing is rendered, the picks stay) and reports what
+it decided about timing before and after: entries, scene tempos, tempo marks.
 """
 
 from __future__ import annotations
 
 import importlib
+import itertools
 import json
 import statistics
 import subprocess
@@ -269,7 +274,7 @@ def build(run: Path) -> dict:
        "Dieselbe Stelle, diesmal gegen „played“, wie du es in deiner Kopie gehört hast: Ist das Gehetzte weg - und ist trotzdem noch "
        "Leben im Wortwechsel?", "naturalness")
     ab("castle-lang", "castle-lang", "classic", "Castle Victoria · längere Passage",
-       "Eine längere Passage (gut 2 min), Erzählung und Gespräch im Wechsel: Welche Fassung würdest du veröffentlichen?")
+       "Eine längere Passage (2,5 min), Erzählung und Gespräch im Wechsel: Welche Fassung würdest du veröffentlichen?")
     ab("streit", "streit", "played", "Der Umzug · Streit",
        "Der Streit, den du schon kennst. Einmal „played“ in der Fassung, die du zuletzt gewählt hast (mit Jägers Sammeln nach dem „Nein“), "
        "einmal das neue Timing: Ist die neue Fassung mindestens so gut? („gleich“ ist eine gute Antwort.)")
@@ -279,7 +284,7 @@ def build(run: Path) -> dict:
        "Die ruhige Szene: „played“ (deine letzte Wahl) gegen neu. Bekommt das Gesagte Raum, ohne dass das Gespräch stehen bleibt? "
        "(„gleich“ ist eine gute Antwort.)")
     ab("teaparty", "teaparty", "classic", "Mad Tea-Party",
-       "Ein Werk, das nie anders als classic gemischt wurde (englisch, Schlagabtausch mit Erzähler, ca. 90 s): Welche Fassung hat das "
+       "Ein Werk, das nie anders als classic gemischt wurde (englisch, Schlagabtausch mit Erzähler, knapp 2 min): Welche Fassung hat das "
        "bessere Timing?", "naturalness")
     trials.append({"id": "castle-note", "kind": "rate", "take": "castle-lang-natural", "criteria": ["naturalness", "expressiveness", "usability"],
                    "question": "Die neue Fassung der längeren Passage für sich: Wie natürlich wirken Erzählfluss und Gespräche?"})
@@ -330,8 +335,44 @@ def build(run: Path) -> dict:
     }
 
 
+def director_check(store_root: Path, pairs: list[tuple[str, str]]) -> dict:
+    """Interpret parts of a copy again with the Studio's own assistant and report its timing decisions."""
+    import time
+    from collections import Counter
+
+    studio = importlib.import_module("app")  # tools/studio/app.py: the companion's own wiring
+    assist = studio._assist_module()
+    creator = studio._creator_package().service.build(assist.StudioAssistant("http://127.0.0.1:17493"), assist, "http://127.0.0.1:17493", store_root)
+
+    def decisions(part: dict) -> dict:
+        voiced = [seg for seg in part["segments"] if seg.get("role") != "stage" and not seg.get("silent")]
+        turns = sum(1 for a, b in itertools.pairwise(voiced)
+                    if a.get("role") == b.get("role") == "speech" and a.get("speaker") != b.get("speaker") and a.get("scene") == b.get("scene"))
+        return {"turns": turns, "entries": dict(Counter(seg["entry"] for seg in part["segments"] if seg.get("entry"))),
+                "scene_tempos": [scene.get("tempo") or "-" for scene in part.get("scenes", [])],
+                "tempo_marks": [(seg["id"], seg["tempo"]) for seg in part["segments"] if seg.get("tempo")]}
+
+    report = {}
+    for work_id, part_id in pairs:
+        before = decisions(creator.store.part(work_id, part_id))
+        job_id = creator.interpret(work_id, part_id, {})["job"]["id"]
+        while (job := creator.job(job_id)["job"])["status"] in {"queued", "running"}:
+            time.sleep(1.0)
+        after = creator.store.part(work_id, part_id)
+        report[f"{work_id}/{part_id}"] = {"status": job["status"], "error": job.get("error"), "before": before, "after": decisions(after)}
+        print(f"{work_id}/{part_id}: {job['status']} {job.get('error') or ''}\n   before {before}\n   after  {decisions(after)}")
+        for seg in after["segments"]:
+            if job["status"] == "done" and (seg.get("entry") or seg.get("tempo")):
+                print(f"      {seg['id']} {seg.get('speaker') or '-':12s} t={seg.get('entry') or '-':9s} p={seg.get('tempo') or '-':7s} | {seg['text'][:90]}")
+    (store_root / "director-check.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    return report
+
+
 if __name__ == "__main__":
     command = sys.argv[1]
+    if command == "director":
+        director_check(Path(sys.argv[2]), list(zip(sys.argv[3::2], sys.argv[4::2], strict=True)))
+        raise SystemExit(0)
     if command == "experiment":
         print(write_experiment(Path(sys.argv[2]), build(Path(sys.argv[2]))))
         raise SystemExit(0)
