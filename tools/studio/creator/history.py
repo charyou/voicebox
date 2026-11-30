@@ -52,7 +52,7 @@ MAX_STEPS = 200
 WORK_KINDS = ("work", "voice", "character")
 SEGMENT_FIELDS = (  # what a passage's difference is called, in this order
     ("speaker", "speaker"), ("direction", "direction"), ("pick", "take"), ("accepted", "take"), ("gap_ms", "pause"),
-    ("entry", "timing"), ("entry_ms", "timing"), ("spoken", "reading form"), ("silent", "muted"), ("trim_start_s", "trim"),
+    ("entry", "timing"), ("entry_ms", "timing"), ("tempo", "tempo"), ("spoken", "reading form"), ("silent", "muted"), ("trim_start_s", "trim"),
     ("trim_end_s", "trim"),
 )
 

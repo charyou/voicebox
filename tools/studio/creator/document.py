@@ -116,6 +116,7 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
             "direction": {"emotion": note.get("emotion", ""), "intensity": int(note.get("intensity", 1)), "instruct": note.get("instruct", ""),
                           **({"event": note["event"]} if note.get("event") else {})},
             "say": note.get("say", ""), "atoms": 1, "silent": scene_title, "entry": note.get("entry") if role == "speech" else None,
+            "tempo": note.get("tempo") if role == "speech" else None,
         }
         last = raw[-1] if raw else None
         joinable = (
@@ -168,6 +169,11 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
         if "entry" not in locked:
             seg["entry"] = entry["entry"]
             seg.pop("entry_ms", None)
+        if "tempo" not in locked:
+            # the exchange changes its tempo from this line on (until the next mark or the end of the scene)
+            seg.pop("tempo", None)
+            if entry["tempo"]:
+                seg["tempo"] = entry["tempo"]
         seg.setdefault("silent", False)
         seg.setdefault("gap_ms", None)
         if seg["role"] == "speech" and (seg["speaker"] is None or seg["confidence"] < 0.7):
@@ -227,17 +233,22 @@ BROKEN_OFF = "Breaks off abruptly at the end, as if cut off mid-sentence: no fal
 BROKEN_OFF_ONLY = "Natural, then breaks off abruptly at the end, as if cut off mid-sentence: no falling cadence."
 
 
+DIALOGUE_TIMINGS = ("natural", "classic")
+
+
 def dialogue_timing(work: dict) -> str:
-    """How dialogue is timed and interruptions are made: ``classic`` (the proven way, the default) or ``played``
-    (experimental, ADR-0015: turns from word to word, interrupted lines performed in full flow)."""
-    return "played" if (work.get("settings") or {}).get("dialogue") == "played" else "classic"
+    """How a work's mix is timed: ``natural`` (ADR-0017: every pause is heard silence and follows from its context;
+    interrupted lines are performed in full flow) or ``classic`` (the earlier way: pauses between file edges). A work
+    that never chose - one made before natural timing existed - stays classic until its author switches it; the
+    experimental ``played`` of ADR-0015 was the first step towards natural timing and is read as it."""
+    return "natural" if (work.get("settings") or {}).get("dialogue") in {"natural", "played"} else "classic"
 
 
 def runon_more(work: dict, seg: dict) -> str:
-    """The unheard continuation of an interrupted line, when it is to be performed in full flow: only in played
-    dialogue, only for a line someone interrupts, only while the continuation was written for these very words."""
+    """The unheard continuation of an interrupted line, when it is to be performed in full flow: only in natural
+    timing, only for a line someone interrupts, only while the continuation was written for these very words."""
     more = seg.get("runon") or {}
-    if dialogue_timing(work) != "played" or not seg.get("broken_off") or (seg.get("direction") or {}).get("event"):
+    if dialogue_timing(work) == "classic" or not seg.get("broken_off") or (seg.get("direction") or {}).get("event"):
         return ""
     return str(more.get("text") or "").strip() if more.get("for") == st.fingerprint(spoken(seg)) else ""
 
@@ -549,6 +560,11 @@ def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
             seg["entry_ms"] = change.get("entry_ms")
             _lock(seg, "entry")
             part["timing"] = 1
+        if "tempo" in change:
+            seg.pop("tempo", None)
+            if change["tempo"]:
+                seg["tempo"] = change["tempo"]
+            _lock(seg, "tempo")
         if change.get("retake"):
             seg["retake"] = True
         touched.extend(target["id"] for target in targets)
@@ -592,8 +608,11 @@ def cut_signature(work: dict, part: dict) -> str:
                 row = (*row, s.get("entry"), s.get("entry_ms"))
             rows.append(row)
     extra = [(s["id"], s["tempo"]) for s in part.get("scenes", []) if s.get("tempo")]
-    if dialogue_timing(work) == "played":
-        extra.append(("dialogue", "played"))  # another way of timing turns is another mix
+    if dialogue_timing(work) == "natural":
+        # another way of timing is another mix; so is another generation of it (raise the number when the montage
+        # changes what the same document sounds like, and every mix made before shows as out of date)
+        extra.append(("timing", "natural", 1))
+        extra.extend((s["id"], "tempo", s["tempo"]) for s in part["segments"] if s.get("tempo"))
     music = music_signature(work, part)  # only cues that have a track change the mix
     sound = sound_signature(work, part)  # only what is heard at the current stance (ADR-0016)
     if sound:

@@ -6,6 +6,7 @@ import {
   creatorApi,
   cutFileUrl,
   describeChange,
+  dialogueTiming,
   emotionFamily,
   estimateMinutes,
   foldVersions,
@@ -137,9 +138,13 @@ test('A director plan is described the way the review list shows it', () => {
   assert.equal(takeMethod({ engine: 'qwen_hybrid', method: 'performance', donor: { take: 't', kind: 'event', label: 'x' } }), 'performed · a heard event, transferred');
   assert.equal(takeMethod({ engine: 'qwen_custom_voice', method: 'directed-fallback' }), 'directed · expressive method unavailable');
   assert.equal(takeMethod({ engine: 'qwen' }), 'faithful');
-  // played dialogue (ADR-0015): a run-on take says that it goes on past the text, and a held moment has a label
+  // natural timing (ADR-0015, ADR-0017): a run-on take says that it goes on past the text; a held moment and a change
+  // of tempo have a label; a work that never chose keeps the classic way, the experimental name means natural
   assert.match(takeMethod({ engine: 'qwen_custom_voice', runon: { words: 7, text_end_s: 2.1 } }), /^in full flow · runs on past the text/);
-  assert.equal(describeChange({ id: 's1', entry: 'beat' }, names), 'after a held moment (played dialogue)');
+  assert.equal(describeChange({ id: 's1', entry: 'beat' }, names), 'after a held moment');
+  assert.equal(describeChange({ id: 's1', tempo: 'heated' }, names), 'from here on heated: nobody waits for the other');
+  assert.equal(describeChange({ id: 's1', tempo: null }, names), 'the tempo of the scene again');
+  assert.deepEqual(['natural', 'played', 'classic', undefined].map((dialogue) => dialogueTiming({ settings: { dialogue } })), ['natural', 'natural', 'classic', 'classic']);
   assert.equal(stateLabel({ state: { state: 'stale', why: 'interruption' } }), 'Interruption changed');
 });
 

@@ -67,8 +67,9 @@ TELLINGS = {
                   "narration atom is directed, with wide contrasts in pace, loudness and colour (intensity 2-4)."),
 }
 TEMPOS = ("relaxed", "natural", "brisk", "heated")
-# How a line comes in after the one before (mix.ENTRY_MS). "beat" - a held moment before the line - is honoured by
-# played dialogue only (mix.PLAYED_ENTRY_MS, ADR-0015); the classic mix treats it as an ordinary turn.
+# How a line comes in after the one before, where it is not an ordinary turn (the mix times those by itself:
+# mix.natural_pause, ADR-0017). "beat" - a held moment before the line - is unknown to the classic mix, which
+# treats it as an ordinary turn.
 ENTRIES = ("latch", "overlap", "interrupt", "together", "beat")
 
 
@@ -154,6 +155,8 @@ _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST
         finishes), "interrupt" (cuts the other speaker off; they stop), "together" (both speak at the same time),
         "beat" (a held moment of silence before the line: the speaker is struck, hurt, caught out, needs to find the
         words - or what was just said should stand in the room for a moment) - omit otherwise,
+   "p": "relaxed" | "natural" | "brisk" | "heated" - only on the first line of a stretch where the exchange changes its
+        tempo inside a scene; it holds until the next "p" or the end of the scene - omit otherwise,
    "c": your confidence in the speaker, 0-1 (omit when certain), "alt": "second most likely speaker" (only when c < 0.7),
    "say": "reading form" (only when the written form would be read aloud wrongly)}]"""
 
@@ -170,8 +173,10 @@ _UNDERSTAND_RULES = """- Reuse the ids of CAST SO FAR for characters that are al
   Fairy tales, fables, children's stories, adventures and humorous stories are lively unless the author or the text asks for
   quiet. A dry or deadpan style is still told with life: the dryness is in the timing, not in a flat voice. When you hesitate
   between natural and lively for a story, choose lively. An author's note about the telling always wins.
-- "tempo" of a scene: how fast turns follow each other - relaxed (people take their time), natural, brisk (quick exchange,
-  banter), heated (an argument, panic: people do not wait for each other).
+- "tempo" of a scene: how fast people answer each other in most of it - relaxed (they take their time: a talk by the fire,
+  a hesitant confession, grief), natural (ordinary conversation; when unsure, natural), brisk (a lively back-and-forth,
+  banter, eagerness), heated (an argument, a panic: people do not wait for each other). Judge the conversation, not the
+  plot: an exciting chapter in which people talk normally is natural.
 - Be brief: this is a working note for a director, not an essay."""
 
 _LINE_RULES = """- Speakers: quotations (Q) and script lines (L) are spoken by a character; narration (N) by the narrator. A thought in quotation marks belongs to the thinking character. In a script the name in <angle brackets> is the speaker. Name a speaker by a cast id, or by the character's name exactly as listed.
@@ -182,18 +187,27 @@ _LINE_RULES = """- Speakers: quotations (Q) and script lines (L) are spoken by a
   narration gets a direction only where the storytelling shifts clearly (n 3 or more).
 - Say what a delivery IS, not only what it avoids: "level pitch", "no emphasis", "matter-of-fact" alone give a flat take.
   Understatement is a choice for a character who is understated, not a default for everybody.
-- Timing ("t"): real conversations do not wait politely. Use "interrupt" where a line breaks off with a dash and someone
-  else goes on, or the text says someone cuts in; "latch" for quick comebacks, eager answers and banter; "overlap" for
-  short reactions over the end of a line ("Yes!", "Mhm", "Exactly") and for impatient speakers; "together" only when the
-  text says two speak at once; "beat" where silence is the reaction - the line after a blow, a confession, a question
-  nobody wants to answer, the moment a quarrel tips into something quiet - and where the line before should stand in
-  the room before anyone answers: a weighty statement, a memory, a remark that lands. A quick, easy answer (an
-  agreement, a joke returned) gets no beat. A beat is rare - a few in a scene - and never follows a beat.
+- Timing ("t"): the mix times every ordinary turn by itself - from the tempo of the exchange, the weight of the line
+  before, a short reply, a quiet or a loud line, and how the lines were actually spoken. Ordinary conversation needs
+  nothing from you: omit "t" on most lines, also on prompt, eager or cheerful answers (the tempo makes them quick).
+  Mark only what a listener would miss:
+  "interrupt" where a line breaks off with a dash and someone else goes on, or the text says someone cuts in;
+  "latch" where a reply snaps in with no pause at all: a rapid-fire exchange, a retort that was waiting, someone
+  finishing the sentence of another. In an argument or in banter several lines may latch; elsewhere a latch is an
+  exception;
+  "overlap" for short reactions over the end of a line ("Yes!", "Mhm", "Exactly") and for impatient speakers;
+  "together" only when the text says two speak at once;
+  "beat" where silence is the reaction - the line after a blow, a confession, a question nobody wants to answer, the
+  moment a quarrel tips into something quiet - and where the line before should stand in the room before anyone
+  answers: a weighty statement, a memory, a remark that lands. A quick, easy answer (an agreement, a joke returned)
+  gets no beat. A beat is rare - a few in a scene - and never follows a beat.
   When someone has just been cut off and is the next to speak, decide by character and moment: a person who fights
   for the floor fires straight back ("latch"); a hesitant, polite or thrown person collects themselves first
   ("beat" - it is short there). In a real exchange of blows nobody collects themselves.
-  Choose by situation and relationship: an argument and a panic have many quick entries, a formal or hesitant
-  conversation has few. Most turns stay ordinary - omit "t" there.
+- Tempo inside a scene ("p"): a scene has one tempo, but an exchange can change gear - small talk that turns into a
+  quarrel, a quarrel that collapses into something quiet, a hurry that is over. Put "p" on the first line of the new
+  stretch. Do not repeat the tempo of the scene and do not mark single lines: one line that is quieter or sharper than
+  its surroundings is a matter of its direction, and the mix already gives a quiet line more room.
 - "say" is a reading form, not an edit: the same words, written so they are read aloud correctly (a roman numeral as a number word, an abbreviation spelled out). Never use it to improve the text.
 - Give every atom exactly one entry in "lines", in order. Do not skip atoms."""
 
@@ -369,6 +383,8 @@ def normalise_lines(reply: dict, atoms: list[dict], resolve) -> dict[int, dict]:
             annotation["event"] = raw["x"]
         if raw.get("t") in ENTRIES and role == "speech":
             annotation["entry"] = raw["t"]
+        if raw.get("p") in TEMPOS and role == "speech":
+            annotation["tempo"] = raw["p"]
         say = _clip(raw.get("say"), 600)
         if say and close_reading(atom["text"], say):
             annotation["say"] = say
@@ -714,10 +730,14 @@ What you can change:
   the line (anger that collapses into tears, a calm start before a shout). Give each beat's "start": the first words of
   the beat copied exactly from the line; the first beat starts at the line's first word. Two or three beats at most.
 - "retake": true - record the line again without changing anything (the author just wants another take).
-- "gap_ms": the pause before a line in milliseconds (100-3000), for timing notes.
+- "gap_ms": the silence before a line in milliseconds (100-3000), for timing notes. An ordinary turn in a conversation
+  is 350-550, a quick one 150-300, a moment that should stand 700-1200.
 - "entry": how a line comes in after the line before - "latch" (no pause), "overlap" (over the other's last words, who
   finishes), "interrupt" (cuts the other off: they stop), "together" (both at once), "beat" (a held moment of silence
-  before the line), "normal" (back to an ordinary turn).
+  before the line), "normal" (back to an ordinary turn, timed by the mix).
+- "tempo": "relaxed" | "natural" | "brisk" | "heated" on the first line of a stretch - from this line on (until the next
+  such mark or the end of the scene) people answer each other at this tempo; "scene" removes the mark. For notes like
+  "this whole exchange is too hasty" or "from here on they should fall over each other": one mark, not a pause per line.
   Add "entry_ms" (50-2500) for how far a line reaches into the one before (for "latch" and "beat": how long the pause
   is). For "interrupt" the interrupted line usually
   needs a direction that it breaks off (e.g. "...then breaks off abruptly mid-sentence, no falling cadence"), and if
@@ -783,16 +803,16 @@ def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope:
         direction = seg.get("direction") or {}
         mark = ">" if (first <= k <= last) else " "
         current = f"{direction.get('instruct') or 'undirected'} ({direction.get('emotion') or 'neutral'}, {direction.get('intensity') or 1})"
-        entry = seg.get("entry") or "normal"
+        entry = (seg.get("entry") or "normal") + (f", tempo from here: {seg['tempo']}" if seg.get("tempo") in TEMPOS else "")
         measured = (heard or {}).get(seg["id"])
         if measured and measured.get("heard_ms") is not None:
             entry += f", heard {measured['heard_ms']} ms after the line before" + (
                 f" (pause asked: {measured['asked_ms']} ms)" if measured.get("asked_ms") is not None else "")
         lines.append(f"{mark} {seg['id']} | {seg.get('speaker') or '-'} | {seg.get('role')} | {current} | {entry} | {seg['text']}")
     if heard:
-        lines.append("\"heard\" is measured in the current mix: the time from the last word of the line before to the first word of this "
-                     "line (negative: it starts while the other still speaks). For a timing note, change \"entry\"/\"entry_ms\" or "
-                     "\"gap_ms\" by the difference you want to hear.")
+        lines.append("\"heard\" is measured in the current mix: the silence between the last sound of the line before and the first sound "
+                     "of this line (negative: it starts while the other still speaks). For a timing note, change \"entry\"/\"entry_ms\", "
+                     "\"gap_ms\" or - for a whole stretch - \"tempo\" by the difference you want to hear.")
     lines.append(f"\nTHE AUTHOR'S NOTE: {note.strip()}")
     return "\n".join(lines)
 
@@ -832,6 +852,8 @@ def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
                 change["gap_ms"] = min(4000, max(0, int(raw["gap_ms"])))
             except (TypeError, ValueError):
                 pass
+        if raw.get("tempo") in (*TEMPOS, "scene") and seg.get("role") == "speech":
+            change["tempo"] = None if raw["tempo"] == "scene" else raw["tempo"]
         say = _clip(raw.get("say"), 600)
         if say and close_reading(seg["text"], say):
             change["say"] = say

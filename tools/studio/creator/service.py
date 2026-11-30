@@ -77,7 +77,7 @@ def recorded(label, *, scope: str = "part", coalesce=None):
 
 
 SEGMENT_WORDS = (("pick", "Take"), ("direction", "Direction"), ("speaker", "Speaker"), ("confirm_speaker", "Speaker"), ("gap_ms", "Pause"),
-                 ("entry", "Timing"), ("entry_ms", "Timing"), ("spoken", "Reading form"), ("text", "Wording"), ("silent", "Muted passage"),
+                 ("entry", "Timing"), ("entry_ms", "Timing"), ("tempo", "Tempo of the exchange"), ("spoken", "Reading form"), ("text", "Wording"), ("silent", "Muted passage"),
                  ("settle", "Comparison settled"), ("retake", "Marked for another take"))
 
 
@@ -455,9 +455,9 @@ class Creator:
                     settings["disclosure"] = str(patch["settings"]["disclosure"] or "")[:200]
                 if patch["settings"].get("expressive") in {"on", "off"}:
                     settings["expressive"] = patch["settings"]["expressive"]
-                if patch["settings"].get("dialogue") in {"classic", "played"}:
-                    # played dialogue (experimental, ADR-0015); classic stays the default and is never changed by it
-                    settings["dialogue"] = patch["settings"]["dialogue"]
+                if patch["settings"].get("dialogue") in {*doc.DIALOGUE_TIMINGS, "played"}:
+                    # how the mix is timed (ADR-0017); "played" was the experimental first step and means natural now
+                    settings["dialogue"] = "classic" if patch["settings"]["dialogue"] == "classic" else "natural"
                 if "sound" in patch["settings"]:
                     # how much of the sound design is heard (ADR-0016); anything else gives the choice back to the director
                     if patch["settings"]["sound"] in sd.STANCES:
@@ -916,6 +916,12 @@ class Creator:
                     part["timing"] = 1
                 if "entry_ms" in patch:
                     seg["entry_ms"] = None if patch["entry_ms"] is None else min(2500, max(0, int(patch["entry_ms"])))
+                if "tempo" in patch:
+                    # from this line on the exchange has another tempo (until the next mark or the end of the scene)
+                    seg.pop("tempo", None)
+                    if patch["tempo"] in director.TEMPOS:
+                        seg["tempo"] = patch["tempo"]
+                    doc._lock(seg, "tempo")
                 if "confirm_speaker" in patch:
                     seg["confidence"] = 1.0
                     doc._lock(seg, "speaker")

@@ -36,6 +36,7 @@ FEATURES = (
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 WORK_KINDS = ("story", "book", "podcast", "drama", "other")
 NARRATOR_ID = "narrator"
+NEW_WORK_DIALOGUE = "natural"  # how a new work's mix is timed (ADR-0017); a work without the setting was made before it
 
 
 class CreatorError(RuntimeError):
@@ -235,7 +236,7 @@ class CreatorStore:
                 "schema": SCHEMA_VERSION, "id": work_id, "title": title.strip()[:160] or "Untitled", "kind": kind if kind in WORK_KINDS else "other",
                 "language": language, "created_at": now(), "updated_at": now(), "revision": 1,
                 "bible": {"premise": "", "style": "", "narration": "", "format": "", "notes": "", "locked": []},
-                "characters": [], "parts": [], "settings": {"speaker_tags": "keep", "disclosure": ""}, "next_part": 1,
+                "characters": [], "parts": [], "settings": {"speaker_tags": "keep", "disclosure": "", "dialogue": NEW_WORK_DIALOGUE}, "next_part": 1,
             }
             atomic_write(self.work_dir(work_id) / "work.json", json.dumps(work, ensure_ascii=False, indent=1))
             self.log(work_id, "work.created", {"title": work["title"], "kind": work["kind"]})

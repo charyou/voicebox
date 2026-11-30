@@ -110,8 +110,8 @@ def captions(sheet: dict, labels: bool | None = None, words: dict | None = None)
             prefix = f"{name}: " if labels and cue.get("role") == "speech" and name and k == 0 else ""
             out.append({"start": round(cursor, 3), "end": round(end, 3), "text": prefix + chunk, "speaker": cue["speaker"], "segment": cue["segment"]})
             cursor = end
-    if sheet.get("timing") == "played":
-        # played timing lays the silent edges of two takes over each other: that is not two people talking. Only a
+    if sheet.get("timing") in {"natural", "played"}:
+        # natural timing lays the silent edges of two takes over each other: that is not two people talking. Only a
         # real overlap (an interruption, a line spoken over another) stays on screen as two captions at once.
         for earlier, later in itertools.pairwise(out):
             if earlier["segment"] != later["segment"] and 0 < earlier["end"] - later["start"] < 0.15:

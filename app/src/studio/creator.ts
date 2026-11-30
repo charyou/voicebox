@@ -14,8 +14,12 @@ export type SegmentStateName = 'silent' | 'unvoiced' | 'missing' | 'pending' | '
 export type ExpressiveEvent = 'whisper' | 'laugh' | 'cry';
 export type Telling = 'calm' | 'natural' | 'lively' | 'performed';
 export type Entry = 'latch' | 'overlap' | 'interrupt' | 'together' | 'beat';
-/** How turns are timed and interruptions are made: the proven way, or played dialogue (experimental, ADR-0015). */
-export type DialogueTiming = 'classic' | 'played';
+/** How a work's mix is timed: natural (every pause is heard silence and follows the scene, ADR-0017) or the earlier
+ * classic way (pauses between the takes' edges). `played` is the experimental first step and is read as natural. */
+export type DialogueTiming = 'natural' | 'classic' | 'played';
+export function dialogueTiming(work: { settings: { dialogue?: DialogueTiming } }): 'natural' | 'classic' {
+  return work.settings.dialogue === 'natural' || work.settings.dialogue === 'played' ? 'natural' : 'classic';
+}
 export type Tempo = 'relaxed' | 'natural' | 'brisk' | 'heated';
 
 export const TELLING_LABELS: Record<Telling, { label: string; hint: string }> = {
@@ -24,15 +28,20 @@ export const TELLING_LABELS: Record<Telling, { label: string; hint: string }> = 
   lively: { label: 'Lively', hint: 'A storyteller performing for listeners: the narration moves with the story.' },
   performed: { label: 'Performed', hint: 'Theatrical: the narrator acts the story out.' },
 };
-/** How a line comes in, in the words of the inspector; `ms` is the default and what the number means. */
-export const ENTRY_LABELS: Record<Entry, { label: string; chip: string; ms: number; unit: string }> = {
-  latch: { label: 'Right on the last word', chip: 'right on', ms: 40, unit: 'pause (ms)' },
+/** How a line comes in, in the words of the inspector; `ms` is the default and what the number means (a latch
+ * is as quick as the exchange it is in, so it has no fixed default in natural timing). */
+export const ENTRY_LABELS: Record<Entry, { label: string; chip: string; ms: number | null; unit: string }> = {
+  latch: { label: 'Right on the last word', chip: 'right on', ms: null, unit: 'pause (ms)' },
   overlap: { label: 'Over the end of the line before', chip: 'overlaps', ms: 380, unit: 'overlap (ms)' },
   interrupt: { label: 'Cuts the line before off', chip: 'cuts in', ms: 220, unit: 'cuts in (ms before its end)' },
   together: { label: 'At the same time', chip: 'together', ms: 0, unit: 'delay (ms)' },
-  beat: { label: 'After a held moment (played dialogue)', chip: 'holds', ms: 900, unit: 'silence (ms)' },
+  beat: { label: 'After a held moment', chip: 'holds', ms: 820, unit: 'silence (ms)' },
 };
 export const TEMPO_LABELS: Record<Tempo, string> = { relaxed: 'relaxed', natural: 'natural', brisk: 'brisk', heated: 'heated' };
+/** How quickly people answer each other, in a sentence (the scene's tempo, or a stretch from one line on). */
+export const TEMPO_HINTS: Record<Tempo, string> = {
+  relaxed: 'they take their time', natural: 'an ordinary conversation', brisk: 'a lively back-and-forth', heated: 'nobody waits for the other',
+};
 
 export interface Direction {
   emotion?: string;
@@ -65,7 +74,7 @@ export interface Take {
   transcript?: string | null;
   /** How the take was made when it is not an ordinary render. */
   method?: 'performance' | 'directed-fallback';
-  /** An interrupted line performed in full flow (played dialogue): the take goes on past the passage's words; the mix cuts it there. */
+  /** An interrupted line performed in full flow (natural timing): the take goes on past the passage's words; the mix cuts it there. */
   runon?: { words: number; text_end_s?: number; stops?: number[] };
   event?: ExpressiveEvent;
   donor?: { take: string; kind: 'designed' | 'event'; label: string; screen?: string };
@@ -89,6 +98,8 @@ export interface Segment {
   locked?: string[];
   silent?: boolean;
   gap_ms?: number | null;
+  /** From this line on the exchange has another tempo than its scene (until the next such mark or the end of the scene). */
+  tempo?: Tempo | null;
   /** How the line comes in after the one before (latch, overlap, interrupt, together); null: an ordinary turn. */
   entry?: Entry | null;
   entry_ms?: number | null;
@@ -505,6 +516,7 @@ export interface PlanChange {
   gap_ms?: number;
   entry?: Entry | null;
   entry_ms?: number | null;
+  tempo?: Tempo | null;
   say?: string;
   text?: string;
 }
@@ -1041,6 +1053,7 @@ export function describeChange(change: PlanChange, names: Record<string, string>
   if (change.say) parts.push(`read as “${change.say}”`);
   if (change.gap_ms != null) parts.push(`pause ${change.gap_ms} ms before`);
   if (change.entry !== undefined) parts.push(change.entry ? ENTRY_LABELS[change.entry].label.toLowerCase() : 'an ordinary turn');
+  if (change.tempo !== undefined) parts.push(change.tempo ? `from here on ${TEMPO_LABELS[change.tempo]}: ${TEMPO_HINTS[change.tempo]}` : 'the tempo of the scene again');
   if (change.retake && !parts.length) parts.push('record again');
   return parts.join(' · ');
 }

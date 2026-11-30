@@ -621,12 +621,12 @@ class Flows:
         job.result(counts=counts)
 
     def _prepare_runons(self, job: Job, work_id: str, part_id: str, segment_ids: list[str] | None) -> None:
-        """Played dialogue (ADR-0015): a line someone interrupts is performed in full flow - rendered with a
+        """A line someone interrupts is performed in full flow (ADR-0015, in natural timing): rendered with a
         continuation nobody is meant to hear and cut where the other voice comes in. The continuation is written
         here, once per line; without the assistant or the server's word alignment the line is performed as broken
         off, as in the classic way."""
         work, part = self.store.work(work_id), self.store.part(work_id, part_id)
-        if doc.dialogue_timing(work) != "played":
+        if doc.dialogue_timing(work) == "classic":
             return
         wanted = [s["id"] for s in part["segments"]
                   if s.get("broken_off") and st.is_spoken(s, work) and (segment_ids is None or s["id"] in segment_ids)
@@ -1300,9 +1300,6 @@ class Flows:
         work, part = self.store.work(work_id), self.store.part(work_id, part_id)
         if job:
             job.progress("cut", "Mixing the piece")
-        items, by_id = [], {}
-        stage_pause = 0
-        tempo = {s["id"]: s.get("tempo") for s in part.get("scenes", [])}
         tracks = {t["id"]: t for t in work.get("music", []) if self.store.music_path(work_id, t).is_file()}
         score = mu.normalise_score(part.get("score") or {}, part, tracks)
         music_pause, head_s, tail_s = mu.pauses(score, part, tracks)
@@ -1313,38 +1310,10 @@ class Flows:
         sound_pause, sound_head, sound_tail = sd.pauses(planned, part)
         head_s, tail_s = max(head_s, sound_head), max(tail_s, sound_tail)
         timing = doc.dialogue_timing(work)
-        for seg in part["segments"]:
-            if seg.get("role") == "stage":
-                stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
-            if not st.is_spoken(seg, work) or not seg.get("pick"):
-                continue
-            take = st.take(seg, seg["pick"])
-            if take is None or take.get("status") != "ok":
-                continue
-            path = self.store.audio_path(work_id, take["id"])
-            if not path.is_file():
-                self.store.put_audio(work_id, take["id"], self.vb.audio(take["id"]))
-            samples, rate = sc.read_wav(path.read_bytes())
-            items.append({"id": seg["id"], "samples": samples, "rate": rate, "speaker": seg.get("speaker"), "role": seg.get("role"),
-                          "paragraph": seg.get("paragraph"), "scene": seg.get("scene"), "text": seg.get("text"),
-                          "register": mx.register_of(seg.get("direction")), "gap_ms": seg.get("gap_ms"),
-                          "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause,
-                          "entry": seg.get("entry"), "entry_ms": seg.get("entry_ms"), "tempo": tempo.get(seg.get("scene")),
-                          "music_pause_ms": music_pause.get(seg["id"], 0) + sound_pause.get(seg["id"], 0)})
-            if take.get("runon"):
-                # whatever the mix: a run-on take is never heard past the written words by more than a breath
-                end, sure = runon_end(take, len(samples) / rate)
-                if timing == "played":
-                    items[-1].update(speech_end_s=end, runon={"stops": (take["runon"].get("stops") or []) if sure else [], "unsure": not sure})
-                else:
-                    items[-1]["trim_end_s"] = max(float(seg.get("trim_end_s") or 0.0), len(samples) / rate - end - mx.RUNON_SAFE_FADE_S)
-            stage_pause = 0
-            by_id[seg["id"]] = (seg, take)
+        items, by_id = self.mix_items(work, part, {key: music_pause.get(key, 0) + sound_pause.get(key, 0) for key in {*music_pause, *sound_pause}})
         if not items:
             raise st.CreatorError("There is no audio to mix yet.", 400)
         pace = float((work.get("settings") or {}).get("pace") or 1.0)
-        if timing == "played":
-            self._speech_bounds(job, work_id, items, by_id)
         audio, rate, cues = mx.assemble(items, pace=pace, head_s=head_s, tail_s=tail_s, timing=timing)
         cut_id, directory = self.store.new_cut_dir(work_id, part)
         timeline = [{"id": c["id"], "start": c["start"], "end": c["end"]} for c in cues]
@@ -1381,7 +1350,7 @@ class Flows:
             "part": {"id": part["id"], "title": part["title"], "kind": part.get("kind"), "revision": part.get("revision")},
             "created_at": st.now(), "sample_rate": rate, "duration": round(len(audio) / rate, 3), "audio": "master.wav",
             "channels": 2 if music_record or sound_record else 1, "speech_rate": speech_rate,
-            **({"timing": "played"} if timing == "played" else {}),
+            **({"timing": timing} if timing != "classic" else {}),
             **({"music": music_record} if music_record else {}),
             **({"sound": sound_record, "sound_stance": planned["stance"], "credits": credits} if sound_record else {}),
             **({"stems": {"voice": "voice.wav", **({"music": "music.wav"} if music_record else {}), **({"sound": "sound.wav"} if sound_record else {})}}
@@ -1402,7 +1371,7 @@ class Flows:
                 "source_span": None if seg.get("edited") else [seg["start"], seg["end"]],
                 "direction": seg.get("direction") or {}, "gap_ms": cue["gap_ms"], "gain_db": cue["gain_db"],
                 **({"entry": cue["entry"]} if cue.get("entry") else {}), **({"cut_off": True} if cue.get("cut_off") else {}),
-                **{key: cue[key] for key in ("speech_start", "speech_end", "heard_gap_ms", "runon_s") if cue.get(key) is not None},
+                **{key: cue[key] for key in ("speech_start", "speech_end", "heard_gap_ms", "pause_why", "runon_s") if cue.get(key) is not None},
                 "take": {"id": take["id"], "engine": take.get("engine"), "instruct": take.get("instruct"), "seed": take.get("seed"),
                          "offset_s": cue["take_offset_s"], "duration": take.get("duration"), "reason": take.get("reason"),
                          "screen": (take.get("screen") or {}).get("level"),
@@ -1433,38 +1402,55 @@ class Flows:
                     + (f", {len(music_record)} stretch{'es' if len(music_record) != 1 else ''} of music" if music_record else "")
                     + (f", {len(sound_record)} sound{'s' if len(sound_record) != 1 else ''} ({sd.STANCE_WORDS[planned['stance']].lower()})" if sound_record else "") + ".")
             job.result(cut=cut_id, duration=sheet["duration"])
-        # Word times are not found here: a take is aligned when something needs its words - played dialogue (above),
-        # a video, subtitles, the production JSON, the take archive - and then cached per take for every later
-        # mix and export (``align_cut``). A plain audio production never loads the aligner.
+        # Word times are not found here: a take is aligned when something needs its words - a line performed in full
+        # flow (when it is screened), a video, subtitles, the production JSON, the take archive - and then cached per
+        # take for every later mix and export (``align_cut``). A mix never loads the aligner: natural timing finds
+        # the heard speech in the takes themselves (ADR-0017).
         return record
 
-    def _speech_bounds(self, job: Job | None, work_id: str, items: list[dict], by_id: dict) -> None:
-        """Played dialogue: where the first and the last word sit in the takes around a turn or an entry (the server's
-        forced alignment, once per take, cached). A take that cannot be aligned keeps its file edges."""
-        wanted, seen = [], set()
-        for previous, current in zip([None, *items], items, strict=False):
-            if previous is not None and (mx.is_turn(previous, current) or current.get("entry") in mx.PLAYED_ENTRY_MS):
-                for item in (previous, current):
-                    if item["id"] not in seen:
-                        seen.add(item["id"])
-                        wanted.append(item)
-        texts = {item["id"]: by_id[item["id"]][1].get("text") or doc.spoken(by_id[item["id"]][0]) for item in wanted}
-        todo = [item["id"] for item in wanted if wd.cached(self.store, work_id, by_id[item["id"]][1]["id"], texts[item["id"]]) is None]
-        for item in wanted:
-            take, text = by_id[item["id"]][1], texts[item["id"]]
-            if job and item["id"] in todo:
-                job.check()
-                job.progress(message=f"Finding where the words are: take {todo.index(item['id']) + 1} of {len(todo)}")
-            try:
-                words = wd.take_words(self.store, self.vb, work_id, take["id"], text, self.store.audio_path(work_id, take["id"]))
-            except (VoiceboxError, OSError, ValueError):
-                words = None
-            bounds = wd.speech_bounds(words, (take.get("runon") or {}).get("words"))
-            if bounds is None:
+    def mix_items(self, work: dict, part: dict, extra_pause: dict | None = None, timing: str | None = None) -> tuple[list[dict], dict]:
+        """What the montage is given: one item per voiced passage with a usable pick, in order, and
+        ``{segment id: (segment, take)}``. ``extra_pause``: room a layer asks for before a passage (music, sound), in
+        ms. ``timing`` defaults to the work's own."""
+        work_id = work["id"]
+        timing = timing or doc.dialogue_timing(work)
+        items, by_id = [], {}
+        stage_pause = 0
+        tempo, scene = "", None
+        scene_tempo = {s["id"]: s.get("tempo") or "" for s in part.get("scenes", [])}
+        for seg in part["segments"]:
+            if seg.get("scene") != scene:
+                scene, tempo = seg.get("scene"), scene_tempo.get(seg.get("scene"), "")
+            if seg.get("tempo") in director.TEMPOS:
+                tempo = seg["tempo"]  # the exchange changes its tempo here, until it changes again or the scene ends
+            if seg.get("role") == "stage":
+                stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
+            if not st.is_spoken(seg, work) or not seg.get("pick"):
                 continue
-            item["speech_start_s"] = bounds["start"]
-            if item.get("speech_end_s") is None and bounds["end"] is not None:
-                item["speech_end_s"] = bounds["end"]
+            take = st.take(seg, seg["pick"])
+            if take is None or take.get("status") != "ok":
+                continue
+            path = self.store.audio_path(work_id, take["id"])
+            if not path.is_file():
+                self.store.put_audio(work_id, take["id"], self.vb.audio(take["id"]))
+            samples, rate = sc.read_wav(path.read_bytes())
+            items.append({"id": seg["id"], "samples": samples, "rate": rate, "speaker": seg.get("speaker"), "role": seg.get("role"),
+                          "paragraph": seg.get("paragraph"), "scene": seg.get("scene"), "text": seg.get("text"),
+                          "register": mx.register_of(seg.get("direction")), "gap_ms": seg.get("gap_ms"),
+                          "trim_start_s": seg.get("trim_start_s"), "trim_end_s": seg.get("trim_end_s"), "stage_pause_ms": stage_pause,
+                          "entry": seg.get("entry"), "entry_ms": seg.get("entry_ms"),
+                          "tempo": tempo if timing == "natural" else scene_tempo.get(seg.get("scene")) or None,
+                          "music_pause_ms": (extra_pause or {}).get(seg["id"], 0)})
+            if take.get("runon"):
+                # whatever the mix: a run-on take is never heard past the written words by more than a breath
+                end, sure = runon_end(take, len(samples) / rate)
+                if timing == "natural":
+                    items[-1].update(speech_end_s=end, runon={"stops": (take["runon"].get("stops") or []) if sure else [], "unsure": not sure})
+                else:
+                    items[-1]["trim_end_s"] = max(float(seg.get("trim_end_s") or 0.0), len(samples) / rate - end - mx.RUNON_SAFE_FADE_S)
+            stage_pause = 0
+            by_id[seg["id"]] = (seg, take)
+        return items, by_id
 
     def draft_mix(self, work_id: str, part_id: str, cut_id: str) -> bool:
         """A mix nobody keeps: nothing exported from it, no version names it, no running job reads it. Ten slider

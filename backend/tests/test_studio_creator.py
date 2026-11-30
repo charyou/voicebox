@@ -1415,23 +1415,33 @@ def test_without_the_aligner_word_times_stay_estimated_and_say_so(creator):
     assert "not provided" in manifest["timing"]["word_times_note"]
 
 
-# ── played dialogue: word-to-word timing, beats, run-on interruptions (ADR-0015) ──
+# ── natural timing: heard pauses, context, beats, run-on interruptions (ADR-0015, ADR-0017) ──
 
 pr = C["production"]
 
 
-def _spoken_items(first: str = "A fairly long line that somebody will answer.", second: str = "Wait!", **second_fields) -> list[dict]:
+def _spoken_items(first: str = "A fairly long line that somebody will answer.", second: str = "Wait a moment, please!", **second_fields) -> list[dict]:
     """Two takes by two speakers; the fake take speaks from 0.2 s to len(text) / 15 s later."""
     rate = 24000
     a, _ = sc.read_wav(speech(first))
     b, _ = sc.read_wav(speech(second))
-    return [{"id": "a", "samples": a, "rate": rate, "speaker": "ann", "role": "speech", "paragraph": 0, "scene": "sc01", "text": first,
-             "speech_start_s": 0.2, "speech_end_s": 0.2 + len(first) / 15.0},
-            {"id": "b", "samples": b, "rate": rate, "speaker": "ben", "role": "speech", "paragraph": 1, "scene": "sc01", "text": second,
-             "speech_start_s": 0.2, "speech_end_s": 0.2 + len(second) / 15.0, **second_fields}]
+    return [{"id": "a", "samples": a, "rate": rate, "speaker": "ann", "role": "speech", "paragraph": 0, "scene": "sc01", "text": first},
+            {"id": "b", "samples": b, "rate": rate, "speaker": "ben", "role": "speech", "paragraph": 1, "scene": "sc01", "text": second, **second_fields}]
 
 
-def test_the_classic_mix_does_not_change_and_ignores_what_only_played_dialogue_knows():
+def _heard(cues: list[dict], index: int = 1) -> int:
+    return cues[index]["heard_gap_ms"]
+
+
+def _silence_between(audio, rate: int, cues: list[dict], index: int = 1) -> float:
+    """The silence really in the mixed audio before cue ``index``: measured on the samples, not read from the cues."""
+    level = np.abs(audio)
+    loud = np.where(level > 0.02 * level.max())[0]
+    middle = int((cues[index - 1]["speech_end"] + cues[index]["speech_start"]) / 2 * rate)
+    return (loud[loud > middle][0] - loud[loud < middle][-1]) / rate * 1000
+
+
+def test_the_classic_mix_does_not_change_and_ignores_what_only_natural_timing_knows():
     plain = mx.assemble(_spoken_items())
     explicit = mx.assemble(_spoken_items(), timing="classic")
     with_beat = mx.assemble(_spoken_items(entry="beat"))  # a beat is an ordinary turn in the classic mix
@@ -1441,75 +1451,169 @@ def test_the_classic_mix_does_not_change_and_ignores_what_only_played_dialogue_k
     assert plain[2] == with_beat[2]
     assert "speech_start" not in plain[2][0]
     assert "heard_gap_ms" not in plain[2][1]
+    # the classic montage is the function it was: these numbers were made by the montage before natural timing existed
+    # (commit 26b4342; on nine real productions the two are bit-identical, backend/benchmarks/dialogue_natural_lab.py)
+    assert len(plain[0]) == 142800
+    assert plain[2] == [{"id": "a", "start": 0.25, "end": 3.4, "gap_ms": 0, "gain_db": -1.4, "take_offset_s": 0.15},
+                        {"id": "b", "start": 3.73, "end": 5.35, "gap_ms": 330, "gain_db": -1.4, "take_offset_s": 0.15}]
+    assert float(np.abs(plain[0]).sum()) == pytest.approx(8700.4, rel=1e-4)
 
 
-def test_played_dialogue_times_a_turn_from_the_last_word_to_the_first_word():
-    rows = _spoken_items()
-    _, _, classic = mx.assemble(_spoken_items())
-    asked = mx.played_turn_ms(rows[0], rows[1])
-    assert asked == int(classic[1]["gap_ms"] * mx.PLAYED_TEMPO_FACTOR["natural"])  # the classic table, the played tempo
-    _, _, played = mx.assemble(_spoken_items(), timing="played")
-    assert played[1]["heard_gap_ms"] == asked  # what the mix asks for is what is heard
-    assert abs((played[1]["speech_start"] - played[0]["speech_end"]) * 1000 - asked) <= 2
-    assert played[1]["start"] < classic[1]["start"]  # the silent edges of the two takes no longer add to the pause
-    _, _, latch = mx.assemble(_spoken_items(entry="latch"), timing="played")
-    assert latch[1]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["latch"]
-    tagged = _spoken_items(entry="latch")
-    tagged[0].update(role="tag", speaker="narrator")  # a latch on a narrator's tag stays where the classic mix puts it
-    assert mx.assemble(tagged, timing="played")[2][1]["start"] == mx.assemble(tagged)[2][1]["start"] + round((80 - 40) / 1000, 3)
-    _, _, own = mx.assemble(_spoken_items(gap_ms=120), timing="played")
-    assert own[1]["heard_gap_ms"] == 120  # a pause the user set is taken as it is, below the floor too
-    _, _, beat = mx.assemble(_spoken_items(entry="beat"), timing="played")
-    assert beat[1]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["beat"]
-    assert beat[1]["entry"] == "beat"
-    _, _, held = mx.assemble(_spoken_items(entry="beat", entry_ms=1500), timing="played")
-    assert held[1]["heard_gap_ms"] == 1500
-    _, _, heated = mx.assemble(_spoken_items(tempo="heated"), timing="played")
-    _, _, quiet = mx.assemble(_spoken_items(tempo="heated", register="soft"), timing="played")
-    assert mx.PLAYED_TURN_FLOOR_MS <= heated[1]["heard_gap_ms"] < quiet[1]["heard_gap_ms"]  # quick, never a collision
-    assert quiet[1]["heard_gap_ms"] == asked  # a quiet line does not rush into a heated scene
-    short = _spoken_items("No.", "Yes.", tempo="heated")
-    assert mx.assemble(short, timing="played")[2][1]["heard_gap_ms"] == mx.PLAYED_TURN_FLOOR_MS  # the floor under quick turns
-
-
-def test_collecting_oneself_after_being_cut_off_is_the_directors_decision():
+def test_where_the_heard_speech_sits_in_a_take():
     rate = 24000
+    take, _ = sc.read_wav(speech("A line of some length."))
+    lead, end = mx.speech_span(take, rate)
+    assert abs(lead / rate - 0.2) < 0.012
+    assert abs(end / rate - (0.2 + 22 / 15)) < 0.012
+    clicked = take.copy()
+    clicked[int(0.05 * rate): int(0.05 * rate) + 60] = 0.2  # a click in the silence before is not speech
+    assert abs(mx.speech_span(clicked, rate)[0] / rate - 0.2) < 0.012
+    soft = np.concatenate([take[: int((0.2 + 22 / 15) * rate)], take[int(0.2 * rate): int(0.6 * rate)] * 0.02])  # a tail 34 dB down
+    assert abs(mx.speech_span(soft, rate)[1] / rate - (0.2 + 22 / 15)) < 0.012  # is not heard as speech either
+
+
+def test_natural_timing_asks_for_the_pause_that_is_heard():
+    rows = _spoken_items()
+    asked, why = mx.natural_pause(rows[0], rows[1])
+    assert why == ["turn"]
+    audio, rate, cues = mx.assemble(_spoken_items(), timing="natural")
+    assert _heard(cues) == cues[1]["gap_ms"] == asked
+    assert abs(_silence_between(audio, rate, cues) - asked) < 12  # and it is the silence in the audio itself
+    assert cues[1]["pause_why"] == ["turn"]
+    _, _, classic = mx.assemble(_spoken_items())
+    edges = (classic[1]["start"] - classic[0]["end"]) * 1000
+    assert round(edges) == classic[1]["gap_ms"]  # the classic way asks between file edges and never says what is heard
+    _, _, own = mx.assemble(_spoken_items(gap_ms=120), timing="natural")
+    assert _heard(own) == 120
+    assert own[1]["pause_why"] == ["set"]
+
+
+def test_a_soft_tail_no_longer_adds_to_the_pause():
+    def items(tail: bool):
+        rows = _spoken_items()
+        rows[0].update(role="narration", speaker="narrator")
+        rows[1].update(role="narration", speaker="narrator")
+        if tail:  # the same line with a breathy tail 34 dB down: kept by the trim, not heard as speech
+            body = rows[0]["samples"]
+            end = int((0.2 + len(rows[0]["text"]) / 15) * 24000)
+            rows[0]["samples"] = np.concatenate([body[:end], body[int(0.2 * 24000): int(0.2 * 24000) + 7200] * 0.02, body[end:]])
+        return rows
+
+    def silence(timing: str, tail: bool) -> float:
+        natural = mx.assemble(items(tail), timing="natural")[2]  # where the heard speech sits inside each take
+        inside = [(cue["speech_start"] - cue["start"], cue["speech_end"] - cue["start"]) for cue in natural]
+        cues = natural if timing == "natural" else mx.assemble(items(tail), timing=timing)[2]
+        return ((cues[1]["start"] + inside[1][0]) - (cues[0]["start"] + inside[0][1])) * 1000
+
+    assert abs(silence("natural", True) - silence("natural", False)) < 3  # narration is placed by heard speech too
+    assert silence("classic", True) - silence("classic", False) > 250  # the earlier way let the take's edge decide
+
+
+def test_a_turn_is_shaped_by_its_context():
+    def pause(first="A fairly long line that somebody will answer.", second="Wait a moment, please!", **fields):
+        rows = _spoken_items(first, second, **fields)
+        return mx.natural_pause(rows[0], rows[1])
+
+    plain = pause()[0]
+    tempos = [pause(tempo=tempo)[0] for tempo in ("heated", "brisk", "natural", "relaxed")]
+    assert tempos == sorted(tempos)
+    assert len(set(tempos)) == 4
+    assert tempos[2] == plain
+    assert tempos[0] >= mx.NATURAL_TURN_FLOOR_MS  # quick, never a collision
+    assert 250 <= plain <= 600  # an ordinary answer is neither a latch nor a silence
+    quiet, why = pause(tempo="heated", register="soft")
+    assert tempos[0] < quiet < plain
+    assert "quiet line" in why
+    assert pause(register="sad")[0] > plain > pause(register="shout")[0]
+    assert pause(second="No.")[0] < plain  # a short reply comes sooner
+    assert pause(first="Fine.")[0] < plain < pause(first="A statement that takes its time. " * 6)[0]  # the weight of the line before
+    assert pause(first="I thought that maybe…")[0] > plain + 200  # a line that trails off is left hanging
+    assert pause(first="I only wanted to—")[0] <= 90  # cut off mid-sentence: the next voice is there at once
+    rows = _spoken_items()
+    slow = mx.natural_pause({**rows[0], "rel_rate": 0.7}, {**rows[1], "rel_rate": 0.8})
+    fast = mx.natural_pause({**rows[0], "rel_rate": 1.4}, rows[1])
+    assert fast[0] < plain < slow[0] <= plain * 1.16
+    assert "spoken slowly" in slow[1]
+    assert "spoken quickly" in fast[1]
+    narration = [{**row, "role": "narration", "speaker": "narrator"} for row in rows]
+    told = mx.natural_pause(narration[0], narration[1])[0]
+    assert told == mx.natural_pause(narration[0], {**narration[1], "tempo": "heated", "register": "shout"})[0]  # only turns are shaped
+    assert told > plain
+
+
+def test_how_fast_a_line_was_spoken_is_measured_against_its_own_voice():
+    rate = 24000
+    text = "A line of ordinary length here."
+
+    def take(seconds_of: str):
+        return sc.read_wav(speech(seconds_of))[0]
+
+    def items(slow: bool):
+        rows = []
+        for k in range(4):
+            spoken = text * 2 if (slow and k == 2) else text  # the third line takes twice as long for the same words
+            rows.append({"id": f"a{k}", "samples": take(spoken), "rate": rate, "speaker": "ann", "role": "speech", "paragraph": 2 * k, "scene": "sc01", "text": text})
+            rows.append({"id": f"b{k}", "samples": take(text), "rate": rate, "speaker": "ben", "role": "speech", "paragraph": 2 * k + 1, "scene": "sc01", "text": text})
+        return rows
+
+    _, _, even = mx.assemble(items(False), timing="natural")
+    _, _, uneven = mx.assemble(items(True), timing="natural")
+    assert len({cue["heard_gap_ms"] for cue in even[1:]}) == 1  # the same lines at the same pace: the same pause
+    after_slow = next(cue for cue in uneven if cue["id"] == "b2")
+    assert "spoken slowly" in after_slow["pause_why"]
+    assert even[5]["heard_gap_ms"] < after_slow["heard_gap_ms"] <= even[5]["heard_gap_ms"] * 1.16  # room after a slow line, bounded
+
+
+def test_a_latch_is_quick_for_the_exchange_it_is_in():
+    plain = _heard(mx.assemble(_spoken_items(), timing="natural")[2])
+    latch = _heard(mx.assemble(_spoken_items(entry="latch"), timing="natural")[2])
+    heated = _heard(mx.assemble(_spoken_items(entry="latch", tempo="heated"), timing="natural")[2])
+    assert mx.NATURAL_LATCH_MS[0] <= heated < latch <= mx.NATURAL_LATCH_MS[1] < plain  # almost touching in a quarrel, prompt elsewhere
+    audio, rate, cues = mx.assemble(_spoken_items(entry="latch", tempo="heated"), timing="natural")
+    assert _silence_between(audio, rate, cues) > 20  # and never a collision
+    assert cues[1]["pause_why"][0] == "latch"
+    assert _heard(mx.assemble(_spoken_items(entry="latch", entry_ms=10), timing="natural")[2]) == 10  # unless a length is given
+    tagged = _spoken_items(entry="latch")
+    tagged[0].update(role="tag", speaker="narrator")
+    assert _heard(mx.assemble(tagged, timing="natural")[2]) >= mx.NATURAL_TAG_LATCH_MS[0]  # right on a narrator's tag: the tag must be over
+
+
+def test_a_held_moment_and_collecting_oneself_after_being_cut_off():
+    rate = 24000
+    assert _heard(mx.assemble(_spoken_items(entry="beat"), timing="natural")[2]) == mx.NATURAL_ENTRY_MS["beat"]
+    assert _heard(mx.assemble(_spoken_items(entry="beat", entry_ms=1500), timing="natural")[2]) == 1500
 
     def scene(third_speaker="ann", **third):
         rows = _spoken_items("I only wanted to say that the flat is really very", "No.", entry="interrupt", tempo="heated")
         sample, _ = sc.read_wav(speech("I only wanted to say one thing."))
         rows.append({"id": "c", "samples": sample, "rate": rate, "speaker": third_speaker, "role": "speech", "paragraph": 2, "scene": "sc01",
-                     "text": "I only wanted to say one thing.", "speech_start_s": 0.2, "speech_end_s": 0.2 + 31 / 15.0, "tempo": "heated", **third})
+                     "text": "I only wanted to say one thing.", "tempo": "heated", **third})
         return rows
 
-    _, _, cues = mx.assemble(scene(), timing="played")
+    _, _, cues = mx.assemble(scene(), timing="natural")
     assert cues[0]["cut_off"]
-    assert cues[2]["heard_gap_ms"] < mx.PLAYED_RECOVER_MS  # no standing rule: in an exchange of blows nobody collects himself
-    _, _, collects = mx.assemble(scene(entry="beat"), timing="played")
-    assert collects[2]["heard_gap_ms"] == mx.PLAYED_RECOVER_MS  # the director's beat on the one who was cut off is a short moment
-    _, _, long = mx.assemble(scene(entry="beat", entry_ms=1200), timing="played")
-    assert long[2]["heard_gap_ms"] == 1200  # unless a length is given
-    _, _, other = mx.assemble(scene("cat", entry="beat"), timing="played")
-    assert other[2]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["beat"]  # somebody else's held moment is an ordinary beat
-    _, _, fires_back = mx.assemble(scene(entry="latch"), timing="played")
-    assert fires_back[2]["heard_gap_ms"] == mx.PLAYED_ENTRY_MS["latch"]
+    assert _heard(cues, 2) < mx.NATURAL_RECOVER_MS  # no standing rule: in an exchange of blows nobody collects himself
+    _, _, collects = mx.assemble(scene(entry="beat"), timing="natural")
+    assert _heard(collects, 2) == mx.NATURAL_RECOVER_MS  # the director's beat on the one who was cut off is a short moment
+    assert collects[2]["pause_why"] == ["recovers"]
+    assert _heard(mx.assemble(scene(entry="beat", entry_ms=1200), timing="natural")[2], 2) == 1200  # unless a length is given
+    assert _heard(mx.assemble(scene("cat", entry="beat"), timing="natural")[2], 2) == mx.NATURAL_ENTRY_MS["beat"]  # somebody else's held moment
+    assert _heard(mx.assemble(scene(entry="latch"), timing="natural")[2], 2) <= mx.NATURAL_LATCH_MS[1]
     assert np.array_equal(mx.assemble(scene(entry="beat"))[0], mx.assemble(scene())[0])  # the classic mix knows nothing of it
 
 
-def test_played_dialogue_leaves_narration_and_a_voice_carrying_on_as_they_were():
-    def items(timing_fields: bool):
-        rows = _spoken_items()
-        rows[0].update(role="narration", speaker="narrator")
-        rows[1].update(role="narration", speaker="narrator")
-        if not timing_fields:
-            for row in rows:
-                row.pop("speech_start_s"), row.pop("speech_end_s")
-        return rows
-
-    classic = mx.assemble(items(False))
-    played = mx.assemble(items(True), timing="played")
-    assert np.array_equal(classic[0], played[0])
-    assert [(c["start"], c["end"], c["gap_ms"]) for c in classic[2]] == [(c["start"], c["end"], c["gap_ms"]) for c in played[2]]
+def test_nobody_starts_while_a_longer_line_is_still_heard():
+    rate = 24000
+    rows = _spoken_items("A long line that keeps going for quite a while and then some more.", "Yes!", entry="together")
+    sample, _ = sc.read_wav(speech("And then the third one answers."))
+    rows.append({"id": "c", "samples": sample, "rate": rate, "speaker": "cat", "role": "speech", "paragraph": 2, "scene": "sc01", "text": "And then the third one answers."})
+    _, _, cues = mx.assemble(rows, timing="natural")
+    assert cues[1]["speech_end"] < cues[0]["speech_end"]  # the short reaction is over long before the long line
+    assert cues[2]["speech_start"] - cues[0]["speech_end"] == pytest.approx(cues[2]["heard_gap_ms"] / 1000, abs=0.002)
+    assert cues[2]["heard_gap_ms"] >= mx.NATURAL_TURN_FLOOR_MS  # the third waits for the line that is still heard
+    _, _, overlap = mx.assemble(_spoken_items(entry="overlap"), timing="natural")
+    assert overlap[1]["heard_gap_ms"] == -mx.NATURAL_ENTRY_MS["overlap"]
+    assert not overlap[0].get("cut_off")
 
 
 def test_a_run_on_take_gives_way_under_the_voice_that_cuts_in_and_never_runs_on_alone():
@@ -1525,19 +1629,19 @@ def test_a_run_on_take_gives_way_under_the_voice_that_cuts_in_and_never_runs_on_
         rows[0].update(speech_end_s=end, runon=runon if runon is not None else {"stops": stops})
         return rows
 
-    _, _, alone = mx.assemble(items(), timing="played")
+    _, _, alone = mx.assemble(items(), timing="natural")
     assert alone[0]["end"] - alone[0]["speech_end"] <= mx.RUNON_SAFE_FADE_S + 0.005  # nobody cuts in: it ends with its text
     assert "runon_s" not in alone[0]
-    _, _, cut = mx.assemble(items("interrupt"), timing="played")
+    assert alone[1]["heard_gap_ms"] > 0  # and the next line is timed from the end of the written words
+    _, _, cut = mx.assemble(items("interrupt"), timing="natural")
     assert cut[0]["cut_off"]
     assert 0 < cut[0]["runon_s"] <= mx.RUNON_MAX_S + 0.001
-    assert cut[1]["heard_gap_ms"] == -mx.ENTRY_MS["interrupt"]  # the other voice starts inside the last written word
+    assert cut[1]["heard_gap_ms"] == -mx.NATURAL_ENTRY_MS["interrupt"]  # the other voice starts inside the last written word
     assert cut[0]["end"] - cut[1]["speech_start"] >= mx.RUNON_AFTER_ENTRY_S - 0.005  # and both are heard together for a moment
     assert abs(cut[0]["runon_s"] - mx.RUNON_PAST_TEXT_S) < 0.005  # by default it stops a breath past its text (heard 2026-11-29)
-    _, _, holds = mx.assemble(items("interrupt", {"stops": stops, "hold": "word"}), timing="played")
+    _, _, holds = mx.assemble(items("interrupt", {"stops": stops, "hold": "word"}), timing="natural")
     assert cut[0]["runon_s"] < holds[0]["runon_s"] <= mx.RUNON_MAX_S + 0.001  # a voice that holds the floor: to the end of a word
-    assert any(abs(holds[0]["end"] - holds[0]["start"] - (stop - 0.2 + mx.EDGE_LEAD_S) - 0.03) < 0.02 for stop in stops)
-    _, _, unsure = mx.assemble(items("interrupt", {"stops": [], "unsure": True}), timing="played")
+    _, _, unsure = mx.assemble(items("interrupt", {"stops": [], "unsure": True}), timing="natural")
     assert "runon_s" not in unsure[0]
     assert unsure[0]["end"] <= unsure[0]["speech_end"] + mx.RUNON_SAFE_FADE_S + 0.005
 
@@ -1557,7 +1661,11 @@ def test_where_the_speech_sits_in_a_take_and_where_a_run_on_take_ends():
     assert estimate < 2.0 * 11 / 15
 
 
-def test_an_interrupted_line_is_performed_in_full_flow_only_in_played_dialogue():
+def test_which_timing_a_work_has_and_what_it_means_for_an_interrupted_line():
+    assert doc.dialogue_timing({"settings": {}}) == "classic"  # a work made before natural timing keeps its way
+    assert doc.dialogue_timing({"settings": {"dialogue": "classic"}}) == "classic"
+    assert doc.dialogue_timing({"settings": {"dialogue": "natural"}}) == "natural"
+    assert doc.dialogue_timing({"settings": {"dialogue": "played"}}) == "natural"  # the experimental first step is natural now
     work = _timing_work()
     first = _seg("s1", "ann", "speech", "I only wanted to tell you that—")
     second = _seg("s2", "ben", "speech", "Not now!", entry="interrupt")
@@ -1568,13 +1676,17 @@ def test_an_interrupted_line_is_performed_in_full_flow_only_in_played_dialogue()
     classic = doc.route(work, first, part["paths"])
     assert "runon" not in classic
     assert "breaks off" in classic["instruct"]
-    work["settings"]["dialogue"] = "played"
-    played = doc.route(work, first, part["paths"])
-    assert played["text"] == "I only wanted to tell you that you should listen to me for once."
-    assert played["runon"] == {"words": 7}
-    assert "breaks off" not in played["instruct"]
-    assert doc.route_fingerprint(played) != doc.route_fingerprint(classic)
-    assert doc.cut_signature(work, part) != doc.cut_signature({**work, "settings": {}}, part)
+    work["settings"]["dialogue"] = "natural"
+    natural = doc.route(work, first, part["paths"])
+    assert natural["text"] == "I only wanted to tell you that you should listen to me for once."
+    assert natural["runon"] == {"words": 7}
+    assert "breaks off" not in natural["instruct"]
+    assert doc.route_fingerprint(natural) != doc.route_fingerprint(classic)
+    signature = doc.cut_signature(work, part)
+    assert signature != doc.cut_signature({**work, "settings": {}}, part)  # another way of timing is another mix
+    second["tempo"] = "heated"
+    assert doc.cut_signature(work, part) != signature  # and so is another tempo from a line on
+    assert doc.cut_signature({**work, "settings": {}}, part) == doc.cut_signature({**work, "settings": {}}, {**part, "segments": [first, {**second, "tempo": "brisk"}]})
     first["text"] = "I only wanted to ask you whether—"  # other words: the continuation no longer belongs to them
     stale = doc.route(work, first, part["paths"])
     assert "runon" not in stale
@@ -1585,10 +1697,18 @@ def test_an_interrupted_line_is_performed_in_full_flow_only_in_played_dialogue()
     assert "runon" not in doc.route(work, first, part["paths"])  # nobody interrupts: nothing is added
 
 
-def test_the_director_may_hold_a_moment_and_continuations_are_plain_words():
-    atoms = [{"index": 0, "kind": "line", "text": "I am afraid for you.", "paragraph": 0}, {"index": 1, "kind": "line", "text": "You never said.", "paragraph": 1}]
-    lines = director.normalise_lines({"lines": [{"i": 0, "s": "ann", "r": "speech"}, {"i": 1, "s": "ben", "r": "speech", "t": "beat"}]}, atoms, lambda name: name)
+def test_the_director_may_hold_a_moment_change_the_tempo_and_continuations_are_plain_words():
+    atoms = [{"index": 0, "kind": "line", "text": "I am afraid for you.", "paragraph": 0}, {"index": 1, "kind": "line", "text": "You never said.", "paragraph": 1},
+             {"index": 2, "kind": "prose", "text": "Nobody moved.", "paragraph": 2}]
+    lines = director.normalise_lines({"lines": [{"i": 0, "s": "ann", "r": "speech", "p": "heated"}, {"i": 1, "s": "ben", "r": "speech", "t": "beat", "p": "calm"},
+                                                {"i": 2, "r": "narration", "p": "relaxed"}]}, atoms, lambda name: name)
     assert lines[1]["entry"] == "beat"
+    assert lines[0]["tempo"] == "heated"
+    assert "tempo" not in lines[1]
+    assert "tempo" not in lines[2]
+    rules = director.interpret_instructions(True, True)
+    assert "the mix times every ordinary turn by itself" in rules
+    assert '"p"' in rules
     more = director.normalise_continuations({"lines": [
         {"id": "s0001", "more": "“you should listen to me — for once”…"}, {"id": "s0002", "more": "no"},
         {"id": "s0003", "more": "(sighs) " + "word " * 20}, {"id": "s0009", "more": "this one was never asked for at all"}]}, ["s0001", "s0002", "s0003"])
@@ -1598,47 +1718,43 @@ def test_the_director_may_hold_a_moment_and_continuations_are_plain_words():
     prompt = director.continuation_prompt(work, part, ["s0001"])
     assert "CUT OFF | Ann: I only wanted—" in prompt
     assert "cuts in | Ben: Not now!" in prompt
+    plan = director.normalise_revision({"changes": [{"id": "s0002", "tempo": "heated"}, {"id": "s0001", "tempo": "scene"}]}, work, part)
+    assert [change.get("tempo", "-") for change in plan["changes"]] == ["heated", None]
+    part["segments"][0]["tempo"] = "brisk"
+    doc.apply_plan(work, part, plan)
+    assert "tempo" not in part["segments"][0]
+    assert part["segments"][1]["tempo"] == "heated"
+    assert "tempo" in part["segments"][1]["locked"]  # the author's mark survives a re-interpretation
 
 
 INTERRUPTED = "ANN: I only wanted to tell you that—\nBEN: Not now, Ann, I am busy.\nANN: Fine. Then I will say it tomorrow."
 
 
-def test_played_dialogue_end_to_end_and_back_to_classic(creator):
+def test_a_new_work_is_timed_naturally_and_can_go_back_to_classic(creator):
     made = creator.create({"title": "Kitchen", "text": INTERRUPTED, "auto": True})
     wait_for(creator, made["job"])
     work_id, part_id = made["work_id"], made["part_id"]
-    first = _segs(creator, work_id, part_id)["s0001"]
-    classic_take = first["pick"]
-    assert first["broken_off"]
-    assert "runon" not in first
-    assert creator.vb.aligned == 0
-    assert not any(task == "quick" for task, _ in creator.assistant.calls)  # the classic way asks for no continuation
-    classic_sheet = st.read_json(creator.store.cut_dir(work_id, part_id, creator.part(work_id, part_id)["part"]["cuts"][-1]["id"]) / "cut.json")
-    assert "timing" not in classic_sheet
-    assert all("speech_start" not in cue for cue in classic_sheet["cues"])
-
-    creator.update_work(work_id, {"settings": {"dialogue": "played"}})
-    assert not creator.part(work_id, part_id)["part"]["cut_current"]  # another way of timing is another mix
-    batches = len(creator.vb.batches)
-    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
-    assert sum(len(batch["items"]) for batch in creator.vb.batches[batches:]) == 1  # only the interrupted line is recorded again
+    assert creator.work(work_id)["work"]["settings"]["dialogue"] == "natural"
     first = _segs(creator, work_id, part_id)["s0001"]
     take = st.take(first, first["pick"])
-    assert take["id"] != classic_take
-    assert take["text"] == "I only wanted to tell you that you should listen to me for once."
+    assert first["broken_off"]
+    assert take["text"] == "I only wanted to tell you that you should listen to me for once."  # performed in full flow from the start
     assert take["runon"]["words"] == 7
     assert take["runon"]["text_end_s"] > 0
     assert take["runon"]["stops"]
     assert "breaks off" not in take["instruct"]
+    assert creator.vb.aligned == 1  # only the run-on take needed its words; the mix found the speech in the takes itself
     part = creator.part(work_id, part_id)["part"]
     sheet = st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")
-    cue, cutter = sheet["cues"][0], sheet["cues"][1]
-    assert sheet["timing"] == "played"
+    cue, cutter, answer = sheet["cues"]
+    assert sheet["timing"] == "natural"
     assert cue["cut_off"]
     assert 0 < cue["runon_s"] <= mx.RUNON_MAX_S + 0.001
     assert cutter["heard_gap_ms"] < 0
     assert cue["take"]["runon_words"] == 7
-    assert sheet["cues"][2]["heard_gap_ms"] > sheet["cues"][2]["gap_ms"] > 0  # an ordinary turn: the asked pause is from word to word
+    assert answer["heard_gap_ms"] == answer["gap_ms"] >= mx.NATURAL_TURN_FLOOR_MS  # an ordinary turn: what is asked is what is heard
+    assert answer["pause_why"][0] == "turn"
+    assert abs((answer["speech_start"] - cutter["speech_end"]) * 1000 - answer["heard_gap_ms"]) <= 2
 
     result = creator.export(work_id, part_id, {"formats": ["manifest", "srt"]})
     folder = Path(result["folder"])
@@ -1653,38 +1769,93 @@ def test_played_dialogue_end_to_end_and_back_to_classic(creator):
     alone, alone_rate = sc.read_wav(creator.audition_path(work_id, take["id"]).read_bytes())
     whole, _ = sc.read_wav(creator.take_path(work_id, take["id"]).read_bytes())
     assert len(alone) / alone_rate <= take["runon"]["text_end_s"] + mx.RUNON_SAFE_FADE_S + 0.01 < len(whole) / alone_rate
-    assert creator.audition_path(work_id, classic_take) == creator.take_path(work_id, classic_take)
 
-    # a classic mix of a run-on take (the setting went back, nothing was produced again): the continuation stays out
+    # the earlier way stays reachable: another mix from the same takes, the continuation stays out of it
     creator.update_work(work_id, {"settings": {"dialogue": "classic"}})
+    assert not creator.part(work_id, part_id)["part"]["cut_current"]  # another way of timing is another mix
     wait_for(creator, creator.recut(work_id, part_id)["job"])
     part = creator.part(work_id, part_id)["part"]
     sheet = st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")
     cue = sheet["cues"][0]
     assert "timing" not in sheet
-    assert cue["end"] - cue["start"] <= take["runon"]["text_end_s"] - cue["take"]["offset_s"] + mx.EDGE_TAIL_S + 0.11
-    # producing in the classic way takes the earlier take back: going back is free
+    assert all("speech_start" not in row for row in sheet["cues"])
+    assert cue["end"] - cue["start"] <= take["runon"]["text_end_s"] - cue["take"]["offset_s"] + 0.21
+    # producing in the classic way performs the interrupted line as broken off; going back to natural is then free
+    batches = len(creator.vb.batches)
+    wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    assert sum(len(batch["items"]) for batch in creator.vb.batches[batches:]) == 1  # only the interrupted line is recorded again
+    broken = _segs(creator, work_id, part_id)["s0001"]
+    assert broken["pick"] != take["id"]
+    assert "breaks off" in st.take(broken, broken["pick"])["instruct"]
+    creator.update_work(work_id, {"settings": {"dialogue": "played"}})  # the experimental name of the first step still works
+    assert creator.work(work_id)["work"]["settings"]["dialogue"] == "natural"
     batches = len(creator.vb.batches)
     wait_for(creator, creator.produce(work_id, part_id, {})["job"])
     assert len(creator.vb.batches) == batches
-    assert _segs(creator, work_id, part_id)["s0001"]["pick"] == classic_take
+    assert _segs(creator, work_id, part_id)["s0001"]["pick"] == take["id"]
 
 
-def test_played_dialogue_without_the_assistant_or_the_aligner_falls_back_and_says_so(creator):
+def test_an_existing_work_keeps_its_timing_until_its_author_switches(creator):
     made = creator.create({"title": "Kitchen", "text": INTERRUPTED, "auto": True})
     wait_for(creator, made["job"])
     work_id, part_id = made["work_id"], made["part_id"]
-    creator.update_work(work_id, {"settings": {"dialogue": "played"}})
+
+    def earlier(work: dict) -> None:  # a work as it was stored before natural timing existed
+        work["settings"].pop("dialogue", None)
+
+    creator.store.update_work(work_id, earlier)
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    part = creator.part(work_id, part_id)["part"]
+    classic_cut = part["cuts"][-1]["id"]
+    assert "timing" not in st.read_json(creator.store.cut_dir(work_id, part_id, classic_cut) / "cut.json")
+    assert part["cut_current"]  # nothing shows as out of date by itself
+    creator.update_work(work_id, {"settings": {"dialogue": "natural"}})
+    assert not creator.part(work_id, part_id)["part"]["cut_current"]
+    batches = len(creator.vb.batches)
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    assert len(creator.vb.batches) == batches  # a new mix from the same takes: no voice is rendered
+    part = creator.part(work_id, part_id)["part"]
+    assert st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")["timing"] == "natural"
+    creator.undo(work_id)
+    assert doc.dialogue_timing(creator.work(work_id)["work"]) == "classic"  # the switch is one undoable step
+
+
+def test_natural_timing_without_the_assistant_or_the_aligner_falls_back_and_says_so(creator):
     creator.vb.aligns = False
-    job = wait_for(creator, creator.produce(work_id, part_id, {})["job"])
+    made = creator.create({"title": "Kitchen", "text": INTERRUPTED, "auto": True})
+    job = wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
     assert any("performed as broken off" in entry["message"] for entry in job["log"])
     first = _segs(creator, work_id, part_id)["s0001"]
     assert "runon" not in first
     assert "runon" not in st.take(first, first["pick"])
     part = creator.part(work_id, part_id)["part"]
     sheet = st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")
-    assert sheet["timing"] == "played"
+    assert sheet["timing"] == "natural"  # the timing needs neither: only the interruption in full flow does
     assert sheet["cues"][0]["cut_off"]
+    assert sheet["cues"][2]["heard_gap_ms"] >= mx.NATURAL_TURN_FLOOR_MS
+
+
+def test_the_tempo_of_an_exchange_can_change_inside_a_scene(creator):
+    made = creator.create({"title": "Kitchen", "text": INTERRUPTED + "\nBEN: Do that.\nANN: I will.", "auto": True})
+    wait_for(creator, made["job"])
+    work_id, part_id = made["work_id"], made["part_id"]
+    before = creator.part(work_id, part_id)["part"]
+    creator.update_segments(work_id, part_id, {"ids": ["s0004"], "patch": {"tempo": "heated"}})
+    part = creator.part(work_id, part_id)["part"]
+    assert not part["cut_current"]
+    assert before["cut_current"]
+    work = creator.work(work_id)["work"]
+    items, _ = creator.flows.mix_items(work, creator.store.part(work_id, part_id))
+    assert [item["tempo"] for item in items] == ["", "", "", "heated", "heated"]  # from that line on, to the end of the scene
+    classic, _ = creator.flows.mix_items(work, creator.store.part(work_id, part_id), timing="classic")
+    assert {item["tempo"] for item in classic} == {None}  # the earlier way knows one tempo per scene
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    part = creator.part(work_id, part_id)["part"]
+    sheet = st.read_json(creator.store.cut_dir(work_id, part_id, part["cuts"][-1]["id"]) / "cut.json")
+    assert "heated" in sheet["cues"][3]["pause_why"]
+    assert "heated" not in sheet["cues"][2]["pause_why"]
+    assert sheet["cues"][3]["heard_gap_ms"] < sheet["cues"][2]["heard_gap_ms"]
 
 
 def test_the_director_is_told_what_a_mix_actually_does(creator):
@@ -1692,13 +1863,17 @@ def test_the_director_is_told_what_a_mix_actually_does(creator):
     wait_for(creator, made["job"])
     work_id, part_id = made["work_id"], made["part_id"]
     part = creator.part(work_id, part_id)["part"]
-    assert creator.heard_timing(work_id, part) == {}  # no word times yet: nothing is claimed
-    creator.export(work_id, part_id, {"formats": ["srt"]})
-    heard = creator.heard_timing(work_id, part)
+    heard = creator.heard_timing(work_id, part)  # a natural mix knows what is heard: no word times are needed
     assert set(heard) == {"s0002", "s0003"}
-    assert all(isinstance(row["heard_ms"], int) for row in heard.values())
+    assert heard["s0002"]["heard_ms"] < 0 < heard["s0003"]["heard_ms"]
     prompt = director.revise_prompt(creator.work(work_id)["work"], part, "this answer comes too late", ["s0003"], "selection", heard)
     assert f"heard {heard['s0003']['heard_ms']} ms after the line before" in prompt
+    creator.update_work(work_id, {"settings": {"dialogue": "classic"}})
+    wait_for(creator, creator.recut(work_id, part_id)["job"])
+    part = creator.part(work_id, part_id)["part"]
+    assert creator.heard_timing(work_id, part) == {}  # the classic mix: nothing is claimed without word times
+    creator.export(work_id, part_id, {"formats": ["srt"]})
+    assert set(creator.heard_timing(work_id, part)) == {"s0002", "s0003"}
 
 
 def test_fewer_video_workers_while_voices_render(monkeypatch):

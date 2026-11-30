@@ -56,7 +56,9 @@ import {
   SECTION_LEVEL_LABELS,
   TELLING_LABELS,
   WHERE_LABELS,
+  TEMPO_HINTS,
   TEMPO_LABELS,
+  dialogueTiming,
   VERSION_KINDS,
   creatorApi,
   cutFileUrl,
@@ -991,11 +993,12 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
           </span>
         )}
         {segment.spoken && <span className="cr-say">read as: {segment.spoken}</span>}
-        {(segment.entry || segment.broken_off) && state !== 'silent' && (
+        {(segment.entry || segment.broken_off || segment.tempo) && state !== 'silent' && (
           <span className="cr-timing">
+            {segment.tempo && <i title={`From this line on: ${TEMPO_HINTS[segment.tempo]} (until the next change or the end of the scene)`}>⇢ {TEMPO_LABELS[segment.tempo]} from here</i>}
             {segment.entry && <i title={ENTRY_LABELS[segment.entry].label}>↳ {ENTRY_LABELS[segment.entry].chip}</i>}
             {segment.broken_off && (pickedTake(segment)?.runon
-              ? <i title="Someone cuts in: this line is performed in full flow and gives way under the voice that cuts in (played dialogue)">runs on</i>
+              ? <i title="Someone cuts in: this line is performed in full flow and gives way under the voice that cuts in">runs on</i>
               : <i title="Someone cuts in: this line is performed as broken off">breaks off</i>)}
           </span>
         )}
@@ -1476,11 +1479,19 @@ function SegmentInspector({ segment, work, part, colours, act, notify, busy, pla
               </Field>
               {segment.entry && (
                 <Field label={ENTRY_LABELS[segment.entry].unit}>
-                  <input type="number" min={0} max={2500} step={20} value={segment.entry_ms ?? ''} placeholder={String(ENTRY_LABELS[segment.entry].ms)}
+                  <input type="number" min={0} max={2500} step={20} value={segment.entry_ms ?? ''} placeholder={ENTRY_LABELS[segment.entry].ms === null ? 'automatic' : String(ENTRY_LABELS[segment.entry].ms)}
                     onChange={(event) => void update({ entry_ms: event.target.value === '' ? null : Number(event.target.value) })} />
                 </Field>
               )}
             </div>
+          )}
+          {segment.role === 'speech' && (
+            <Field label="Tempo from here" hint="Only where the exchange changes gear inside a scene: from this line on people answer each other at this tempo, until the next change or the end of the scene.">
+              <select value={segment.tempo ?? ''} onChange={(event) => void update({ tempo: event.target.value || null })}>
+                <option value="">As the scene</option>
+                {(Object.keys(TEMPO_LABELS) as Tempo[]).map((tempo) => <option key={tempo} value={tempo}>{TEMPO_LABELS[tempo]}: {TEMPO_HINTS[tempo]}</option>)}
+              </select>
+            </Field>
           )}
           <Field label="Direction for the voice" hint={segment.state.directed
             ? 'English, one or two short sentences: the feeling first, then pace, loudness, pitch.'
@@ -1652,10 +1663,10 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
               <option value="off">Off: direct them as ordinary speech</option>
             </select>
           </Field>
-          <Field label="Dialogue" hint="Played is experimental: turns are timed from the last word to the first word, held moments are kept, and a line someone interrupts is performed in full flow and overlapped. It records interrupted lines again and mixes anew; switching back brings the earlier takes and timing back.">
-            <select value={work.settings.dialogue ?? 'classic'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { dialogue: event.target.value } }))}>
-              <option value="classic">Classic (proven)</option>
-              <option value="played">Played (experimental)</option>
+          <Field label="Timing" hint="Natural: every pause is the silence you hear, and it follows the scene: quick in a quarrel, room after a weighty line, a held moment where one is directed; a line someone interrupts is performed in full flow. Classic is the earlier way (pauses between the edges of the takes). Switching makes a new mix from the same takes; only interrupted lines are recorded again with the next Produce.">
+            <select value={dialogueTiming(work)} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { dialogue: event.target.value } }))}>
+              <option value="natural">Natural</option>
+              <option value="classic">Classic (the earlier way)</option>
             </select>
           </Field>
         </div>
