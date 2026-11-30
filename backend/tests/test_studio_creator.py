@@ -1616,6 +1616,30 @@ def test_nobody_starts_while_a_longer_line_is_still_heard():
     assert not overlap[0].get("cut_off")
 
 
+def test_nobody_talks_over_the_narrator():
+    rate = 24000
+
+    def scene(entry: str) -> list[dict]:
+        rows = _spoken_items("No, not at all, I am afraid,", "Yes, of course, why not,", entry=entry, paragraph=2)
+        tag, _ = sc.read_wav(speech("James says at last."))
+        rows.insert(1, {"id": "t", "samples": tag, "rate": rate, "speaker": "narrator", "role": "tag", "paragraph": 0, "scene": "sc01", "text": "James says at last."})
+        return rows
+
+    _, _, cues = mx.assemble(scene("together"), timing="natural")
+    line, tag, other = cues
+    assert abs(other["speech_start"] - line["speech_start"]) < 0.003  # together with the line the tag belongs to
+    assert tag["speech_start"] > line["speech_end"]
+    assert other["entry"] == "together"
+    _, _, cues = mx.assemble(scene("interrupt"), timing="natural")
+    line, tag, other = cues
+    assert not tag.get("cut_off")
+    assert not line.get("cut_off")
+    assert other["speech_start"] > tag["speech_end"]  # nothing to cut into: the line comes in quickly after the tag instead
+    assert other["entry"] == "latch"
+    _, _, classic = mx.assemble(scene("together"))
+    assert classic[2]["start"] == classic[1]["start"]  # the earlier way lays the line over the narrator's tag
+
+
 def test_a_run_on_take_gives_way_under_the_voice_that_cuts_in_and_never_runs_on_alone():
     text, more = "I only wanted to tell you that", "you should listen to me for once."
     end = 0.2 + len(text) / 15.0

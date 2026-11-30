@@ -15,6 +15,7 @@ session taught and what is open: `docs/harvest/2026-11-30-natural-timing.md`; re
 | Director contract: the mix times ordinary turns; a latch is an exception outside quarrels | `director._LINE_RULES`, `_UNDERSTAND_RULES`, `REVISE_INSTRUCTIONS` | implemented · tested against fakes · **not run with the real assistant** (its usage limit was reached, twice) |
 | New works are natural; a work without the setting stays classic until switched; `played` is read as natural | `store.NEW_WORK_DIALOGUE`, `doc.dialogue_timing`, *Cast & world* → *Timing* | implemented · tested · product path run on a copy (mix with music, exports, undo) |
 | Classic montage | unchanged, bit-identical to the code before on all nine parts (26.7 M samples for the longest) | verified on real audio and by test |
+| A line marked `together` after a narrator's tag starts with the line the tag belongs to (classic and played laid it over the tag: 1.3 s of the narrator over himself in *Castle Victoria*) | `mix._another_voice` | implemented · tested · seen in the real mix |
 | Listening experiment `dialogue-natural` (7 blind A/B trials, 1 rating; the same takes in every version) | `backend/tests/results/expressive/natural-20261130/` | built · loads in the Lab · **not listened** |
 
 **What the owner can do now (about 15 minutes, and it decides the default):** restart Studio first
@@ -88,8 +89,9 @@ backend\venv\Scripts\python.exe -m backend.benchmarks.dialogue_natural_lab measu
 backend\venv\Scripts\python.exe -m backend.benchmarks.dialogue_natural_lab experiment backend\tests\results\expressive\natural-20261130
 ```
 
-Results: 126 Studio tests passed (test_studio_creator 70, test_studio_creator_sound 11, the rest unchanged); Ruff
-clean; typecheck clean; 55 contract tests passed. Browser (dev Studio on the copy): *Update the mix* on a played
+Results: 127 Studio tests passed (test_studio_creator 71, test_studio_creator_sound 11; the other four suites, 45
+tests, were last run before the final montage fix for lines that come in over a narrator's tag, which touches
+natural timing only); Ruff clean; typecheck clean; 55 contract tests passed. Browser (dev Studio on the copy): *Update the mix* on a played
 work, the *Timing* select, *Tempo from here* with its chip and the mix going out of date. Not run: the broad
 backend suite (no server code changed), any rendering (a new production from scratch in natural timing ran only
 against fakes), a video of a natural cut, sound events in a natural mix (the scratch store has no sound library),

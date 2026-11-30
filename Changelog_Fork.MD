@@ -21,6 +21,7 @@ research builder; no server, engine or checkpoint change. Decision: ADR-0017 (su
   table in heard milliseconds for all transitions, a turn shaped by its context (`natural_pause`: tempo of the
   exchange, the line before, a short reply, register, how fast the lines were spoken), a latch relative to its
   exchange, beats, recovering and run-on interruptions as in played; cues carry `heard_gap_ms` and `pause_why`.
+  An entry that reaches back refers to a line of another character, never to the narrator's tag before it.
 - **Removed:** the experimental played montage and the alignment of takes before a mix; `played` is read as
   `natural`. **Kept:** the classic montage per work as the earlier way, bit-identical.
 - **Default:** new works are created with natural timing; a work without the setting stays classic until its
@@ -32,7 +33,7 @@ research builder; no server, engine or checkpoint change. Decision: ADR-0017 (su
 
 ### Validation
 
-Studio suites 126 passed (test_studio_creator 70, of which 18 are the timing tests, rewritten for natural timing);
+Studio suites 127 passed (test_studio_creator 71, of which 19 are the timing tests, rewritten for natural timing);
 Ruff clean; typecheck clean; 55 contract tests passed. Real material: nine parts of real productions on copies —
 no unasked collision in a natural mix (played: 55), turns in ordinary conversation near the classic medians, the
 quarrel the owner chose reproduced within about ±50 ms per line; classic bit-identical to the code before on all

@@ -73,6 +73,10 @@ were.
 5. **A latch is quick for the exchange it is in**: 0.35 of the ordinary pause at that spot (40–200 ms): about 55 ms
    in a quarrel, 125–165 ms elsewhere; on a narrator's tag half the ordinary pause. `beat` 820 ms, 420 ms for a
    speaker who was just cut off; overlap and interrupt reach 380 and 220 ms into the end of the line before.
+   An entry that reaches back refers to a line of another character: nobody talks over the narrator or over
+   himself. `"No," James says. "Yes," I say at the same time.` starts the second line with the first, not over the
+   tag (the classic and the played mix laid it over the narrator: 1.3 s in *Castle Victoria*); where there is no
+   such line the entry becomes a quick one.
 6. **The director directs exceptions; the montage carries the rest.** Its rules now say what the mix does by
    itself, that a prompt or eager answer is not a latch, and that a latch is an exception outside quarrels and
    banter. New: **the tempo of an exchange can change inside a scene** — `"p"` on the first line of a stretch

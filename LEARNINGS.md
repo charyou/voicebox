@@ -2352,6 +2352,9 @@ take's loud level, 5 ms frames — and mapped to the mix; it is not read from wh
   beats 872, 827 → 820, 820.
 - Director (interpretations of 2026-11-26 to 29, old rules): `latch` on 60 of 136 turns in *Castle Victoria*, 5 of
   9 in *Nicht stumm*, 5 of 14 in the quarrel; no `beat` in parts interpreted before 2026-11-29.
+- One line marked `together` after a narrator's tag (`“No,” James says at last. “Yes,” I say simultaneously.`) was
+  laid over the tag by the classic and the played mix: the narrator's voice over itself for 1.3 s, in the owner's
+  finished production. Natural timing starts it with the line the tag belongs to.
 
 **Reading.** Three causes in three layers (ADR-0017): the anchor (a word's aligned edge is not the edge of the
 voice), the numbers (the classic table minus the takes' edges, made identical), and a director vocabulary written

@@ -19,7 +19,9 @@ The owner's hypotheses and what the measurement says:
 
 What nobody had suspected: dialogue and narration were timed by two systems inside one piece (174 ms between
 two characters, 695 ms around every narrated line), and 52 lines started while the line before was still audible —
-three of them by most of a second [K].
+three of them by most of a second [K]. And one defect older than played: a line marked `together` after a
+narrator's tag was laid over the tag in every mix, classic included (1.3 s of the narrator over himself in
+*Castle Victoria*); found by reading a measurement table line by line, not by a test [K].
 
 ## 2. What was built
 

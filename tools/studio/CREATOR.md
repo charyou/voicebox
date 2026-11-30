@@ -248,6 +248,8 @@ choice of a recording is proven).
   elsewhere; on a narrator's tag half the ordinary pause, 60–250 ms). `beat`: 820 ms; 420 ms for a speaker who was
   just cut off and is the next to speak (the director decides between `latch` and `beat` there). `overlap` 380 ms
   and `interrupt` 220 ms into the end of the line before, `together` with its start. `entry_ms` overrides each.
+  An entry that reaches back means a line of another character: after a narrator's tag, `together` goes with the
+  line the tag belongs to, and an overlap or interruption with nothing to cut into becomes a quick entry.
   A line never starts while a longer line before it is still heard unless its entry says so.
 - **Tempo.** A scene has a tempo; `segment.tempo` on a line changes it from that line on, until the next mark or
   the end of the scene (the director's `"p"`, a note's `tempo`, the inspector's *Tempo from here*; shown in the

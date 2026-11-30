@@ -62,6 +62,7 @@ NATURAL_TAG_LATCH_SHARE, NATURAL_TAG_LATCH_MS = 0.5, (60, 250)  # right on a nar
 NATURAL_RECOVER_MS = 420
 CALM_REGISTERS = frozenset({"soft", "sad", "whisper"})
 ENTRIES = frozenset({"latch", "overlap", "interrupt", "together", "beat"})
+REACHING = frozenset({"overlap", "interrupt", "together"})  # entries that come in while the line before is heard
 RATE_MIN_LETTERS, RATE_MIN_LINES = 15, 3   # how fast a line was spoken counts only with enough of it, and of its voice
 # A line that is interrupted and was rendered with a continuation nobody is meant to hear (a "run-on" take): the
 # voice is in full flow at the last word of the text, runs on under the voice that cuts in and gives way.
@@ -322,6 +323,11 @@ def _rel_rates(prepared: list[dict], rate: int) -> None:
             entry["item"] = {**entry["item"], "rel_rate": round(entry["cps"] / float(np.median(values)), 3)}
 
 
+def _another_voice(mark: dict, item: dict) -> bool:
+    """Whether a placed piece is a line of another character in the same scene: what a line can come in over."""
+    return mark["role"] == "speech" and mark["speaker"] != item.get("speaker") and mark["scene"] == item.get("scene")
+
+
 def _assemble_natural(items: list[dict], rate: int, pace: float, level: bool, head_s: float):
     """Natural timing (ADR-0017): ``(pieces, cues)``. Every piece is placed by its heard speech: the pause before a
     line is the silence between the last audible speech so far and the line's own first sound."""
@@ -355,7 +361,8 @@ def _assemble_natural(items: list[dict], rate: int, pace: float, level: bool, he
     for entry in prepared:
         item, gained, lead, speech_end = entry["item"], entry["gained"], entry["lead"], entry["speech_end"]
         n = len(gained)
-        mark = {"lead": lead, "speech_end": speech_end, "placed": gained, "full": None, "stops": [], "speaker": item.get("speaker")}
+        mark = {"lead": lead, "speech_end": speech_end, "placed": gained, "full": None, "stops": [], "speaker": item.get("speaker"),
+                "role": item.get("role"), "scene": item.get("scene")}
         runon = item.get("runon")
         if runon is not None:
             # the continuation is not part of the piece: by default the take ends right after the last word of its text
@@ -366,10 +373,18 @@ def _assemble_natural(items: list[dict], rate: int, pace: float, level: bool, he
                 mark.update(full=gained, stops=stops, hold=runon.get("hold"))
         how = item.get("entry") if (pieces and item.get("entry") in ENTRIES) else None
         extra_ms = int(item.get("music_pause_ms") or 0)
+        target = len(pieces) - 1  # the line an entry that reaches back refers to
+        if how in REACHING and not _another_voice(marks[target], item):
+            # nobody talks over the narrator or over himself. "No," James says. "Yes," I say at the same time: the entry
+            # means the line the tag belongs to; where there is no such line, the entry is a quick one
+            if how == "together" and marks[target]["role"] == "tag" and target >= 1 and _another_voice(marks[target - 1], item):
+                target -= 1
+            else:
+                how = "latch"
         if not pieces:
             start, heard, why = origin, 0, []
         else:
-            prev_start, prev = pieces[-1][0], marks[-1]
+            prev_start, prev = pieces[target][0], marks[target]
             prev_speech_start, prev_speech_end = prev_start + prev["lead"], prev_start + prev["speech_end"]
             # the last audible speech so far (a short reaction over a long line does not end the long line)
             heard_end = max(s + m.get("audible_end", min(m["speech_end"], len(x))) for (s, x), m in zip(pieces, marks, strict=True))
