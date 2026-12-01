@@ -374,6 +374,74 @@ class BookOps:
             job.log(f"The reading takes this book for a {result['form']} ({result.get('form_why')}); the book stays a {work['book'].get('form')} until you change it.")
         job.result(people=len(result["people"]), added=counts.get("added", []), chapters=len(pairs))
 
+    # ── hearing the stagings: the narrator each one asks for ─────────────
+    def audition_stagings(self, work_id: str, payload: dict | None = None) -> dict:
+        """Hear the proposed stagings before choosing one (a job): for every staging, the narrator it describes is
+        designed once and speaks the same passage of the book - three short clips that differ only in what the
+        staging asks of the voice that carries most of the book. They are candidates of the narrator, nothing more:
+        the narrator's voice changes only when the author keeps one (``…/characters/<narrator>/candidates/<gen>/keep``)."""
+        payload = payload or {}
+        work = self.store.work(work_id)
+        options = (work.get("vision") or {}).get("options") or []
+        if not options:
+            raise st.CreatorError("There are no stagings to hear yet: read the book first.", 409)
+        narrator = next((c for c in work.get("characters", []) if c.get("role") == "narrator"), None)
+        if narrator is None:
+            raise st.CreatorError("The book has no narrator yet: prepare its first chapter.", 409)
+        wanted = [o for o in options if not payload.get("keys") or o["key"] in payload["keys"]]
+        passage = self._audition_passage(work_id, work)
+
+        def flow(job: Job) -> None:
+            job.progress("design", f"Designing the narrator of {len(wanted)} staging{'s' if len(wanted) != 1 else ''}", 0, len(wanted))
+            for k, option in enumerate(wanted):
+                job.check()
+                current = self.store.work(work_id)
+                person = dict(st.character(current, narrator["id"]) or narrator)
+                brief = ""
+                if self.assistant.status()["ready"]:
+                    wish = (f"Design the narrator for this staging of the book: {option['name']} - {option['idea']} "
+                            f"The narrator: {option.get('narrator') or '-'}. Describe that narrator's voice only.")
+                    reply = self.assistant.json("cast", director.CAST_INSTRUCTIONS, director.cast_prompt(current, [person], [], set(), wish), ("cast",))
+                    brief = ((director.normalise_cast(reply, [person], [], set()).get(person["id"]) or {}).get("design") or {}).get("brief", "")
+                brief = brief or director.fallback_brief({**person, "voice_brief": option.get("narrator") or person.get("voice_brief", "")}, current.get("language") or "en")
+                before = {c["id"] for c in ((person.get("voice") or {}).get("candidates") or [])}
+                self.flows._design_voices(job, work_id, [(person, brief, passage, option["name"])], keep=False, count=1)
+                after = (st.character(self.store.work(work_id), person["id"]) or {}).get("voice") or {}
+                new = [c for c in after.get("candidates") or [] if c["id"] not in before and c.get("status") == "ok"]
+                if new:
+                    generation = new[-1]["id"]
+
+                    def remember(target: dict, key=option["key"], generation=generation, brief=brief) -> None:
+                        target.setdefault("vision", {}).setdefault("auditions", {})[key] = {"generation": generation, "brief": brief, "at": st.now()}
+                        for candidate in (st.character(target, narrator["id"]) or {}).get("voice", {}).get("candidates") or []:
+                            if candidate["id"] == generation:
+                                candidate["staging"] = key
+
+                    self.store.update_work(work_id, remember)
+                job.progress(done=k + 1)
+            job.log("Every staging has its narrator to hear. Keep one as the narrator's voice in its card, or leave the voice as it is.")
+
+        return {"job": self.jobs.start("design", "Hear the stagings", flow, work_id=work_id)}
+
+    def _audition_passage(self, work_id: str, work: dict) -> str:
+        """The same words for every staging: a narrated passage of 180-330 characters, from the first prepared
+        chapter (its preview first), else the opening of the book."""
+        for entry in work.get("parts", []):
+            part = self.store.part(work_id, entry["id"])
+            if not part.get("segments"):
+                continue
+            preview = set((part.get("preview") or {}).get("segments") or [])
+            narration = [s for s in part["segments"] if s.get("role") == "narration" and 180 <= len(doc.spoken(s)) <= 330]
+            narration.sort(key=lambda s: (s["id"] not in preview, -len(doc.spoken(s))))
+            if narration:
+                return doc.spoken(narration[0])
+        texts = self._entry_texts(work_id)
+        for entry in (work.get("book") or {}).get("entries") or []:
+            body = " ".join(line for line in texts.get(entry["id"], "").split("\n") if line and not line.startswith("#"))
+            if len(body) > 120:
+                return body[:320].rsplit(" ", 1)[0]
+        raise st.CreatorError("There is no narrated passage to hear the stagings with.", 409)
+
     # ── a chapter: prepare, preview, approve ─────────────────────────────
     def prepare(self, work_id: str, part_id: str, payload: dict | None = None) -> dict:
         """Prepare a chapter (a job): tidy, interpret in the knowledge of the book, cast the people who speak in it

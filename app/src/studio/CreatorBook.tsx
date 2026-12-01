@@ -1,7 +1,7 @@
 import { BookOpen, Check, ChevronRight, Ear, FileText, LoaderCircle, Merge, Play, Scale, Sparkles, Trash2, Users, WandSparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Field, Notice, Pill } from './components';
-import { BOOK_ROLE_LABELS, CHAPTER_STAGE_LABELS, creatorApi, cutFileUrl, formatClock, nextBookStep } from './creator';
+import { BOOK_ROLE_LABELS, CHAPTER_STAGE_LABELS, creatorApi, cutFileUrl, formatClock, nextBookStep, takeUrl } from './creator';
 import type { BookRole, BookView, ChapterState, CreatorJob, Work } from './creator';
 import { InlineText } from './creatorWidgets';
 
@@ -67,7 +67,7 @@ export function BookTab({ work, act, notify, busy, assistantReady, open, jobs }:
 
       <NextStep view={view} work={work} act={act} busy={busy} assistantReady={assistantReady} open={open} onChanged={load} working={jobs.find((job) => job.status === 'running')} />
 
-      {(work.vision?.chosen || work.vision?.options?.length) && <Staging work={work} busy={busy} onPick={(vision) => update({ vision })} />}
+      {(work.vision?.chosen || work.vision?.options?.length) && <Staging work={work} busy={busy} assistantReady={assistantReady} act={act} onPick={(vision) => update({ vision })} />}
 
       {unsure.length > 0 && <InitialsCheck view={view} work={work} act={act} onChanged={setView} />}
 
@@ -235,11 +235,35 @@ function NextStep({ view, work, act, busy, assistantReady, open, onChanged, work
 
 /** How this production stages the book - apart from what the book is (ADR-0018). The director proposes a few
  * legitimate ways and uses the one it recommends until the author chooses or writes their own. */
-function Staging({ work, busy, onPick }: { work: Work; busy: boolean; onPick: (vision: { choose?: string; intention?: string }) => void }) {
+function Staging({ work, busy, assistantReady, act, onPick }: {
+  work: Work; busy: boolean; assistantReady: boolean; act: Act; onPick: (vision: { choose?: string; intention?: string }) => void;
+}) {
   const vision = work.vision ?? {};
   const [intention, setIntention] = useState(vision.intention ?? '');
   const chosen = vision.chosen;
   const others = (vision.options ?? []).filter((option) => option.key !== chosen?.key);
+  const narrator = work.characters.find((character) => character.role === 'narrator');
+  const heard = vision.auditions ?? {};
+  const keep = (generation: string, name: string) => {
+    if (!narrator) return;
+    const prepared = work.parts.filter((entry) => (entry.segments ?? 0) > 0).length;
+    const warning = `The narrator of “${name}” becomes the narrator's voice. The narration of ${prepared} prepared chapter${prepared === 1 ? '' : 's'} is recorded again with it when you produce. Continue?`;
+    if (prepared && !window.confirm(warning)) return;
+    void act(() => creatorApi.keepVoiceCandidate(work.id, narrator.id, generation));
+  };
+  // the narrator each staging asks for, speaking the same words: the one voice that carries most of the book
+  const listen = (key: string, name: string) => {
+    const audition = heard[key];
+    if (!audition) return null;
+    const current = narrator?.voice?.generation_id === audition.generation;
+    return (
+      <div className="cr-vision-audition">
+        <audio controls preload="none" src={takeUrl(work.id, audition.generation)} />
+        {current ? <small className="cr-muted">the narrator's voice now</small>
+          : <button type="button" className="cr-link" disabled={busy} onClick={() => keep(audition.generation, name)}>Keep as the narrator's voice</button>}
+      </div>
+    );
+  };
   return (
     <section className="cr-book-section cr-staging">
       <div className="cr-section-head">
@@ -251,6 +275,7 @@ function Staging({ work, busy, onPick }: { work: Work; busy: boolean; onPick: (v
           <strong>{chosen.name}</strong>
           <p>{chosen.idea}</p>
           {chosen.narrator && <p className="cr-muted">Narrator: {chosen.narrator}</p>}
+          {listen(chosen.key, chosen.name)}
         </div>
       )}
       {others.length > 0 && (
@@ -261,9 +286,19 @@ function Staging({ work, busy, onPick }: { work: Work; busy: boolean; onPick: (v
               <p>{option.idea}</p>
               {option.narrator && <p className="cr-muted">Narrator: {option.narrator}</p>}
               {(option.gains || option.risks) && <p className="cr-muted">{option.gains}{option.gains && option.risks ? ' · ' : ''}{option.risks ? `Risk: ${option.risks}` : ''}</p>}
+              {listen(option.key, option.name)}
               <Button disabled={busy} onClick={() => onPick({ choose: option.key })}>Stage it this way</Button>
             </div>
           ))}
+        </div>
+      )}
+      {(vision.options?.length ?? 0) > 0 && narrator && (
+        <div className="cr-row-actions">
+          <Button disabled={busy || !assistantReady} onClick={() => void act(() => creatorApi.auditionStagings(work.id))}
+            title="Each staging's narrator is designed once and reads the same passage of the book: about a minute of work. Nothing changes until you keep one.">
+            <Ear size={14} /> {Object.keys(heard).length ? 'Hear the stagings again' : "Hear each staging's narrator"}
+          </Button>
+          <span className="studio-hint">The narrator carries about two thirds of an audiobook: the same words in each staging's voice.</span>
         </div>
       )}
       <div className="cr-row-actions">

@@ -719,6 +719,8 @@ def _backend_control_handler(
                 self._send(200, service.book(work) if method == "GET" else service.update_book(work, body()))
             elif method == "POST" and rest == ["book", "read"]:
                 self._send(200, service.read_book(work, body()))
+            elif method == "POST" and rest == ["book", "auditions"]:
+                self._send(200, service.audition_stagings(work, body()))
             elif method == "POST" and rest == ["book", "initials"]:
                 self._send(200, service.fix_initials(work, body()))
             elif count == 3 and rest[:2] == ["book", "entries"] and method == "PATCH":

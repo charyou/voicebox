@@ -542,3 +542,43 @@ def test_a_reading_never_gives_a_cast_character_an_accent_and_a_standard_is_no_a
     result = {"people": [{"name": "Scrooge", "aliases": [], "accent": "a Yorkshire accent", "chapters": [], "arc": []}], "places": [], "motifs": []}
     bw.apply_reading(work, result, {})
     assert not work["characters"][0].get("accent")  # an accent would re-record his takes: that is the author's decision
+
+
+def test_each_staging_can_be_heard_as_its_narrator_speaking_the_same_words(creator):
+    imported = creator.import_book(epub([("The Table", CHAPTER_ONE), ("The Wine", CHAPTER_TWO)]), "tea.epub")
+    work_id, first = imported["work_id"], imported["book"]["chapters"][0]["part"]
+    wait_for(creator, creator.read_book(work_id)["job"])
+    wait_for(creator, creator.prepare(work_id, first, {"preview": False})["job"])
+    narrator_voice = next(c for c in creator.store.work(work_id)["characters"] if c["role"] == "narrator")["voice"]["profile_id"]
+    wait_for(creator, creator.audition_stagings(work_id)["job"])
+    work = creator.store.work(work_id)
+    auditions = work["vision"]["auditions"]
+    assert set(auditions) == {"A", "B"}
+    narrator = next(c for c in work["characters"] if c["role"] == "narrator")
+    assert narrator["voice"]["profile_id"] == narrator_voice  # hearing changes nothing; keeping a candidate would
+    texts = {creator.vb.generations[a["generation"]]["text"] for a in auditions.values()}
+    assert len(texts) == 1  # every staging speaks the same words
+    assert {c.get("staging") for c in narrator["voice"]["candidates"] if c["id"] in {a["generation"] for a in auditions.values()}} == {"A", "B"}
+
+
+def test_a_production_moves_to_another_store_whole_and_verified(creator, tmp_path):
+    tr = importlib.import_module("voicebox_studio_creator.transfer")
+    sl = importlib.import_module("voicebox_studio_creator.soundlib")
+    imported = creator.import_book(epub([("The Table", CHAPTER_ONE)]), "tea.epub")
+    work_id, part_id = imported["work_id"], imported["book"]["chapters"][0]["part"]
+    wait_for(creator, creator.prepare(work_id, part_id, {"preview": True})["job"])
+    asset = sl.Library(creator.store).add(base.speech("rain on a window pane"), "rain.wav", kind="ambience", title="Rain")
+    creator.store.update_work(work_id, lambda w: w.setdefault("sounds", []).append({"id": "fx01", "kind": "ambience", "name": "Rain", "asset": asset["id"]}))
+    source_files = sorted(p.relative_to(creator.store.work_dir(work_id)) for p in creator.store.work_dir(work_id).rglob("*") if p.is_file())
+    target = tmp_path / "permanent"
+    report = tr.copy_work(creator.store.root, target, work_id)
+    assert report["target_check"]["problems"] == []
+    assert report["target_check"]["takes"] == report["source_check"]["takes"] > 0
+    assert report["sounds_new"] == [asset["id"]]
+    copied = st.CreatorStore(target)
+    assert sl.Library(copied).get(asset["id"])["title"] == "Rain"
+    assert sorted(p.relative_to(copied.work_dir(work_id)) for p in copied.work_dir(work_id).rglob("*") if p.is_file() and p.name != "events.jsonl") \
+        == [p for p in source_files if p.name != "events.jsonl"]
+    with pytest.raises(st.CreatorError):
+        tr.copy_work(creator.store.root, target, work_id)  # never over a work that is already there
+    assert not any(p.name.startswith(".incoming-") for p in (target / "works").iterdir())

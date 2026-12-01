@@ -588,6 +588,8 @@ export interface WorkVision {
   by?: 'author' | 'director';
   intention?: string;
   at?: string;
+  /** The narrator each staging asks for, designed once and speaking the same passage (a voice candidate of the narrator). */
+  auditions?: Record<string, { generation: string; brief: string; at: string }>;
 }
 
 export interface StandingRule {
@@ -961,6 +963,8 @@ export const creatorApi = {
   /** One piece of the book: `include`, `role`, `title`, `merge_next`. */
   updateEntry: (work: string, entry: string, patch: { include?: boolean; role?: BookRole; title?: string; merge_next?: boolean }) =>
     call<BookView>(`${workPath(work)}/book/entries/${enc(entry)}`, 'PATCH', patch),
+  /** Hear the stagings (a job): the narrator each one describes, speaking the same passage of the book. */
+  auditionStagings: (work: string, keys?: string[]) => call<{ job: CreatorJob }>(`${workPath(work)}/book/auditions`, 'POST', keys ? { keys } : {}),
   fixInitials: (work: string, initials: Record<string, string>) => call<BookView & { changed: string[] }>(`${workPath(work)}/book/initials`, 'POST', { initials }),
   /** Confirm the proposed voices of one chapter's people (or of the whole work). */
   approveCast: (work: string, part?: string) => call<{ work: Work; confirmed: string[] }>(`${workPath(work)}/cast/approve`, 'POST', part ? { part } : {}),

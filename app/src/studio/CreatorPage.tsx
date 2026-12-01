@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   AudioLines,
   BookOpen,
@@ -808,7 +809,74 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   const progress = partProgress(part.counts);
   const order = part.segments.map((segment) => segment.id);
 
-  const select = (id: string, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+  // ── listening while editing: the text follows the mix until you take over ──
+  // Follow is on by default. It lets go by itself the moment you scroll or select something while the mix plays,
+  // so the text never pulls you back; "Back to playback" (or the line shown in the player) brings it back. A click
+  // selects and never moves the audio; a double-click, the context menu, the inspector or "P" plays the mix from a
+  // passage (ADR-0018 review notes).
+  const [follow, setFollow] = useState(true);
+  const [playing, setPlaying] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const lines = useRef<HTMLDivElement | null>(null);
+  const steering = useRef(0);  // until when a scroll is ours (programmatic), not the user's
+  const cueOf = useMemo(() => new Map((cue?.cues ?? []).map((item) => [item.segment, item])), [cue]);
+  const previewIds = useMemo(() => (lastCut?.preview ? new Set(cue?.cues.map((item) => item.segment) ?? []) : null), [lastCut?.preview, cue]);
+  const reveal = useCallback((id: string, force = false) => {
+    const row = lines.current?.querySelector<HTMLElement>(`[data-segment="${CSS.escape(id)}"]`);
+    if (!row) return;
+    const box = row.getBoundingClientRect();
+    const roomy = box.top > window.innerHeight * 0.18 && box.bottom < window.innerHeight * 0.78;
+    if (roomy && !force) return;  // already well in view: no jitter
+    steering.current = Date.now() + 900;
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, []);
+  useEffect(() => {
+    if (playing && follow && nowPlaying && filter === 'all') reveal(nowPlaying);
+  }, [nowPlaying, follow, playing, filter, reveal]);
+  useEffect(() => {
+    // the user takes over: a wheel, a touch, a key that scrolls, or dragging a scrollbar while the mix plays
+    let pointerDown = false;
+    const letGo = () => { if (Date.now() > steering.current) setFollow(false); };
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) letGo();
+    };
+    const onScroll = () => { if (pointerDown) letGo(); };
+    const down = () => { pointerDown = true; };
+    const up = () => { pointerDown = false; };
+    window.addEventListener('wheel', letGo, { passive: true });
+    window.addEventListener('touchmove', letGo, { passive: true });
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    return () => {
+      window.removeEventListener('wheel', letGo);
+      window.removeEventListener('touchmove', letGo);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+    };
+  }, []);
+  useEffect(() => {
+    if (!menu) return undefined;
+    const close = () => setMenu(null);
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(null); };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('scroll', close, true); window.removeEventListener('keydown', onKey); };
+  }, [menu]);
+  const backToPlayback = () => {
+    setFollow(true);
+    if (nowPlaying) reveal(nowPlaying, true);
+  };
+
+  const select = (id: string, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; detail?: number }) => {
+    if ((event.detail ?? 1) > 1) return;  // the second click of a double-click plays; it does not undo the selection
+    if (playing) setFollow(false);  // you are working on a line now: the text stays where you are
     if (event.shiftKey && anchor) {
       const [a, b] = [order.indexOf(anchor), order.indexOf(id)].sort((x, y) => x - y);
       setSelected(order.slice(a, b + 1));
@@ -821,17 +889,39 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
     }
   };
   const playFrom = (segmentId: string) => {
-    const entry = cue?.cues.find((item) => item.segment === segmentId);
-    if (!entry || !master.current) return;
+    const entry = cueOf.get(segmentId);
+    if (!entry || !master.current) {
+      notify(lastCut ? 'This passage is not in the newest mix yet. Update the mix to hear it in context.' : 'There is no mix yet.');
+      return;
+    }
     player.stop();
-    master.current.currentTime = entry.start;
+    master.current.currentTime = Math.max(0, entry.start - 0.15);
     void master.current.play();
+    setFollow(true);
+    setNowPlaying(segmentId);
   };
   const onTime = () => {
-    const time = master.current?.currentTime ?? 0;
+    const element = master.current;
+    const time = element?.currentTime ?? 0;
+    setPlaying(!!element && !element.paused);
     const entry = cue?.cues.find((item) => time >= item.start - 0.05 && time < item.end + 0.15);
-    setNowPlaying(entry && !master.current?.paused ? entry.segment : null);
+    // between two lines the last one stays "now": the marker does not flicker in every pause
+    if (entry) setNowPlaying(entry.segment);
+    else if (!element || element.ended) setNowPlaying(null);
   };
+  useEffect(() => {
+    // "P" plays the mix from the selected passage (for everybody who does not double-click or right-click)
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]') || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key.toLowerCase() === 'p' && selected.length === 1) {
+        event.preventDefault();
+        playFrom(selected[0]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
   const toHear = useMemo(() => ({ check: listenQueue(part, 'check').length, unheard: listenQueue(part, 'unheard').length }), [part]);
   const followUp = part.counts.follow_up ?? 0;
   const openListening = () => { player.stop(); master.current?.pause(); setListening(true); };
@@ -876,12 +966,33 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
 
         {lastCut && (
           <div className={`cr-master ${part.cut_current && part.complete ? '' : 'outdated'}`}>
-            <audio ref={master} controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} onTimeUpdate={onTime} onPause={onTime} onEnded={() => setNowPlaying(null)} />
-            <span>
-              {formatClock(lastCut.duration)} · {lastCut.preview ? <strong>Preview</strong> : <>mix {lastCut.id.replace('c', '#')}</>}
-              {lastCut.preview ? <em> · {lastCut.preview.why || 'a stretch of the chapter'}</em>
-                : !(part.cut_current && part.complete) && <em> · does not include your latest changes yet</em>}
-            </span>
+            <audio ref={master} controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')}
+              onTimeUpdate={onTime} onPause={onTime} onPlay={onTime} onSeeked={onTime} onEnded={() => { setNowPlaying(null); setPlaying(false); }} />
+            <div className="cr-master-info">
+              <span>
+                {formatClock(lastCut.duration)} · {lastCut.preview ? <strong>Preview</strong> : <>mix {lastCut.id.replace('c', '#')}</>}
+                {lastCut.preview ? <em> · {lastCut.preview.why || 'a stretch of the chapter'}</em>
+                  : !(part.cut_current && part.complete) && <em> · does not include your latest changes yet</em>}
+              </span>
+              {nowPlaying && (() => {
+                const segment = part.segments.find((item) => item.id === nowPlaying);
+                if (!segment) return null;
+                const who = segment.role === 'speech' || segment.role === 'thought' ? names[segment.speaker ?? ''] ?? 'Who?' : 'Narrator';
+                return (
+                  <button type="button" className={`cr-now ${follow || !playing ? '' : 'away'}`} onClick={backToPlayback}
+                    title={follow ? 'The text follows the mix. Scroll or select a line to look elsewhere; it lets go by itself.' : 'Show the passage that is playing and follow the mix again'}>
+                    {follow || !playing ? <AudioLines size={12} /> : <ArrowDown size={12} />}
+                    <span><b>{who}</b> {segment.text.slice(0, 70)}{segment.text.length > 70 ? '…' : ''}</span>
+                    {!follow && playing && <em>Back to playback</em>}
+                  </button>
+                );
+              })()}
+            </div>
+            {previewIds && previewIds.size > 0 && (
+              <Button variant="ghost" title="Show where the preview starts in the text" onClick={() => { const first = part.segments.find((item) => previewIds.has(item.id)); if (first) { setFollow(false); reveal(first.id, true); } }}>
+                <ArrowDown size={14} /> To the preview
+              </Button>
+            )}
             <Button variant="ghost" onClick={() => go({ tab: 'export' })}><Download size={14} /> Export</Button>
           </div>
         )}
@@ -918,7 +1029,7 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                 <RefreshCw size={14} /> Follow up {followUp} you heard
               </Button>
             )}
-            <span className="cr-toolbar-hint">Click a passage to select it. Shift or Ctrl selects several.</span>
+            <span className="cr-toolbar-hint">Click selects (Shift/Ctrl: several) · double-click or right-click plays the mix from there · P with a passage selected</span>
           </div>
         )}
 
@@ -926,7 +1037,7 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
           <Notice tone="warning">The text was edited. <button type="button" className="cr-link" onClick={() => void act(() => creatorApi.interpret(work.id, part.id))}>Interpret it again</button> to bring speakers and direction up to date. Passages that did not change keep their takes.</Notice>
         )}
 
-        {!empty && <div className="cr-lines">
+        {!empty && <div className="cr-lines" ref={lines}>
           {visible.map((segment, index) => {
             const previous = visible[index - 1];
             const scene = (!previous || previous.scene !== segment.scene) ? sceneOf(segment.scene) : undefined;
@@ -966,6 +1077,9 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                   colour={segment.speaker ? colours[segment.speaker] : undefined}
                   name={segment.speaker ? names[segment.speaker] : undefined}
                   selected={selected.includes(segment.id)}
+                  inPreview={!!previewIds?.has(segment.id)}
+                  onPlayMix={() => playFrom(segment.id)}
+                  onMenu={(x, y) => { setMenu({ id: segment.id, x, y }); if (!selected.includes(segment.id)) select(segment.id, { shiftKey: false, ctrlKey: false, metaKey: false }); }}
                   playing={player.playing === segment.id}
                   inMix={nowPlaying === segment.id}
                   gap={!!previous && previous.paragraph !== segment.paragraph}
@@ -988,6 +1102,26 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
             </p>
           )}
         </div>}
+
+        {menu && (() => {
+          const segment = part.segments.find((item) => item.id === menu.id);
+          if (!segment) return null;
+          const take = pickedTake(segment);
+          const inMix = cueOf.has(segment.id);
+          return (
+            <div className="cr-context-menu" role="menu" style={{ left: Math.min(menu.x, window.innerWidth - 260), top: Math.min(menu.y, window.innerHeight - 140) }}
+              onPointerDown={(event) => event.stopPropagation()}>
+              <button type="button" role="menuitem" disabled={!inMix} onClick={() => { setMenu(null); playFrom(segment.id); }}
+                title={inMix ? 'The chapter mix from this passage: music, sound and timing as they are' : 'Not in the newest mix yet'}>
+                <Play size={13} /> Play the mix from here <kbd>P</kbd>
+              </button>
+              <button type="button" role="menuitem" disabled={!take} onClick={() => { setMenu(null); if (take) { master.current?.pause(); player.toggle(segment.id, takeUrl(work.id, take.id)); } }}>
+                <Mic2 size={13} /> Play this take alone
+              </button>
+              {!inMix && <small>{lastCut ? 'This passage is not in the newest mix yet.' : 'There is no mix yet.'}</small>}
+            </div>
+          );
+        })()}
 
         {!empty && (
           <DirectorBar
@@ -1020,9 +1154,10 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   );
 }
 
-function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap, onSelect, onPlay, onSpeak }: {
+function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap, onSelect, onPlay, onSpeak, inPreview, onPlayMix, onMenu }: {
   segment: Segment; work: Work; colour?: string; name?: string; selected: boolean; playing: boolean; inMix: boolean; gap: boolean;
-  onSelect: (event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void; onPlay: () => void; onSpeak?: (speak: boolean | null) => void;
+  onSelect: (event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; detail?: number }) => void; onPlay: () => void; onSpeak?: (speak: boolean | null) => void;
+  inPreview?: boolean; onPlayMix?: () => void; onMenu?: (x: number, y: number) => void;
 }) {
   const state = segment.state.state;
   const direction = segment.direction || {};
@@ -1031,9 +1166,11 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
   const skippedTag = segment.state.why === 'tag-rule';
   const exception = segment.role === 'tag' && !!segment.speak && work.settings.speaker_tags === 'skip' && !segment.silent;
   const reasons = take?.screen?.reasons ?? [];
-  const classes = ['cr-seg', segment.role, state, selected ? 'selected' : '', inMix ? 'in-mix' : '', gap ? 'gap' : '', skippedTag || segment.silent ? 'muted' : ''].filter(Boolean).join(' ');
+  const classes = ['cr-seg', segment.role, state, selected ? 'selected' : '', inMix ? 'in-mix' : '', gap ? 'gap' : '', skippedTag || segment.silent ? 'muted' : '', inPreview ? 'in-preview' : ''].filter(Boolean).join(' ');
   return (
-    <div className={classes} style={{ ['--speaker' as string]: colour ?? '#5b6370' }} onClick={(event) => onSelect(event)} role="button" tabIndex={0}
+    <div className={classes} style={{ ['--speaker' as string]: colour ?? '#5b6370' }} onClick={(event) => onSelect(event)} role="button" tabIndex={0} data-segment={segment.id}
+      onDoubleClick={(event) => { event.preventDefault(); window.getSelection()?.removeAllRanges(); onPlayMix?.(); }}
+      onContextMenu={(event) => { if (!onMenu) return; event.preventDefault(); onMenu(event.clientX, event.clientY); }}
       onKeyDown={(event) => { if (event.key === 'Enter') onSelect(event); if (event.key === ' ') { event.preventDefault(); onPlay(); } }}>
       <button type="button" className="cr-seg-play" disabled={!take} title={take ? 'Play this take' : stateLabel(segment)}
         onClick={(event) => { event.stopPropagation(); onPlay(); }}>
@@ -1659,7 +1796,7 @@ function SegmentInspector({ segment, work, part, colours, act, notify, busy, pla
       <div className="cr-takes-head">
         <span className="eyebrow">Takes</span>
         <div className="cr-row-actions">
-          {canPlayFrom && <Button variant="ghost" onClick={onPlayFrom} title="Play the mix from this passage"><Play size={13} /> In context</Button>}
+          {canPlayFrom && <Button variant="ghost" onClick={onPlayFrom} title="The chapter mix from this passage, with music, sound and timing (P)"><Play size={13} /> Play the mix from here</Button>}
           <Button disabled={busy || segment.state.state === 'unvoiced' || segment.state.state === 'silent'} onClick={() => void act(() => creatorApi.produce(work.id, part.id, { segments: [segment.id], force: segment.state.state === 'ok' }))}>
             <RefreshCw size={13} /> {segment.state.state === 'ok' ? 'Another take' : 'Record'}
           </Button>
