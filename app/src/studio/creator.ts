@@ -570,6 +570,26 @@ export interface BookPerson {
   description: string;
 }
 
+export interface StagingVision {
+  key: string;
+  name: string;
+  idea: string;
+  narrator: string;
+  telling: Telling | '';
+  sound: string;
+  gains?: string;
+  risks?: string;
+}
+
+export interface WorkVision {
+  options?: StagingVision[];
+  recommended?: string;
+  chosen?: StagingVision;
+  by?: 'author' | 'director';
+  intention?: string;
+  at?: string;
+}
+
 export interface StandingRule {
   id: string;
   text: string;
@@ -606,6 +626,8 @@ export interface Work {
     accent_hold?: 'on' | 'off' };
   book?: BookRecord;
   rules?: StandingRule[];
+  /** How this production stages the work - a decision apart from understanding it (ADR-0018). */
+  vision?: WorkVision;
   updated_at: string;
   created_at: string;
 }
@@ -932,10 +954,10 @@ export const creatorApi = {
     return payload as BookView & { work_id: string };
   },
   book: (work: string) => call<BookView>(`${workPath(work)}/book`),
-  updateBook: (work: string, patch: { form?: 'novel' | 'collection'; meta?: Record<string, unknown>; settings?: Record<string, string> }) =>
+  updateBook: (work: string, patch: { form?: 'novel' | 'collection'; meta?: Record<string, unknown>; settings?: Record<string, string>; vision?: { choose?: string; intention?: string } }) =>
     call<BookView>(`${workPath(work)}/book`, 'PATCH', patch),
   /** Read the whole book once (a job): the people with their development per chapter, places, motifs, the telling. */
-  readBook: (work: string, payload: { parts?: string[] } = {}) => call<{ job: CreatorJob }>(`${workPath(work)}/book/read`, 'POST', payload),
+  readBook: (work: string, payload: { parts?: string[]; intention?: string } = {}) => call<{ job: CreatorJob }>(`${workPath(work)}/book/read`, 'POST', payload),
   /** One piece of the book: `include`, `role`, `title`, `merge_next`. */
   updateEntry: (work: string, entry: string, patch: { include?: boolean; role?: BookRole; title?: string; merge_next?: boolean }) =>
     call<BookView>(`${workPath(work)}/book/entries/${enc(entry)}`, 'PATCH', patch),

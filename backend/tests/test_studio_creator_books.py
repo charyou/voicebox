@@ -93,7 +93,11 @@ class BookAssistant(base.FakeAssistant):
                          "first": chapters[0], "chapters": [chapters[0]], "arc": []},
                         {"name": "March Hare", "gender": "m", "age": "adult", "description": "A hare.", "delivery": "Teasing.", "voice_brief": "A man.",
                          "accent": "a broad Cockney accent", "first": chapters[1], "chapters": [chapters[1]], "arc": []}],
-                    "places": [{"name": "the table", "chapters": chapters}], "motifs": [{"name": "tea", "what": "endless tea", "chapters": chapters}]}
+                    "places": [{"name": "the table", "chapters": chapters}], "motifs": [{"name": "tea", "what": "endless tea", "chapters": chapters}],
+                    "visions": [{"key": "A", "name": "Dry nonsense", "idea": "Deadpan and quick.", "narrator": "A dry don.", "telling": "natural", "sound": "subtle"},
+                                {"key": "B", "name": "A warm romp", "idea": "Warm, funny, never cosy about the rudeness.", "narrator": "A twinkling grandfather.",
+                                 "telling": "lively", "sound": "atmospheric"}],
+                    "recommended": "A"}
         if task == "revise" and "standing rules" in prompt.rsplit("THE AUTHOR'S NOTE:", 1)[-1]:
             self.calls.append((task, prompt))
             cited = re.search(r"^[> ] (s\d{4}) \| [^|]+ \| speech[^|]*\|[^|]*\|[^|]*\| 'Closed'", prompt, flags=re.M)
@@ -483,3 +487,58 @@ def test_standing_rules_bring_earlier_chapters_up_to_date(creator):
     assert sign["role"] == "narration"
     assert sign["speaker"] == "narrator"
     assert "STANDING RULES FROM THE AUTHOR" in next(p for t, p in creator.assistant.calls if t == "revise")
+
+
+def test_waiting_for_a_chapter_asks_once_per_batch_not_once_per_take(monkeypatch):
+    vb_module = importlib.import_module("voicebox_studio_creator.voicebox")
+    client = vb_module.Voicebox("http://127.0.0.1:1")
+    ids = [f"g{k}" for k in range(300)]
+    monkeypatch.setattr(client, "_json", lambda method, path, body=None, timeout=60: {"batch_id": "b1", "generations": [{"id": g} for g in ids]})
+    client.batch([{"profile_id": "v", "text": "x"}] * 300, "qwen")
+    rounds = {"n": 0}
+
+    def batch_status(batch_id):
+        rounds["n"] += 1
+        return [{"id": g, "status": "completed" if rounds["n"] > 1 else "generating"} for g in ids]
+
+    monkeypatch.setattr(client, "batch_status", batch_status)
+    monkeypatch.setattr(client, "generation", lambda _g: (_ for _ in ()).throw(AssertionError("asked per take")))
+    monkeypatch.setattr(vb_module.time, "sleep", lambda _seconds: None)
+    assert len(client.wait(ids, poll=0.01)) == 300
+    assert rounds["n"] == 2  # two requests for 300 takes
+
+
+def test_understanding_a_book_and_staging_it_are_two_decisions(creator):
+    imported = creator.import_book(epub([("The Table", CHAPTER_ONE), ("The Wine", CHAPTER_TWO)]), "tea.epub")
+    work_id, first = imported["work_id"], imported["book"]["chapters"][0]["part"]
+    wait_for(creator, creator.read_book(work_id)["job"])
+    work = creator.store.work(work_id)
+    assert [v["key"] for v in work["vision"]["options"]] == ["A", "B"]
+    assert work["vision"]["chosen"]["name"] == "Dry nonsense"
+    assert work["vision"]["by"] == "director"
+    assert "STAGING VISION (proposed by the director): Dry nonsense" in director.work_context(work, creator.store.part(work_id, first))
+    # the author prefers the other staging: one click, and it guides telling, casting and every later interpretation
+    creator.update_book(work_id, {"vision": {"choose": "B"}})
+    work = creator.store.work(work_id)
+    assert work["vision"]["chosen"]["name"] == "A warm romp"
+    assert work["bible"]["telling"] == "lively"
+    prompt = director.interpret_prompt(work, creator.store.part(work_id, first), [], 0, None)
+    assert "A twinkling grandfather" in prompt
+    assert "THE TELLING THE STAGING VISION ASKS FOR: lively" in prompt
+    wait_for(creator, creator.read_book(work_id)["job"])  # a later reading never replaces the author's choice
+    assert creator.store.work(work_id)["vision"]["chosen"]["key"] == "B"
+    # an intention of the author's own: it is the staging, and the next reading starts from it
+    wait_for(creator, creator.read_book(work_id, {"intention": "A warm, humorous Christmas tale with a charming elderly narrator."})["job"])
+    work = creator.store.work(work_id)
+    assert work["vision"]["chosen"]["idea"].startswith("A warm, humorous")
+    assert "THE AUTHOR'S INTENTION FOR THIS PRODUCTION: A warm" in [p for t, p in creator.assistant.calls if t == "read"][-1]
+
+
+def test_a_reading_never_gives_a_cast_character_an_accent_and_a_standard_is_no_accent():
+    for phrase in ("Unmarkiertes Standarddeutsch", "Standarddeutsch mit leicht umgangssprachlicher Färbung", "Hochdeutsch", "ohne Akzent", "neutral"):
+        assert director.real_accent(phrase) == "", phrase
+    assert director.real_accent("leichter schottischer Akzent") == "leichter schottischer Akzent"
+    work = {"bible": {}, "characters": [{"id": "scrooge", "name": "Scrooge", "aliases": [], "voice": {"profile_id": "v1"}}]}
+    result = {"people": [{"name": "Scrooge", "aliases": [], "accent": "a Yorkshire accent", "chapters": [], "arc": []}], "places": [], "motifs": []}
+    bw.apply_reading(work, result, {})
+    assert not work["characters"][0].get("accent")  # an accent would re-record his takes: that is the author's decision

@@ -85,6 +85,17 @@ def work_context(work: dict, part: dict | None = None, *, earlier: int = 6) -> s
             lines.append(f"{label}: {bible[key].strip()}")
     if (bible.get("sound") or "").strip():
         lines.append(f"Sound world: {bible['sound'].strip()}")
+    # understanding a work and staging it are two decisions (ADR-0018): the staging vision says how this production
+    # performs what the text is - it never changes what the text says
+    vision = work.get("vision") or {}
+    if (vision.get("intention") or "").strip():
+        lines.append(f"THE AUTHOR'S INTENTION FOR THIS PRODUCTION: {vision['intention'].strip()}")
+    chosen_vision = vision.get("chosen") or {}
+    if chosen_vision.get("idea"):
+        who = "chosen by the author" if vision.get("by") == "author" else "proposed by the director"
+        narrator = f" Narrator: {chosen_vision['narrator']}" if chosen_vision.get("narrator") else ""
+        lines.append(f"STAGING VISION ({who}): {chosen_vision.get('name')}. {chosen_vision['idea']}{narrator} "
+                     "Understand every line as the text means it; perform it in this staging.")
     telling = (part or {}).get("telling") or bible.get("telling")
     if telling in TELLINGS:
         lines.append(f"Telling: {telling}")
@@ -266,6 +277,10 @@ def interpret_prompt(work: dict, part: dict, atoms: list[dict], first: int = 0, 
     chosen = part.get("telling") if part.get("telling_locked") else None
     if chosen in TELLINGS:
         blocks.append(f"THE TELLING OF THIS PART (chosen by the author, keep it): {chosen} - {TELLINGS[chosen]}")
+    else:
+        staged = ((work.get("vision") or {}).get("chosen") or {}).get("telling")
+        if staged in TELLINGS:
+            blocks.append(f"THE TELLING THE STAGING VISION ASKS FOR: {staged} - {TELLINGS[staged]} Keep it unless this part clearly needs another.")
     if understanding:
         blocks.append("YOUR UNDERSTANDING OF THIS PART:")
         blocks.append(f"Summary: {understanding.get('summary', '')}\nArc: {understanding.get('arc', '')}")
@@ -564,6 +579,11 @@ def real_accent(value: Any) -> str:
     text = _clip(value, 80)
     if not text or _NO_ACCENT.match(text) or re.search(r"no (?:strong |particular |notable |regional )*(?:accent|regional markers|dialect)", text, re.IGNORECASE):
         return ""
+    # the same in other words and other languages: "Unmarkiertes Standarddeutsch", "Hochdeutsch", "ohne Akzent",
+    # "neutral", "unmarked" - a standard is the absence of an accent, whatever else the phrase says about register
+    if re.search(r"standard|hochdeutsch|unmarkiert|unmarked|neutral|ohne (?:erkennbaren |besonderen |regionalen )*(?:akzent|dialekt)|kein(?:en)? (?:akzent|dialekt)",
+                 text, re.IGNORECASE):
+        return ""
     return text
 
 
@@ -632,7 +652,7 @@ Rules:
   energy. "Narrow pitch range", "level pitch", "steady volume", "contained energy" belong only to characters who are flat
   by nature (range below 0.6). Quiet, dry or reserved people still have a living voice: describe their restraint as
   timing and warmth, not as a flat pitch.
-- The narrator's voice fits the work's telling: an engaging, animated storyteller with a warm, mobile voice for a lively
+- The narrator's voice follows the STAGING VISION when there is one (its narrator persona: age, temperament, warmth). Otherwise it fits the work's telling: an engaging, animated storyteller with a warm, mobile voice for a lively
   telling; a clear, attentive voice for a natural one; a calm, soft voice only for a calm telling.
 - An audition is what the new voice says when it is created, in the production's language: 250-320 characters of
   natural, characterful speech in the character's typical register (not their most extreme moment), written for the ear,

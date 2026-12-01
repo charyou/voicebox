@@ -32,6 +32,7 @@ class Voicebox:
         self.base_url = base_url.rstrip("/")
         self._open = opener
         self._source = SOURCE
+        self._batch_of: dict[str, str] = {}  # generation -> its batch: waiting asks once per batch, not once per take
 
     # ── transport ────────────────────────────────────────────────────────
     def _request(self, method: str, path: str, body: Any = None, *, timeout: float = 60, raw: bool = False,
@@ -143,12 +144,20 @@ class Voicebox:
         if keep_codes:
             body["keep_codes"] = True
         try:
-            return self._json("POST", "/generate/qwen-batch", body, timeout=120)
+            queued = self._json("POST", "/generate/qwen-batch", body, timeout=120)
         except VoiceboxError as error:
             if error.status == 422 and self._source == SOURCE:
                 self._source = body["source"] = FALLBACK_SOURCE
-                return self._json("POST", "/generate/qwen-batch", body, timeout=120)
-            raise
+                queued = self._json("POST", "/generate/qwen-batch", body, timeout=120)
+            else:
+                raise
+        for generation in queued.get("generations") or []:
+            if queued.get("batch_id") and generation.get("id"):
+                self._batch_of[generation["id"]] = queued["batch_id"]
+        if len(self._batch_of) > 20000:  # a long session: forget the oldest
+            for key in list(self._batch_of)[:10000]:
+                del self._batch_of[key]
+        return queued
 
     def generation(self, generation_id: str) -> dict:
         return self._json("GET", f"/history/{urllib.parse.quote(generation_id)}", timeout=20)
@@ -170,9 +179,33 @@ class Voicebox:
         while len(done) < len(generation_ids):
             if cancelled():
                 break
+            # one request per batch for every take of it (a chapter is hundreds of takes: asking per take opened
+            # thousands of connections a minute and exhausted the local ports - "server not reachable", 2026-12-01)
+            known: dict[str, dict] = {}
+            for batch_id in {self._batch_of[g] for g in generation_ids if g not in done and g in self._batch_of}:
+                try:
+                    known.update({item["id"]: item for item in self.batch_status(batch_id) if isinstance(item, dict) and item.get("id")})
+                    unreachable_since = None
+                except VoiceboxError as error:
+                    if error.status == 503:
+                        unreachable_since = unreachable_since or time.time()
+                        if time.time() - unreachable_since > UNREACHABLE_GRACE_S:
+                            raise
+                    else:  # a server without the batch route (or a forgotten batch): ask take by take
+                        for generation_id in [g for g, b in self._batch_of.items() if b == batch_id]:
+                            del self._batch_of[generation_id]
             for generation_id in generation_ids:
                 if generation_id in done:
                     continue
+                if generation_id in known:
+                    record = known[generation_id]
+                    if record.get("status") not in PENDING:
+                        done[generation_id] = record
+                        if on_progress:
+                            on_progress(record)
+                    continue
+                if generation_id in self._batch_of:
+                    continue  # its batch did not answer this round: ask again next round
                 try:
                     record = self.generation(generation_id)
                     unreachable_since = None

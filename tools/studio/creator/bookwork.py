@@ -60,6 +60,12 @@ Rules:
   people who are only mentioned.
 - An alias is only a name used for that same person. Two entries of one chapter's notes are two people; never make one the alias of
   the other (a man who "answers to both names" of a firm does not become his late partner).
+- Understanding the book is not yet staging it. In "visions", propose two or three clearly different, legitimate ways to stage
+  THIS book as an audio production - what the listener should feel, the balance of warmth, humour, suspense and darkness, who tells
+  it and how (the narrator as a persona: age, temperament, how present they are), the telling and how much sound. Each must stay
+  true to the text: a warm staging does not soften what is uncanny or tragic, a dark one does not lose the humour the text has.
+  Name for each what it gains and what it risks. "recommended": the key of the one you would choose for this book and its likely
+  audience. When THE AUTHOR'S INTENTION is given, the first vision realises it as well as the text allows, and it is recommended.
 
 Telling modes: calm = """ + director.TELLINGS["calm"] + """ natural = """ + director.TELLINGS["natural"] + """ lively = """ + director.TELLINGS["lively"] + """
 
@@ -72,7 +78,12 @@ Return a JSON object:
              "first": "chapter id", "chapters": ["chapter ids"], "arc": [{"chapter": "chapter id", "note": "..."}],
              "relations": "the people who matter to them, one sentence"}],
  "places": [{"name": "...", "chapters": ["chapter ids"]}],
- "motifs": [{"name": "...", "what": "one sentence: what recurs and why it matters", "chapters": ["chapter ids"]}]}"""
+ "motifs": [{"name": "...", "what": "one sentence: what recurs and why it matters", "chapters": ["chapter ids"]}],
+ "visions": [{"key": "A", "name": "a short title in the language of the book", "idea": "2-3 sentences: the experience and its balance",
+              "narrator": "the narrator as a persona, one or two sentences", "telling": "calm" | "natural" | "lively" | "performed",
+              "sound": "off" | "subtle" | "atmospheric" | "cinematic", "gains": "...", "risks": "..."}],
+ "recommended": "the key of the recommended vision"}
+Write "name", "idea", "narrator", "gains" and "risks" in the language of the book."""
 
 
 def _clip(value: Any, limit: int) -> str:
@@ -123,6 +134,9 @@ def together_prompt(work: dict, digests: list[tuple[dict, dict]]) -> str:
     meta = (work.get("book") or {}).get("meta") or {}
     lines = [f"BOOK: {work.get('title')}" + (f" by {', '.join(meta['creators'])}" if meta.get("creators") else "")
              + f" (language {work.get('language')}; {len(digests)} chapters)"]
+    intention = ((work.get("vision") or {}).get("intention") or "").strip()
+    if intention:
+        lines.append(f"THE AUTHOR'S INTENTION FOR THIS PRODUCTION: {intention}")
     bible = work.get("bible") or {}
     if (bible.get("notes") or "").strip():
         lines.append(f"THE AUTHOR'S NOTES: {bible['notes'].strip()}")
@@ -244,7 +258,41 @@ def normalise_together(reply: dict, chapter_ids: list[str], digests: dict[str, d
         "premise": _clip(reply.get("premise"), 500), "style": _clip(reply.get("style"), 400), "narration": _clip(reply.get("narration"), 400),
         "telling": reply.get("telling") if reply.get("telling") in director.TELLINGS else "", "telling_why": _clip(reply.get("telling_why"), 240),
         "people": reconcile(people, digests, chapter_ids) if digests else people, "places": places, "motifs": motifs,
+        **normalise_visions(reply),
     }
+
+
+def normalise_visions(reply: dict) -> dict:
+    """``{"visions": [...], "recommended": key}`` - ways to stage the book, each with what it gains and risks."""
+    visions, keys = [], set()
+    for k, raw in enumerate(reply.get("visions") or []):
+        if not isinstance(raw, dict) or not _clip(raw.get("idea"), 600):
+            continue
+        key = _clip(raw.get("key"), 12) or chr(65 + k)
+        if key in keys:
+            key = f"{key}{k}"
+        keys.add(key)
+        visions.append({"key": key, "name": _clip(raw.get("name"), 80) or f"Vision {key}", "idea": _clip(raw.get("idea"), 600),
+                        "narrator": _clip(raw.get("narrator"), 300), "telling": raw.get("telling") if raw.get("telling") in director.TELLINGS else "",
+                        "sound": raw.get("sound") if raw.get("sound") in {"off", "subtle", "atmospheric", "cinematic"} else "",
+                        "gains": _clip(raw.get("gains"), 240), "risks": _clip(raw.get("risks"), 240)})
+    recommended = str(reply.get("recommended") or "")
+    if visions and recommended not in {v["key"] for v in visions}:
+        recommended = visions[0]["key"]
+    return {"visions": visions[:4], "recommended": recommended}
+
+
+def choose_vision(work: dict, key: str, by: str = "author") -> dict | None:
+    """Make one of the proposed visions the staging of the work (``work.vision.chosen``). Its telling becomes the
+    book's telling; the author's own intention, when there is one, stays beside it."""
+    vision = work.setdefault("vision", {})
+    chosen = next((v for v in vision.get("options") or [] if v["key"] == key), None)
+    if chosen is None:
+        return None
+    vision.update(chosen=dict(chosen), by=by, at=st.now())
+    if chosen.get("telling"):
+        work.setdefault("bible", {})["telling"] = chosen["telling"]
+    return chosen
 
 
 def apply_reading(work: dict, result: dict, digests: dict[str, dict], speaking: set[str] | frozenset = frozenset()) -> dict:
@@ -274,6 +322,8 @@ def apply_reading(work: dict, result: dict, digests: dict[str, dict], speaking: 
         else:
             locked = set(existing.get("locked") or [])
             for key in ("aliases", "gender", "age", "accent", "voice_brief", "description", "delivery"):
+                if key == "accent" and (existing.get("voice") or {}).get("profile_id"):
+                    continue  # an accent changes recorded takes: for a cast character it is the author's decision, never a reading's
                 if key not in locked and person.get(key) and not existing.get(key):
                     existing[key] = person[key]
             updated.append(existing["id"])
@@ -288,6 +338,14 @@ def apply_reading(work: dict, result: dict, digests: dict[str, dict], speaking: 
             bible[key] = result[key]
     if result.get("telling") and not bible.get("telling"):
         bible["telling"] = result["telling"]
+    # the staging is a decision of its own: the proposals are kept, the recommended one is used until the author
+    # chooses (a choice of the author is never replaced by a later reading)
+    if result.get("visions"):
+        vision = work.setdefault("vision", {})
+        vision["options"] = result["visions"]
+        vision["recommended"] = result.get("recommended")
+        if vision.get("by") != "author":
+            choose_vision(work, result.get("recommended") or result["visions"][0]["key"], by="director")
     book = work.setdefault("book", {})
     book["reading"] = {"at": st.now(), "chapters": digests, "places": result["places"], "motifs": result["motifs"],
                        "telling": result.get("telling"), "telling_why": result.get("telling_why"), "people": len(result["people"]),

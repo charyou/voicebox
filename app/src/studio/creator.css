@@ -614,3 +614,9 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 @media (max-width: 1280px) {
   .cr-parts { max-height: 132px; }
 }
+.cr-visions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin: 10px 0; }
+.cr-vision { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--studio-border); background: var(--studio-card-2); }
+.cr-vision p { font-size: 12.5px; line-height: 1.5; color: var(--studio-muted); }
+.cr-vision.chosen { border-color: rgba(155,140,255,.45); background: rgba(155,140,255,.07); }
+.cr-vision.chosen p { color: var(--studio-text); }
+.cr-vision .studio-button, .cr-vision button { align-self: flex-start; margin-top: auto; }

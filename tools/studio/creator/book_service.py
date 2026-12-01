@@ -153,6 +153,8 @@ class BookOps:
                 for key in ("creators", "translators"):
                     if isinstance(patch["meta"].get(key), list):
                         meta[key] = [str(v).strip()[:120] for v in patch["meta"][key] if str(v).strip()][:8]
+            if isinstance(patch.get("vision"), dict):
+                self._stage(work, patch["vision"])
             if isinstance(patch.get("settings"), dict):
                 settings = work.setdefault("settings", {})
                 for key, allowed in BOOK_SETTINGS.items():
@@ -161,6 +163,26 @@ class BookOps:
 
         self.store.update_work(work_id, change)
         return self.book(work_id)
+
+    @staticmethod
+    def _stage(work: dict, wish: dict) -> None:
+        """The staging of the work: ``{"choose": key}`` one of the proposed visions, ``{"intention": text}`` the
+        author's own idea (it becomes the vision itself and guides the next reading), ``{"intention": ""}`` back to the
+        director's proposal."""
+        vision = work.setdefault("vision", {})
+        if isinstance(wish.get("choose"), str) and bw.choose_vision(work, wish["choose"], by="author") is None:
+            raise st.CreatorError("This staging was not proposed.", 404)
+        if isinstance(wish.get("intention"), str):
+            text = " ".join(wish["intention"].split())[:800]
+            vision["intention"] = text
+            if text:
+                vision.update(chosen={"key": "author", "name": "Your intention", "idea": text, "narrator": "", "telling": "", "sound": ""},
+                              by="author", at=st.now())
+            elif vision.get("options"):
+                bw.choose_vision(work, vision.get("recommended") or vision["options"][0]["key"], by="director")
+            else:
+                vision.pop("chosen", None)
+                vision["by"] = "director"
 
     @recorded(_entry_label, scope="all")
     def update_entry(self, work_id: str, entry_id: str, patch: dict) -> dict:
@@ -293,6 +315,8 @@ class BookOps:
         if not self.assistant.status()["ready"]:
             raise st.CreatorError("Reading the book needs the assistant. You can still prepare a chapter without it.", 401, "assistant_required")
         wanted = payload.get("parts") if isinstance(payload.get("parts"), list) else None
+        if isinstance(payload.get("intention"), str) and payload["intention"].strip():
+            self.store.update_work(work_id, lambda w: self._stage(w, {"intention": payload["intention"]}))
         return {"job": self.jobs.start("read", "Read the book", lambda job: self._read_flow(job, work_id, wanted), work_id=work_id)}
 
     def _read_flow(self, job: Job, work_id: str, wanted: list[str] | None) -> None:
@@ -340,6 +364,12 @@ class BookOps:
                 + (f" ({', '.join(names[:12])}{'…' if len(names) > 12 else ''})" if names else "") + ".")
         if result.get("telling"):
             job.log(f"Telling: {result['telling']}. {result.get('telling_why') or ''}".strip())
+        vision = self.store.work(work_id).get("vision") or {}
+        if result.get("visions"):
+            names = " · ".join(v["name"] for v in result["visions"])
+            chosen = (vision.get("chosen") or {}).get("name")
+            job.log(f"Staging: {len(result['visions'])} ways proposed ({names}); "
+                    + ("your intention stays the staging." if vision.get("by") == "author" else f"using “{chosen}” until you choose."))
         if result.get("form") and result["form"] != work["book"].get("form"):
             job.log(f"The reading takes this book for a {result['form']} ({result.get('form_why')}); the book stays a {work['book'].get('form')} until you change it.")
         job.result(people=len(result["people"]), added=counts.get("added", []), chapters=len(pairs))

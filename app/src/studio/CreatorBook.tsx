@@ -67,6 +67,8 @@ export function BookTab({ work, act, notify, busy, assistantReady, open, jobs }:
 
       <NextStep view={view} work={work} act={act} busy={busy} assistantReady={assistantReady} open={open} onChanged={load} working={jobs.find((job) => job.status === 'running')} />
 
+      {(work.vision?.chosen || work.vision?.options?.length) && <Staging work={work} busy={busy} onPick={(vision) => update({ vision })} />}
+
       {unsure.length > 0 && <InitialsCheck view={view} work={work} act={act} onChanged={setView} />}
 
       <section className="cr-book-section">
@@ -153,8 +155,10 @@ function NextStep({ view, work, act, busy, assistantReady, open, onChanged, work
         <>
           <h3>Let the director read the book</h3>
           <p>One pass over every chapter finds the people who speak, how each of them develops from chapter to chapter, places and motifs. Nothing is recorded; it costs one assistant call per chapter. Every chapter is then directed in the knowledge of the whole book, and voices fit the whole arc.</p>
+          <input className="cr-next-note" value={note} placeholder="Optional: your idea for this production (“warm and funny, a charming old storyteller - the ghosts stay uncanny”)"
+            onChange={(event) => setNote(event.target.value)} />
           <div className="cr-row-actions">
-            <Button variant="primary" disabled={busy || !assistantReady} onClick={() => void act(() => creatorApi.readBook(work.id)).then(onChanged)}><BookOpen size={15} /> Read the book</Button>
+            <Button variant="primary" disabled={busy || !assistantReady} onClick={() => void act(() => creatorApi.readBook(work.id, note.trim() ? { intention: note } : {})).then(onChanged)}><BookOpen size={15} /> Read the book</Button>
             {chapter && <Button disabled={busy} onClick={() => void act(() => creatorApi.prepare(work.id, chapter.part, { preview, sound })).then(onChanged)}>Skip: prepare “{chapter.title}” now</Button>}
           </div>
           {!assistantReady && <Notice tone="warning">Reading needs the assistant (top right).</Notice>}
@@ -225,6 +229,49 @@ function NextStep({ view, work, act, busy, assistantReady, open, onChanged, work
           <p>Export each {step.noun} from its Export tab. A change to the cast later marks the {step.noun}s it touches.</p>
         </>
       )}
+    </section>
+  );
+}
+
+/** How this production stages the book - apart from what the book is (ADR-0018). The director proposes a few
+ * legitimate ways and uses the one it recommends until the author chooses or writes their own. */
+function Staging({ work, busy, onPick }: { work: Work; busy: boolean; onPick: (vision: { choose?: string; intention?: string }) => void }) {
+  const vision = work.vision ?? {};
+  const [intention, setIntention] = useState(vision.intention ?? '');
+  const chosen = vision.chosen;
+  const others = (vision.options ?? []).filter((option) => option.key !== chosen?.key);
+  return (
+    <section className="cr-book-section cr-staging">
+      <div className="cr-section-head">
+        <div><h2>Staging</h2><p>Understanding the book and staging it are two decisions. The same book can be a warm, funny tale or a dark ghost story without changing a word; this is how this production performs it. It guides the telling, the narrator's voice and every chapter prepared from now on.</p></div>
+      </div>
+      {chosen && (
+        <div className="cr-vision chosen">
+          <span className="eyebrow">{vision.by === 'author' ? 'Your choice' : 'Proposed by the director'}</span>
+          <strong>{chosen.name}</strong>
+          <p>{chosen.idea}</p>
+          {chosen.narrator && <p className="cr-muted">Narrator: {chosen.narrator}</p>}
+        </div>
+      )}
+      {others.length > 0 && (
+        <div className="cr-visions">
+          {others.map((option) => (
+            <div key={option.key} className="cr-vision">
+              <strong>{option.name}</strong>
+              <p>{option.idea}</p>
+              {option.narrator && <p className="cr-muted">Narrator: {option.narrator}</p>}
+              {(option.gains || option.risks) && <p className="cr-muted">{option.gains}{option.gains && option.risks ? ' · ' : ''}{option.risks ? `Risk: ${option.risks}` : ''}</p>}
+              <Button disabled={busy} onClick={() => onPick({ choose: option.key })}>Stage it this way</Button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="cr-row-actions">
+        <input className="cr-rule-input" value={intention} placeholder="Or say it in your words: “a warm, humorous Christmas tale with a charming elderly narrator - the ghosts stay uncanny”"
+          onChange={(event) => setIntention(event.target.value)} />
+        <Button disabled={busy || intention.trim() === (vision.intention ?? '')} onClick={() => onPick({ intention })}>{intention.trim() ? 'Use my intention' : 'Back to the proposal'}</Button>
+      </div>
+      <p className="studio-hint">Chapters prepared before keep their direction until you interpret them again; a narrator voice that no longer fits can be changed in the cast.</p>
     </section>
   );
 }
