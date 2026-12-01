@@ -40,6 +40,13 @@ Harvest: `docs/harvest/2026-12-01-creator-books.md`.
   local ports), with 3 minutes of grace; a reading never gives a cast character an accent.
 - **UI:** *Book* tab (`CreatorBook.tsx`: next step, chapters, people, rules, structure, initials, source and rights),
   *I have a book* on the start screen, inspector fields, plan card, cast tab for books and collections, sound modes.
+- **Part 2 (owner's review request, same day):** the Dickens production preserved in the owner's store after a
+  verified backup (`creator/transfer.py`: copy one work with its sound recordings, SHA-256 per file, opened before it
+  becomes visible); listening while editing (the text follows the mix until you take over; a click never moves the
+  audio; double-click, context menu, inspector or **P** play the mix from a passage; previews marked); the Sound tab
+  defect explained and fixed (the mix was older than the music; the player now names its contents and what an old
+  mix lacks, plays each layer alone, and remixes chapters up to 90 min on a stance change); *Hear each staging's
+  narrator* (`POST …/book/auditions`). Finding: L-2026-12-74.
 
 ### Validation
 
@@ -49,6 +56,9 @@ Harvest: `docs/harvest/2026-12-01-creator-books.md`.
   prepared with 7 voices and a 1:30 preview, a correction note applied (new character, accent, rule), chapter 1
   produced (see HANDSOFF); Grimm imported (194 tales), 5 unsure initials confirmed, two tales interpreted with
   separate casts. **Nothing listened to.**
+- Part 2 in the browser on the scratch copy: follow / release / *Back to playback* / P / context menu / preview
+  marking exercised; chapter 1 remixed (c004) and every comparison button checked against its file and measured;
+  three staging auditions designed. Owner's store: Dickens copied and checked, nothing rendered there.
 
 ### Files
 

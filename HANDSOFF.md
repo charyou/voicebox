@@ -24,6 +24,10 @@ nothing pushed).
 | Waiting asks once per batch (a 264-take round had exhausted the local ports: Windows Tcpip 4227); 3 min grace for a slow server | `voicebox.wait` | implemented · tested · cause found in the system log |
 | A reading never gives a cast character an accent; a standard in any words is no accent | `bookwork.apply_reading`, `director.real_accent` | implemented · tested (a second reading had marked 93 takes stale; caught, cleared, nothing re-rendered) |
 | Dickens chapter 1 produced; chapter 2 prepared | scratch store, through the *Book* tab | chapter 1: **43:35 from 363 takes**, 45 marked for the ears, the preview mix replaced by the chapter mix, stage *produced*, **not approved** (left to the owner); about 60 minutes of rendering in two runs (the first broke at 201/315 on port exhaustion, fixed, resumed without re-rendering anything). Chapter 2: 319 passages, voices only for its newcomers, preview 1:37, stage *preview ready* |
+| **Dickens preserved in the owner's store** | `creator/transfer.py` (`python -m tools.studio.creator.transfer <src> <dst> <work>`) | done and verified: full workspace backup `C:\Users\chary\VoiceboxBackups\voicebox-backup_2026-12-01_172337_feature-creator-books_7eb02df59.zip` (22 GB, **VERIFIED**, on C: because G: had ~31 GB free), then a SHA-256-verified copy into `data/studio-creator` (5 parts, 378 takes, 3 mixes, 6 versions, 14 sounds, 2 music; opened with `check()`: no problems; the owner's library 67 → 81 assets, existing entries unchanged). The scratch copy stays as archive and test copy; Grimm stays only in scratch. Voices are profiles of the shared server (in the backup) |
+| Review: the text follows the mix until you take over | `CreatorPage.tsx` *Script* | implemented · **checked in the browser** on the scratch copy: a click selects without moving the audio; double-click, context menu, inspector button or **P** play the mix from a passage; scrolling, wheel, keys or selecting while it plays let go; the chip in the player shows who speaks and *Back to playback* returns (far jumps are instant: Chromium dropped a long smooth scroll); preview passages marked, *To the preview* jumps there |
+| Sound tab "always voices only" | `CreatorSound.tsx` `MixPlayer` | **cause found, fixed, checked**: (a) the newest mix (c003) was made *before* the music was imported, so it had no music - the hint was a grey line; (b) the sound design sits ~24 dB (music ~27 dB) under the voices on average and ducks under speech, so *Full mix* and *Voices only* are hard to tell apart; (c) the comparison buttons were right all along. Now the player says what the mix contains, an out-of-date mix names what it lacks (*no music yet - added after it was made*), *Sound alone* / *Music alone* play each layer, and a stance change remixes chapters up to 90 min (a 43-min chapter mixes in ~17 s). Scratch copy remixed (c004): master = voice + sound + music exactly (residue = music layer, −47.7 dBFS); all five buttons load their own file. **The owner's copy still plays c003 without music: *Update the mix* there (17 s, no voice re-rendered).** Whether the places are loud enough is an ear decision (*Levels*) |
+| Hear each staging's narrator | `book_service.audition_stagings`, `POST …/book/auditions`, *Book* → *Staging* | implemented · tested · **run** on the scratch copy (3 stagings, ~1 min each incl. model load; same passage; candidates of the narrator, nothing changes until *Keep*); two of the first three briefs said "unspecified/gender-neutral" - the request now demands a concrete voice (A again: "a man of about fifty"). Not listened |
 
 **What the owner can do now:** restart Studio (`start-studio.bat`; companion and UI changed). Then either import a
 book (*Creator* → *I have a book*) or open the scratch copies (below). On *Weihnachtslied*: *Book* tab → hear the
@@ -62,7 +66,9 @@ Setting an accent on a character re-records that character's directed takes at t
   scratch store `data/studio-creator-books` started its own ROCm backend (17493) on the owner's data directory:
   **the designed voices of this session are saved profiles in the owner's voice library** ("… · Weihnachtslied. Eine
   Gespenstergeschichte"). The scratch store holds *Weihnachtslied* (read, chapter 1 prepared/produced) and
-  *Kinder- und Hausmärchen* (two tales interpreted, nothing cast). Delete it when no longer needed.
+  *Kinder- und Hausmärchen* (two tales interpreted, nothing cast). **Keep it**: it is the archive and test copy of
+  the Dickens production (the owner's working copy is in `data/studio-creator`, see the table); the scratch copy
+  additionally has mix c004 (with music) and the staging auditions.
 - Sent to the assistant: the text of the five Dickens chapters (digests), chapter 1 (interpretation, notes), two
   Grimm tales. Nothing was sent anywhere else. No backup was run (no migration).
 - `.claude/launch.json` (local, excluded) points at this session's launcher `studio-books`.
@@ -85,12 +91,18 @@ server code changed), listening, a real sound design iteration, a voice request 
 - The history captures every part per step: book edits in a 194-tale collection take about a second.
 - The owner's running Studio would serve the new UI against old Python until restarted.
 
-**Exact next action:** the owner opens the scratch store (the dev Studio of this session may still run at
-http://127.0.0.1:7864/studio.html; otherwise start Studio with `VOICEBOX_STUDIO_CREATOR_DIR=<repo>\data\studio-creator-books`
-on another port, or import the EPUB into his own store after a restart) and listens: *Weihnachtslied* → *Book* →
-chapter 1 (43:35; start with the 45 marked takes via *Listen*), the cast, and the *Staging* section (does *Am Kamin,
-mit kaltem Zug* match his idea? one click chooses another or his own words). Then *Approve* chapter 1, hear the
-chapter 2 preview and *Keep these voices*.
+**Chapter 2 as the author meets it (reviewed, nothing produced or prepared anew).** *Book* shows it as *preview
+ready · 6 voices to hear · 304 to record*; the preview (1:37, Belle's scene) is marked in the script and *To the
+preview* finds it. The way on: hear the six newcomers in *Cast* (*Keep these voices*), *Approve* chapter 1, then
+*Produce* chapter 2 (~60 min of rendering) and its sound/music as for chapter 1. Seen on the way: the summaries of
+chapters 1 and 2 are in English (read before the naming rule; chapters 3-5 are German) - *Read again* would fix them
+but costs a reading; left as is.
+
+**Exact next action:** the owner restarts Studio (`start-studio.bat`: companion and UI changed) and opens
+*Weihnachtslied* in their own store: *Sound* tab of chapter 1 → *Update the mix* (the music came after the last mix;
+17 s), then *Script* → listen while editing (double-click or **P** plays from a passage). In *Book* → *Staging*,
+compare the narrators of the scratch copy's auditions or press *Hear each staging's narrator* (~3 min). Then
+*Approve* chapter 1, hear the chapter 2 preview and *Keep these voices*.
 ## Earlier — Session 32 (2026-11-30): natural timing — one montage for narration, conversation and quarrel (default for new works, not listened)
 
 Decision: `docs/adr/0017-creator-natural-timing.md`; evidence: L-2026-11-70; what the

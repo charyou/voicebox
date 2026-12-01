@@ -48,7 +48,9 @@ type View = 'scenes' | 'sounds' | 'music';
 type Edit = (payload: Record<string, unknown>) => void;
 
 const VIEW_KEY = 'voicebox.studio.creator.sound-view';
-const AUTO_MIX_SECONDS = 10 * 60;  // a stance change mixes again by itself when the piece is short enough to wait for
+// a stance change mixes again by itself when the piece is short enough to wait for (a 43-minute chapter mixes in about
+// 17 s; 2026-12-01)
+const AUTO_MIX_SECONDS = 90 * 60;
 
 const excerpt = (part: Part, segmentId: string, length = 56) => {
   const text = part.segments.find((segment) => segment.id === segmentId)?.text.replace(/\s+/g, ' ') ?? '';
@@ -79,6 +81,11 @@ export function SoundTab({ work, part, act, notify, busy, assistantReady, music 
   const hasScore = !!part.score?.sections.length;
   const designed = !!scape && (scape.events.length > 0 || scape.ambiences.some((item) => item.sound));
   const heard = scape ? { places: scape.ambiences.filter((item) => item.plays).length, events: scape.events.filter((item) => item.plays).length } : null;
+  // what the plan has and the newest mix does not: the usual reason a mix "sounds like voices only"
+  const tracked = new Set((part.score?.themes ?? []).filter((theme) => theme.track).map((theme) => theme.id));
+  const musicPlanned = !!part.score?.sections.some((section) => section.music && section.theme && tracked.has(section.theme));
+  const soundPlanned = stance !== 'off' && !!heard && heard.places + heard.events > 0;
+  const lacking = lastCut ? [...(musicPlanned && !part.mix_layers?.music ? ['music'] : []), ...(soundPlanned && !part.mix_layers?.sound ? ['sound design'] : [])] : [];
 
   const edit: Edit = (payload) => {
     void act(() => creatorApi.updateSoundscape(work.id, part.id, payload)).then((result) => {
@@ -127,7 +134,12 @@ export function SoundTab({ work, part, act, notify, busy, assistantReady, music 
           )}
         </div>
         {lastCut && <MixPlayer work={work} part={part} cut={lastCut.id} layers={part.mix_layers} />}
-        {lastCut && !part.cut_current && <p className="studio-hint">The mix above does not include your latest changes yet.</p>}
+        {lastCut && !part.cut_current && (
+          <p className="studio-hint cr-mix-outdated">
+            <strong>{lacking.length ? `This mix has no ${lacking.join(' and no ')} yet` : 'This mix does not include your latest changes yet'}</strong>
+            {lacking.length ? ` - ${lacking.length > 1 ? 'they were' : 'it was'} added after it was made.` : '.'} {part.counts.ok > 0 ? 'Update the mix to hear it; no voice is recorded again.' : ''}
+          </p>
+        )}
 
         <div className="cr-stance">
           <span className="cr-stance-label">Amount of sound</span>
@@ -243,11 +255,16 @@ function MixPlayer({ work, part, cut, layers }: { work: Work; part: Part; cut: s
     if (element) resume.current = { time: element.currentTime, playing: !element.paused };
     setSource(next);
   };
-  const options: Array<[string, string, string]> = [['master.wav', 'Full mix', 'Everything']];
-  if (layers?.sound && layers.music) options.push(['without-sound.wav', 'Without sound design', 'Voices and music as they are in this mix']);
+  // every button plays exactly the layers it names (the companion serves the stems of this very mix)
+  const contents = ['voices', ...(layers?.sound ? [`sound design${layers.stance ? ` (${STANCE_LABELS[layers.stance].toLowerCase()})` : ''}`] : []), ...(layers?.music ? ['music'] : [])];
+  const options: Array<[string, string, string]> = [['master.wav', 'Full mix', `Everything in this mix: ${contents.join(', ')}`]];
+  if (layers?.sound && layers.music) options.push(['without-sound.wav', 'Voices + music', 'This mix without its sound design']);
   if (layers?.sound || layers?.music) options.push(['voice.wav', 'Voices only', 'The same takes at the same places, nothing else']);
+  if (layers?.sound) options.push(['sound.wav', 'Sound alone', 'Only the places and sounds of this mix, at the level they have in it']);
+  if (layers?.music) options.push(['music.wav', 'Music alone', 'Only the music of this mix, at the level it has in it']);
   return (
     <div className="cr-mix-player">
+      <p className="cr-muted cr-mix-contents">This mix has {contents.length > 1 ? `${contents.slice(0, -1).join(', ')} and ${contents[contents.length - 1]}` : 'the voices only'}{!layers?.music ? ' · no music' : ''}{!layers?.sound ? ' · no sound design' : ''}.</p>
       <audio ref={audio} controls preload="metadata" src={cutFileUrl(work.id, part.id, cut, source)} className="cr-export-audio"
         onLoadedMetadata={() => {
           const element = audio.current;
@@ -265,7 +282,7 @@ function MixPlayer({ work, part, cut, layers }: { work: Work; part: Part; cut: s
               <button key={file} type="button" className={source === file ? 'active' : ''} title={title} onClick={() => choose(file)}>{label}</button>
             ))}
           </div>
-          <span className="cr-muted">Switching keeps the position.</span>
+          <span className="cr-muted">Switching keeps the position.{layers?.sound ? ' The places sit far under the voices and duck while someone speaks: “Sound alone” shows what is there; Levels raises it.' : ''}</span>
         </div>
       )}
     </div>

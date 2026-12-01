@@ -400,7 +400,9 @@ class BookOps:
                 brief = ""
                 if self.assistant.status()["ready"]:
                     wish = (f"Design the narrator for this staging of the book: {option['name']} - {option['idea']} "
-                            f"The narrator: {option.get('narrator') or '-'}. Describe that narrator's voice only.")
+                            f"The narrator: {option.get('narrator') or '-'}. Describe that narrator's voice only. A voice "
+                            "design needs one concrete voice: where the staging leaves the narrator's gender open, decide "
+                            "it as this staging would cast it - never 'unspecified' or 'gender-neutral'.")
                     reply = self.assistant.json("cast", director.CAST_INSTRUCTIONS, director.cast_prompt(current, [person], [], set(), wish), ("cast",))
                     brief = ((director.normalise_cast(reply, [person], [], set()).get(person["id"]) or {}).get("design") or {}).get("brief", "")
                 brief = brief or director.fallback_brief({**person, "voice_brief": option.get("narrator") or person.get("voice_brief", "")}, current.get("language") or "en")

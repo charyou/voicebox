@@ -828,7 +828,9 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
     const roomy = box.top > window.innerHeight * 0.18 && box.bottom < window.innerHeight * 0.78;
     if (roomy && !force) return;  // already well in view: no jitter
     steering.current = Date.now() + 900;
-    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    // glide to a near line; jump to a far one (a long smooth scroll is dizzying, and Chromium can drop it altogether)
+    const far = Math.abs(box.top - window.innerHeight / 2) > window.innerHeight * 1.5;
+    row.scrollIntoView({ block: 'center', behavior: far ? 'auto' : 'smooth' });
   }, []);
   useEffect(() => {
     if (playing && follow && nowPlaying && filter === 'all') reveal(nowPlaying);
@@ -838,8 +840,8 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
     let pointerDown = false;
     const letGo = () => { if (Date.now() > steering.current) setFollow(false); };
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) return;
       if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(event.key)) letGo();
     };
     const onScroll = () => { if (pointerDown) letGo(); };
@@ -912,8 +914,8 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   useEffect(() => {
     // "P" plays the mix from the selected passage (for everybody who does not double-click or right-click)
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]') || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if ((target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key.toLowerCase() === 'p' && selected.length === 1) {
         event.preventDefault();
         playFrom(selected[0]);

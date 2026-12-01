@@ -2454,3 +2454,22 @@ path for all but strong lines (`voice_paths`), at a cost in expressiveness.
 - **Rolling cast.** Chapter 2 prepared after chapter 1: 319 passages, no new characters (all known from the
   reading), voices only for its newcomers (two ghosts, Fanny, Belle, the schoolmaster; Fezziwig and Belle's husband
   from the library); a preview of 1:37 (Belle, her husband and Scrooge).
+
+## L-2026-12-74 · "The mix sounds like voices only": an old mix and a quiet layer, not a wrong file; a long smooth scroll is dropped; an unspecified gender is no voice
+
+- **Sound tab.** The owner heard no difference between the comparison variants of *Weihnachtslied* chapter 1. The
+  buttons were right (each loads its own file of the same mix). Two real causes: the newest mix (c003) was made
+  before the two music tracks were imported, so it had no music at all - the only sign was a grey "does not include
+  your latest changes"; and the sound design sits on average ~24 dB under the voices (master − voice −43.9 dBFS
+  against voice −20.2 dBFS, stance *atmospheric*, places at −20 dB relative to speech and ducked under it), so *Full
+  mix* and *Voices only* are close during speech. After *Update the mix* (17 s for 43:53) the new mix is exactly
+  voice + sound + music (the residue after removing voice and sound equals the music layer, −47.7 dBFS). The player
+  now names its contents, an outdated mix names what it lacks, and *Sound alone* / *Music alone* let the ear find
+  the layers. Whether the places are loud enough remains an ear decision (`sound.DEFAULT_MIX` was set "one step
+  up" from the first mixes without listening).
+- **Following the text.** `scrollIntoView({behavior: 'smooth'})` over ~140 passages did nothing in the Chromium of
+  the app's browser pane (short distances worked); a far line is now reached instantly, a near one glides.
+- **Auditions.** Asked for "the narrator of this staging", the caster wrote "of unspecified gender" or
+  "gender-neutral" for two of three stagings whose German text said *Ein Erzähler* (a generic masculine). VoiceDesign
+  needs one concrete voice; the request now says so, and the re-run answered "a man of about fifty". Three narrator
+  auditions took ~1 min each including model load. Not listened to.

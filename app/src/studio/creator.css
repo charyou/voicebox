@@ -470,6 +470,8 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 .cr-sound .cr-music-concept svg { flex: none; margin-top: 3px; }
 .cr-mix-player { display: grid; gap: 6px; }
 .cr-mix-compare { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.cr-mix-contents { margin: 0 0 6px; }
+.cr-mix-outdated strong { color: #f3c969; }
 .cr-stance { display: grid; gap: 6px; margin-top: 12px; }
 .cr-stance-label { font-size: 11px; font-weight: 600; color: #c9cdd4; }
 .cr-stance .segmented { flex-wrap: wrap; width: fit-content; max-width: 100%; }
