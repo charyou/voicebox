@@ -16,6 +16,7 @@ from typing import Any
 
 PENDING = {"generating", "loading_model", "queued", "pending"}
 SOURCE = "studio_creator"
+UNREACHABLE_GRACE_S = 180.0  # how long a busy or restarting server may stay silent before a production gives up
 FALLBACK_SOURCE = "studio_batch"  # servers that do not know the Creator source yet
 
 
@@ -165,6 +166,7 @@ class Voicebox:
         """Poll until every generation is completed or failed. Returns ``{id: history record}``."""
         deadline = time.time() + timeout
         done: dict[str, dict] = {}
+        unreachable_since: float | None = None
         while len(done) < len(generation_ids):
             if cancelled():
                 break
@@ -173,12 +175,19 @@ class Voicebox:
                     continue
                 try:
                     record = self.generation(generation_id)
+                    unreachable_since = None
                 except VoiceboxError as error:
                     if error.status == 404:
                         done[generation_id] = {"id": generation_id, "status": "failed", "error": "The take is no longer in the server history."}
                         continue
                     if error.status == 503:
-                        raise
+                        # a server that is busy loading a model answers late: one slow answer must not end a
+                        # chapter's production; only a server that stays away for minutes does
+                        unreachable_since = unreachable_since or time.time()
+                        if time.time() - unreachable_since > UNREACHABLE_GRACE_S:
+                            raise
+                        time.sleep(min(10.0, poll * 4))
+                        break
                     continue
                 if record.get("status") not in PENDING:
                     done[generation_id] = record

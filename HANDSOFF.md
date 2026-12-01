@@ -1,8 +1,84 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 32 (2026-11-30): natural timing — one montage for narration, conversation and quarrel (default for new works, not listened)
+## Current state — Session 33 (2026-12-01): Creator books — EPUB import, reading a book once, one chapter at a time, corrections (beta, not listened)
 
-**Read this block first.** Decision: `docs/adr/0017-creator-natural-timing.md`; evidence: L-2026-11-70; what the
+**Read this block first.** Decision: `docs/adr/0018-creator-books.md`; findings L-2026-12-71 (books, reading,
+name matching) and L-2026-12-72 (why accents are lost); what the brief asked and where it landed, hypotheses
+checked, defects seen, opportunities: `docs/harvest/2026-12-01-creator-books.md`; reference `tools/studio/CREATOR.md`
+(section *Books*, new routes). Branch `feature/creator-books` (from `feature/creator-natural-timing` at `208255d`;
+nothing pushed).
+
+| Item | State | Label |
+|---|---|---|
+| Book import (EPUB 2/3, HTML, Markdown/text) → roles, inclusion, groups, novel/collection, drop caps restored, footnotes apart | `creator/books.py`, `PUT /creator/books` | implemented · tested · run on Dickens (5 chapters, 2 s) and Grimm (194 tales, 4 s; 12 of 13 initials right, the 13th flagged and corrected in the UI) |
+| *Book* tab: next step, chapters with stages, people with arcs, standing rules, structure, initials, source and rights; *I have a book* | `CreatorBook.tsx`, `creator.ts` | implemented · used in the browser |
+| Reading a novel once (digests + synthesis + reconciliation), arcs in every later prompt | `bookwork.py`, `POST …/book/read` | implemented · tested · run twice with the real assistant (45 → 61 people after reconciliation; Marley, Tiny Tim, Fezziwig present) |
+| Prepare a chapter (interpret, cast only its speakers, optional sound, preview); cast approval; chapter approval | `book_service.prepare`, `Flows.preview`, `Flows.cast_scope` | implemented · tested · Dickens chapter 1 prepared in ~10 min (363 passages, 6 designed + 1 library voice, preview 1:30) |
+| Collections: a cast per tale, one narrator, ensemble voices | `store.visible_cast`, `character.story` | implemented · tested · two Grimm tales interpreted with separate casts |
+| Corrections by note: new characters, roles (thought), heard/not heard, accents, voices, standing rules | `director.normalise_revision`, `document.apply_plan` | implemented · tested · run (new collector + Marley's accent + a rule, applied in the UI) |
+| Forms of address keep people apart (Mrs. ≠ Mr.); strict matching for people named as new | `director.match_character` | implemented · tested — **likely cause of the owner's Mrs. Dursley report** |
+| What is heard: `silence` reasons, *Not heard* filter, *speak*/*undo* exceptions | `store.silence`, `CreatorPage.tsx` | implemented · used in the browser |
+| Accent reminder on directed takes only | `document.accent_of` | implemented · tested · **effect not measured** (L-2026-12-72) |
+| Sound iterations revise / add / scenes / anew decided in code | `sound.merge` | implemented · tested · **not run on a real sound design** |
+| A slow server answer no longer ends a production (3 min grace) | `voicebox.wait` | implemented · tested |
+| Dickens chapter 1 produced | see *Working context* | PRODUCTION_RESULT |
+
+**What the owner can do now:** restart Studio (`start-studio.bat`; companion and UI changed). Then either import a
+book (*Creator* → *I have a book*) or open the scratch copies (below). On *Weihnachtslied*: *Book* tab → hear the
+preview of chapter 1 and the cast (*Hear the cast*), listen to chapter 1 in the script, *Approve* it, *Prepare* chapter
+2. The first listening questions: do the seven voices fit (Scrooge, Marley, Fred, Bob, the collectors, the narrator)?
+does Marley keep his "light Scottish accent" in directed lines (L-2026-12-72)? is the preview a good choice?
+
+**Facts and corrected assumptions.**
+- The Creator already was a book tool below the chapter: cast per work, *Add a chapter*, known characters kept.
+  What was missing was the level above (a file with structure, the book as a whole, an order of work, corrections at
+  scale). No new "book settings" object was needed: the work is the book; the *Book* tab is its view.
+- "Accents get lost because the steering omits them" is partly right: directed takes come from the speaker vector,
+  which carries no accent; faithful takes keep it (L-2026-12-72).
+- "Mr. and Mrs. Dursley were not distinguished" was (at least partly) a code defect: forms of address were stripped.
+- One long assistant answer about a whole book is not reliable for people; the per-chapter digests are.
+
+**What the changes mean for existing works.** Nothing changes by itself: new fields are additive (`book`, `rules`,
+`settings.cast_review|thoughts|accent_hold`, `character.accent|story|chapters|arc`, `segment.speak|thought_voice`,
+`direction.accent`, `part.entry|group|reading|preview|approved`); existing mixes stay current (`store.silence` keeps
+the old rule for stage roles). Re-interpreting an existing part may now produce `thought` passages (rendered with an
+inner-voice direction) and join a quoted word into its narration; names and summaries come in the work's language.
+Setting an accent on a character re-records that character's directed takes at the next *Produce*.
+
+**Working context.**
+- Owner's Studio was **not** running during this session (checked at the start). A dev Studio on port 7864 with the
+  scratch store `data/studio-creator-books` started its own ROCm backend (17493) on the owner's data directory:
+  **the designed voices of this session are saved profiles in the owner's voice library** ("… · Weihnachtslied. Eine
+  Gespenstergeschichte"). The scratch store holds *Weihnachtslied* (read, chapter 1 prepared/produced) and
+  *Kinder- und Hausmärchen* (two tales interpreted, nothing cast). Delete it when no longer needed.
+- Sent to the assistant: the text of the five Dickens chapters (digests), chapter 1 (interpretation, notes), two
+  Grimm tales. Nothing was sent anywhere else. No backup was run (no migration).
+- `.claude/launch.json` (local, excluded) points at this session's launcher `studio-books`.
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_creator_sound.py backend\tests\test_studio_creator_books.py backend\tests\test_studio_api.py backend\tests\test_alignment.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator_books.py
+cd app; npm run typecheck; npm run test:studio-contracts
+```
+
+Results: TEST_RESULT; Ruff clean; typecheck clean; 57 contract tests passed. Not run: the broad backend suite (no
+server code changed), listening, a real sound design iteration, a voice request by note with the real assistant,
+`apply_rules` with the real assistant, chapter 2, MCP.
+
+**Risks.**
+- Nothing was heard: voices, preview choice, accents, thoughts.
+- The reading's people list varies between runs (minor people named descriptively, occasionally split).
+- The history captures every part per step: book edits in a 194-tale collection take about a second.
+- The owner's running Studio would serve the new UI against old Python until restarted.
+
+**Exact next action:** the owner restarts Studio, opens *Weihnachtslied* in the scratch store (or imports the EPUB
+in his own store) and listens to the chapter 1 preview and cast; then *Prepare* chapter 2 and check that only its
+newcomers (Geist der vergangenen Weihnacht, Fanny, Fezziwig, Belle, …) get new voices.
+## Earlier — Session 32 (2026-11-30): natural timing — one montage for narration, conversation and quarrel (default for new works, not listened)
+
+Decision: `docs/adr/0017-creator-natural-timing.md`; evidence: L-2026-11-70; what the
 session taught and what is open: `docs/harvest/2026-11-30-natural-timing.md`; what was noticed on the way, my own
 decisions challenged, defects found in passing and what the work opens:
 `docs/harvest/2026-11-30-natural-timing-knowledge-and-opportunities.md`; reference: `tools/studio/CREATOR.md`

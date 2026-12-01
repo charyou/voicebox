@@ -211,6 +211,8 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
         part["title"] = understanding["title"]
     bible = work.setdefault("bible", {})
     for key in ("premise", "style", "narration"):
+        if key == "premise" and st.is_collection(work):
+            continue  # one tale is not what a collection is about
         if not (bible.get(key) or "").strip() and key not in (bible.get("locked") or []) and understanding.get("work", {}).get(key):
             bible[key] = understanding["work"][key]
     for update in understanding.get("updates", []):

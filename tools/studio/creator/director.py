@@ -187,7 +187,9 @@ _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST
 _COMMON_RULES = """- Work only from the text and the context given. Do not invent facts, traits or events. If the text does not say, leave a field short or empty."""
 
 _UNDERSTAND_RULES = """- Reuse the ids of CAST SO FAR for characters that are already known; never rename or redescribe them - put new information in "updates". List in "characters" only people who speak in this part and are not in the cast yet (plus a narrator if the text has narration and the cast has none).
-- Name characters as the text names them, in the language of the text ("der König", not "the King").
+- Name characters as the text names them, in the language of the text ("der König", not "the King"). Write "title", "summary",
+  "arc", "description" and the scenes' "title", "mood" and "direction" in the language of the text too; "delivery" and
+  "voice_brief" stay English (they are read by voice models).
 - Every "evidence" must be an exact, short quote copied from this part's text.
 - A scene changes when place, time, or the dramatic situation changes. A short text is one scene.
 - "telling" decides how the part is told, from its genre, its audience and the author's notes:

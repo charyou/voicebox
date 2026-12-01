@@ -310,6 +310,11 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   words it comes from; a recording is stored once for all works with its origin and licence, and a licence that
   asks for a credit carries it into the cue sheet and the exports. No check claims that a recording fits a scene:
   that is the author's ear. Sources that cost money per call are never called without the owner's approval.
+- Books (ADR-0018): importing a book is structure only - nothing is read by the assistant, cast or rendered until the
+  author prepares a chapter (or asks for `auto`, which produces one chapter, never a whole book); every piece left out
+  keeps its text, and every repair of the text is listed for the author. A chapter's stage is derived, only the
+  author's approval is stored. In a collection a character belongs to its story: casts and names never cross tales.
+  What a passage is and whether it is heard always shows its reason; a note can do what the inspector can.
 - Timing (ADR-0017, natural timing; not confirmed by ear yet): a pause is the silence that is heard, found in the takes
   themselves - a mix never needs the aligner or a server - and every pause can say why it is as long as it is. What
   belongs to a scene or a character (the tempo of an exchange, a held moment, firing back or collecting oneself) is a
@@ -351,7 +356,7 @@ UX, persistence, supervision or its HTTP contracts also read
 | `ROADMAP.md` / `ROADMAP-STATUS.md` | ROCm research plan / phase evidence |
 | `tools/studio/HANDOFF.md` | Studio product reasoning and failure lessons |
 | `tools/studio/LAB.md` | Voice Lab / Listening Lab files, schemas, agent access |
-| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, sound direction, natural timing, limits; export schema in `docs/creator/export-format.md`; versions and undo in `docs/creator/versions.md` |
+| `tools/studio/CREATOR.md` | Creator: modules, routes for agents, quality policy, sound direction, natural timing, books, limits; export schema in `docs/creator/export-format.md`; versions and undo in `docs/creator/versions.md` |
 | `docs/harvest/` | dated session harvests: pitfalls, opportunities, retrospectives (immutable; items graduate to `HANDSOFF.md`/ADRs) |
 | `docs/research/` | research work orders for the owner and `model-artifacts.json`, the manifest that pins checkpoints, the Hybrid recipe and learned artefacts (ADR-0008) |
 | `CHANGELOG.md` | generated release notes; edit only `[Unreleased]` |

@@ -2380,3 +2380,53 @@ listened** (`dialogue-natural`, 7 A/B trials and a rating) · director rules **n
   numbers — add a dated note or supersede with a new entry.
 - **Not here:** decisions (ADRs), architecture (ARCHITECTURE.md), session
   narrative (HANDSOFF.md, Changelog_Fork.MD).
+
+## L-2026-12-71 · Books: one answer about sixty people loses some of them; the chapter notes keep them - and name matching had merged Mrs. into Mr.
+
+**Setup** (2026-12-01; Dickens, *Weihnachtslied. Eine Gespenstergeschichte* (German EPUB, 5 chapters, 168,000
+characters) and Grimm, *Kinder- und Hausmärchen* (194 tales, 1.45 M characters) imported into a scratch store
+through the companion's routes; assistant: ChatGPT; a dev Studio on its own port with the ROCm backend).
+
+**Structure (no assistant).** Dickens: 5 chapters, novel, 2 s with the first version. Grimm: 194 tales, collection
+("51 % open like a tale of their own"), 4 s. The Grimm EPUB sets the first letter of every tale as a GIF (`s war
+einmal`); 13 pictures, 187 tales: the letter found from the book's own word and word-pair frequencies, with two
+pictures never the same letter, was right for 12 of 13; the 13th (`age niemand` → *Sage*, guessed *Tage*) and four
+others with little evidence were flagged as unsure and confirmed or corrected in one click.
+
+**Reading (one digest per chapter + one answer for the book).** First answer: Jacob Marley became an *alias of
+Scrooge* (the novel says Scrooge "answered to both names"), Tiny Tim and Fezziwig were missing, Scrooge spoke in one
+chapter of five, every accent was "Native standard German"; the cast had 45 entries for 60 people. Reconciled with
+the chapter notes (nobody they have speaking is lost; an alias that a chapter lists as its own person goes;
+chapters by name or a unique, name-like alias; standard accents are no accents): 61 people, Marley, Tiny Tim,
+Fezziwig and the Cratchit children present, Scrooge in all five chapters, Marley only in the first. A first
+reconciliation that also used descriptive aliases ("der Herr", "Vater", "der Junge") spread minor people over every
+chapter; only unique, capitalised aliases without an article are evidence. Cost: 5 + 1 calls, about 3 minutes; a
+second reading sends only the bringing-together call (digests are kept per chapter).
+
+**Matching names.** `match_character` removed "Mr."/"Mrs." like articles: "Mrs. Dursley" *was* "Mr. Dursley" - the
+likely cause of the owner's Harry Potter report (Mrs. Dursley not recognised, her lines on him). And a loose word
+overlap made "Der zweite Spendensammler" (a person the director had just been told to create) "Der Spendensammler":
+the director's plan was right, the validator threw the new person away. Forms of address now must agree, and a
+person somebody says is new is matched strictly.
+
+**Preparing chapter 1** (39,000 characters): interpretation 363 passages in about 1.5 minutes; 6 voices designed
+(12 candidates) and 1 taken from the library in about 4 minutes; a preview of 1:30 (19 takes: the narrator, Scrooge,
+Fred and the collector in an exchange) in about 3 minutes - 10 minutes from *Prepare* to something to hear.
+
+**Status.** implemented · technically tested · run on the real stack · **not listened to** (neither the voices nor
+the preview). Decision: ADR-0018.
+
+## L-2026-12-72 · Accents are lost on directed takes because the directed engine never sees the reference recording
+
+The owner heard British accents in designed voices disappear in some takes of a production. The Creator renders
+undirected lines *faithfully* (Base in-context cloning from the voice's reference recording) and directed lines on
+CustomVoice from the profile's **speaker vector** (`qwen_custom_voice_backend`: `speaker_embedding` prompts). An
+accent is a property of pronunciation, not of the speaker vector (L-2026-11-41: accent near chance from the vector,
+0.9 from Whisper features; L-2026-11-42/43: in-context clones carry an accent, vector clones much less). So the
+takes that lose the accent are exactly the directed ones, and the more a part is directed (a lively telling, an
+emotional scene), the more it loses. The instruct of a directed take said nothing about the accent. Now a
+character's accent is added to every directed take's direction; faithful takes are unchanged. **Hypothesis, not
+measured:** whether CustomVoice follows "Keep the British English accent throughout." on a vector voice is a
+listening question (L-2026-11-19 showed that an accent instruction could not *remove* a built-in speaker's accent;
+adding one is untested). If it does not, the next lever is the path: keep characters with an accent on the faithful
+path for all but strong lines (`voice_paths`), at a cost in expressiveness.

@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-11-29
+**Updated:** 2026-12-01
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,28 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-12-01 Creator: books
+
+Decision: [ADR-0018](../../docs/adr/0018-creator-books.md); routes and fields in [CREATOR.md](CREATOR.md) (section
+*Books*). New HTTP surface: `PUT books` (raw file body, up to 80 MB), `GET/PATCH works/<w>/book`, `POST works/<w>/book/read`,
+`POST works/<w>/book/initials`, `PATCH works/<w>/book/entries/<e>`, `POST works/<w>/cast/approve`, `POST/PATCH/DELETE
+works/<w>/rules[/<r>]`, `POST works/<w>/rules/apply`, `POST …/parts/<p>/{prepare,preview,approve}`; `segments` and
+`sound/idea` take new fields. No new boundary: book files are read by the companion with the standard library
+(`zipfile`, `html.parser`, `xml.etree`) and stay in the work's folder; only chapter text goes to the assistant, as
+before. UI: a *Book* (or *Collection*) tab first for book works (`CreatorBook.tsx`), *I have a book* on the start
+screen, *Not heard* in the script toolbar.
+
+Lessons:
+
+- **One next step beats a dashboard.** A 194-tale collection and a 5-chapter novel open on the same card: what to
+  do now, with what it costs, and the rest below it.
+- **Nothing expensive happens because a file was opened.** Import is structure; reading, casting and rendering are
+  each one decision of the author (or of `auto`).
+- **A validator has to follow intent.** Twice the assistant's plan was right and the checks threw it away (a new
+  person whose name overlapped an old one, Mrs. folded into Mr.). Strict where somebody says "new", loose only where
+  a model guesses.
+- **Show why something is silent.** A struck-through line says nothing; "skipped · rule · speak" says what to do.
 
 ## 2026-11-29 Creator: sound direction
 

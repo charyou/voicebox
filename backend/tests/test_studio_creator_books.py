@@ -266,6 +266,7 @@ def test_each_tale_of_a_collection_has_its_own_cast_and_may_reuse_the_ensemble(c
     girls = [c for c in work["characters"] if c["name"] == "Alice"]
     assert len(girls) == 2
     assert {c["story"] for c in girls} == {first, second}  # the girl of one tale is not the girl of another
+    assert work["bible"]["premise"] == ""  # one tale is not what the collection is about
     narrators = [c for c in work["characters"] if c["role"] == "narrator"]
     assert len(narrators) == 1
     assert not narrators[0].get("story")  # one storyteller for the whole collection
@@ -447,3 +448,19 @@ def test_a_new_person_the_director_names_is_new_even_when_the_name_overlaps():
     doc.apply_plan(work, part, plan)
     second = next(c for c in work["characters"] if c["name"] == "Der zweite Spendensammler")
     assert part["segments"][0]["speaker"] == second["id"]
+
+
+def test_a_slow_answer_from_the_server_does_not_end_a_production(monkeypatch):
+    vb_module = importlib.import_module("voicebox_studio_creator.voicebox")
+    client = vb_module.Voicebox("http://127.0.0.1:1")
+    answers = iter([vb_module.VoiceboxError("busy", 503), vb_module.VoiceboxError("busy", 503), {"id": "g1", "status": "completed"}])
+
+    def generation(_generation_id):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(client, "generation", generation)
+    monkeypatch.setattr(vb_module.time, "sleep", lambda _seconds: None)
+    assert client.wait(["g1"], poll=0.01)["g1"]["status"] == "completed"

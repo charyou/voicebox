@@ -6,6 +6,52 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 33 — 2026-12-01 — Creator: books (EPUB import, reading a book once, one chapter at a time, corrections)
+
+Branch `feature/creator-books` (from `feature/creator-natural-timing` at `208255d`; nothing pushed). Studio
+companion + UI; no server, engine or checkpoint change. Decision: ADR-0018. Findings: L-2026-12-71, L-2026-12-72.
+Harvest: `docs/harvest/2026-12-01-creator-books.md`.
+
+### Changes
+
+- **Book import** (`creator/books.py`): EPUB 2/3, HTML, Markdown/text → pieces in reading order → one shared
+  structure (roles with reasons, inclusion, groups, novel or collection, drop-cap letters restored from the book
+  itself, footnotes kept apart). Import route `PUT /creator/books`; nothing is interpreted, cast or rendered.
+- **Reading a novel once** (`creator/bookwork.py`): a digest per chapter, one answer for the book (people with their
+  arc per chapter, places, motifs, premise, telling), reconciled with the digests; every later interpretation is
+  told where each character stands in this chapter.
+- **One chapter at a time:** derived stages (imported → prepared → previewed → produced → approved), *Prepare*
+  (interpret, cast only this chapter's speakers, optional sound, a preview of about a minute), cast approval for a
+  chapter, chapter approval tied to its mix. A preview is a mix of its own from the chapter's takes.
+- **Collections:** a cast per tale (`character.story`, `store.visible_cast`), one narrator, the other tales' voices
+  offered as an ensemble.
+- **Corrections:** revision plans add characters, change what a passage is (speech · thought · narration ·
+  attribution), whether it is heard, who voices a thought, a character's accent, ask for another voice, propose a
+  standing rule (`work.rules`, `…/rules/apply`). Thoughts are a role. Forms of address keep Mr. and Mrs. apart; a
+  person the director names as new is matched strictly.
+- **Transparency:** `store.silence` (muted, tag rule, stage); *Not heard* filter; an attribution skipped by the rule
+  offers *speak*; exceptions are shown and undoable.
+- **Accents:** a character's accent is added to directed takes only (the speaker vector cannot carry it).
+- **Sound iterations:** `revise` / `add` / `scenes` / `anew`, kept items decided in code (`sound.merge`).
+- **UI:** *Book* tab (`CreatorBook.tsx`: next step, chapters, people, rules, structure, initials, source and rights),
+  *I have a book* on the start screen, inspector fields, plan card, cast tab for books and collections, sound modes.
+
+### Validation
+
+- `backend/tests/test_studio_creator_books.py` 17 tests; test_studio_creator 71 + test_studio_creator_sound 11
+  unchanged and passing; contract tests 57 (2 new); typecheck and Ruff clean.
+- Real stack (dev Studio on a scratch store, ChatGPT, ROCm backend): Dickens imported, read twice, chapter 1
+  prepared with 7 voices and a 1:30 preview, a correction note applied (new character, accent, rule), chapter 1
+  produced (see HANDSOFF); Grimm imported (194 tales), 5 unsure initials confirmed, two tales interpreted with
+  separate casts. **Nothing listened to.**
+
+### Files
+
+`tools/studio/creator/{books,bookwork,book_service,steps,store,document,director,production,service,sound}.py`,
+`tools/studio/app.py`, `app/src/studio/{CreatorBook.tsx,CreatorPage.tsx,CreatorSound.tsx,creator.ts,creator.css}`,
+`app/tests/creator-contracts.test.mjs`, `backend/tests/test_studio_creator_books.py`,
+`docs/adr/0018-creator-books.md`, `docs/harvest/2026-12-01-creator-books.md`, `tools/studio/CREATOR.md`,
+`ARCHITECTURE.md`, `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`.
 ## Session 32 — 2026-11-30 — Creator: natural timing (one montage, heard pauses, a table that reads its context)
 
 Branch `feature/creator-natural-timing` (from `feature/creator-sound-direction`). Studio companion + UI + one
@@ -103,48 +149,9 @@ with `sound` on the real stack (tested against fakes), English beyond *Castle Vi
 
 ## Session 30 — 2026-11-29 — Creator: played dialogue (word-to-word timing, held moments, interruptions in full flow)
 
-Branch `feature/creator-expressive-engine`. Studio companion + UI + one research builder; no server, engine or
-checkpoint change. Decision: ADR-0015. Findings: L-2026-11-67. Harvest: `docs/harvest/2026-11-29-dialogue-played.md`.
-
-### Changes
-
-- **Diagnosis** on real productions: the montage timed file edges, so every pause was 150–270 ms longer than the
-  direction and random; interruptions never overlapped.
-- **`played` dialogue** per work (experimental; classic is the default and bit-identical): turns and entries placed
-  from the last word to the first word; entry `beat` (a held moment); quiet lines ignore a heated tempo.
-- **Interruptions in full flow:** the assistant writes an unheard continuation per interrupted line; the take is
-  aligned at screening and must contain a findable text end; the mix overlaps and lets the interrupted voice give
-  way; the continuation is never text, never in captions, never heard in an audition or past 0.65 s.
-- **Word alignment on demand** (amends ADR-0013): no alignment in a plain mix; played mixes, run-on takes and
-  exports with words align what they need; the per-take cache is unchanged.
-- **Timing notes:** the director's prompt carries the pause asked for and the pause heard per line.
-- UI: *Cast & world* → *Dialogue*; *After a held moment* in the inspector; "runs on" chip and take label.
-- Listening experiment `dialogue-played` (8 trials) built by `backend/benchmarks/dialogue_played_lab.py`.
-
-### Validation
-
-- 107 tests passed (test_studio_creator 62, test_studio_api, test_alignment, test_studio_lab_store, test_studio_audiogram); 11 new Creator tests (classic unchanged, word-to-word timing, narration untouched, run-on mixing and
-  bounds, routing, director fields, end to end and back to classic, fallbacks, heard timing) + 2 adapted to
-  alignment on demand; contract tests 54; typecheck and Ruff clean.
-- Real stack on an empty scratch store: two scenes through the Creator routes with the real assistant; subtitles and
-  word times checked against the mixed audio; classic mix compared bit by bit with the pre-change baseline.
-
-### After the owner's listening (same day)
-
-- `dialogue-played` answered: promising, not a default (L-2026-11-67); North-Star harvest
-  `docs/harvest/2026-11-29-north-star-audio-product-service.md` and L-2026-11-68 (verdicts against the screen).
-- Played repaired from the notes, mix only: short and firmer run-on, latch 80 ms, own tempo table with a 200 ms
-  floor, classic placement of a latch on a narrator's tag; the director may hold a moment where a line should
-  stand in the room. Follow-up experiment `dialogue-played-2` (`dialogue_played_lab --followup`). Classic unchanged.
-
-- `dialogue-played-2` answered: the repaired mix preferred, the whole scene hesitantly. A speaker who was just cut
-  off collects himself: built as a mix rule, chosen by the owner in `dialogue-played-3`, then made the director's
-  decision at his objection (wrong for a real exchange of blows); the mix only shortens such a beat to 500 ms.
-
-### Not done
-
-- The owner's trial of played on real productions. English, a long part, a video of a played cut, the heard-timing prompt with the
-  real assistant. Style per scene, `beat` in the classic mix, everything in the North-Star harvest.
+Played dialogue per work (experimental; superseded by natural timing, ADR-0017), held moments (`beat`),
+interruptions in full flow with unheard continuations, word alignment on demand, timing notes with the heard pause
+(ADR-0015, L-2026-11-67, L-2026-11-68).
 
 ### Files
 
@@ -154,7 +161,6 @@ checkpoint change. Decision: ADR-0015. Findings: L-2026-11-67. Harvest: `docs/ha
 `docs/adr/0015-played-dialogue-word-anchored-timing.md`, `docs/harvest/2026-11-29-dialogue-played.md`,
 `docs/creator/export-format.md`, `tools/studio/CREATOR.md`, `ARCHITECTURE.md`, `LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`,
 `CHANGELOG.md`, `HANDSOFF.md`.
-
 ## Session 29 — 2026-11-27 — Creator history: versions, undo, selective restore, duplicate and delete
 
 Versions of a whole work as content-addressed JSON states (never audio copies), restore by aspect with merged
