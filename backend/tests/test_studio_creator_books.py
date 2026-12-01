@@ -94,6 +94,10 @@ class BookAssistant(base.FakeAssistant):
                         {"name": "March Hare", "gender": "m", "age": "adult", "description": "A hare.", "delivery": "Teasing.", "voice_brief": "A man.",
                          "accent": "a broad Cockney accent", "first": chapters[1], "chapters": [chapters[1]], "arc": []}],
                     "places": [{"name": "the table", "chapters": chapters}], "motifs": [{"name": "tea", "what": "endless tea", "chapters": chapters}]}
+        if task == "revise" and "standing rules" in prompt.rsplit("THE AUTHOR'S NOTE:", 1)[-1]:
+            self.calls.append((task, prompt))
+            cited = re.search(r"^[> ] (s\d{4}) \| [^|]+ \| speech[^|]*\|[^|]*\|[^|]*\| 'Closed'", prompt, flags=re.M)
+            return {"understanding": "A quoted sign is narration.", "changes": [{"id": cited.group(1), "role": "narration"}] if cited else []}
         if task == "revise" and "Mrs. Hatter" in prompt.rsplit("THE AUTHOR'S NOTE:", 1)[-1]:
             self.calls.append((task, prompt))
             line = re.search(r"^[> ] (s\d{4}) \| [^|]+ \| speech[^|]*\|[^|]*\|[^|]*\| 'You should learn", prompt, flags=re.M).group(1)
@@ -464,3 +468,18 @@ def test_a_slow_answer_from_the_server_does_not_end_a_production(monkeypatch):
     monkeypatch.setattr(client, "generation", generation)
     monkeypatch.setattr(vb_module.time, "sleep", lambda _seconds: None)
     assert client.wait(["g1"], poll=0.01)["g1"]["status"] == "completed"
+
+
+def test_standing_rules_bring_earlier_chapters_up_to_date(creator):
+    imported = creator.import_book(epub([("The Wine", CHAPTER_TWO)]), "wine.epub")
+    work_id, part_id = imported["work_id"], imported["book"]["chapters"][0]["part"]
+    wait_for(creator, creator.interpret(work_id, part_id, {})["job"])
+    sign = next(s for s in creator.store.part(work_id, part_id)["segments"] if s["text"] == "'Closed'")
+    assert sign["role"] == "speech"  # the interpretation took the quoted sign for a line
+    creator.add_rule(work_id, {"text": "A single quoted word inside narration is not dialogue."})
+    job = wait_for(creator, creator.apply_rules(work_id)["job"])
+    assert job["result"]["changed"] == 1
+    sign = next(s for s in creator.store.part(work_id, part_id)["segments"] if s["id"] == sign["id"])
+    assert sign["role"] == "narration"
+    assert sign["speaker"] == "narrator"
+    assert "STANDING RULES FROM THE AUTHOR" in next(p for t, p in creator.assistant.calls if t == "revise")

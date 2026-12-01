@@ -63,7 +63,7 @@ backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_st
 cd app; npm run typecheck; npm run test:studio-contracts
 ```
 
-Results: TEST_RESULT; Ruff clean; typecheck clean; 57 contract tests passed. Not run: the broad backend suite (no
+Results: 144 tests passed (test_studio_creator 71, test_studio_creator_sound 11, test_studio_creator_books 17, test_studio_api + test_alignment + test_studio_lab_store + test_studio_audiogram 45; the books file again after the last change: 18 with a premise check); Ruff clean; typecheck clean; 57 contract tests passed. Not run: the broad backend suite (no
 server code changed), listening, a real sound design iteration, a voice request by note with the real assistant,
 `apply_rules` with the real assistant, chapter 2, MCP.
 
