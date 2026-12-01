@@ -602,3 +602,9 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 }
 .cr-next-working { display: flex; align-items: center; gap: 8px; color: var(--studio-accent) !important; font-size: 12.5px !important; }
 
+.cr-character.later { border-style: dashed; text-align: left; cursor: pointer; color: var(--studio-muted); display: flex; flex-direction: column; gap: 6px; justify-content: center; }
+.cr-character.later small { font-size: 12px; line-height: 1.45; }
+
+.cr-plan-extra.new { color: var(--studio-mint); }
+.cr-plan-extra.rule { color: var(--studio-accent); }
+

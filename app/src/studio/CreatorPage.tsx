@@ -72,6 +72,7 @@ import {
   formatClock,
   guessIntent,
   intakeSummary,
+  laterInTheBook,
   listenItems,
   listenQueue,
   listenSeconds,
@@ -657,7 +658,9 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
   // a video only reads a finished cut: it never holds the part (a change made meanwhile becomes a new cut)
   const editing = running.filter((job) => !JOBS_READING_A_CUT.has(job.kind));
   const partJobs = editing.filter((job) => !job.part_id || job.part_id === partId);
-  const uncast = work.characters.filter((character) => !character.voice?.profile_id).length;
+  const later = laterInTheBook(work);
+  const uncast = work.characters.filter((character) => !character.voice?.profile_id && !later.has(character.id)
+    && !(work.book?.form === 'collection' && character.story && character.story !== partId)).length;
   const proposed = work.characters.filter((character) => character.voice?.status === 'proposed').length;
 
   return (
@@ -716,7 +719,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
         </aside>
 
         <div className="cr-main">
-          {partJobs.map((job) => <JobBanner key={job.id} job={job} onStop={() => void creatorApi.cancelJob(job.id).then((result) => track(result.job))} />)}
+          {(route.tab === 'book' ? editing : partJobs).map((job) => <JobBanner key={job.id} job={job} onStop={() => void creatorApi.cancelJob(job.id).then((result) => track(result.job))} />)}
           {route.tab === 'book' && work.book && (
             <BookTab work={work} act={act} notify={notify} busy={editing.length > 0} assistantReady={assistantReady} jobs={Object.values(jobs)}
               open={(target, tab) => go({ part: target, tab: tab ?? 'script' })} />
@@ -1339,12 +1342,26 @@ function PlanCard({ plan, part, names, busy, onApply, onDiscard }: {
       )}
       {plan.scene && <p className="cr-plan-extra">Scene: {[plan.scene.mood, plan.scene.direction].filter(Boolean).join(' · ')}</p>}
       {plan.telling && <p className="cr-plan-extra">The whole {partNoun('other')} is told {TELLING_LABELS[plan.telling].label.toLowerCase()} from now on.</p>}
-      {plan.characters?.map((character) => <p key={character.id} className="cr-plan-extra">{names[character.id] ?? character.id} from now on: {character.delivery || character.description}</p>)}
+      {plan.new_characters?.map((character) => (
+        <p key={character.name} className="cr-plan-extra new">New in the cast: <strong>{character.name}</strong>{character.description ? ` - ${character.description}` : ''}</p>
+      ))}
+      {plan.characters?.map((character) => (
+        <p key={character.id} className="cr-plan-extra">
+          {names[character.id] ?? character.id} from now on:{' '}
+          {[character.delivery || character.description,
+            character.accent !== undefined ? (character.accent ? `speaks with ${character.accent} (kept in every directed take)` : 'no particular accent') : '',
+            character.voice?.use ? `the voice “${character.voice.use}”` : '',
+            character.voice?.design ? `new voice candidates to hear: ${character.voice.design}` : ''].filter(Boolean).join(' · ')}
+        </p>
+      ))}
+      {plan.rule && <p className="cr-plan-extra rule">A standing rule for the whole book: “{plan.rule}”</p>}
       <div className="cr-row-actions">
         <Button variant="ghost" onClick={onDiscard}>Discard</Button>
-        {plan.changes.length > 0 && <Button variant="primary" disabled={busy || chosen.length === 0} onClick={() => onApply({ ...plan, changes: chosen })}>
-          <Check size={14} /> Apply and record {chosen.length} passage{chosen.length === 1 ? '' : 's'}
-        </Button>}
+        {(plan.changes.length > 0 || (plan.characters?.length ?? 0) > 0 || plan.rule) && (
+          <Button variant="primary" disabled={busy || (plan.changes.length > 0 && chosen.length === 0)} onClick={() => onApply({ ...plan, changes: chosen })}>
+            <Check size={14} /> {chosen.length ? `Apply and record ${chosen.length} passage${chosen.length === 1 ? '' : 's'}` : 'Apply'}
+          </Button>
+        )}
       </div>
       {plan.changes.length > 0 && <p className="studio-hint">Only these passages are recorded again. Their current takes are kept, so you can compare and go back.</p>}
     </div>
@@ -1708,9 +1725,13 @@ function CastTab({ work, colours, act, notify, busy, assistantReady, partId }: {
   const collection = work.book?.form === 'collection';
   const [allTales, setAllTales] = useState(false);
   // a collection: the cast of the tale that is open (and the storyteller); every tale has a cast of its own
-  const shown = collection && !allTales && partId ? work.characters.filter((character) => !character.story || character.story === partId) : work.characters;
+  const inTale = collection && !allTales && partId ? work.characters.filter((character) => !character.story || character.story === partId) : work.characters;
+  // a novel: people of chapters nobody prepared yet are cast when their chapter is prepared, not now
+  const [showLater, setShowLater] = useState(false);
+  const later = laterInTheBook(work);
+  const shown = showLater ? inTale : inTale.filter((character) => !later.has(character.id));
   const proposedNow = shown.filter((character) => character.voice?.status === 'proposed');
-  const open = work.characters.filter((character) => !character.voice?.profile_id);
+  const open = inTale.filter((character) => !character.voice?.profile_id && !later.has(character.id));
   const saveBible = (key: string, value: string) => void act(() => creatorApi.updateWork(work.id, { bible: { [key]: value } }));
   const pickingNow = picking ? work.characters.find((character) => character.id === picking.id) ?? null : null;
   return (
@@ -1742,6 +1763,13 @@ function CastTab({ work, colours, act, notify, busy, assistantReady, partId }: {
             <CharacterCard key={character.id} character={character} work={work} colour={colours[character.id]} act={act} busy={busy} player={player} onPick={() => setPicking(character)}
               earlier={earlier[character.id] ?? []} notify={notify} />
           ))}
+          {later.size > 0 && (
+            <button type="button" className="cr-character later" onClick={() => setShowLater(!showLater)}
+              title="People of chapters that are not prepared yet. They get a voice when their chapter is prepared - nobody is designed before the chapter that needs them.">
+              <strong>{showLater ? 'Hide' : 'Show'} {later.size} people later in the book</strong>
+              <small>{showLater ? 'They are cast when their chapter is prepared.' : [...later].slice(0, 6).map((id) => work.characters.find((c) => c.id === id)?.name).join(' · ')}</small>
+            </button>
+          )}
           <div className="cr-character add">
             <strong>Someone is missing?</strong>
             <input value={adding} placeholder="Name of the character" onChange={(event) => setAdding(event.target.value)} />

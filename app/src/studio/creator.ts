@@ -651,6 +651,10 @@ export interface PlanChange {
   tempo?: Tempo | null;
   say?: string;
   text?: string;
+  /** ADR-0018: what the passage is, whether it is heard, who voices a thought. */
+  role?: 'speech' | 'thought' | 'narration' | 'tag';
+  speak?: boolean;
+  thought_voice?: ThoughtVoice;
 }
 
 export interface RevisionPlan {
@@ -658,10 +662,14 @@ export interface RevisionPlan {
   changes: PlanChange[];
   scene?: { mood: string; direction: string } | null;
   scene_id?: string;
-  characters?: Array<{ id: string; delivery?: string; description?: string }>;
+  characters?: Array<{ id: string; delivery?: string; description?: string; accent?: string; voice?: { use?: string; design?: string } }>;
   question?: string;
   note?: string;
   telling?: Telling | '';
+  /** People the interpretation missed; changes name them as `new:<name>`. */
+  new_characters?: Array<{ name: string; gender?: string; age?: string; description?: string; accent?: string }>;
+  /** A standing rule the note asks for (it applies to every chapter). */
+  rule?: string;
 }
 
 export interface SavedVoice {
@@ -1215,7 +1223,10 @@ export const HEARD_LABELS: Record<HeardVerdict, string> = { good: 'good', again:
 /** What a plan change does, in words, for the review list. */
 export function describeChange(change: PlanChange, names: Record<string, string>): string {
   const parts: string[] = [];
-  if (change.speaker) parts.push(`speaker → ${names[change.speaker] || change.speaker}`);
+  if (change.speaker) parts.push(`speaker → ${change.speaker.startsWith('new:') ? `${change.speaker.slice(4)} (new)` : names[change.speaker] || change.speaker}`);
+  if (change.role) parts.push({ speech: 'speech', thought: 'a thought', narration: 'narration', tag: 'an attribution' }[change.role]);
+  if (change.speak !== undefined) parts.push(change.speak ? 'heard (an exception)' : 'not heard');
+  if (change.thought_voice) parts.push(change.thought_voice === 'narrator' ? 'thought voiced by the narrator' : 'thought voiced by the character');
   if (change.beats?.length) parts.push(`${change.beats.length} beats: ${change.beats.map((beat) => beat.direction.emotion || 'directed').join(' → ')}`);
   if (change.direction?.event) parts.push(EVENT_LABELS[change.direction.event]);
   if (change.direction) parts.push(change.direction.instruct ? `${change.direction.emotion || 'direction'}: ${change.direction.instruct}` : 'back to the natural delivery');
@@ -1316,6 +1327,15 @@ export const BOOK_ROLE_LABELS: Record<BookRole, string> = {
 export const CHAPTER_STAGE_LABELS: Record<ChapterStage, string> = {
   imported: 'not prepared', prepared: 'prepared', previewed: 'preview ready', produced: 'produced', approved: 'approved',
 };
+
+/** People of a novel whose chapters nobody prepared yet and who have no voice: they are cast when one of their
+ * chapters is prepared (ADR-0018), so they are not "open" now. */
+export function laterInTheBook(work: Work): Set<string> {
+  if (!work.book || work.book.form === 'collection') return new Set();
+  const prepared = new Set(work.parts.filter((entry) => (entry.segments ?? 0) > 0).map((entry) => entry.id));
+  return new Set(work.characters.filter((character) => !character.voice?.profile_id && (character.chapters?.length ?? 0) > 0
+    && !character.chapters!.some((part) => prepared.has(part))).map((character) => character.id));
+}
 
 export interface BookStep {
   kind: 'read' | 'prepare' | 'review' | 'approve' | 'choose' | 'done';

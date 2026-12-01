@@ -40,13 +40,14 @@ def narrator_id(work: dict) -> str:
     return ensure_narrator(work)["id"]
 
 
-def add_characters(work: dict, part: dict, proposals: list[dict]) -> list[str]:
-    """Add proposed characters that are not in the cast yet. Known characters are never touched. Returns new ids."""
+def add_characters(work: dict, part: dict, proposals: list[dict], *, strict: bool = False) -> list[str]:
+    """Add proposed characters that are not in the cast yet. Known characters are never touched. Returns new ids.
+    ``strict``: the proposals are people somebody said are new - only an exact name counts as known."""
     created: list[str] = []
     for proposal in proposals:
         name = (proposal.get("name") or "").strip()
         # in a collection the king of one tale is not the king of another: names are matched within the story
-        if not name or director.match_character(st.visible_cast(work, part), name) is not None:
+        if not name or director.match_character(st.visible_cast(work, part), name, strict=strict) is not None:
             continue
         role = proposal.get("role") or "character"
         if role == "narrator" and (st.character(work, st.NARRATOR_ID) is not None or any(c.get("role") == "narrator" for c in work["characters"])):
@@ -579,13 +580,13 @@ def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
     touched: list[str] = []
     if plan.get("new_characters"):
         # someone the interpretation missed ("Mrs. Dursley is not Mr. Dursley"): a character of this part's cast
-        add_characters(work, part, plan["new_characters"])
+        add_characters(work, part, plan["new_characters"], strict=True)
 
     def resolve(reference: str | None) -> str | None:
         if not reference:
             return None
         if reference.startswith("new:"):
-            found = director.match_character(st.visible_cast(work, part), reference[4:])
+            found = director.match_character(st.visible_cast(work, part), reference[4:], strict=True)
             return found["id"] if found else None
         return reference if st.character(work, reference) is not None else None
 
@@ -677,7 +678,8 @@ def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
             if "accent" in update:  # "" removes it; directed lines of the character are then recorded again
                 target["accent"] = update["accent"]
                 _lock(target, "accent")
-                touched.extend(s["id"] for s in part["segments"] if (voice_owner(work, s) or {}).get("id") == target["id"])
+                # only lines that were recorded before: what was never recorded waits for the chapter's production
+                touched.extend(s["id"] for s in part["segments"] if s.get("pick") and (voice_owner(work, s) or {}).get("id") == target["id"])
     return [segment_id for segment_id in dict.fromkeys(touched)
             if state(work, st.segment(part, segment_id) or {}, part.get("paths")).get("state") in {"stale", "missing"}]
 

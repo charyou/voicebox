@@ -187,6 +187,7 @@ _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST
 _COMMON_RULES = """- Work only from the text and the context given. Do not invent facts, traits or events. If the text does not say, leave a field short or empty."""
 
 _UNDERSTAND_RULES = """- Reuse the ids of CAST SO FAR for characters that are already known; never rename or redescribe them - put new information in "updates". List in "characters" only people who speak in this part and are not in the cast yet (plus a narrator if the text has narration and the cast has none).
+- Name characters as the text names them, in the language of the text ("der König", not "the King").
 - Every "evidence" must be an exact, short quote copied from this part's text.
 - A scene changes when place, time, or the dramatic situation changes. A short text is one scene.
 - "telling" decides how the part is told, from its genre, its audience and the author's notes:
@@ -564,10 +565,11 @@ def real_accent(value: Any) -> str:
     return text
 
 
-def match_character(characters: list[dict], name: str) -> dict | None:
+def match_character(characters: list[dict], name: str, *, strict: bool = False) -> dict | None:
     """A character by id, name or alias; then without articles ("the Hatter"); then by a unique word overlap
     ("Mad Hatter" for "Hatter"). A form of address must agree: "Mrs. Dursley" never matches "Mr. Dursley", and "Miss
-    Price" never "Mrs. Price". ``None`` when nothing or more than one entry fits."""
+    Price" never "Mrs. Price". ``strict``: no word overlap - for a person the author or the director says is new ("the
+    second collector" is not "the collector"). ``None`` when nothing or more than one entry fits."""
     wanted, address = _name_tokens(name)
     if not wanted:
         return None
@@ -583,6 +585,8 @@ def match_character(characters: list[dict], name: str) -> dict | None:
     for candidate, forms in names:
         if wanted in forms:
             return candidate
+    if strict:
+        return None
     loose = [candidate for candidate, forms in names if any(form and (set(form) <= set(wanted) or set(wanted) <= set(form)) for form in forms)]
     return loose[0] if len(loose) == 1 else None
 
@@ -808,7 +812,8 @@ What you can change:
 - "beats": split one line into consecutive beats, each with its own direction, when the delivery has to develop inside
   the line (anger that collapses into tears, a calm start before a shout). Give each beat's "start": the first words of
   the beat copied exactly from the line; the first beat starts at the line's first word. Two or three beats at most.
-- "retake": true - record the line again without changing anything (the author just wants another take).
+- "retake": true - record the line again without changing anything (the author just wants another take). Never for a
+  change of a character (accent, voice): the studio re-records exactly the lines such a change affects.
 - "gap_ms": the silence before a line in milliseconds (100-3000), for timing notes. An ordinary turn in a conversation
   is 350-550, a quick one 150-300, a moment that should stand 700-1200.
 - "entry": how a line comes in after the line before - "latch" (no pause), "overlap" (over the other's last words, who
@@ -918,7 +923,7 @@ def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
     new_characters = []
     for raw in reply.get("new_characters") or []:
         name = _clip(raw.get("name"), 80) if isinstance(raw, dict) else ""
-        if not name or match_character(st.visible_cast(work, part), name) is not None or any(st.slug(n["name"]) == st.slug(name) for n in new_characters):
+        if not name or match_character(st.visible_cast(work, part), name, strict=True) is not None or any(st.slug(n["name"]) == st.slug(name) for n in new_characters):
             continue
         new_characters.append({"name": name, "role": "character", "gender": raw.get("gender") if raw.get("gender") in {"f", "m", "n"} else "",
                                "age": _clip(raw.get("age"), 30), "description": _clip(raw.get("description"), 400),
@@ -997,6 +1002,10 @@ def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
                 entry["voice"] = {"design": _clip(voice["design"], 600)}
             if len(entry) > 1:
                 characters.append(entry)
+    # a change of a character (an accent, a voice) re-records exactly the lines it affects by itself: a "retake" of
+    # their lines on top would record faithful takes again that do not change
+    recast = {c["id"] for c in characters if "accent" in c or c.get("voice")}
+    changes = [c for c in changes if not (set(c) == {"id", "retake"} and by_id[c["id"]].get("speaker") in recast)]
     return {
         "understanding": _clip(reply.get("understanding"), 500), "changes": changes,
         "scene": {"mood": _clip(scene.get("mood"), 60), "direction": _clip(scene.get("direction"), 300)} if scene else None,

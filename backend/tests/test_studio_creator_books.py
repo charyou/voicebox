@@ -424,9 +424,26 @@ def test_reading_keeps_everyone_the_chapters_have_speaking():
     assert people["Ebenezer Scrooge"]["aliases"] == ["Scrooge"]  # "answers to both names" does not make Marley an alias
     assert people["Ebenezer Scrooge"]["chapters"] == ["p001", "p002"]
     assert people["Ebenezer Scrooge"]["accent"] == ""  # a standard accent is no accent to remind a voice of
-    assert people["Marley"]["from_notes"] and people["Tiny Tim"]["first"] == "p002"
+    assert people["Marley"]["from_notes"]
+    assert people["Tiny Tim"]["first"] == "p002"
     work = {"characters": [], "bible": {}}
     bw.apply_reading(work, result, digests)
     assert {c["name"] for c in work["characters"]} == {"Ebenezer Scrooge", "Bob Cratchit", "Marley", "Tiny Tim"}
     bw.apply_reading(work, result, digests)  # reading again replaces what a reading alone made: no duplicates
     assert len(work["characters"]) == 4
+
+
+def test_a_new_person_the_director_names_is_new_even_when_the_name_overlaps():
+    work = {"settings": {}, "characters": [{"id": "collector", "name": "Der Spendensammler", "role": "character", "aliases": []},
+                                          {"id": "marley", "name": "Jacob Marley", "role": "character", "aliases": []}]}
+    part = {"id": "p001", "segments": [{"id": "s1", "role": "speech", "speaker": "collector", "text": "»Allerdings«"},
+                                       {"id": "s2", "role": "speech", "speaker": "marley", "text": "»Ich trage die Kette.«"}]}
+    reply = {"new_characters": [{"name": "Der zweite Spendensammler", "gender": "m"}],
+             "changes": [{"id": "s1", "speaker": "new:Der zweite Spendensammler"}, {"id": "s2", "retake": True}],
+             "characters": [{"id": "marley", "accent": "a light Scottish accent"}]}
+    plan = director.normalise_revision(reply, work, part)
+    assert [n["name"] for n in plan["new_characters"]] == ["Der zweite Spendensammler"]
+    assert [c["id"] for c in plan["changes"]] == ["s1"]  # the accent re-records what it changes; no blanket retake
+    doc.apply_plan(work, part, plan)
+    second = next(c for c in work["characters"] if c["name"] == "Der zweite Spendensammler")
+    assert part["segments"][0]["speaker"] == second["id"]

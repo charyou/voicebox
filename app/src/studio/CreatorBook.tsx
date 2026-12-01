@@ -137,10 +137,18 @@ function NextStep({ view, work, act, busy, assistantReady, open, onChanged, work
   const [note, setNote] = useState('');
   const chapter = step.chapter;
   const reviewing = work.settings.cast_review !== 'auto';
+  if (working) {
+    return (
+      <section className="cr-next studio-card working">
+        <span className="eyebrow">Working</span>
+        <p className="cr-next-working"><LoaderCircle className="spin" size={14} /> {working.title}{working.message ? `: ${working.message}` : ''}</p>
+        <p>The next step appears here when it is done. You can leave this page; the work goes on in Studio.</p>
+      </section>
+    );
+  }
   return (
     <section className={`cr-next studio-card ${step.kind}`}>
       <span className="eyebrow">Next step</span>
-      {working && <p className="cr-next-working"><LoaderCircle className="spin" size={14} /> {working.title}: {working.message || 'working…'} The next step appears when it is done.</p>}
       {step.kind === 'read' && (
         <>
           <h3>Let the director read the book</h3>

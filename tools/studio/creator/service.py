@@ -1585,7 +1585,10 @@ class Creator(BookOps):
         def flow(job: Job) -> None:
             work, part = self.store.work(work_id), self.store.part(work_id, part_id)
             job.progress("revise", "Reading your note")
-            voices = book_voice_names(self.flows.voices(), work.get("language") or "en")
+            try:  # the saved voices a note may name; a note never fails because the server is down
+                voices = book_voice_names(self.flows.voices(), work.get("language") or "en")
+            except Exception:  # noqa: BLE001 - any failure to list voices only means none can be named
+                voices = []
             reply = self.assistant.json("revise", director.REVISE_INSTRUCTIONS,
                                         director.revise_prompt(st.scoped(work, part), part, note, selected, scope, self.heard_timing(work_id, part), voices),
                                         ("changes",))

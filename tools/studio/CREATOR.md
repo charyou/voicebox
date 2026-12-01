@@ -25,7 +25,9 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 |---|---|
 | "Here is a text, voice it." | Creator → *I have a text* → paste → **Produce it**. A work with one part is created; cast, direction and audio follow without further input. |
 | "Let me check first." | **Propose first** stops after interpretation and casting. Review *Script* and *Cast & world*, then *Produce*. |
-| A book, chapter by chapter | Open the work → *Add a chapter*. Known characters keep their voices and descriptions; new ones are detected, described and cast; what the chapter adds to a known character arrives as a dated note with a quote. |
+| A whole book (EPUB, HTML, Markdown, text) | Creator → **I have a book** → choose the file. The *Book* tab shows how it was understood: chapters (or tales), what was left out and why (contents, imprint, notes), repaired initial letters to confirm, novel or collection. Nothing is read, cast or recorded until you say so. The **Next step** card leads: *Read the book* (a novel: the people and how they develop, once) → *Prepare* chapter 1 (interpretation, proposed voices for its people, a preview of about a minute) → hear the voices and the preview, change what you want → *Produce the chapter* → *Approve* → the next chapter. A collection: pick any tale and prepare it; every tale has its own cast, one storyteller for all (section *Books*). |
+| A book, chapter by chapter, from pasted text | Open the work → *Add a chapter*. Known characters keep their voices and descriptions; new ones are detected, described and cast; what the chapter adds to a known character arrives as a dated note with a quote. |
+| Something is read wrongly | Select the passages (or none: the whole chapter) and tell the director: "Mrs. Dursley was not recognised, she says these lines", "this is a thought", "this belongs to the narrator", "read this attribution anyway", "the Hatter always speaks British English", "find another voice for the ghost". It can add characters, change what a passage is and whether it is heard, set accents, propose voices and remember a **standing rule** for the whole book. By hand: inspector → *What it is*, *Heard*, *Voiced by*, *Accent in this line*; *Not heard* in the toolbar lists everything that is in the text but not in the audio, with the reason. |
 | An idea | *I have an idea* → premise, length, optional note ("cast Picard with the saved Patrick Stewart voice"). The assistant writes the script; it can be edited or rewritten with a note before or after producing. |
 | A recurring show | The work *is* the format: *Cast & world* holds premise, tone, format notes and "what happened so far". *Add an episode* with a one-line premise is enough. |
 | A note after production | Select passages (or none: the whole part) → type in the director bar ("not angry, disappointed", "slow escalation, then he shouts", "this is the Hatter"). The plan is shown; *Apply and record* re-renders only its passages; the previous take stays for comparison. |
@@ -63,6 +65,10 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | `exports.py` | MP3/WAV/manifest/SRT/VTT/transcript/takes ZIP (word times where aligned); video through `tools/studio/audiogram.py` (`docs/creator/video.md`) |
 | `history.py` | versions, undo steps and restore: content-addressed JSON states, aspects and their difference, applying an earlier state with merged takes, safety points, kept mixes (ADR-0014) |
 | `service.py` | the operations behind the routes (the same ones the UI uses); every edit records an undo step |
+| `books.py` | a book file → pieces in reading order (EPUB table of contents and fragments, HTML headings, text chapter lines) → the shared structure: roles with reasons, inclusion, groups, novel or collection, drop-cap letters restored from the book itself, footnotes kept apart (ADR-0018) |
+| `bookwork.py` | reading a book (chapter digests, bringing them together, reconciling with the digests, applying it to the cast), choosing a preview, the stage of a chapter |
+| `book_service.py` | the book operations of the service (import, the book view, entries, initials, reading, prepare, preview, approvals, standing rules, voice requests from a note) |
+| `steps.py` | the undo-step decorator shared by the service and its book operations |
 
 ## Routes (`/studio-control/creator/…`, token-protected loopback companion)
 
@@ -82,19 +88,26 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST/PATCH/DELETE works/<w>/characters[/<c>]` | add · edit (fields, `range`, `voice: {profile_id} | {confirm: true} | null`) · remove |
 | `POST works/<w>/characters/<c>/merge` `{into}` | two entries are one person |
 | `POST works/<w>/characters/<c>/candidates` · `…/candidates/<gen>/keep` | design two more voice candidates · make one the voice |
+| `PUT books?name=&title=&form=&language=` (raw file body) | import a whole book (EPUB, HTML, Markdown, text) as a new work of kind `book`: structure only, nothing interpreted, cast or rendered → `{work_id, work, book}` |
+| `GET/PATCH works/<w>/book` | the book with every piece, the stage of every chapter, the people and the standing rules · `form`, `meta` (title, creators, translators, publisher, date, source, edition, rights, notes), `settings` (`cast_review: ask|auto`, `thoughts: character|narrator`, `accent_hold: on|off`) |
+| `PATCH works/<w>/book/entries/<e>` `{include?, role?, title?, merge_next?}` · `POST works/<w>/book/initials` `{initials: {image: letter}}` | include or leave out a piece (a chapter is made or, while nothing was prepared from it, removed), name what it is, join it with the next · correct drop-cap letters (unprepared chapters get the text) |
+| `POST works/<w>/book/read` `{parts?}` | read the novel once (job): chapter digests (kept per part, never sent twice), the people with their arc per chapter, places, motifs, premise, telling; refused for a collection |
+| `POST …/parts/<p>/prepare` `{note?, preview?: true, sound?, auto?}` · `POST …/parts/<p>/preview` `{segments?}` · `POST …/parts/<p>/approve` `{approved?: true}` | prepare a chapter (job: tidy, interpret, cast its speakers, optional sound, a preview; `auto` produces it at once) · record and mix about a minute (the director's choice or yours) · approve the chapter as its newest mix sounds (or withdraw) |
+| `POST works/<w>/cast/approve` `{part?}` | keep the proposed voices (of one chapter's people, or all) |
+| `POST works/<w>/rules` `{text}` · `PATCH/DELETE works/<w>/rules/<r>` · `POST works/<w>/rules/apply` `{parts?}` | standing rules for every chapter · edit, switch, remove · bring chapters interpreted before up to date (job; nothing is recorded) |
 | `GET/PATCH/DELETE works/<w>/parts/<p>` | the part with derived states and counts · title, text, scenes, `text_locked` · remove |
 | `POST …/parts/<p>/interpret` `{note?}` · `rewrite` `{note}` | interpret again (locked fields and takes of unchanged passages are kept) · write again |
 | `POST …/parts/<p>/tidy` `{note?, keep?: [item keys], recipe?}` | tidy the imported text again from `part.source` (job); a changed text marks the part for interpretation |
 | `PATCH …/parts/<p>` `{telling}` · `{scenes: [{id, tempo}]}` | the author's telling (`calm`, `natural`, `lively`, `performed`; anything else returns it to the director) · a scene's tempo |
 | `PUT works/<w>/music?name=&title=&theme=&part=` (raw file body) · `PATCH/DELETE works/<w>/music/<t>` · `GET …/music/<t>/audio` | import a track (as that theme's track when `theme` and `part` are given) · rename, describe, remove from the library (not while a theme uses it; the file stays for earlier versions) · play |
 | `POST …/parts/<p>/score` `{section, patch} | {split: {section, at}} | {merge: section} | {theme, patch} | {add_theme} | {remove_theme} | {mix: {duck, level}} | {quick: one|each|proposed|none} | {score} | {restore: true}` · `POST …/parts/<p>/score/idea` `{note?}` | edit the score without losing its structure · the director's musical idea (job; the previous score is kept for `restore`) |
-| `POST …/parts/<p>/sound/idea` `{note?, music?}` | the sound director develops or revises the soundscape, recordings are found for what plays, the part is mixed again (job; `music`: a musical idea first; the previous design is kept) |
+| `POST …/parts/<p>/sound/idea` `{note?, music?, mode?, scenes?}` | the sound director develops or revises the soundscape, recordings are found for what plays, the part is mixed again (job; `music`: a musical idea first; the previous design is kept). `mode` with an existing design: `revise` (default with a note: everything the answer does not mention stays; an item goes only when the answer lists it in `remove`), `add` (only additions), `scenes` (+ `scenes: [ids]`: only those scenes change), `anew` (default without a note) |
 | `POST …/parts/<p>/sound` `{event, patch} | {ambience, patch} | {add_event} | {remove_event} | {add_ambience} | {remove_ambience} | {mix: {ambience_db, events_db, duck}} | {restore: true} | {clear: true}` | edit the soundscape by hand; a name that is not a sound of the work yet becomes one (`created`) |
 | `PUT works/<w>/sounds?name=&sound=&kind=` (raw file body) · `PATCH/DELETE works/<w>/sounds/<s>` · `POST …/sounds/<s>/use` `{alternative | asset}` · `POST works/<w>/sounds/find` `{sound?, query?, part?}` | the author's own file as a recording · name, description, search words, seconds, level · another recording (an alternative by position, or a library asset) · look for recordings (job): for what `part` plays and has none, or again for one sound |
 | `GET sounds` · `GET sounds/<asset>/audio` · `DELETE sounds/<asset>` | the Studio-wide sound library with origin, licence, check and the works that use each sound · play · remove (refused while a work uses it) |
 | `POST …/parts/<p>/produce` `{segments?, force?}` | render what is missing or outdated (or retake the given passages), screen, retake failures, mix |
 | `POST …/parts/<p>/revise` `{note, segments, scope, apply?}` · `apply` `{plan}` | a note → a plan (job result) · apply a plan and record it |
-| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (a `direction` patch may set `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|beat|null`, `entry_ms`; `tempo: relaxed|natural|brisk|heated|null` — from this line on, until the next mark or the end of the scene) · beats |
+| `POST …/parts/<p>/segments` `{ids, patch}` · `segments/<s>/split` · `…/merge` | direct edits (`role: speech|thought|narration|tag` with `speaker`; `speak: true` heard against the attribution rule, `null` back to the rule; `thought_voice: character|narrator|null`; a `direction` patch may set `accent` (`""` none, text an imitation, `null` the character's) and `event: whisper|laugh|cry|null`; `entry: latch|overlap|interrupt|together|beat|null`, `entry_ms`; `tempo: relaxed|natural|brisk|heated|null` — from this line on, until the next mark or the end of the scene) · beats |
 | `POST …/parts/<p>/heard` `{verdicts: [{segment, take?, verdict: good|again|wrong|null, note?}], apply?}` | store listening verdicts on takes (default: the pick); `apply` starts one job that records "again" passages once more and applies the notes of "wrong" ones |
 | `GET works/<w>/heard` | every verdict of the work with how its take was made, what the screen had said and its measures; counts by method — the data for calibrating the screen |
 | `POST …/parts/<p>/cut` | mix again (after changing picks or pauses); the mix it supersedes is replaced when nothing keeps it (no export, no version, no running job) |
@@ -279,6 +292,60 @@ choice of a recording is proven).
 - **Limits.** Usually one word that is not in the script is audible under the voice
   that cuts in. A continuation is written for the line as it is; editing the line's words drops it (a new one is
   written at the next *Produce*). Lines with a whisper, laugh or crying event are never run-on.
+
+## Books (2026-12-01, ADR-0018)
+
+Maturity: **beta** (implemented · technically tested · Dickens' *Weihnachtslied* imported, read and its first chapter
+prepared and previewed with the real assistant and the real stack; Grimm's *Kinder- und Hausmärchen* imported and
+two tales interpreted · **not listened to by the owner**).
+
+- **Import** (`books.py`). EPUB 2/3 (table of contents from the EPUB 3 nav or the NCX; a target inside a document
+  cuts it there; a document the table of contents does not reach is its own piece before the first chapter, a
+  continuation after it, unless it opens with a heading), one HTML file (cut at the most frequent top heading),
+  Markdown or text (cut at lone chapter lines). Shared: roles by title (`toc`, `colophon` incl. imprint and licence,
+  `title`, `dedication`, `preface`, `afterword`, `notes`, `about`) or by content (a page that lists the other
+  titles, a Gutenberg header); outside the reading order (`linear="no"`) is `notes`; included by default: the story
+  and a dedication. Headings become `# Title` lines (read by the narrator). Footnote references and footnotes are
+  not read; the notes are counted in `book.notes`. Drop caps set as pictures are restored (decision 2 of ADR-0018);
+  unsure letters are listed on the *Book* tab. The original file and every piece's text are kept in
+  `works/<w>/book/` (`source.<ext>`, `entries.json`).
+- **Novel or collection** (`book.form`, `form_why`, `form_by`). A collection: a character created in a tale has
+  `story` = that tale; `store.visible_cast` and `store.scoped` give every prompt and every name match only the tale's
+  people and the narrator; *EARLIER PARTS* are not shown; the caster sees the other tales' voices as `ENSEMBLE`. The
+  *Cast* tab shows the open tale's cast (*Every tale* shows all).
+- **Reading** (`Flows`-like job in `book_service._read_flow`, `bookwork`): up to four chapter digests in parallel
+  (`READ_CHAPTER_INSTRUCTIONS`; a chapter over 90,000 characters is thinned to the beginnings of its paragraphs),
+  stored as `part.reading` and the part's summary; then `BRING_TOGETHER_INSTRUCTIONS` → people (`chapters`, `arc`:
+  `[{part, note}]`, `relations`, `accent`, `voice_brief` for the main ones), places, motifs, premise, style,
+  narration, telling → `reconcile` with the digests → `apply_reading`. `director.work_context` adds per character
+  "so far in the book" and "in this part".
+- **A chapter's stage** (`bookwork.chapter_state`): `imported` (no passages), `prepared`, `previewed` (its newest
+  mix is a preview), `produced` (complete and mixed), `approved` (`part.approved.cut` is the newest mix); open items:
+  voices `proposed` and `unvoiced` among its speakers, passages to record, takes marked for the ears.
+- **Prepare** (`prepare`): tidy → interpret with cast → optional sound → optional preview (needs the server) or, with
+  `auto`, produce. Casting a book (`Flows.cast_scope`): before the lines are directed the narrator and the open people
+  of this chapter who carry the book (two chapters or more, or an arc); after them every open speaker of the
+  chapter. Nobody else.
+- **Preview** (`bookwork.choose_preview`, `Flows.preview`): consecutive heard passages of 700–1400 characters, scored
+  by speakers (narrator + up to three), turns, feeling, voiced characters, an exchange heard to its end, not the first
+  3 %; recorded with the chapter's own engine paths and screening, mixed alone (`cut.preview`, `part.preview`).
+- **What is heard** (`store.silence`): `muted` (`silent`), `stage` (a stage direction), `empty`, `tag-rule` (an
+  attribution while `speaker_tags: skip` - unless `speak: true`). The part view counts `muted`, `tag_rule`,
+  `exceptions`, `thoughts`.
+- **Thoughts**: role `thought` with the thinking character as speaker. `settings.thoughts` (`character` default |
+  `narrator`), a passage's `thought_voice`. By the character: the direction starts with `THOUGHT_INSTRUCT` (an
+  inner voice; it leaves the faithful path). By the narrator: rendered with the narrator's voice and path.
+- **Accents** (`document.accent_of`): the character's `accent`, or a passage's `direction.accent` (`""` none), added
+  only to directed takes; `settings.accent_hold: off`. `director.real_accent` drops "standard"/"native"/"no regional
+  markers" answers.
+- **Standing rules** (`work.rules`: `{id, text, by: author|director, at, on, from_note}`) are listed in
+  `work_context` for every interpretation and note.
+- **Limits.** Reading a long novel costs one digest call per chapter. The bring-together answer for ~60 people is
+  long and was inconsistent between runs (reconciliation bounds it; minor parts can still be split into two
+  entries or named descriptively: "Der Kaufmann mit dem Doppelkinn"). The history captures every part per step: a
+  collection of 194 tales makes a book edit take about a second. An accent reminder is not measured. A preview is
+  chosen from the interpretation, not from audio. A collection's tale that spans several parts needs `story` set by
+  hand (no route yet). The owner's Studio keeps the Python it loaded: restart it for any of this.
 
 ## Known limits (2026-11-25)
 

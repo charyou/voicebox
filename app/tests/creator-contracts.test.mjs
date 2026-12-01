@@ -18,6 +18,7 @@ import {
   listenQueue,
   listenSeconds,
   missingSounds,
+  nextBookStep,
   partProgress,
   pickedTake,
   relativeTime,
@@ -332,4 +333,61 @@ test('Sound direction: the documented routes, what is silent and why, and the sc
   const work = { sounds: [{ id: 'fx01', name: 'Café' }, { id: 'fx02', name: 'Kitchen' }, { id: 'fx04', name: 'Letter' }] };
   assert.deepEqual(missingSounds(work, scape).map((entry) => entry.name), ['Kitchen']);
   assert.deepEqual(missingSounds(work, undefined), []);
+});
+
+test('Books: import, the book view, entries, reading, prepare, preview, approvals and rules have their routes (ADR-0018)', async () => {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method, body: init.body && typeof init.body === 'string' ? JSON.parse(init.body) : init.body });
+    return jsonResponse({ job: { id: 'j1', status: 'running' }, work_id: 'w', book: { chapters: [] }, work: { id: 'w' } });
+  };
+  try {
+    await creatorApi.importBook(new File(['PK'], 'A Christmas Carol.epub', { type: 'application/epub+zip' }), { form: 'novel' });
+    await creatorApi.book('w');
+    await creatorApi.updateEntry('w', 'e002', { include: true });
+    await creatorApi.fixInitials('w', { 'cap.gif': 'S' });
+    await creatorApi.readBook('w');
+    await creatorApi.prepare('w', 'p001', { preview: true });
+    await creatorApi.preview('w', 'p001', ['s0004', 's0005']);
+    await creatorApi.approveCast('w', 'p001');
+    await creatorApi.approvePart('w', 'p001');
+    await creatorApi.addRule('w', 'Single quoted words are narration.');
+    await creatorApi.applyRules('w');
+    await creatorApi.soundIdea('w', 'p001', { note: 'rain', mode: 'scenes', scenes: ['sc02'] });
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(calls.map((call) => `${call.method ?? 'GET'} ${call.url}`), [
+    'PUT /studio-control/creator/books?name=A+Christmas+Carol.epub&form=novel',
+    'GET /studio-control/creator/works/w/book',
+    'PATCH /studio-control/creator/works/w/book/entries/e002',
+    'POST /studio-control/creator/works/w/book/initials',
+    'POST /studio-control/creator/works/w/book/read',
+    'POST /studio-control/creator/works/w/parts/p001/prepare',
+    'POST /studio-control/creator/works/w/parts/p001/preview',
+    'POST /studio-control/creator/works/w/cast/approve',
+    'POST /studio-control/creator/works/w/parts/p001/approve',
+    'POST /studio-control/creator/works/w/rules',
+    'POST /studio-control/creator/works/w/rules/apply',
+    'POST /studio-control/creator/works/w/parts/p001/sound/idea',
+  ]);
+  assert.deepEqual(calls[3].body, { initials: { 'cap.gif': 'S' } });
+  assert.deepEqual(calls[6].body, { segments: ['s0004', 's0005'] });
+  assert.deepEqual(calls[7].body, { part: 'p001' });
+  assert.deepEqual(calls[11].body, { note: 'rain', mode: 'scenes', scenes: ['sc02'] });
+});
+
+test('A book always has one next step: read, prepare, listen, approve - a collection lets you choose', () => {
+  const chapter = (part, stage) => ({ part, stage, title: part, entry: part, group: '', summary: '', minutes: 1, unvoiced: [], proposed: [], speakers: 0, running: [], words: 100 });
+  const view = (form, chapters, reading = null) => ({ work: {}, jobs: [], book: { form, chapters, reading, people: [], rules: [], entries: [], items: [] } });
+  assert.equal(nextBookStep(view('novel', [chapter('p1', 'imported'), chapter('p2', 'imported')])).kind, 'read');
+  assert.equal(nextBookStep(view('novel', [chapter('p1', 'imported')], { at: 'x' })).kind, 'prepare');
+  const listen = nextBookStep(view('novel', [chapter('p1', 'previewed'), chapter('p2', 'imported')], { at: 'x' }));
+  assert.equal(listen.kind, 'review');
+  assert.equal(listen.chapter.part, 'p1');
+  assert.equal(nextBookStep(view('novel', [chapter('p1', 'approved'), chapter('p2', 'produced')], { at: 'x' })).kind, 'approve');
+  assert.equal(nextBookStep(view('novel', [chapter('p1', 'approved')], { at: 'x' })).kind, 'done');
+  assert.equal(nextBookStep(view('collection', [chapter('t1', 'imported'), chapter('t2', 'imported')])).kind, 'choose');
+  assert.equal(nextBookStep(view('collection', [chapter('t1', 'imported'), chapter('t2', 'prepared')])).chapter.part, 't2');
 });

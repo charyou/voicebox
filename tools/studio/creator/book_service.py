@@ -104,16 +104,21 @@ class BookOps:
         book = self._book(work)
         running = self.jobs.active(work_id)
         by_part = {p["id"]: p for p in work.get("parts", [])}
+        speakers_by_part: dict[str, int] = {}
+        for character in work.get("characters", []):
+            for part_id in character.get("chapters") or []:
+                speakers_by_part[part_id] = speakers_by_part.get(part_id, 0) + 1
         chapters = []
         for entry in book.get("entries", []):
             if not entry.get("part") or entry["part"] not in by_part:
                 continue
             index = by_part[entry["part"]]
             if not index.get("segments") and index.get("status") == "draft":
-                part = self.store.part(work_id, entry["part"])
-                state = {"stage": "imported", "words": len((part.get("text") or "").split()), "running": [j.get("title") for j in running if j.get("part_id") == part["id"]],
-                         "unvoiced": [], "proposed": [], "speakers": len([c for c in work.get("characters", []) if part["id"] in (c.get("chapters") or [])])}
-                summary = part.get("summary", "")
+                # not prepared yet: everything needed is in the work's own index - a book of 200 tales opens at once
+                part_id = entry["part"]
+                state = {"stage": "imported", "words": int(entry.get("words") or 0), "running": [j.get("title") for j in running if j.get("part_id") == part_id],
+                         "unvoiced": [], "proposed": [], "speakers": speakers_by_part.get(part_id, 0)}
+                summary = index.get("summary", "")
             else:
                 view = doc.view(work, self.store.part(work_id, entry["part"]))
                 state = bw.chapter_state(work, view, running)
