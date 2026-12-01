@@ -661,6 +661,13 @@ def _backend_control_handler(
                     self._send(200, service.settings() if method == "GET" else service.update_settings(body()))
                 elif method == "POST" and parts == ["create"]:
                     self._send(200, service.create(body()))
+                elif method == "PUT" and parts == ["books"]:
+                    # a whole book as the raw body (EPUB, HTML, Markdown, text); ``name`` says what kind of file it is
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if length > 80_000_000:
+                        raise assist.AssistError("invalid_request", "This file is too large for a book (80 MB at most).", 413)
+                    data = self.rfile.read(length) if length else b""
+                    self._send(200, service.import_book(data, query.get("name", ""), {k: query[k] for k in ("title", "form", "language") if query.get(k)}))
                 elif method == "GET" and parts == ["sounds"]:
                     self._send(200, service.sound_library())
                 elif count == 3 and parts[0] == "sounds" and parts[2] == "audio" and method == "GET":
@@ -708,6 +715,22 @@ def _backend_control_handler(
                 self._send(200, service.add_part(work, body()))
             elif method == "POST" and rest == ["cast"]:
                 self._send(200, service.cast(work, body()))
+            elif rest == ["book"] and method in {"GET", "PATCH"}:
+                self._send(200, service.book(work) if method == "GET" else service.update_book(work, body()))
+            elif method == "POST" and rest == ["book", "read"]:
+                self._send(200, service.read_book(work, body()))
+            elif method == "POST" and rest == ["book", "initials"]:
+                self._send(200, service.fix_initials(work, body()))
+            elif count == 3 and rest[:2] == ["book", "entries"] and method == "PATCH":
+                self._send(200, service.update_entry(work, rest[2], body()))
+            elif method == "POST" and rest == ["cast", "approve"]:
+                self._send(200, service.approve_cast(work, body()))
+            elif method == "POST" and rest == ["rules"]:
+                self._send(200, service.add_rule(work, body()))
+            elif method == "POST" and rest == ["rules", "apply"]:
+                self._send(200, service.apply_rules(work, body()))
+            elif count == 2 and rest[0] == "rules" and method in {"PATCH", "DELETE"}:
+                self._send(200, service.update_rule(work, rest[1], body()) if method == "PATCH" else service.delete_rule(work, rest[1]))
             elif method == "POST" and rest == ["open"]:
                 self._send(200, service.open_folder(work))
             elif rest == ["music"] and method == "PUT":
@@ -781,6 +804,9 @@ def _backend_control_handler(
                         "segments": lambda: service.update_segments(work, part, body()),
                         "heard": lambda: service.heard(work, part, body()),
                         "open": lambda: service.open_folder(work, part),
+                        "prepare": lambda: service.prepare(work, part, body()),
+                        "preview": lambda: service.preview(work, part, body()),
+                        "approve": lambda: service.approve_part(work, part, body()),
                     }
                     action = actions.get(tail[0])
                     if action is None:

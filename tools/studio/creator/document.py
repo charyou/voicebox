@@ -16,6 +16,9 @@ from . import store as st
 from . import text as tx
 
 MERGE_LIMIT = tx.MAX_ATOM_CHARS
+VOICED_BY_CHARACTER = ("speech", "thought")  # roles whose speaker is a character; narration, tags and headings are the narrator's
+THOUGHTS = ("character", "narrator")  # who voices a character's thoughts (``settings.thoughts``, a passage's ``thought_voice``)
+THOUGHT_INSTRUCT = "Thinking to themselves: inward, quiet and close, not addressed to anyone."
 DIRECTED_ENGINE = "qwen_custom_voice"
 FAITHFUL_ENGINE = "qwen"
 EXPRESSIVE_ENGINE = "qwen_hybrid"  # donor and transfer run in one merged model, as in the research (server ADR-0010)
@@ -42,16 +45,19 @@ def add_characters(work: dict, part: dict, proposals: list[dict]) -> list[str]:
     created: list[str] = []
     for proposal in proposals:
         name = (proposal.get("name") or "").strip()
-        if not name or director.match_character(work["characters"], name) is not None:
+        # in a collection the king of one tale is not the king of another: names are matched within the story
+        if not name or director.match_character(st.visible_cast(work, part), name) is not None:
             continue
         role = proposal.get("role") or "character"
         if role == "narrator" and (st.character(work, st.NARRATOR_ID) is not None or any(c.get("role") == "narrator" for c in work["characters"])):
             continue  # one narrating voice per work; a second narrator is a decision for the author
         entry = st.new_character(work, name[:1].upper() + name[1:] if name.islower() else name, role)
-        for key in ("aliases", "gender", "age", "description", "delivery", "voice_brief", "range", "evidence"):
+        for key in ("aliases", "gender", "age", "description", "delivery", "voice_brief", "range", "evidence", "accent"):
             if proposal.get(key) not in (None, ""):
                 entry[key] = proposal[key]
         entry["first_part"] = part["id"]
+        if st.is_collection(work) and role != "narrator":
+            entry["story"] = st.story_of(part)
         created.append(entry["id"])
     if created:
         part["new_characters"] = list(dict.fromkeys([*part.get("new_characters", []), *created]))
@@ -77,12 +83,12 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
         if not reference.startswith("new:"):
             return reference
         name = reference[4:]
-        existing = director.match_character(work["characters"], name)
+        existing = director.match_character(st.visible_cast(work, part), name)
         if existing is None:
             proposal = director.match_character(proposals, name) or {"name": name, "role": "character"}
             created = add_characters(work, part, [proposal])
             stats["new_characters"].extend(created)
-            existing = st.character(work, created[0]) if created else director.match_character(work["characters"], name)
+            existing = st.character(work, created[0]) if created else director.match_character(st.visible_cast(work, part), name)
         return existing["id"] if existing else None
 
     # scenes
@@ -105,13 +111,13 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
         note = annotations.get(atom["index"]) or {}
         role = note.get("role") or ("heading" if atom["kind"] == "heading" else "stage" if atom["kind"] == "direction"
                                     else "speech" if atom["kind"] in {"quote", "line"} else "narration")
-        speaker = cast_id(note.get("speaker")) if role == "speech" else None
+        speaker = cast_id(note.get("speaker")) if role in VOICED_BY_CHARACTER else None
         scene_title = role == "heading" and is_script  # "# Cold open" structures a script; nobody reads it out
         if role in {"narration", "tag", "heading"} and not scene_title:
             speaker = narrator_id(work)
         entry = {
             "kind": atom["kind"], "role": role, "start": atom["start"], "end": atom["end"], "paragraph": atom["paragraph"],
-            "scene": scene_of(atom["index"]), "speaker": speaker, "alt": cast_id(note.get("alt")) if role == "speech" else None,
+            "scene": scene_of(atom["index"]), "speaker": speaker, "alt": cast_id(note.get("alt")) if role in VOICED_BY_CHARACTER else None,
             "confidence": float(note.get("confidence", 1.0 if speaker else 0.0)),
             "direction": {"emotion": note.get("emotion", ""), "intensity": int(note.get("intensity", 1)), "instruct": note.get("instruct", ""),
                           **({"event": note["event"]} if note.get("event") else {})},
@@ -119,14 +125,19 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
             "tempo": note.get("tempo") if role == "speech" else None,
         }
         last = raw[-1] if raw else None
-        joinable = (
-            last is not None and last["paragraph"] == entry["paragraph"] and last["role"] == entry["role"] == "speech"
-            and last["speaker"] == entry["speaker"] and last["scene"] == entry["scene"]
+        same = last is not None and last["paragraph"] == entry["paragraph"] and last["speaker"] == entry["speaker"] and last["scene"] == entry["scene"] \
             and entry["end"] - last["start"] <= MERGE_LIMIT and not entry["say"] and not last["say"]
+        joinable = same and (
+            last["role"] == entry["role"] in VOICED_BY_CHARACTER
+            # a word the narrator only quotes ("the sign said »Closed«") is narration: one passage, not three
+            or (last["role"] == entry["role"] == "narration" and (last.get("cited") or atom["kind"] == "quote"))
         )
+        if atom["kind"] == "quote" and role == "narration":
+            entry["cited"] = True
         if joinable:
             last["end"] = entry["end"]
             last["atoms"] += 1
+            last["cited"] = last.get("cited") or entry.get("cited")
             if entry["direction"]["intensity"] > last["direction"]["intensity"] or not last["direction"]["instruct"]:
                 last["direction"] = entry["direction"] if entry["direction"]["instruct"] else last["direction"]
             last["confidence"] = min(last["confidence"], entry["confidence"])
@@ -264,6 +275,9 @@ def compiled_instruct(work: dict, seg: dict, broken_off: bool | None = None) -> 
         broken_off = bool(seg.get("broken_off"))
     if broken_off and "break" not in instruct.lower() and "cut off" not in instruct.lower():
         instruct = f"{instruct.rstrip('.')}, then breaks off abruptly at the end as if cut off: no falling cadence." if instruct else BROKEN_OFF_ONLY
+    if inner_voice(work, seg) and "think" not in instruct.lower():
+        # a thought performed by the character: the same voice, turned inward
+        instruct = f"{THOUGHT_INSTRUCT} {instruct}".strip()
     if not instruct:
         return ""
     if character is not None and float(character.get("range") or 1.0) < 0.6:
@@ -314,11 +328,43 @@ def voice_paths(work: dict, part: dict, previous: dict | None = None) -> dict[st
     return paths
 
 
+def thought_voice(work: dict, seg: dict) -> str:
+    """Who voices a thought: the passage's own choice, else the work's (``settings.thoughts``), else the character."""
+    chosen = seg.get("thought_voice") or (work.get("settings") or {}).get("thoughts")
+    return chosen if chosen in THOUGHTS else "character"
+
+
+def inner_voice(work: dict, seg: dict) -> bool:
+    """A character's thought performed by the character (not handed to the narrator)."""
+    return seg.get("role") == "thought" and thought_voice(work, seg) == "character" \
+        and (st.character(work, seg.get("speaker")) or {}).get("role") != "narrator"
+
+
+def voice_owner(work: dict, seg: dict) -> dict | None:
+    """The character whose voice renders a passage: its speaker, or the narrator for a thought the work (or the
+    passage) gives to the narrator."""
+    if seg.get("role") == "thought" and thought_voice(work, seg) == "narrator":
+        return st.character(work, st.NARRATOR_ID) or next((c for c in work.get("characters", []) if c.get("role") == "narrator"), None)
+    return st.character(work, seg.get("speaker"))
+
+
+def accent_of(work: dict, seg: dict, character: dict | None) -> str:
+    """The accent a directed take is reminded of (ADR-0018): a passage's own (``direction.accent``; "" for none, or
+    another accent for an imitation) wins over the character's; ``settings.accent_hold: off`` switches it off. A
+    faithful take needs no reminder: it carries the accent of its reference recording (L-2026-11-41/42)."""
+    if (work.get("settings") or {}).get("accent_hold") == "off":
+        return ""
+    direction = seg.get("direction") or {}
+    if "accent" in direction:
+        return str(direction.get("accent") or "").strip()[:80]
+    return str((character or {}).get("accent") or "").strip()[:80]
+
+
 def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
     """How a segment is rendered now: voice, engine, text, direction. ``None`` when it has no voice (or is silent)."""
     if not st.is_spoken(seg, work):
         return None
-    character = st.character(work, seg.get("speaker"))
+    character = voice_owner(work, seg)
     voice = (character or {}).get("voice") or {}
     if not voice.get("profile_id"):
         return None
@@ -328,10 +374,10 @@ def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
     more = runon_more(work, seg)
     broken_off = bool(seg.get("broken_off")) and not more
     instruct = compiled_instruct(work, seg, broken_off)
-    path = (paths or {}).get(seg.get("speaker") or "", "identity" if (character or {}).get("role") == "narrator" else "mixed")
+    path = (paths or {}).get((character or {}).get("id") or "", "identity" if (character or {}).get("role") == "narrator" else "mixed")
     threshold = 2 if path == "storyteller" else 3
     if path in {"identity", "narration", "storyteller"} and instruct and "direction" not in (seg.get("locked") or []) \
-            and int((seg.get("direction") or {}).get("intensity") or 1) < threshold and not broken_off:
+            and int((seg.get("direction") or {}).get("intensity") or 1) < threshold and not broken_off and not inner_voice(work, seg):
         instruct = ""  # light colour is not worth leaving the voice's own, most faithful rendering
     if path == "directed" and not instruct:
         instruct = NEUTRAL_INSTRUCT
@@ -342,6 +388,10 @@ def route(work: dict, seg: dict, paths: dict | None = None) -> dict | None:
         return {"profile_id": voice["profile_id"], "engine": EXPRESSIVE_ENGINE, "text": text, "instruct": compiled_instruct(work, seg),
                 "event": event, "language": work.get("language") or "en"}
     engine = DIRECTED_ENGINE if (instruct or preset) else FAITHFUL_ENGINE
+    accent = accent_of(work, seg, character) if engine == DIRECTED_ENGINE else ""
+    if accent and "accent" not in instruct.lower():
+        # the directed engine knows the voice only as a speaker vector, and an accent is not in the vector: say it
+        instruct = f"{(instruct or NEUTRAL_INSTRUCT).rstrip('.')}. Keep the {accent} accent throughout."
     plan = {"profile_id": voice["profile_id"], "engine": engine, "text": text, "instruct": instruct if engine == DIRECTED_ENGINE else "",
             "language": work.get("language") or "en"}
     if more:
@@ -405,8 +455,9 @@ def route_fingerprint(plan: dict) -> str:
 
 def state(work: dict, seg: dict, paths: dict | None = None) -> dict:
     """``silent`` | ``unvoiced`` (no speaker or no voice) | ``missing`` | ``pending`` | ``stale`` | ``ok``."""
-    if not st.is_spoken(seg, work):
-        return {"state": "silent"}
+    why = st.silence(seg, work)
+    if why:
+        return {"state": "silent", "why": why}
     plan = route(work, seg, paths)
     if plan is None:
         return {"state": "unvoiced"}
@@ -526,10 +577,48 @@ def merge_with_next(part: dict, segment_id: str) -> dict:
 def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
     """Apply a validated revision plan. Returns the ids of the segments whose audio has to be produced again."""
     touched: list[str] = []
+    if plan.get("new_characters"):
+        # someone the interpretation missed ("Mrs. Dursley is not Mr. Dursley"): a character of this part's cast
+        add_characters(work, part, plan["new_characters"])
+
+    def resolve(reference: str | None) -> str | None:
+        if not reference:
+            return None
+        if reference.startswith("new:"):
+            found = director.match_character(st.visible_cast(work, part), reference[4:])
+            return found["id"] if found else None
+        return reference if st.character(work, reference) is not None else None
+
     for change in plan.get("changes", []):
         seg = st.segment(part, change["id"])
         if seg is None:
             continue
+        if change.get("role") or change.get("speaker"):
+            # who speaks and what it is (speech, a thought, narration, an attribution) are one decision
+            speaker = resolve(change.get("speaker")) if change.get("speaker") else None
+            role = change.get("role") or ""
+            if change.get("speaker") and speaker is None:
+                role = ""  # a name that cannot be resolved changes nothing
+            if role in {"narration", "tag"}:
+                speaker = narrator_id(work)
+            elif speaker and not role:
+                narrating = (st.character(work, speaker) or {}).get("role") == "narrator"
+                role = "narration" if narrating and seg.get("kind") != "line" else (seg.get("role") if seg.get("role") in VOICED_BY_CHARACTER else "speech")
+            if role:
+                seg["role"] = role
+                if speaker:
+                    seg["speaker"] = speaker
+                seg["confidence"], seg["alt_speaker"] = 1.0, None
+                _lock(seg, "speaker")
+            change = {k: v for k, v in change.items() if k not in {"speaker", "role"}}
+        if "speak" in change:
+            if change["speak"]:
+                seg["silent"], seg["speak"] = False, True  # heard, also against the work's rule for attributions
+            else:
+                seg["silent"] = True
+                seg.pop("speak", None)
+        if change.get("thought_voice") in THOUGHTS:
+            seg["thought_voice"] = change["thought_voice"]
         targets = [seg]
         if change.get("beats"):
             points = director.split_points(seg["text"], [beat["start"] for beat in change["beats"]])
@@ -585,6 +674,10 @@ def apply_plan(work: dict, part: dict, plan: dict) -> list[str]:
                 if update.get(key):
                     target[key] = update[key]
                     _lock(target, key)
+            if "accent" in update:  # "" removes it; directed lines of the character are then recorded again
+                target["accent"] = update["accent"]
+                _lock(target, "accent")
+                touched.extend(s["id"] for s in part["segments"] if (voice_owner(work, s) or {}).get("id") == target["id"])
     return [segment_id for segment_id in dict.fromkeys(touched)
             if state(work, st.segment(part, segment_id) or {}, part.get("paths")).get("state") in {"stale", "missing"}]
 
@@ -647,10 +740,20 @@ def sound_signature(work: dict, part: dict) -> list:
 def view(work: dict, part: dict) -> dict:
     """The part as the UI and agents see it: every segment with its derived state, plus production totals."""
     counts = {"spoken": 0, "ok": 0, "missing": 0, "stale": 0, "unvoiced": 0, "pending": 0, "flagged": 0, "uncertain": 0,
-              "heard": 0, "follow_up": 0}
+              "heard": 0, "follow_up": 0, "muted": 0, "tag_rule": 0, "exceptions": 0, "thoughts": 0}
     segments = []
+    skipping = (work.get("settings") or {}).get("speaker_tags") == "skip"
     for seg in part["segments"]:
         info = state(work, seg, part.get("paths"))
+        # what is not heard, and why: muted by hand, skipped by the work's rule, or an exception to it (ADR-0018)
+        if info.get("why") == "muted":
+            counts["muted"] += 1
+        elif info.get("why") == "tag-rule":
+            counts["tag_rule"] += 1
+        if skipping and seg.get("role") == "tag" and seg.get("speak") and not seg.get("silent"):
+            counts["exceptions"] += 1
+        if seg.get("role") == "thought":
+            counts["thoughts"] += 1
         if info["state"] != "silent":
             counts["spoken"] += 1
             counts[info["state"]] = counts.get(info["state"], 0) + 1

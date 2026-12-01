@@ -31,7 +31,7 @@ from typing import Any
 SCHEMA_VERSION = 1
 FEATURES = (
     "works", "parts", "analysis", "casting", "voice-design", "production", "screening", "retakes",
-    "revise", "write", "cuts", "exports", "video", "jobs", "providers", "sound",
+    "revise", "write", "cuts", "exports", "video", "jobs", "providers", "sound", "books",
 )
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 WORK_KINDS = ("story", "book", "podcast", "drama", "other")
@@ -291,6 +291,33 @@ class CreatorStore:
             self.log(work_id, "part.created", {"part": part_id, "title": part["title"], "origin": origin, "chars": len(text)})
             return part
 
+    def create_parts(self, work_id: str, items: list[dict]) -> list[dict]:
+        """Many parts at once (a book's chapters): ``[{"title", "text", "kind"?, **extra}]``, one write of the work."""
+        with self._lock:
+            work = self.work(work_id)
+            created = []
+            for item in items:
+                number = int(work.get("next_part") or 1)
+                part_id = f"p{number:03d}"
+                extra = {k: v for k, v in item.items() if k not in {"title", "text", "kind", "origin"}}
+                part = {
+                    "schema": SCHEMA_VERSION, "id": part_id, "work_id": work_id, "title": str(item.get("title") or "").strip()[:200] or f"Part {number}",
+                    "kind": item.get("kind") or "chapter", "origin": item.get("origin") or "imported", "text": item.get("text") or "",
+                    "text_locked": True, "status": "draft", "summary": "", "arc": "", "brief": "", "scenes": [], "segments": [], "next_segment": 1,
+                    "cuts": [], "next_cut": 1, "created_at": now(), "updated_at": now(), "revision": 1, **extra,
+                }
+                atomic_write(self.part_path(work_id, part_id), json.dumps(part, ensure_ascii=False, indent=1))
+                work["next_part"] = number + 1
+                work["parts"].append({"id": part_id, "title": part["title"], "status": "draft", "kind": part["kind"],
+                                      **{k: part[k] for k in ("entry", "story", "group") if part.get(k)}})
+                created.append(part)
+            self.save_work(work)
+            self.log(work_id, "parts.created", {"parts": [p["id"] for p in created][:400], "count": len(created)})
+            return created
+
+    def book_dir(self, work_id: str) -> Path:
+        return self.work_dir(work_id) / "book"
+
     def save_part(self, part: dict) -> dict:
         with self._lock:
             part["revision"] = int(part.get("revision") or 0) + 1
@@ -304,6 +331,11 @@ class CreatorStore:
                         "segments": sum(1 for s in part["segments"] if not s.get("silent")),
                         "duration": (part["cuts"][-1].get("duration") if part.get("cuts") else None),
                     })
+                    for key in ("entry", "story", "group", "approved"):  # a book's chapter (ADR-0018)
+                        if part.get(key):
+                            entry[key] = part[key]
+                        else:
+                            entry.pop(key, None)
             self.save_work(work)
             return part
 
@@ -450,7 +482,48 @@ def take(seg: dict, take_id: str | None) -> dict | None:
 
 def is_spoken(seg: dict, work: dict | None = None) -> bool:
     """Whether a segment is voiced at all (stage directions never; headings and speaker tags by setting)."""
-    if seg.get("silent") or seg.get("kind") == "direction" or not (seg.get("text") or "").strip():
-        return False
-    skipped_tag = seg.get("role") == "tag" and work is not None and (work.get("settings") or {}).get("speaker_tags") == "skip"
-    return not skipped_tag
+    return not silence(seg, work)
+
+
+def silence(seg: dict, work: dict | None = None) -> str:
+    """Why a segment is not heard, or ``""`` when it is: ``muted`` (the author or the director switched it off),
+    ``stage`` (a stage direction), ``empty``, ``tag-rule`` (a speaker attribution, and the work's rule skips them -
+    unless this passage is an exception: ``speak: true``)."""
+    if seg.get("silent"):
+        return "muted"
+    if seg.get("kind") == "direction":
+        return "stage"
+    if not (seg.get("text") or "").strip():
+        return "empty"
+    if seg.get("role") == "tag" and work is not None and (work.get("settings") or {}).get("speaker_tags") == "skip" and not seg.get("speak"):
+        return "tag-rule"
+    return ""
+
+
+# ── books: collections keep a cast per story (ADR-0018) ──────────────────
+
+
+def is_collection(work: dict) -> bool:
+    return ((work.get("book") or {}).get("form")) == "collection"
+
+
+def story_of(part: dict | None) -> str:
+    """The story a part belongs to in a collection: its own id unless several parts form one story."""
+    return str((part or {}).get("story") or (part or {}).get("id") or "")
+
+
+def visible_cast(work: dict, part: dict | None) -> list[dict]:
+    """The characters a part can see. In a collection of independent stories a character belongs to its story (the
+    king of one tale is not the king of another); the narrator and characters without a story belong to all."""
+    characters = work.get("characters", [])
+    if part is None or not is_collection(work):
+        return characters
+    story = story_of(part)
+    return [c for c in characters if not c.get("story") or c.get("story") == story]
+
+
+def scoped(work: dict, part: dict | None) -> dict:
+    """The work as a part of it sees it (``visible_cast``): for prompts and name matching, never for saving."""
+    if part is None or not is_collection(work):
+        return work
+    return {**work, "characters": visible_cast(work, part)}

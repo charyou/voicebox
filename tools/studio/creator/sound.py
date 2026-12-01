@@ -121,7 +121,8 @@ Return a JSON object:
 {"stance": "off" | "subtle" | "atmospheric" | "cinematic", "stance_why": "...", "idea": "...", "style": "...",
  "sounds": [{"key": "A", "id": "an existing id, or null", "kind": "ambience" | "event", "name": "...", "description": "...", "query": "...", "seconds": 1.5, "change": false}],
  "ambiences": [{"id": "only when repeated", "from": "passage id", "sound": "key, id or null", "why": "...", "tier": 1 | 2, "level": "quieter" | "normal" | "louder", "lead_in_s": 0, "tail_s": 0}],
- "events": [{"id": "only when repeated", "at": "passage id", "where": "before" | "under" | "after", "sound": "key or id", "quote": "...", "why": "...", "tier": 1 | 2 | 3, "level": "quieter" | "normal" | "louder"}]}"""
+ "events": [{"id": "only when repeated", "at": "passage id", "where": "before" | "under" | "after", "sound": "key or id", "quote": "...", "why": "...", "tier": 1 | 2 | 3, "level": "quieter" | "normal" | "louder"}],
+ "remove": ["ids of current items to take out - only when WHAT TO DO says so"]}"""
 
 
 # ── the documents ────────────────────────────────────────────────────────
@@ -239,6 +240,65 @@ def normalise(raw: dict | None, part: dict, sounds: dict[str, dict]) -> dict:
     return out
 
 
+SOUND_MODES = ("revise", "add", "scenes", "anew")
+MODE_PROMPTS = {
+    "revise": "WHAT TO DO: revise the current design by the note. Items you do not repeat are KEPT as they are; to take one out, list "
+              "its id in \"remove\". Repeat an item with its id only when you change it.",
+    "add": "WHAT TO DO: the current design stays exactly as it is. Only ADD what the note asks for (new ambiences or events); do not "
+           "repeat, change or remove existing items.",
+    "scenes": "WHAT TO DO: revise only the scenes {scenes}. Everything outside them stays exactly as it is and is not yours to change. "
+              "Inside them, list the complete design you want (repeat what stays with its id; what you leave out there is removed).",
+    "anew": "WHAT TO DO: design the sound of this part anew from the text. The current design is shown only for reference; you may "
+            "keep what was good, but nothing is kept unless you list it.",
+}
+
+
+def merge(previous: dict | None, proposed: dict, part: dict, mode: str, *, repeated: set[str], scenes: list[str] | None = None,
+          remove: list[str] | None = None) -> dict:
+    """The design after an iteration, decided in code and not left to the director's memory (ADR-0018): ``revise``
+    keeps every item the answer does not mention (an item goes only when its id is in ``remove``), ``add`` keeps the
+    whole design and only adds, ``scenes`` replaces the design inside the given scenes and keeps the rest verbatim,
+    ``anew`` takes the answer as it is. ``repeated``: the ids the answer repeated (anything else in it is new and gets
+    an id of its own). The stance and the mix stay unless the mode is ``anew`` or ``revise``."""
+    if mode not in SOUND_MODES or mode == "anew" or empty(previous):
+        return proposed
+    previous = previous or {}
+    scene_of = {s["id"]: s.get("scene") for s in part.get("segments", [])}
+    wanted = set(scenes or [])
+    gone = set(remove or [])
+
+    def inside(item: dict) -> bool:
+        return scene_of.get(item.get("at") or item.get("from")) in wanted
+
+    out = dict(proposed)
+    for group, prefix in (("ambiences", "m"), ("events", "e")):
+        old = [dict(i) for i in previous.get(group) or []]
+        old_ids = {i["id"] for i in old}
+        new = [dict(i) for i in proposed.get(group) or []]
+        taken = set(old_ids)
+        kept_outside = {o["id"] for o in old if not inside(o)} if mode == "scenes" else set()
+        for item in new:  # a new item never takes the id of an old one (nor of one kept outside the scenes)
+            if item["id"] not in repeated or item["id"] in kept_outside:
+                number = 1
+                while f"{prefix}{number:02d}" in taken:
+                    number += 1
+                item["id"] = f"{prefix}{number:02d}"
+            taken.add(item["id"])
+        by_id = {i["id"]: i for i in new}
+        if mode == "add":
+            merged = old + [i for i in new if i["id"] not in old_ids]
+        elif mode == "scenes":
+            merged = [o for o in old if not inside(o)] + [n for n in new if inside(n)]
+        else:  # revise
+            merged = [by_id.get(o["id"], o) for o in old if o["id"] not in gone] + [n for n in new if n["id"] not in old_ids]
+        out[group] = merged
+    if mode in {"add", "scenes"}:
+        out["stance"], out["stance_why"] = previous.get("stance"), previous.get("stance_why", "")
+        out["idea"] = previous.get("idea") or out.get("idea", "")
+    out["mix"] = previous.get("mix") or out.get("mix")
+    return out
+
+
 def empty(soundscape: dict | None) -> bool:
     return not soundscape or not (any(a.get("sound") for a in soundscape.get("ambiences") or []) or soundscape.get("events"))
 
@@ -258,7 +318,7 @@ def ambience_spans(soundscape: dict, part: dict) -> list[tuple[dict, str, str]]:
 # ── the director ─────────────────────────────────────────────────────────
 
 
-def sound_prompt(work_context: str, work: dict, part: dict, note: str = "") -> str:
+def sound_prompt(work_context: str, work: dict, part: dict, note: str = "", mode: str = "", scenes: list[str] | None = None) -> str:
     lines = [work_context, "", f"PART: {part.get('title')}", f"Summary: {part.get('summary') or '-'}", f"Arc: {part.get('arc') or '-'}"]
     if part.get("telling"):
         lines.append(f"Telling: {part['telling']}")
@@ -302,6 +362,8 @@ def sound_prompt(work_context: str, work: dict, part: dict, note: str = "") -> s
         for event in current.get("events") or []:
             lines.append(f"- event {event['id']} | {event['where']} {event['at']} | sound {event['sound']} | tier {event.get('tier')} | {event.get('level')}"
                          f"{' | switched off by the author' if event.get('on') is False else ''}{' | switched on by the author' if event.get('on') is True else ''}")
+    if mode in MODE_PROMPTS and not empty(current):
+        lines.append("\n" + MODE_PROMPTS[mode].replace("{scenes}", ", ".join(scenes or []) or "the selected ones"))
     if note.strip():
         lines.append(f"\nTHE AUTHOR'S NOTE: {note.strip()}")
     return "\n".join(lines)

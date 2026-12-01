@@ -8,7 +8,6 @@ bar and for an agent polling ``job(id)``.
 from __future__ import annotations
 
 import copy
-import functools
 import json
 import os
 import re
@@ -32,7 +31,10 @@ from . import soundlib as sl
 from . import store as st
 from . import text as tx
 from . import words as wd
+from .book_service import BOOK_SETTINGS, BookOps
+from .book_service import voice_names as book_voice_names
 from .production import Flows, Job, Jobs, runon_end
+from .steps import _shape, recorded
 
 FOLLOW_UP_NOTES = 12  # notes turned into direction by one follow-up job (the rest is simply recorded again)
 
@@ -58,25 +60,7 @@ RECORDED_JOBS = {"pipeline": "Interpretation", "interpret": "Interpretation", "t
 SAFETY_JOBS = {"pipeline", "interpret", "tidy", "cast", "music", "revise", "listen", "sound"}
 
 
-def _shape(value: Any, depth: int = 0) -> str:
-    """The keys of a patch (not its values): edits of the same thing share a shape and join one undo step."""
-    if isinstance(value, dict) and depth < 2:
-        return ",".join(f"{key}.{_shape(item, depth + 1)}" if isinstance(item, dict) else key for key, item in sorted(value.items()))
-    return ""
-
-
-def recorded(label, *, scope: str = "part", coalesce=None):
-    """A user edit that becomes one undo step (``label(self, *args)`` or text; ``coalesce(*args)`` joins repeated
-    edits of the same thing; ``scope``: ``part`` (args[1]), ``work`` (the work's own aspects) or ``all``)."""
-    def wrap(method):
-        @functools.wraps(method)
-        def run(self, *args, **kwargs):
-            return self._recorded(method, label, scope, coalesce, args, kwargs)
-        return run
-    return wrap
-
-
-SEGMENT_WORDS = (("pick", "Take"), ("direction", "Direction"), ("speaker", "Speaker"), ("confirm_speaker", "Speaker"), ("gap_ms", "Pause"),
+SEGMENT_WORDS = (("pick", "Take"), ("direction", "Direction"), ("role", "What the passage is"), ("speak", "Heard or not"), ("thought_voice", "Voice of a thought"), ("speaker", "Speaker"), ("confirm_speaker", "Speaker"), ("gap_ms", "Pause"),
                  ("entry", "Timing"), ("entry_ms", "Timing"), ("tempo", "Tempo of the exchange"), ("spoken", "Reading form"), ("text", "Wording"), ("silent", "Muted passage"),
                  ("settle", "Comparison settled"), ("retake", "Marked for another take"))
 
@@ -143,7 +127,7 @@ def _character_label(self, work_id: str, character_id: str, patch: dict | None =
     return f"{name}: " + ", ".join(k.replace("_", " ") for k in patch)[:60]
 
 
-class Creator:
+class Creator(BookOps):
     def __init__(self, store: st.CreatorStore, assistant, voicebox) -> None:
         self.store = store
         self.assistant = assistant
@@ -464,6 +448,9 @@ class Creator:
                         settings["sound"] = patch["settings"]["sound"]
                     else:
                         settings.pop("sound", None)
+                for key, allowed in BOOK_SETTINGS.items():  # books: cast approval, who voices thoughts, accent reminders (ADR-0018)
+                    if patch["settings"].get(key) in allowed:
+                        settings[key] = patch["settings"][key]
                 if patch["settings"].get("render") in {"safe", "fast"}:
                     settings["render"] = patch["settings"]["render"]
                 if "pace" in patch["settings"]:
@@ -629,7 +616,7 @@ class Creator:
             target = st.character(work, character_id)
             if target is None:
                 raise st.CreatorError("This character does not exist.", 404)
-            for key, limit in (("name", 80), ("description", 600), ("delivery", 300), ("voice_brief", 1200), ("age", 30)):
+            for key, limit in (("name", 80), ("description", 600), ("delivery", 300), ("voice_brief", 1200), ("age", 30), ("accent", 80)):
                 if isinstance(patch.get(key), str):
                     target[key] = patch[key].strip()[:limit]
                     if key not in target.setdefault("locked", []):
@@ -875,6 +862,18 @@ class Creator:
                 seg = st.segment(part, segment_id)
                 if seg is None:
                     continue
+                classify = {k: patch[k] for k in ("role", "speak", "thought_voice") if k in patch}
+                if classify:
+                    # what a passage is and whether it is heard (ADR-0018): the same operation the director's plan uses
+                    if "speak" in classify and classify["speak"] is None:
+                        seg.pop("speak", None)  # back to the work's rule
+                        classify.pop("speak")
+                    if classify.get("role") not in (None, "speech", "thought", "narration", "tag"):
+                        raise st.CreatorError("A passage is speech, a thought, narration or an attribution.", 400)
+                    doc.apply_plan(work, part, {"changes": [{"id": segment_id, **classify,
+                                                             **({"speaker": patch["speaker"]} if patch.get("speaker") and classify.get("role") else {})}]})
+                    if classify.get("role"):
+                        continue
                 if "speaker" in patch:
                     if patch["speaker"] is not None and st.character(work, patch["speaker"]) is None:
                         raise st.CreatorError("This character does not exist.", 404)
@@ -1314,12 +1313,16 @@ class Creator:
             raise st.CreatorError("Developing the sound needs the assistant. You can still add places and sounds by hand.", 401, "assistant_required")
         note = str(payload.get("note") or "")
         with_music = _truthy(payload.get("music"))
+        mode = payload.get("mode") if payload.get("mode") in sd.SOUND_MODES else ""
+        scenes = [str(s) for s in payload.get("scenes") or []] if isinstance(payload.get("scenes"), list) else None
+        if mode == "scenes" and not scenes:
+            raise st.CreatorError("Say which scenes to change.", 400)
 
         def flow(job: Job) -> None:
             if with_music:
                 self._music_flow(work_id, part_id)(job)
                 job.check()
-            self.flows.sound_direction(job, work_id, part_id, note)
+            self.flows.sound_direction(job, work_id, part_id, note, mode, scenes)
             job.check()
             self.flows.source_sounds(job, work_id, part_id=part_id)
             job.check()
@@ -1577,21 +1580,25 @@ class Creator:
         def flow(job: Job) -> None:
             work, part = self.store.work(work_id), self.store.part(work_id, part_id)
             job.progress("revise", "Reading your note")
+            voices = book_voice_names(self.flows.voices(), work.get("language") or "en")
             reply = self.assistant.json("revise", director.REVISE_INSTRUCTIONS,
-                                        director.revise_prompt(work, part, note, selected, scope, self.heard_timing(work_id, part)), ("changes",))
+                                        director.revise_prompt(st.scoped(work, part), part, note, selected, scope, self.heard_timing(work_id, part), voices),
+                                        ("changes",))
             plan = director.normalise_revision(reply, work, part)
             plan["note"] = note
             if plan.get("scene"):
                 first = st.segment(part, selected[0]) if selected else (part["segments"][0] if part["segments"] else None)
                 plan["scene_id"] = (first or {}).get("scene")
             job.result(plan=plan)
-            if plan["question"] and not plan["changes"]:
+            if plan["question"] and not plan["changes"] and not plan["characters"]:
                 job.log(plan["question"])
                 return
             job.log(plan["understanding"] or f"{len(plan['changes'])} change{'s' if len(plan['changes']) != 1 else ''} proposed.")
             if auto_apply:
                 touched = self._apply(work_id, part_id, plan)
                 job.result(applied=True, touched=touched)
+                for character_id, wish in self._voice_requests(work_id, plan):
+                    self.flows.more_candidates(job, work_id, character_id, note=wish)
                 if touched:
                     self.flows.produce(job, work_id, part_id, segment_ids=touched, reason="revise")
 
@@ -1600,6 +1607,12 @@ class Creator:
     def _apply(self, work_id: str, part_id: str, plan: dict) -> list[str]:
         touched: list[str] = []
         self.store.update_both(work_id, part_id, lambda work, part: touched.extend(doc.apply_plan(work, part, plan)) or None)
+        self._remember_rule(work_id, plan)
+        if any((c.get("voice") or {}).get("use") for c in plan.get("characters") or []):
+            self._voice_requests(work_id, {**plan, "characters": [c for c in plan["characters"] if (c.get("voice") or {}).get("use")]})
+            work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+            touched.extend(s["id"] for s in part["segments"] if doc.state(work, s, part.get("paths")).get("state") == "stale")
+            touched = list(dict.fromkeys(touched))
         self.store.log(work_id, "revision.applied", {"part": part_id, "note": plan.get("note", "")[:300], "segments": [c["id"] for c in plan.get("changes", [])][:30]})
         return touched
 
@@ -1612,7 +1625,13 @@ class Creator:
         plan["note"], plan["scene_id"] = str(raw.get("note") or ""), raw.get("scene_id")
         touched = self._apply(work_id, part_id, plan)
         result: dict = {"touched": touched, **self.part(work_id, part_id)}
-        if touched and payload.get("produce", True):
+        designs = [(cid, wish) for cid, wish in ((c["id"], (c.get("voice") or {}).get("design")) for c in plan.get("characters") or []) if wish]
+        if designs:
+            # "find another voice": candidates to hear, the voice is changed only when the author keeps one
+            result.update({"job": self.jobs.start("design", "Design voice alternatives",
+                                                  lambda job: [self.flows.more_candidates(job, work_id, cid, note=wish) for cid, wish in designs] and None,
+                                                  work_id=work_id)})
+        elif touched and payload.get("produce", True):
             result.update(self.jobs_start_produce(work_id, part_id, touched))
         return result
 

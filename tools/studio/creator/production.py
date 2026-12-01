@@ -20,6 +20,7 @@ import uuid
 import zlib
 from typing import Any
 
+from . import bookwork as bw
 from . import director
 from . import document as doc
 from . import history as hs
@@ -269,7 +270,7 @@ class Flows:
             understanding["_annotations"] = annotations
             job.log("No assistant connected: speakers come from the script's names only, without directions.")
         else:
-            understanding = director.understand(self.assistant, work, part, atom_dicts, author_note=note or part.get("brief", ""),
+            understanding = director.understand(self.assistant, st.scoped(work, part), part, atom_dicts, author_note=note or part.get("brief", ""),
                                                 progress=lambda message: job.progress(message=message))
         job.check()
         created: list[str] = []
@@ -299,7 +300,7 @@ class Flows:
         if "_annotations" in understanding:
             annotations = understanding["_annotations"]
         else:
-            annotations = director.direct(self.assistant, work, part, atom_dicts, understanding, author_note=note or part.get("brief", ""),
+            annotations = director.direct(self.assistant, st.scoped(work, part), part, atom_dicts, understanding, author_note=note or part.get("brief", ""),
                                           progress=lambda message: job.progress(message=message))
         job.check()
         stats: dict = {}
@@ -321,10 +322,12 @@ class Flows:
         """Understand, then direct. With ``cast`` the voices are cast while the lines are being directed."""
         atoms, understanding = self.understand(job, work_id, part_id, note)
         caster, failure = None, []
-        if cast and any(not (c.get("voice") or {}).get("profile_id") for c in self.store.work(work_id)["characters"]):
+        early = self.cast_scope(work_id, part_id)  # a book casts who speaks in this chapter, not the whole book at once
+        if cast and any(not (c.get("voice") or {}).get("profile_id") for c in self.store.work(work_id)["characters"]
+                        if early is None or c["id"] in early):
             def run() -> None:
                 try:
-                    self.cast(job, work_id, note=note)
+                    self.cast(job, work_id, early, note=note, part_id=part_id)
                 except Exception as error:  # noqa: BLE001 - re-raised on the job's own thread below
                     failure.append(error)
 
@@ -338,7 +341,9 @@ class Flows:
         if failure:
             raise failure[0]
         if cast:
-            self.cast(job, work_id, note=note)  # anyone who only turned up in the lines
+            later = self.cast_scope(work_id, part_id, speaking=True)
+            if later is None or later:
+                self.cast(job, work_id, later, note=note, part_id=part_id)  # anyone who only turned up in the lines
 
     # ── cast ─────────────────────────────────────────────────────────────
     def voices(self) -> list[dict]:
@@ -355,7 +360,24 @@ class Flows:
                         "description": (profile.get("description") or origin.get("instruct") or "")[:300]})
         return out
 
-    def cast(self, job: Job, work_id: str, character_ids: list[str] | None = None, note: str = "", design_only: bool = False) -> None:
+    def cast_scope(self, work_id: str, part_id: str, *, speaking: bool = False) -> list[str] | None:
+        """Who a chapter of a book casts (ADR-0018): the narrator and the open characters who speak in it - by the
+        reading of the book before the lines are directed, by the lines themselves afterwards (``speaking``). A
+        later chapter casts its newcomers; nobody is designed before the chapter that needs them is prepared.
+        ``None`` for a work that is not a book: every open character, as before."""
+        work = self.store.work(work_id)
+        if not work.get("book"):
+            return None
+        part = self.store.part(work_id, part_id)
+        visible = st.visible_cast(work, part)
+        if speaking:
+            speakers = {(doc.voice_owner(work, s) or {}).get("id") for s in part.get("segments", []) if st.is_spoken(s, work)}
+            return [c["id"] for c in visible if c["id"] in speakers and not (c.get("voice") or {}).get("profile_id")]
+        return [c["id"] for c in visible if not (c.get("voice") or {}).get("profile_id")
+                and (c.get("role") == "narrator" or part_id in (c.get("chapters") or []) or c.get("first_part") == part_id)]
+
+    def cast(self, job: Job, work_id: str, character_ids: list[str] | None = None, note: str = "", design_only: bool = False,
+             part_id: str | None = None) -> None:
         work = self.store.work(work_id)
         wanted = [c for c in work["characters"] if (c["id"] in character_ids if character_ids else not (c.get("voice") or {}).get("profile_id"))]
         if not wanted:
@@ -365,11 +387,18 @@ class Flows:
         voices = self.voices()
         language = work.get("language") or "en"
         candidates = [] if design_only else sorted((v for v in voices if v["language"] == language), key=lambda v: v["name"].lower())
-        taken = {(c.get("voice") or {}).get("profile_id") for c in work["characters"] if c not in wanted} - {None}
+        # in a collection only the voices of the same story are taken; the voices of the other tales are an ensemble
+        # the caster may reuse (one storyteller company for many tales, not a new voice for every king)
+        part = self.store.part(work_id, part_id) if part_id and st.is_collection(work) else None
+        others = [c for c in work["characters"] if c not in wanted]
+        visible = {c["id"] for c in st.visible_cast(work, part)} if part is not None else {c["id"] for c in others}
+        taken = {(c.get("voice") or {}).get("profile_id") for c in others if c["id"] in visible} - {None}
+        ensemble = {(c.get("voice") or {}).get("profile_id") for c in others if c["id"] not in visible} - {None} - taken
         job.progress("cast", f"Casting {len(wanted)} voice{'s' if len(wanted) != 1 else ''}")
         decisions: dict[str, dict] = {}
         if self.assistant.status()["ready"]:
-            reply = self.assistant.json("cast", director.CAST_INSTRUCTIONS, director.cast_prompt(work, wanted, candidates, taken, note), ("cast",))
+            reply = self.assistant.json("cast", director.CAST_INSTRUCTIONS, director.cast_prompt(work, wanted, candidates, taken, note, ensemble),
+                                        ("cast",))
             decisions = director.normalise_cast(reply, wanted, candidates, taken)
         by_id = {v["id"]: v for v in voices}
         designs = []
@@ -619,6 +648,38 @@ class Flows:
         if counts["flagged"]:
             job.log(f"{counts['flagged']} take{'s' if counts['flagged'] != 1 else ''} marked for your ears.")
         job.result(counts=counts)
+
+    def preview(self, job: Job, work_id: str, part_id: str, segment_ids: list[str] | None = None) -> dict:
+        """A short, representative stretch of a prepared chapter, recorded and mixed on its own (ADR-0018): about a
+        minute with the narrator and the people of the chapter, so voices, direction and sound can be judged before
+        the whole chapter is produced. The takes are the chapter's own - producing the chapter later reuses them.
+        ``segment_ids``: the author's own choice of passages."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        if not part.get("segments"):
+            raise st.CreatorError("Prepare the chapter first: a preview needs its interpretation and its cast.", 400)
+        if segment_ids:
+            order = [s["id"] for s in part["segments"]]
+            ids = [i for i in order if i in set(segment_ids)]
+            chosen = {"segments": ids, "why": "the passages you chose", "by": "author"}
+        else:
+            chosen = bw.choose_preview(work, part) or {}
+            chosen["by"] = "director"
+        ids = [i for i in chosen.get("segments") or [] if st.is_spoken(st.segment(part, i) or {}, work)]
+        if not ids:
+            raise st.CreatorError("There is nothing to hear in this stretch.", 400)
+        silent_voices = sorted({(doc.voice_owner(work, s) or {}).get("name") or "?" for s in part["segments"] if s["id"] in ids
+                                and doc.state(work, s, part.get("paths"))["state"] == "unvoiced"})
+        if silent_voices:
+            raise st.CreatorError(f"Cast {', '.join(silent_voices)} first: the preview has lines without a voice.", 409, "needs_cast")
+        job.log(f"Preview: {chosen.get('why') or len(ids)}")
+        self.store.update_part(work_id, part_id, lambda p: p.update({"preview": {"segments": ids, "why": chosen.get("why", ""), "by": chosen["by"],
+                                                                                "at": st.now()}}) and None)
+        self.produce(job, work_id, part_id, segment_ids=ids, reason="preview", cut=False)
+        job.check()
+        record = self.cut(job, work_id, part_id, only=ids, preview=chosen)
+        self.store.update_part(work_id, part_id, lambda p: p.setdefault("preview", {}).update({"cut": record["id"], "duration": record["duration"]}) and None)
+        job.result(preview={"cut": record["id"], "segments": ids, "why": chosen.get("why", ""), "duration": record["duration"]})
+        return record
 
     def _prepare_runons(self, job: Job, work_id: str, part_id: str, segment_ids: list[str] | None) -> None:
         """A line someone interrupts is performed in full flow (ADR-0015, in natural timing): rendered with a
@@ -1068,10 +1129,12 @@ class Flows:
         self.store.update_part(work_id, part_id, change)
 
     # ── sound (ADR-0016) ─────────────────────────────────────────────────
-    def sound_direction(self, job: Job, work_id: str, part_id: str, note: str = "") -> dict:
+    def sound_direction(self, job: Job, work_id: str, part_id: str, note: str = "", mode: str = "", scenes: list[str] | None = None) -> dict:
         """The director decides what is heard beside the voices: a stance, the places, the events and where it is
-        dry - from the interpretation, the work's sound world and the music. With a note it revises the current
-        design and keeps what the note does not touch. Returns what ``sound.from_assistant`` returned."""
+        dry - from the interpretation, the work's sound world and the music. With an existing design the iteration
+        has a ``mode`` (``sound.SOUND_MODES``; default ``revise`` with a note, ``anew`` without): what is kept is
+        decided in code (``sound.merge``), not by the director's memory. Returns what ``sound.from_assistant``
+        returned, with the merged soundscape."""
         work, part = self.store.work(work_id), self.store.part(work_id, part_id)
         if not part.get("segments"):
             raise st.CreatorError("Interpret the text first: the sound follows its passages.", 400)
@@ -1079,8 +1142,21 @@ class Flows:
         view = dict(part)
         view["score"] = mu.normalise_score(part.get("score") or {}, part, {t["id"]: t for t in work.get("music", [])})
         view["soundscape"] = sd.normalise(part.get("soundscape"), part, sd.palette(work)) if part.get("soundscape") else None
-        reply = self.assistant.json("sound", sd.SOUND_INSTRUCTIONS, sd.sound_prompt(director.work_context(work, part), work, view, note), ("stance",))
+        if mode not in sd.SOUND_MODES:
+            mode = "revise" if note.strip() else "anew"
+        reply = self.assistant.json("sound", sd.SOUND_INSTRUCTIONS, sd.sound_prompt(director.work_context(work, part), work, view, note, mode, scenes),
+                                    ("stance",))
         result = sd.from_assistant(reply, work, part, note)
+        if view["soundscape"] and not sd.empty(view["soundscape"]):
+            current_ids = {i["id"] for group in ("ambiences", "events") for i in view["soundscape"].get(group) or []}
+            repeated = {str(i.get("id")) for group in ("ambiences", "events") for i in reply.get(group) or []
+                        if isinstance(i, dict) and str(i.get("id") or "") in current_ids}
+            remove = [str(r) for r in reply.get("remove") or [] if str(r) in current_ids]
+            merged = sd.merge(view["soundscape"], result["soundscape"], part, mode, repeated=repeated, scenes=scenes, remove=remove)
+            result["soundscape"] = sd.normalise({**merged, "by": "assistant"}, part, {e["id"]: e for e in result["sounds"]} | sd.palette(work))
+            result["mode"] = mode
+            job.log({"revise": "Kept everything the note did not touch.", "add": "Kept the whole design and added to it.",
+                     "scenes": f"Changed only {', '.join(scenes or [])}; everything else stays.", "anew": "Designed anew."}[mode])
         music_notes: list[str] = []
 
         def change(target_work: dict, target_part: dict) -> None:
@@ -1295,8 +1371,9 @@ class Flows:
         return {"found": found_count, "missing": missing}
 
     # ── cut ──────────────────────────────────────────────────────────────
-    def cut(self, job: Job | None, work_id: str, part_id: str) -> dict:
-        """Mix the picked takes into a new immutable cut. Returns the cut record."""
+    def cut(self, job: Job | None, work_id: str, part_id: str, *, only: list[str] | None = None, preview: dict | None = None) -> dict:
+        """Mix the picked takes into a new immutable cut. Returns the cut record. ``only`` (with ``preview``): a preview
+        of a stretch of the part - its own mix, never mistaken for the part's (ADR-0018)."""
         work, part = self.store.work(work_id), self.store.part(work_id, part_id)
         if job:
             job.progress("cut", "Mixing the piece")
@@ -1310,7 +1387,8 @@ class Flows:
         sound_pause, sound_head, sound_tail = sd.pauses(planned, part)
         head_s, tail_s = max(head_s, sound_head), max(tail_s, sound_tail)
         timing = doc.dialogue_timing(work)
-        items, by_id = self.mix_items(work, part, {key: music_pause.get(key, 0) + sound_pause.get(key, 0) for key in {*music_pause, *sound_pause}})
+        items, by_id = self.mix_items(work, part, {key: music_pause.get(key, 0) + sound_pause.get(key, 0) for key in {*music_pause, *sound_pause}},
+                                      only=set(only) if only else None)
         if not items:
             raise st.CreatorError("There is no audio to mix yet.", 400)
         pace = float((work.get("settings") or {}).get("pace") or 1.0)
@@ -1385,17 +1463,21 @@ class Flows:
             sheet["state"] = self.history.keep(work_id, (work, {**others, part_id: part}))
         st.atomic_write(directory / "cut.json", json.dumps(sheet, ensure_ascii=False, indent=1))
         record = {"id": cut_id, "at": sheet["created_at"], "duration": sheet["duration"], "segments": len(cues), "signature": doc.cut_signature(work, part)}
+        if preview:
+            # a preview is a mix of its own: it never makes the part look mixed, and it replaces no mix of the part
+            record.update(signature=f"preview:{st.fingerprint(only or [])}", preview={k: preview[k] for k in ("why", "by") if preview.get(k)}
+                          | {"from": (only or [None])[0], "to": (only or [None])[-1]})
         previous: list[dict] = []
 
         def change(target: dict) -> None:
             previous[:] = (target.get("cuts") or [])[-1:]
             target.setdefault("cuts", []).append(record)
             target["next_cut"] = int(target.get("next_cut") or 1) + 1
-            target["status"] = "produced"
+            target["status"] = "previewed" if preview and target.get("status") != "produced" else "produced"
 
         self.store.update_part(work_id, part_id, change)
         self.store.log(work_id, "cut.made", {"part": part_id, "cut": cut_id, "duration": sheet["duration"], "segments": len(cues)}, by="system")
-        if previous:
+        if previous and not preview:
             self.replace_draft_mix(work_id, part_id, previous[0]["id"], cut_id)
         if job:
             job.log(f"Cut {cut_id}: {int(sheet['duration'] // 60)}:{int(sheet['duration'] % 60):02d} from {len(cues)} takes"
@@ -1408,7 +1490,8 @@ class Flows:
         # the heard speech in the takes themselves (ADR-0017).
         return record
 
-    def mix_items(self, work: dict, part: dict, extra_pause: dict | None = None, timing: str | None = None) -> tuple[list[dict], dict]:
+    def mix_items(self, work: dict, part: dict, extra_pause: dict | None = None, timing: str | None = None,
+                  only: set[str] | None = None) -> tuple[list[dict], dict]:
         """What the montage is given: one item per voiced passage with a usable pick, in order, and
         ``{segment id: (segment, take)}``. ``extra_pause``: room a layer asks for before a passage (music, sound), in
         ms. ``timing`` defaults to the work's own."""
@@ -1425,7 +1508,7 @@ class Flows:
                 tempo = seg["tempo"]  # the exchange changes its tempo here, until it changes again or the scene ends
             if seg.get("role") == "stage":
                 stage_pause = max(stage_pause, mx.stage_pause_ms(seg.get("text") or ""))
-            if not st.is_spoken(seg, work) or not seg.get("pick"):
+            if not st.is_spoken(seg, work) or not seg.get("pick") or (only is not None and seg["id"] not in only):
                 continue
             take = st.take(seg, seg["pick"])
             if take is None or take.get("status") != "ok":

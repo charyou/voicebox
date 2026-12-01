@@ -88,18 +88,41 @@ def work_context(work: dict, part: dict | None = None, *, earlier: int = 6) -> s
     telling = (part or {}).get("telling") or bible.get("telling")
     if telling in TELLINGS:
         lines.append(f"Telling: {telling}")
-    cast = work.get("characters") or []
+    book = work.get("book") or {}
+    if book.get("form") == "collection":
+        lines.append("This work is a COLLECTION of independent stories: characters, events and developments of other stories do not exist in this one.")
+    elif book:
+        lines.append("This work is a BOOK in chapters: one continuous story, one cast for all chapters.")
+    rules = [r for r in work.get("rules") or [] if (r.get("text") or "").strip() and r.get("on", True)]
+    if rules:
+        lines.append("STANDING RULES FROM THE AUTHOR (apply them everywhere in this work):")
+        lines.extend(f"- {r['text'].strip()}" for r in rules[:20])
+    cast = st.visible_cast(work, part)
+    order = [p["id"] for p in work.get("parts", [])]
+    here = order.index(part["id"]) if part is not None and part["id"] in order else None
     if cast:
         lines.append("CAST SO FAR (id | name | role | who they are | how they speak):")
         for c in cast:
             extra = f" (also: {', '.join(c['aliases'])})" if c.get("aliases") else ""
             span = "" if float(c.get("range") or 1.0) >= 0.8 else " | narrow expressive range: stays flat even in strong moments"
-            lines.append(f"- {c['id']} | {c.get('name')}{extra} | {c.get('role')} | {c.get('description') or '-'} | {c.get('delivery') or '-'}{span}")
+            accent = f" | speaks with {c['accent']}" if c.get("accent") else ""
+            lines.append(f"- {c['id']} | {c.get('name')}{extra} | {c.get('role')} | {c.get('description') or '-'} | {c.get('delivery') or '-'}{span}{accent}")
             for note in (c.get("history") or [])[-3:]:
                 lines.append(f"    since {note.get('part')}: {note.get('note')}")
+            # the book's arc of this character (from reading the whole book): where they stand in this part
+            arc = [a for a in c.get("arc") or [] if a.get("part") in order]
+            if here is not None and arc:
+                now = [a for a in arc if a["part"] == order[here]]
+                before = [a for a in arc if order.index(a["part"]) < here]
+                if before:
+                    lines.append(f"    so far in the book: {before[-1].get('note')}")
+                if now:
+                    lines.append(f"    in this part: {now[0].get('note')}")
     else:
         lines.append("CAST SO FAR: none yet.")
     summaries = [p for p in work.get("parts", []) if p.get("summary") and (part is None or p["id"] != part["id"])]
+    if st.is_collection(work):
+        summaries = []  # another tale of a collection is not "what happened so far"
     if part is not None:
         order = [p["id"] for p in work.get("parts", [])]
         if part["id"] in order:
@@ -140,13 +163,14 @@ _UNDERSTAND_SHAPE = """"title": a short title for this part if it has none in th
    "delivery": "how they typically speak: one English sentence a voice director would give",
    "voice_brief": "a voice for a voice designer, 40-80 English words: gender, age in words and a number, native language or accent, pitch and how much it moves, timbre and texture, typical pace and energy, personality. Describe the voice, not the plot. Only a character who is flat by nature gets a flat voice.",
    "range": 1.0 for a normally expressive person, down to 0.3 for a deliberately flat one (an android, a bored clerk),
+   "accent": "an accent or dialect the text gives them, in English words (\"a broad Scottish accent\", \"Viennese German\"), else \"\"",
    "evidence": "an exact short quote from the text that shows them"}],
 "updates": [{"id": a known cast id, "note": "what this part adds or changes about them (a fact or a development)", "evidence": "an exact short quote from this part"}],
 "scenes": [{"start": the number of the first atom of the scene, "title": "...", "mood": "two or three words", "direction": "one sentence of staging: energy, tempo, what the scene should feel like",
    "tempo": "relaxed" | "natural" | "brisk" | "heated" (how quickly people answer each other in this scene)}]"""
 
 _LINES_SHAPE = """"lines": [{"i": atom number, "s": speaker (a cast id from CAST SO FAR, or the exact "name" of a character from your own list; "narrator" for narration),
-   "r": "speech" | "narration" | "tag" | "heading" | "stage",
+   "r": "speech" | "thought" | "narration" | "tag" | "heading" | "stage",
    "e": "one or two words for the emotion or attitude", "n": intensity 1-5,
    "d": "the direction for the speech model" (omit for neutral lines),
    "x": "whisper" | "laugh" | "cry" (an event, only where the text calls for one; omit otherwise),
@@ -180,7 +204,7 @@ _UNDERSTAND_RULES = """- Reuse the ids of CAST SO FAR for characters that are al
 - Be brief: this is a working note for a director, not an essay."""
 
 _LINE_RULES = """- Speakers: quotations (Q) and script lines (L) are spoken by a character; narration (N) by the narrator. A thought in quotation marks belongs to the thinking character. In a script the name in <angle brackets> is the speaker. Name a speaker by a cast id, or by the character's name exactly as listed.
-- Roles: "tag" for narration that only attributes speech ("said Alice.", "he asked."); narration that also tells something is "narration". "heading" for titles. "stage" for stage directions and anything that must not be read aloud - use what they say for the directions of the lines around them.
+- Roles: "speech" only for words a character says aloud. "thought" for what a character thinks, silently - in quotation marks or not ("Now I shall have the house, he thought", "dachte er: Nun kann dir's nicht fehlen"); its "s" is the thinking character. Words the narrator reports or quotes without anybody saying them now are "narration": a single quoted word or name inside a sentence (a sign, a title, a word being talked about: the shop was called »Fezziwig«), a reported saying, a letter that is described rather than read out. "tag" for narration that only attributes speech or thought ("said Alice.", "he asked.", "dachte er"); narration that also tells something is "narration". "heading" for titles. "stage" for stage directions and anything that must not be read aloud - use what they say for the directions of the lines around them.
 - Directions: interpret each line in its context - the work's tone, the scene's dramaturgy, who the character is and what they feel right now. A reserved character can still shout when the moment demands it; a flat character stays flat. Use the narration around a line ("said Alice indignantly", "meekly replied") as direction for that line. Keep neighbouring lines of a scene coherent in energy, and let a scene build.
 - Write a direction the way the speech model can use it: the emotion or attitude first, then the overall prosody (pace, loudness, pitch, energy), at most about 18 words - "Indignant and firm, a quick sharp retort." or "Drowsy and soft, slow, barely any pitch movement." Do not give word-by-word acting notes ("land on 'three'", "a beat after 'only'"); the model cannot place them. The one exception: a word the text sets in CAPITALS for stress may be named once ("Stress 'plenty'.").
 - Narration ("N") follows the part's TELLING (given above, or the one you decide): it says how much the narrator performs. Without a telling,
@@ -309,7 +333,7 @@ def normalise_understanding(reply: dict, work: dict, source: str) -> dict:
             "name": name, "aliases": [_clip(a, 60) for a in (raw.get("aliases") or []) if _clip(a, 60)][:6], "role": role,
             "gender": raw.get("gender") if raw.get("gender") in {"f", "m", "n"} else "", "age": _clip(raw.get("age"), 30),
             "description": _clip(raw.get("description"), 400), "delivery": _clip(raw.get("delivery"), 240),
-            "voice_brief": _clip(raw.get("voice_brief"), 900), "range": span,
+            "voice_brief": _clip(raw.get("voice_brief"), 900), "range": span, "accent": _clip(raw.get("accent"), 80),
             "evidence": evidence if _quote_occurs(evidence, source) else "",
         })
     for raw in reply.get("updates") or []:
@@ -358,14 +382,16 @@ def normalise_lines(reply: dict, atoms: list[dict], resolve) -> dict[int, dict]:
         atom = by_index.get(index)
         if atom is None or index in out:
             continue
-        role = raw.get("r") if raw.get("r") in {"speech", "narration", "tag", "heading", "stage"} else None
+        role = raw.get("r") if raw.get("r") in {"speech", "thought", "narration", "tag", "heading", "stage"} else None
         if atom["kind"] == "heading":
             role = "heading"
         elif atom["kind"] == "direction":
             role = "stage"
         elif role is None or role == "heading":
             role = "speech" if atom["kind"] in {"quote", "line"} else "narration"
-        speaker = resolve(str(raw.get("s") or "")) if role == "speech" else None
+        speaker = resolve(str(raw.get("s") or "")) if role in {"speech", "thought"} else None
+        if role == "thought" and speaker in {None, st.NARRATOR_ID}:
+            role = "narration" if atom["kind"] == "prose" else "speech"  # a thought nobody thinks is not one
         try:
             intensity = min(5, max(1, int(raw.get("n", 1))))
         except (TypeError, ValueError):
@@ -377,7 +403,7 @@ def normalise_lines(reply: dict, atoms: list[dict], resolve) -> dict[int, dict]:
         annotation = {"role": role, "speaker": speaker, "emotion": _clip(raw.get("e"), 40).lower(), "intensity": intensity,
                       "instruct": _clip(raw.get("d"), INSTRUCT_MAX), "confidence": confidence if speaker else 1.0,
                       "alt": resolve(str(raw.get("alt") or "")) if raw.get("alt") else None}
-        if role == "speech" and speaker is None:
+        if role in {"speech", "thought"} and speaker is None:
             annotation["confidence"] = 0.0
         if raw.get("x") in EVENTS and role == "speech":
             annotation["event"] = raw["x"]
@@ -506,19 +532,39 @@ def continuations(assistant, work: dict, part: dict, segment_ids: list[str]) -> 
     return normalise_continuations(reply, segment_ids)
 
 
-_ARTICLES = {"the", "a", "an", "der", "die", "das", "den", "dem", "ein", "eine", "mr", "mrs", "ms", "herr", "frau"}
+_ARTICLES = {"the", "a", "an", "der", "die", "das", "den", "dem", "des", "ein", "eine"}
+# A form of address is not part of a name, but it says who is meant: Mrs. Dursley is not Mr. Dursley (a production
+# lost a character to exactly this when the forms of address were dropped like articles).
+_ADDRESS = {
+    **dict.fromkeys(("mr", "mister", "herr", "sir", "lord", "monsieur", "signor", "senor", "don", "master"), "m"),
+    **dict.fromkeys(("mrs", "missus", "frau", "lady", "madame", "mme", "signora", "senora", "dame", "dona"), "f"),
+    **dict.fromkeys(("miss", "ms", "fraeulein", "frl", "mademoiselle", "mlle", "signorina"), "f-young"),
+}
+
+
+def _name_tokens(value: str) -> tuple[tuple[str, ...], str]:
+    """The words of a name without articles and forms of address, and the kind of address it carried (or "")."""
+    words = [t for t in st.slug(value, "").split("-") if t and t not in _ARTICLES]
+    address = next((_ADDRESS[t] for t in words if t in _ADDRESS), "")
+    return tuple(t for t in words if t not in _ADDRESS), address
 
 
 def match_character(characters: list[dict], name: str) -> dict | None:
     """A character by id, name or alias; then without articles ("the Hatter"); then by a unique word overlap
-    ("Mad Hatter" for "Hatter"). ``None`` when nothing or more than one entry fits."""
-    def tokens(value: str) -> tuple[str, ...]:
-        return tuple(t for t in st.slug(value, "").split("-") if t and t not in _ARTICLES)
-
-    wanted = tokens(name)
+    ("Mad Hatter" for "Hatter"). A form of address must agree: "Mrs. Dursley" never matches "Mr. Dursley", and "Miss
+    Price" never "Mrs. Price". ``None`` when nothing or more than one entry fits."""
+    wanted, address = _name_tokens(name)
     if not wanted:
         return None
-    names = [(c, [tokens(n) for n in (c.get("id", "").replace("_", " "), c.get("name", ""), *c.get("aliases", []))]) for c in characters]
+    names = []
+    for c in characters:
+        forms = [_name_tokens(n) for n in (c.get("id", "").replace("_", " "), c.get("name", ""), *c.get("aliases", []))]
+        addresses = {a for _f, a in forms if a}
+        if address and addresses and address not in addresses:
+            continue  # another person of the same family
+        if address and not addresses and c.get("gender") in {"m", "f"} and c["gender"] != address[0]:
+            continue  # "Mrs. Dursley" is not the man who was entered only as "Dursley"
+        names.append((c, [f for f, _a in forms]))
     for candidate, forms in names:
         if wanted in forms:
             return candidate
@@ -558,7 +604,8 @@ Rules:
 - A design brief is 40-90 English words: who speaks (gender, age in words and a number, native language or accent),
   then pitch, timbre and texture in concrete physical words, then typical pace, rhythm and energy, then personality.
   Describe a voice, not a plot. Make the voices of one ensemble clearly distinct from each other in pitch, texture and pace.
-  Do not ask for an imitation of a real person.
+  Do not ask for an imitation of a real person. A character listed with an accent gets exactly that accent in the brief: the
+  audition becomes the voice's reference, and its accent is what the voice keeps.
 - How much a voice moves is part of the voice and cannot be added later by direction. Describe the expressive range:
   a storyteller of a lively tale, a child, an excitable or warm character gets a mobile pitch range and lively, varied
   energy. "Narrow pitch range", "level pitch", "steady volume", "contained energy" belong only to characters who are flat
@@ -581,18 +628,25 @@ Return a JSON object:
 Give exactly one entry per character that needs a voice; each entry has either "use" or "design"."""
 
 
-def cast_prompt(work: dict, wanted: list[dict], voices: list[dict], taken: set[str], author_note: str = "") -> str:
+def cast_prompt(work: dict, wanted: list[dict], voices: list[dict], taken: set[str], author_note: str = "", ensemble: set[str] | None = None) -> str:
     lines = [work_context(work), ""]
     if author_note.strip():
         lines.append(f"THE AUTHOR'S CASTING WISHES: {author_note.strip()}\n")
-    lines.append("CHARACTERS THAT NEED A VOICE (id | name | role | gender | age | who | how they speak | voice idea | expressive range):")
+    if ensemble:
+        lines.append("THIS IS A COLLECTION OF INDEPENDENT TALES with a recurring ensemble: a voice marked ENSEMBLE may be given to a "
+                     "character of this tale when it fits well (listeners enjoy a company of storytellers); design a new voice only "
+                     "when no ensemble voice fits.\n")
+    lines.append("CHARACTERS THAT NEED A VOICE (id | name | role | gender | age | who | how they speak | voice idea | expressive range | accent):")
     for c in wanted:
         lines.append(f"- {c['id']} | {c.get('name')} | {c.get('role')} | {c.get('gender') or '?'} | {c.get('age') or '?'} | "
-                     f"{c.get('description') or '-'} | {c.get('delivery') or '-'} | {c.get('voice_brief') or '-'} | {float(c.get('range') or 1.0):.1f}")
+                     f"{c.get('description') or '-'} | {c.get('delivery') or '-'} | {c.get('voice_brief') or '-'} | {float(c.get('range') or 1.0):.1f} | "
+                     f"{c.get('accent') or '-'}")
+        if c.get("arc"):
+            lines.append("    across the book: " + " / ".join(a.get("note", "") for a in c["arc"][:4]))
     lines.append("")
     lines.append(f"SAVED VOICES (number | name | language | kind | description). Production language: {work.get('language')}.")
     for number, voice in enumerate(voices, start=1):
-        mark = " | ALREADY CAST" if voice["id"] in taken else ""
+        mark = " | ALREADY CAST" if voice["id"] in taken else (" | ENSEMBLE: plays in another tale of this collection" if voice["id"] in (ensemble or set()) else "")
         lines.append(f"{number} | {voice.get('name')} | {voice.get('language')} | {voice.get('kind')} | {voice.get('description') or '-'}{mark}")
     if not voices:
         lines.append("(none)")
@@ -719,7 +773,17 @@ note about a passage. Turn it into the smallest set of changes that fully serves
 """ + SPEECH_MODEL_NOTES + "\n" + INTENSITY + """
 
 What you can change:
-- "speaker": who speaks a line (a cast id) - when the author says the attribution is wrong.
+- "speaker": who speaks a line (a cast id, or "new:<name>" for a character you add in "new_characters") - when the author says the
+  attribution is wrong. When the note is about a character (someone missing, two people mixed up), go through ALL listed lines and
+  change every line that belongs to them, not only the selected ones.
+- "role": "speech" (said aloud by a character) | "thought" (a character thinks it; give "speaker") | "narration" (the narrator's,
+  also a word the narrator only quotes) | "tag" (narration that only attributes: "said she") - when the author says a line is not
+  dialogue, is a thought, or belongs to the narrator.
+- "speak": true - the line is heard although it is muted or a rule of the work skips it (an exception: "read this attribution
+  anyway"); false - the line is not heard.
+- "thought_voice": "character" | "narrator" - who voices this thought (the work decides when nobody chose).
+- "new_characters" (top level): [{"name", "gender": "f"|"m"|"n", "age", "description", "delivery", "voice_brief", "accent"}] - people
+  the interpretation missed. Ground them in the text. Do not add someone who is already in the cast under another name.
 - "direction": {"emotion": "...", "intensity": 1-5, "instruct": "..."} - how a line is delivered. Write "instruct" the way
   the speech model can use it: the emotion or attitude first, then the overall prosody (pace, loudness, pitch,
   energy), at most about 18 words - "Disappointed and a little hurt, quiet and slow, sinking at the end." No
@@ -747,8 +811,13 @@ What you can change:
 - "say": a reading form when a word is mispronounced (same words, respelled for the ear).
 - "text": new wording - ONLY if the passage is marked "text may be edited" and the author asks for different words.
 - "scene": {"mood": "...", "direction": "..."} when the note is about the whole scene.
-- "characters": [{"id": cast id, "delivery": "...", "description": "..."}] when the note is about how a character is in
-  general, not only here.
+- "characters": [{"id": cast id, "delivery": "...", "description": "...", "accent": "...", "voice": {...}}] when the note is
+  about how a character is in general, not only here. "accent": the accent or dialect the character always speaks with
+  ("British English, Received Pronunciation"; "" removes it). "voice": {"use": "the exact name of a SAVED VOICE"} to give the
+  character another existing voice, or {"design": "how the new voice should sound, in English"} when the author dislikes the voice
+  and wants another one designed.
+- "rule": one sentence for the work's STANDING RULES when the note is meant generally ("always", "throughout the book", "also in
+  the other chapters", the same mistake again) - phrased so that it guides the interpretation of every chapter.
 
 Rules:
 - Change every line the note is about, and only neighbouring lines whose delivery would no longer fit (a reaction that
@@ -763,10 +832,12 @@ Rules:
 Return a JSON object:
 {"understanding": "one or two sentences: what you understood and what you will change",
  "changes": [{"id": line id, ...only the fields that change...}],
- "scene": {...} (optional), "characters": [...] (optional), "telling": "..." (optional), "question": "..." (optional)}"""
+ "scene": {...} (optional), "characters": [...] (optional), "new_characters": [...] (optional), "rule": "..." (optional),
+ "telling": "..." (optional), "question": "..." (optional)}"""
 
 
-def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope: str, heard: dict | None = None) -> str:
+def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope: str, heard: dict | None = None,
+                  voices: list[str] | None = None) -> str:
     """``heard``: ``{segment id: {"asked_ms", "heard_ms"}}`` from the latest mix (``words.heard_timing``): what the
     recording actually does, so a timing note ("this reaction comes too late") is answered with a number."""
     segments = part["segments"]
@@ -797,6 +868,7 @@ def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope:
     lines.append(f"\nPASSAGE ({editable}). Lines marked > are the ones the author selected; the others are context you may also change if continuity needs it.")
     if part.get("telling") in TELLINGS:
         lines.append(f"TELLING OF THE PART: {part['telling']}")
+    silent = {"muted": "NOT HEARD (muted)", "tag-rule": "NOT HEARD (the work skips attributions)", "stage": "NOT HEARD (stage direction)"}
     lines.append("id | speaker | role | current direction (emotion, intensity) | comes in | text")
     for k in range(window_first, window_last + 1):
         seg = segments[k]
@@ -808,27 +880,58 @@ def revise_prompt(work: dict, part: dict, note: str, selected: list[str], scope:
         if measured and measured.get("heard_ms") is not None:
             entry += f", heard {measured['heard_ms']} ms after the line before" + (
                 f" (pause asked: {measured['asked_ms']} ms)" if measured.get("asked_ms") is not None else "")
-        lines.append(f"{mark} {seg['id']} | {seg.get('speaker') or '-'} | {seg.get('role')} | {current} | {entry} | {seg['text']}")
+        role = seg.get("role") or "-"
+        if role == "thought":
+            role += f" (voiced by the {seg.get('thought_voice') or (work.get('settings') or {}).get('thoughts') or 'character'})"
+        why = silent.get(st.silence(seg, work), "")
+        role += f", {why}" if why else (", heard as an exception to the rule" if seg.get("speak") and seg.get("role") == "tag" else "")
+        lines.append(f"{mark} {seg['id']} | {seg.get('speaker') or '-'} | {role} | {current} | {entry} | {seg['text']}")
     if heard:
         lines.append("\"heard\" is measured in the current mix: the silence between the last sound of the line before and the first sound "
                      "of this line (negative: it starts while the other still speaks). For a timing note, change \"entry\"/\"entry_ms\", "
                      "\"gap_ms\" or - for a whole stretch - \"tempo\" by the difference you want to hear.")
+    if voices:
+        lines.append("\nSAVED VOICES (exact names, for \"voice\": {\"use\": ...}): " + "; ".join(voices[:60]))
     lines.append(f"\nTHE AUTHOR'S NOTE: {note.strip()}")
     return "\n".join(lines)
 
 
 def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
     """Validated plan: unknown ids dropped, fields bounded, text edits only where the part allows them."""
-    cast = {c["id"] for c in work.get("characters", [])}
+    cast = {c["id"] for c in st.visible_cast(work, part)}
     by_id = {s["id"]: s for s in part["segments"]}
+    new_characters = []
+    for raw in reply.get("new_characters") or []:
+        name = _clip(raw.get("name"), 80) if isinstance(raw, dict) else ""
+        if not name or match_character(st.visible_cast(work, part), name) is not None or any(st.slug(n["name"]) == st.slug(name) for n in new_characters):
+            continue
+        new_characters.append({"name": name, "role": "character", "gender": raw.get("gender") if raw.get("gender") in {"f", "m", "n"} else "",
+                               "age": _clip(raw.get("age"), 30), "description": _clip(raw.get("description"), 400),
+                               "delivery": _clip(raw.get("delivery"), 240), "voice_brief": _clip(raw.get("voice_brief"), 900),
+                               "accent": _clip(raw.get("accent"), 80)})
     changes = []
     for raw in reply.get("changes") or []:
         if not isinstance(raw, dict) or raw.get("id") not in by_id:
             continue
         seg = by_id[raw["id"]]
         change: dict = {"id": raw["id"]}
-        if raw.get("speaker") in cast and raw["speaker"] != seg.get("speaker"):
-            change["speaker"] = raw["speaker"]
+        speaker = str(raw.get("speaker") or "")
+        if speaker and speaker not in cast and not speaker.startswith("new:") and match_character(new_characters, speaker) is not None:
+            speaker = f"new:{speaker}"
+        if speaker.startswith("new:"):
+            found = match_character(new_characters, speaker[4:])
+            if found is not None:
+                change["speaker"] = f"new:{found['name']}"
+        elif speaker in cast and speaker != seg.get("speaker"):
+            change["speaker"] = speaker
+        if raw.get("role") in {"speech", "thought", "narration", "tag"} and (raw["role"] != seg.get("role") or "speaker" in change):
+            change["role"] = raw["role"]
+        if isinstance(raw.get("speak"), bool):
+            heard_now = not seg.get("silent") and st.silence(seg, work) == ""
+            if raw["speak"] != heard_now or (raw["speak"] and seg.get("role") == "tag"):
+                change["speak"] = raw["speak"]
+        if raw.get("thought_voice") in {"character", "narrator"} and raw["thought_voice"] != seg.get("thought_voice"):
+            change["thought_voice"] = raw["thought_voice"]
         direction = _direction(raw.get("direction"))
         if direction is not None:
             change["direction"] = direction
@@ -870,12 +973,21 @@ def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
             for key, limit in (("delivery", 240), ("description", 400)):
                 if _clip(raw.get(key), limit):
                     entry[key] = _clip(raw.get(key), limit)
+            if isinstance(raw.get("accent"), str):
+                entry["accent"] = _clip(raw["accent"], 80)
+            voice = raw.get("voice") if isinstance(raw.get("voice"), dict) else {}
+            if _clip(voice.get("use"), 120):
+                entry["voice"] = {"use": _clip(voice["use"], 120)}
+            elif _clip(voice.get("design"), 600):
+                entry["voice"] = {"design": _clip(voice["design"], 600)}
             if len(entry) > 1:
                 characters.append(entry)
     return {
         "understanding": _clip(reply.get("understanding"), 500), "changes": changes,
         "scene": {"mood": _clip(scene.get("mood"), 60), "direction": _clip(scene.get("direction"), 300)} if scene else None,
         "characters": characters, "question": _clip(reply.get("question"), 300),
+        "new_characters": [n for n in new_characters if any(c.get("speaker") == f"new:{n['name']}" for c in changes)],
+        "rule": _clip(reply.get("rule"), 300),
         "telling": reply.get("telling") if reply.get("telling") in TELLINGS else "",
     }
 
