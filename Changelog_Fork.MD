@@ -9,7 +9,7 @@ transcripts, or secrets.
 ## Session 33 — 2026-12-01 — Creator: books (EPUB import, reading a book once, one chapter at a time, corrections)
 
 Branch `feature/creator-books` (from `feature/creator-natural-timing` at `208255d`; nothing pushed). Studio
-companion + UI; no server, engine or checkpoint change. Decision: ADR-0018. Findings: L-2026-12-71, L-2026-12-72.
+companion + UI; no server, engine or checkpoint change. Decision: ADR-0018. Findings: L-2026-12-71, L-2026-12-72, L-2026-12-73.
 Harvest: `docs/harvest/2026-12-01-creator-books.md`.
 
 ### Changes
@@ -33,6 +33,11 @@ Harvest: `docs/harvest/2026-12-01-creator-books.md`.
   offers *speak*; exceptions are shown and undoable.
 - **Accents:** a character's accent is added to directed takes only (the speaker vector cannot carry it).
 - **Sound iterations:** `revise` / `add` / `scenes` / `anew`, kept items decided in code (`sound.merge`).
+- **Staging apart from understanding** (owner's request during the session): the reading proposes two or three
+  stagings, the recommended one is used until the author chooses or writes an intention; it guides every prompt,
+  the telling and the narrator's casting (`work.vision`, *Book* tab → *Staging*).
+- **Long productions:** waiting asks once per batch instead of once per take (a 264-take round had exhausted the
+  local ports), with 3 minutes of grace; a reading never gives a cast character an accent.
 - **UI:** *Book* tab (`CreatorBook.tsx`: next step, chapters, people, rules, structure, initials, source and rights),
   *I have a book* on the start screen, inspector fields, plan card, cast tab for books and collections, sound modes.
 

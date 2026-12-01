@@ -2430,3 +2430,27 @@ measured:** whether CustomVoice follows "Keep the British English accent through
 listening question (L-2026-11-19 showed that an accent instruction could not *remove* a built-in speaker's accent;
 adding one is untested). If it does not, the next lever is the path: keep characters with an accent on the faithful
 path for all but strong lines (`voice_paths`), at a cost in expressiveness.
+
+## L-2026-12-73 · A chapter of hundreds of takes exhausted the local ports; a reading gave every cast character a "standard German" accent; three stagings of one book
+
+- **Ports.** Producing *Weihnachtslied* chapter 1 (264 directed takes in one round) failed twice with "The Voicebox
+  server is not reachable" while the backend kept running. The system log said why (Tcpip 4227 at the moment of the
+  failure: no outgoing connection, the local endpoint was recently used): `Voicebox.wait` asked `/history/<id>` for
+  every pending take every 1.2 s over a new connection - thousands of connections a minute into TIME_WAIT. Short
+  texts never reached it; a book chapter does. Waiting now asks `/generate/qwen-batch/<batch>` once per batch per
+  round (300 takes: 2 requests in the test), with 3 minutes of grace for a server that answers late.
+- **Accents from a reading.** A second reading answered "Unmarkiertes Standarddeutsch" for eight people; the filter
+  knew only English phrasings, the reading set it on characters that already had voices, and 93 recorded takes of
+  Scrooge, Fred and others turned stale (caught before they were rendered again; the accents were cleared, every take
+  was current again). Now: a standard in any words is no accent, and a reading never gives a cast character an
+  accent - that changes recorded takes and is the author's decision.
+- **Staging.** Asked in the same call for two or three ways to stage the book, the director proposed for
+  *Weihnachtslied*: *Am Kamin, mit kaltem Zug* (a winter reading among people; a sociable, dry narrator around
+  fifty; warmth from the voices, a few sounds at the thresholds; risk: Scrooge becomes harmless) - recommended;
+  *Mitternacht in der City* (London at night, a sharp narrator in her sixties, atmospheric sound; risk: sound
+  explains the supernatural); *Was von einer Stimme bleibt* (no sound, a narrator in his thirties speaking to one
+  listener; risk: the end gets smaller than Dickens built it). Distinct, true to the text, each with its cost - the
+  capability was there; it had not been asked for. Not listened to.
+- **Rolling cast.** Chapter 2 prepared after chapter 1: 319 passages, no new characters (all known from the
+  reading), voices only for its newcomers (two ghosts, Fanny, Belle, the schoolmaster; Fezziwig and Belle's husband
+  from the library); a preview of 1:37 (Belle, her husband and Scrooge).

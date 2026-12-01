@@ -105,6 +105,20 @@ passage by hand.
     *add* (the design stays, only additions), *scenes* (only the chosen scenes are the answer's), *anew*. Before,
     an item the director forgot to repeat was silently dropped.
 
+13. **Understanding a work and staging it are two decisions** (added the same day, after the owner's observation
+    that the director had understood *A Christmas Carol* well but staged it darker and drier than the warm, funny
+    tale with a charming old narrator he had in mind - an intention he had given for *Harry Potter* and not for
+    Dickens). What the text *is* (people, arcs, summaries, places, motifs, what each line is and who says it) stays
+    the director's understanding. **How this production performs it** is `work.vision`: reading a book now also
+    proposes two or three legitimate, clearly different stagings (the experience and its balance of warmth,
+    humour, suspense and darkness; the narrator as a persona; telling; amount of sound; what each gains and risks)
+    in the same call - no extra step, no extra cost. The recommended one is used until the author chooses another
+    (`PATCH …/book {vision: {choose}}`) or writes an intention (`{intention}`, also when starting the reading),
+    which becomes the staging and is the starting point of every later reading; a reading never replaces the
+    author's choice. The chosen staging is in every prompt of the work (`work_context`), proposes the telling of
+    each chapter, and shapes the narrator's voice in casting. A staging changed after chapters were prepared guides
+    the next interpretation; nothing is re-rendered by itself.
+
 ## Consequences
 
 - A book work carries `book` (format, file, metadata, form, entries with role/include/reason/part, repairs, the
@@ -115,6 +129,14 @@ passage by hand.
   roles, and nothing changes a route of an existing passage unless the author sets an accent or a thought.
 - Setting an accent on a character marks that character's directed lines for a new take (its direction changed).
 - The history captures every part of a work per step: a 194-tale collection makes a book edit cost about a second.
+- **Later versions of a work** (alternative stagings, modernised adaptations, translations; to be explored in a
+  separate session) find their seams here: understanding (`book.reading`, chapter digests, characters' identity and
+  arcs), staging (`work.vision`, tellings, the narrator persona, sound stance) and production decisions (segment
+  directions, entries, voices, takes, mixes) are now distinguishable layers. The risk is that a segment still holds
+  understanding (`speaker`, `role`) and staging (`direction`, `entry`) side by side, and a character holds identity
+  next to `voice` and `delivery`: a new version that keeps the understanding but changes the staging has to copy
+  the first and re-derive the second. Segments are anchored to character spans of one text: a translation keeps
+  the people, arcs and vision but none of the passages.
 - Not built: per-chapter publication metadata, chapter-level exports of a whole book in one file, cross-chapter
   correction plans in one step (a standing rule plus *apply* is the way), a measured accent, MCP tools (the routes
   are the agent surface, as before).

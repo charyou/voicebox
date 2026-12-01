@@ -89,9 +89,9 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `POST works/<w>/characters/<c>/merge` `{into}` | two entries are one person |
 | `POST works/<w>/characters/<c>/candidates` · `…/candidates/<gen>/keep` | design two more voice candidates · make one the voice |
 | `PUT books?name=&title=&form=&language=` (raw file body) | import a whole book (EPUB, HTML, Markdown, text) as a new work of kind `book`: structure only, nothing interpreted, cast or rendered → `{work_id, work, book}` |
-| `GET/PATCH works/<w>/book` | the book with every piece, the stage of every chapter, the people and the standing rules · `form`, `meta` (title, creators, translators, publisher, date, source, edition, rights, notes), `settings` (`cast_review: ask|auto`, `thoughts: character|narrator`, `accent_hold: on|off`) |
+| `GET/PATCH works/<w>/book` | the book with every piece, the stage of every chapter, the people and the standing rules · `form`, `meta` (title, creators, translators, publisher, date, source, edition, rights, notes), `settings` (`cast_review: ask|auto`, `thoughts: character|narrator`, `accent_hold: on|off`), `vision` (`{choose: key}` a proposed staging, `{intention: text}` the author's own, `""` back to the proposal) |
 | `PATCH works/<w>/book/entries/<e>` `{include?, role?, title?, merge_next?}` · `POST works/<w>/book/initials` `{initials: {image: letter}}` | include or leave out a piece (a chapter is made or, while nothing was prepared from it, removed), name what it is, join it with the next · correct drop-cap letters (unprepared chapters get the text) |
-| `POST works/<w>/book/read` `{parts?}` | read the novel once (job): chapter digests (kept per part, never sent twice), the people with their arc per chapter, places, motifs, premise, telling; refused for a collection |
+| `POST works/<w>/book/read` `{parts?, intention?}` | read the novel once (job): chapter digests (kept per part, never sent twice), the people with their arc per chapter, places, motifs, premise, telling, two or three stagings; refused for a collection |
 | `POST …/parts/<p>/prepare` `{note?, preview?: true, sound?, auto?}` · `POST …/parts/<p>/preview` `{segments?}` · `POST …/parts/<p>/approve` `{approved?: true}` | prepare a chapter (job: tidy, interpret, cast its speakers, optional sound, a preview; `auto` produces it at once) · record and mix about a minute (the director's choice or yours) · approve the chapter as its newest mix sounds (or withdraw) |
 | `POST works/<w>/cast/approve` `{part?}` | keep the proposed voices (of one chapter's people, or all) |
 | `POST works/<w>/rules` `{text}` · `PATCH/DELETE works/<w>/rules/<r>` · `POST works/<w>/rules/apply` `{parts?}` | standing rules for every chapter · edit, switch, remove · bring chapters interpreted before up to date (job; nothing is recorded) |
@@ -338,6 +338,11 @@ two tales interpreted · **not listened to by the owner**).
 - **Accents** (`document.accent_of`): the character's `accent`, or a passage's `direction.accent` (`""` none), added
   only to directed takes; `settings.accent_hold: off`. `director.real_accent` drops "standard"/"native"/"no regional
   markers" answers.
+- **Staging** (`work.vision`: `options` [{`key`, `name`, `idea`, `narrator`, `telling`, `sound`, `gains`, `risks`}],
+  `recommended`, `chosen`, `by: director|author`, `intention`): proposed by the reading (two or three ways to stage
+  the book), the recommended one used until the author chooses or writes an intention (`PATCH …/book {vision:
+  {choose | intention}}`, `POST …/book/read {intention}`). `work_context` gives every call the chosen staging and the
+  intention; `interpret_prompt` proposes its telling for each chapter; the caster follows its narrator persona.
 - **Standing rules** (`work.rules`: `{id, text, by: author|director, at, on, from_note}`) are listed in
   `work_context` for every interpretation and note.
 - **Limits.** Reading a long novel costs one digest call per chapter. The bring-together answer for ~60 people is

@@ -85,3 +85,23 @@ Session 33. Decision record: ADR-0018. Findings: L-2026-12-71, L-2026-12-72. Ref
    titles, names).
 7. **MCP:** the book routes are agent-ready; exposing *import*, *read*, *prepare*, *preview*, *approve* as MCP tools
    would let an agent run a book end to end with the same operations.
+
+## 6. Added during the session: understanding vs. staging (the owner's observation on *A Christmas Carol*)
+
+The owner's own Dickens production was understood well but staged darker and drier than the warm, funny tale with
+a charming old narrator he had in mind; for *Harry Potter* he had given such an intention up front. Checked against
+the architecture: the Creator had no place for a staging at all - `bible.style` and `bible.narration` were filled by
+the director from its understanding, the telling was chosen per part from genre, and nothing ever weighed
+alternatives. Built (ADR-0018 decision 13): the reading proposes two or three stagings in the same call, the
+recommended one is used until the author chooses or writes an intention, and it then guides every prompt, the telling
+and the narrator's casting. The first real run proposed three distinct, text-true stagings, the recommended one close
+to the owner's wish (L-2026-12-73). Not built: stagings for works that are not read as books (a pasted text, a
+collection); the first understanding call could propose them the same way. Versions of a work (alternative stagings,
+adaptations, translations) are left to a separate session; the seams and risks are in ADR-0018 *Consequences* and in
+HANDSOFF.
+
+## 7. Two defects found by the real chapter, fixed the same day
+
+- Port exhaustion while waiting for hundreds of takes (L-2026-12-73).
+- A second reading set "standard German" accents on cast characters and marked 93 recorded takes stale (caught
+  before rendering).

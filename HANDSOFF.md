@@ -20,7 +20,9 @@ nothing pushed).
 | What is heard: `silence` reasons, *Not heard* filter, *speak*/*undo* exceptions | `store.silence`, `CreatorPage.tsx` | implemented · used in the browser |
 | Accent reminder on directed takes only | `document.accent_of` | implemented · tested · **effect not measured** (L-2026-12-72) |
 | Sound iterations revise / add / scenes / anew decided in code | `sound.merge` | implemented · tested · **not run on a real sound design** |
-| A slow server answer no longer ends a production (3 min grace) | `voicebox.wait` | implemented · tested |
+| Staging apart from understanding: the reading proposes 2–3 stagings (experience, narrator persona, telling, sound, gains/risks); recommended one used until the author chooses or writes an intention; in every prompt, telling and narrator casting | `bookwork.normalise_visions`, `work.vision`, *Book* tab → *Staging* | implemented · tested · run (three distinct stagings for *Weihnachtslied*; not listened) |
+| Waiting asks once per batch (a 264-take round had exhausted the local ports: Windows Tcpip 4227); 3 min grace for a slow server | `voicebox.wait` | implemented · tested · cause found in the system log |
+| A reading never gives a cast character an accent; a standard in any words is no accent | `bookwork.apply_reading`, `director.real_accent` | implemented · tested (a second reading had marked 93 takes stale; caught, cleared, nothing re-rendered) |
 | Dickens chapter 1 produced | see *Working context* | PRODUCTION_RESULT |
 
 **What the owner can do now:** restart Studio (`start-studio.bat`; companion and UI changed). Then either import a
@@ -28,6 +30,16 @@ book (*Creator* → *I have a book*) or open the scratch copies (below). On *Wei
 preview of chapter 1 and the cast (*Hear the cast*), listen to chapter 1 in the script, *Approve* it, *Prepare* chapter
 2. The first listening questions: do the seven voices fit (Scrooge, Marley, Fred, Bob, the collectors, the narrator)?
 does Marley keep his "light Scottish accent" in directed lines (L-2026-12-72)? is the preview a good choice?
+
+**Later versions of a work (alternative stagings, adaptations, translations; the owner will explore this in a
+separate session - nothing was built for it).** What this session leaves for it: understanding (`book.reading`,
+chapter digests, characters' identity and arcs, part summaries), staging (`work.vision`, tellings, narrator persona,
+sound stance) and production decisions (segment directions and entries, voices, takes, mixes) are now separable.
+Risks: a segment holds understanding (`speaker`, `role`) and staging (`direction`, `entry`, `tempo`) in one record, a
+character holds identity next to `voice`/`delivery`, and segments are anchored to character spans of one text - a
+translation keeps people, arcs and the staging but none of the passages. Valuable hooks: `duplicate_work` (an
+independent copy with hard-linked takes) and the history's *aspects* (`voice:`, `character:`, `segment:`, `script:`,
+`music:`, `sound:`) already allow taking over selected decisions from another state.
 
 **Facts and corrected assumptions.**
 - The Creator already was a book tool below the chapter: cast per work, *Add a chapter*, known characters kept.
