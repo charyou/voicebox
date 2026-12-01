@@ -39,7 +39,7 @@ import {
   TIER_LABELS,
   WHERE_LABELS,
 } from './creator';
-import type { Ambience, Part, Scene, ScoreSection, SectionLevel, SoundAlternative, SoundEntry, SoundEvent, SoundStance, Soundscape, Work } from './creator';
+import type { Ambience, Part, Scene, ScoreSection, SectionLevel, SoundAlternative, SoundEntry, SoundEvent, SoundMode, SoundStance, Soundscape, Work } from './creator';
 import { InlineText, useAudition } from './creatorWidgets';
 import type { Audition } from './creatorWidgets';
 
@@ -102,8 +102,13 @@ export function SoundTab({ work, part, act, notify, busy, assistantReady, music 
       void act(() => creatorApi.recut(work.id, part.id));
     }
   };
+  // how a new note treats the design there is (ADR-0018): kept unless the note is about it, only added to, only some
+  // scenes, or anew - decided by the companion, not left to the director's memory
+  const [mode, setMode] = useState<SoundMode>('revise');
+  const [scenes, setScenes] = useState<string[]>([]);
   const develop = () => {
-    void act(() => creatorApi.soundIdea(work.id, part.id, { note, music: withMusic && !note.trim() })).then((started) => { if (started) setNote(''); });
+    const payload = designed ? { note, mode, ...(mode === 'scenes' ? { scenes } : {}) } : { note, music: withMusic && !note.trim() };
+    void act(() => creatorApi.soundIdea(work.id, part.id, payload)).then((started) => { if (started) setNote(''); });
   };
 
   if (!part.segments.length) return <p className="cr-empty">Interpret the text first: sound and music follow its passages.</p>;
@@ -153,11 +158,33 @@ export function SoundTab({ work, part, act, notify, busy, assistantReady, music 
             <input value={note} disabled={!assistantReady} onChange={(event) => setNote(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !busy && assistantReady) develop(); }}
               placeholder={designed ? '“only the quiet room, no single sounds” · “the steps should be stronger” · “this scene without music, keep the rain”' : 'optional: “very restrained” · “a storybook forest” · “no sounds under the dialogue”'} />
           </Field>
-          <Button variant={designed ? 'secondary' : 'primary'} disabled={busy || !assistantReady} onClick={develop}>
-            <Sparkles size={14} /> {note.trim() ? 'Revise' : designed ? 'Think again' : 'Develop the sound'}
+          <Button variant={designed ? 'secondary' : 'primary'} disabled={busy || !assistantReady || (designed && mode === 'scenes' && !scenes.length) || (designed && mode !== 'anew' && !note.trim())} onClick={develop}>
+            <Sparkles size={14} /> {!designed ? 'Develop the sound' : mode === 'anew' ? 'Design anew' : mode === 'add' ? 'Add' : 'Revise'}
           </Button>
           {part.soundscape_previous && <Button variant="ghost" disabled={busy} onClick={() => edit({ restore: true })} title="The design before the last idea or note"><Undo2 size={14} /> Previous design</Button>}
         </div>
+        {designed && assistantReady && (
+          <div className="cr-sound-mode">
+            <div className="segmented" role="radiogroup" aria-label="What happens to the current design">
+              {([['revise', 'Keep, change what the note says', 'Everything the note is not about stays exactly as it is; something goes only when the note says so.'],
+                ['add', 'Only add', 'The design stays as it is; the director only adds what the note asks for.'],
+                ['scenes', 'Only some scenes', 'The director works on the scenes you choose; the rest stays exactly as it is.'],
+                ['anew', 'Anew', 'A fresh design from the text. The current one stays a click away (Previous design).']] as const).map(([value, label, hint]) => (
+                <button key={value} type="button" role="radio" aria-checked={mode === value} className={mode === value ? 'active' : ''} title={hint} onClick={() => setMode(value)}>{label}</button>
+              ))}
+            </div>
+            {mode === 'scenes' && (
+              <div className="cr-sound-scenes">
+                {part.scenes.map((scene, index) => (
+                  <label key={scene.id} className="cr-check-row">
+                    <input type="checkbox" checked={scenes.includes(scene.id)} onChange={(event) => setScenes(event.target.checked ? [...scenes, scene.id] : scenes.filter((id) => id !== scene.id))} />
+                    {scene.title || `Scene ${index + 1}`}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {!designed && !hasScore && assistantReady && (
           <label className="cr-check-row"><input type="checkbox" checked={withMusic} onChange={(event) => setWithMusic(event.target.checked)} /> Develop a musical idea in the same step</label>
         )}

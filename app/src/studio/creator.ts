@@ -8,7 +8,7 @@
  */
 
 export type WorkKind = 'story' | 'book' | 'podcast' | 'drama' | 'other';
-export type SegmentRole = 'speech' | 'narration' | 'tag' | 'heading' | 'stage';
+export type SegmentRole = 'speech' | 'thought' | 'narration' | 'tag' | 'heading' | 'stage';
 export type SegmentStateName = 'silent' | 'unvoiced' | 'missing' | 'pending' | 'stale' | 'ok';
 
 export type ExpressiveEvent = 'whisper' | 'laugh' | 'cry';
@@ -49,6 +49,8 @@ export interface Direction {
   instruct?: string;
   /** A real whisper, a laugh or crying, performed by the experimental expressive method. */
   event?: ExpressiveEvent | null;
+  /** This line's own accent (an imitation; "" none); absent: the character's. */
+  accent?: string;
 }
 
 /** What the user said after listening to a take. */
@@ -97,6 +99,10 @@ export interface Segment {
   direction?: Direction;
   locked?: string[];
   silent?: boolean;
+  /** Heard although the work's rule skips attributions (an exception the author or the director made). */
+  speak?: boolean;
+  /** Who voices this thought, when the passage decides it (else the work's `settings.thoughts`). */
+  thought_voice?: ThoughtVoice;
   gap_ms?: number | null;
   /** From this line on the exchange has another tempo than its scene (until the next such mark or the end of the scene). */
   tempo?: Tempo | null;
@@ -125,6 +131,8 @@ export interface CutRecord {
   at: string;
   duration: number;
   segments: number;
+  /** A preview: a stretch of the chapter mixed on its own. */
+  preview?: { from: string; to: string; why?: string; by?: string };
 }
 
 export interface CutWithFiles extends CutRecord {
@@ -164,6 +172,11 @@ export interface PartCounts {
   /** Picks with a listening verdict; those of them that still wait for another take or a new direction. */
   heard?: number;
   follow_up?: number;
+  /** What is not heard and why (ADR-0018): muted by hand, skipped by the work's rule, exceptions to that rule. */
+  muted?: number;
+  tag_rule?: number;
+  exceptions?: number;
+  thoughts?: number;
 }
 
 /** A change the intake made that is not certain, or that removed words (`tools/studio/creator/intake.py`). */
@@ -448,6 +461,14 @@ export interface Character {
   history: Array<{ part: string; part_title?: string; note: string; evidence: string; at?: string }>;
   first_part?: string;
   locked?: string[];
+  /** The accent or dialect the character always speaks with; reminded on every directed take (ADR-0018). */
+  accent?: string;
+  /** In a collection: the story this character belongs to. */
+  story?: string;
+  /** Books: the chapters where they speak and how they develop (from reading the whole book). */
+  chapters?: string[];
+  arc?: Array<{ part: string; note: string }>;
+  relations?: string;
 }
 
 export interface WorkPartEntry {
@@ -458,6 +479,111 @@ export interface WorkPartEntry {
   summary?: string;
   segments?: number;
   duration?: number | null;
+  /** A chapter of a book: the piece of the book it came from, its group (a part of the book), its approval. */
+  entry?: string;
+  group?: string;
+  approved?: { at: string; cut: string };
+}
+
+export type ThoughtVoice = 'character' | 'narrator';
+
+/** How the director iterates an existing sound design: what is kept is decided in code (ADR-0018). */
+export type SoundMode = 'revise' | 'add' | 'scenes' | 'anew';
+
+export type BookRole = 'body' | 'title' | 'toc' | 'dedication' | 'preface' | 'afterword' | 'notes' | 'about' | 'colophon';
+export type ChapterStage = 'imported' | 'prepared' | 'previewed' | 'produced' | 'approved';
+
+/** One piece of an imported book: a chapter, a tale, the contents, the imprint... */
+export interface BookEntry {
+  id: string;
+  title: string;
+  level: number;
+  group: string;
+  role: BookRole;
+  include: boolean;
+  why: string;
+  chars: number;
+  words: number;
+  part: string | null;
+  divider?: boolean;
+}
+
+export interface BookRepair {
+  kind: 'initial';
+  image: string;
+  letter: string;
+  count: number;
+  sure: boolean;
+  examples: string[];
+}
+
+export interface BookRecord {
+  format: string;
+  file: string;
+  filename?: string;
+  imported_at: string;
+  meta: { title?: string; creators?: string[]; translators?: string[]; publisher?: string; identifier?: string; date?: string;
+    rights?: string; source?: string; edition?: string; notes?: string; description?: string; language?: string };
+  form: 'novel' | 'collection';
+  form_why: string;
+  form_by?: string;
+  entries: BookEntry[];
+  items: BookRepair[];
+  reading?: { at: string; people: number; places: Array<{ name: string; parts: string[] }>; motifs: Array<{ name: string; what: string; parts: string[] }>;
+    telling?: string; telling_why?: string; form?: string; form_why?: string };
+}
+
+export interface ChapterState {
+  entry: string;
+  part: string;
+  title: string;
+  group: string;
+  summary: string;
+  minutes: number;
+  stage: ChapterStage;
+  unvoiced: string[];
+  proposed: string[];
+  speakers: number;
+  to_record?: number;
+  recorded?: number;
+  spoken?: number;
+  uncertain?: number;
+  flagged?: number;
+  changed_since_approval?: boolean;
+  running: string[];
+  duration?: number | null;
+  preview?: { segments: string[]; why: string; by: string; cut?: string; duration?: number } | null;
+  words: number;
+}
+
+export interface BookPerson {
+  id: string;
+  name: string;
+  role: string;
+  story?: string | null;
+  first_part?: string;
+  chapters: string[];
+  arc: Array<{ part: string; note: string }>;
+  accent: string;
+  voice?: string | null;
+  status?: string | null;
+  description: string;
+}
+
+export interface StandingRule {
+  id: string;
+  text: string;
+  by: 'author' | 'director';
+  at: string;
+  on: boolean;
+  from_note?: string;
+}
+
+export interface BookView {
+  work: Work;
+  book: BookRecord & { chapters: ChapterState[]; people: BookPerson[]; rules: StandingRule[] };
+  jobs: CreatorJob[];
+  history?: HistoryBrief;
 }
 
 export interface Work {
@@ -473,7 +599,13 @@ export interface Work {
   sounds?: SoundEntry[];
   settings: { speaker_tags?: 'keep' | 'skip'; disclosure?: string; pace?: number; render?: 'safe' | 'fast'; expressive?: 'on' | 'off'; dialogue?: DialogueTiming;
     /** The author's amount of sound; absent: the director's proposal is heard. */
-    sound?: SoundStance };
+    sound?: SoundStance;
+    /** Books (ADR-0018): proposed voices wait for the author's approval, or are used as they are. */
+    cast_review?: 'ask' | 'auto';
+    thoughts?: ThoughtVoice;
+    accent_hold?: 'on' | 'off' };
+  book?: BookRecord;
+  rules?: StandingRule[];
   updated_at: string;
   created_at: string;
 }
@@ -691,7 +823,8 @@ export const creatorApi = {
   scoreIdea: (work: string, part: string, note = '') => call<{ job: CreatorJob }>(`${partPath(work, part)}/score/idea`, 'POST', { note }),
   /** The director develops the sound of the part, or revises it from a note; finds the recordings; mixes again.
    * `music`: a musical idea first, in the same job. */
-  soundIdea: (work: string, part: string, payload: { note?: string; music?: boolean }) => call<{ job: CreatorJob }>(`${partPath(work, part)}/sound/idea`, 'POST', payload),
+  soundIdea: (work: string, part: string, payload: { note?: string; music?: boolean; mode?: SoundMode; scenes?: string[] }) =>
+    call<{ job: CreatorJob }>(`${partPath(work, part)}/sound/idea`, 'POST', payload),
   /** Edit the soundscape: an `event` or `ambience` (+ `patch`), `add_event`, `remove_event`, `add_ambience`,
    * `remove_ambience`, `mix`, `restore` the design before the last idea, or `clear`. */
   updateSoundscape: (work: string, part: string, payload: Record<string, unknown>) =>
@@ -775,6 +908,43 @@ export const creatorApi = {
       `${partPath(work, part)}?${new URLSearchParams({ purge: '1', exports: options.exports, versions: options.versions ? '1' : '0' })}`, 'DELETE'),
   deleteExport: (work: string, part: string, cut: string, name: string) =>
     call<{ cuts: CutWithFiles[] }>(`${partPath(work, part)}/cuts/${enc(cut)}/files/${enc(name)}`, 'DELETE'),
+
+  // ── books (ADR-0018): import a whole book, read it once, a chapter at a time ──
+  /** A whole book from a file (EPUB, HTML, Markdown, text): structure only - nothing is interpreted, cast or rendered. */
+  importBook: async (file: File, options: { title?: string; form?: 'novel' | 'collection'; language?: string } = {}) => {
+    const query = new URLSearchParams({ name: file.name, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v)) as Record<string, string> });
+    let response: Response;
+    try {
+      response = await fetch(`${BASE}/books?${query}`, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+    } catch {
+      throw new CreatorError('Studio is not reachable. Start it with tools/studio/app.py.', 'unreachable', 0);
+    }
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new CreatorError(String(payload.detail || `Import failed (${response.status})`), String(payload.code || 'error'), response.status);
+    return payload as BookView & { work_id: string };
+  },
+  book: (work: string) => call<BookView>(`${workPath(work)}/book`),
+  updateBook: (work: string, patch: { form?: 'novel' | 'collection'; meta?: Record<string, unknown>; settings?: Record<string, string> }) =>
+    call<BookView>(`${workPath(work)}/book`, 'PATCH', patch),
+  /** Read the whole book once (a job): the people with their development per chapter, places, motifs, the telling. */
+  readBook: (work: string, payload: { parts?: string[] } = {}) => call<{ job: CreatorJob }>(`${workPath(work)}/book/read`, 'POST', payload),
+  /** One piece of the book: `include`, `role`, `title`, `merge_next`. */
+  updateEntry: (work: string, entry: string, patch: { include?: boolean; role?: BookRole; title?: string; merge_next?: boolean }) =>
+    call<BookView>(`${workPath(work)}/book/entries/${enc(entry)}`, 'PATCH', patch),
+  fixInitials: (work: string, initials: Record<string, string>) => call<BookView & { changed: string[] }>(`${workPath(work)}/book/initials`, 'POST', { initials }),
+  /** Confirm the proposed voices of one chapter's people (or of the whole work). */
+  approveCast: (work: string, part?: string) => call<{ work: Work; confirmed: string[] }>(`${workPath(work)}/cast/approve`, 'POST', part ? { part } : {}),
+  /** Prepare a chapter (a job): interpret in the knowledge of the book, cast its people, optionally its sound and a preview. */
+  prepare: (work: string, part: string, payload: { note?: string; preview?: boolean; sound?: boolean; auto?: boolean } = {}) =>
+    call<{ job: CreatorJob }>(`${partPath(work, part)}/prepare`, 'POST', payload),
+  /** Record and mix about a minute of the chapter (`segments`: your own choice of passages). */
+  preview: (work: string, part: string, segments?: string[]) => call<{ job: CreatorJob }>(`${partPath(work, part)}/preview`, 'POST', segments ? { segments } : {}),
+  approvePart: (work: string, part: string, approved = true) => call<{ part: Part }>(`${partPath(work, part)}/approve`, 'POST', { approved }),
+  addRule: (work: string, text: string) => call<{ work: Work; rule: StandingRule }>(`${workPath(work)}/rules`, 'POST', { text }),
+  updateRule: (work: string, rule: string, patch: { text?: string; on?: boolean }) => call<{ work: Work }>(`${workPath(work)}/rules/${enc(rule)}`, 'PATCH', patch),
+  deleteRule: (work: string, rule: string) => call<{ work: Work }>(`${workPath(work)}/rules/${enc(rule)}`, 'DELETE'),
+  /** Bring chapters interpreted before a rule existed up to date (a job; nothing is recorded). */
+  applyRules: (work: string, parts?: string[]) => call<{ job: CreatorJob }>(`${workPath(work)}/rules/apply`, 'POST', parts ? { parts } : {}),
 };
 
 // ── history types and helpers ────────────────────────────────────────────
@@ -1134,3 +1304,42 @@ export function soundByScene(part: Pick<Part, 'scenes' | 'segments' | 'score'>, 
 
 export const KIND_LABELS: Record<WorkKind, string> = { story: 'Story', book: 'Book', podcast: 'Podcast', drama: 'Audio play', other: 'Text' };
 export const partNoun = (kind: WorkKind): string => (kind === 'podcast' || kind === 'drama' ? 'episode' : kind === 'book' ? 'chapter' : 'part');
+
+
+// ── books (ADR-0018) ─────────────────────────────────────────────────────
+
+export const BOOK_ROLE_LABELS: Record<BookRole, string> = {
+  body: 'Story', title: 'Title page', toc: 'Contents', dedication: 'Dedication', preface: 'Preface', afterword: 'Afterword or appendix',
+  notes: 'Notes, glossary, index', about: 'About the author', colophon: 'Imprint, licence',
+};
+
+export const CHAPTER_STAGE_LABELS: Record<ChapterStage, string> = {
+  imported: 'not prepared', prepared: 'prepared', previewed: 'preview ready', produced: 'produced', approved: 'approved',
+};
+
+export interface BookStep {
+  kind: 'read' | 'prepare' | 'review' | 'approve' | 'choose' | 'done';
+  chapter?: ChapterState;
+  noun: 'chapter' | 'tale';
+}
+
+/** The one next step of a book: read it (a novel, once), prepare the first chapter not approved, listen to its
+ * voices and preview, produce it, approve it - then the next. A collection has no order: the tale in work comes
+ * first, otherwise the author chooses one. */
+export function nextBookStep(view: BookView): BookStep {
+  const book = view.book;
+  const noun = book.form === 'collection' ? 'tale' : 'chapter';
+  const working = book.chapters.find((chapter) => chapter.stage === 'prepared' || chapter.stage === 'previewed');
+  const produced = book.chapters.find((chapter) => chapter.stage === 'produced');
+  if (book.form === 'collection') {
+    if (working) return { kind: 'review', chapter: working, noun };
+    if (produced) return { kind: 'approve', chapter: produced, noun };
+    return book.chapters.length && book.chapters.every((chapter) => chapter.stage === 'approved') ? { kind: 'done', noun } : { kind: 'choose', noun };
+  }
+  const chapter = book.chapters.find((item) => item.stage !== 'approved');
+  if (!chapter) return { kind: 'done', noun };
+  if (!book.reading && book.chapters.every((item) => item.stage === 'imported')) return { kind: 'read', chapter, noun };
+  if (chapter.stage === 'imported') return { kind: 'prepare', chapter, noun };
+  if (chapter.stage === 'produced') return { kind: 'approve', chapter, noun };
+  return { kind: 'review', chapter, noun };
+}

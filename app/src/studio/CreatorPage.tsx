@@ -14,6 +14,7 @@ import {
   FileAudio,
   FolderOpen,
   History,
+  Library,
   Lightbulb,
   MapPin,
   LoaderCircle,
@@ -123,11 +124,12 @@ import type {
   Work,
   WorkKind,
 } from './creator';
+import { BookTab } from './CreatorBook';
 import { SoundTab } from './CreatorSound';
 import { InlineText } from './creatorWidgets';
 import './creator.css';
 
-type Tab = 'script' | 'cast' | 'music' | 'export';
+type Tab = 'book' | 'script' | 'cast' | 'music' | 'export';
 interface Route { work: string | null; part: string | null; tab: Tab }
 
 const LAST_KEY = 'voicebox-studio-creator-last';
@@ -138,7 +140,7 @@ const LANGUAGES: Array<[string, string]> = [['', 'Detect'], ['en', 'English'], [
 function readRoute(): Route {
   const query = new URLSearchParams(window.location.hash.split('?')[1] || '');
   const tab = query.get('tab');
-  return { work: query.get('work'), part: query.get('part'), tab: tab === 'cast' || tab === 'export' || tab === 'music' ? tab : 'script' };
+  return { work: query.get('work'), part: query.get('part'), tab: tab === 'cast' || tab === 'export' || tab === 'music' || tab === 'book' ? tab : 'script' };
 }
 
 function writeRoute(route: Route): void {
@@ -206,7 +208,7 @@ export function CreatorPage({ notify }: { notify: (message: string) => void }) {
     );
   }
   if (!ready) return <div className="cr-loading"><LoaderCircle className="spin" size={18} /> Opening the Creator…</div>;
-  if (!route.work) return <Home notify={notify} open={(work, part) => go({ work, part, tab: 'script' })} />;
+  if (!route.work) return <Home notify={notify} open={(work, part, tab) => go({ work, part, tab: tab ?? 'script' })} />;
   return <WorkView key={route.work} route={route} go={go} notify={notify} />;
 }
 
@@ -317,13 +319,30 @@ function loadDraft(): Draft {
   }
 }
 
-function Composer({ works, fixedWork, notify, onStarted, assistantReady }: {
+function Composer({ works, fixedWork, notify, onStarted, assistantReady, onBook }: {
   works: Overview['works'];
   fixedWork?: Work;
   notify: (message: string) => void;
   onStarted: (work: string, part: string) => void;
   assistantReady: boolean;
+  onBook?: (work: string) => void;
 }) {
+  const [importing, setImporting] = useState(false);
+  const bookFile = useRef<HTMLInputElement | null>(null);
+  const importBook = async (file: File) => {
+    setImporting(true);
+    try {
+      const result = await creatorApi.importBook(file);
+      const chapters = result.book.chapters.length;
+      notify(`“${result.work.title}”: ${chapters} ${result.book.form === 'collection' ? 'tale' : 'chapter'}${chapters === 1 ? '' : 's'} recognised. Nothing is recorded yet.`);
+      onBook?.(result.work_id);
+    } catch (error) {
+      notify((error as Error).message);
+    } finally {
+      setImporting(false);
+      if (bookFile.current) bookFile.current.value = '';
+    }
+  };
   const [draft, setDraftState] = useState<Draft>(() => (fixedWork ? EMPTY_DRAFT : loadDraft()));
   const [busy, setBusy] = useState(false);
   const setDraft = (patch: Partial<Draft>) => setDraftState((current) => {
@@ -370,6 +389,14 @@ function Composer({ works, fixedWork, notify, onStarted, assistantReady }: {
             <Icon size={18} /><strong>{title}</strong><span>{what}</span>
           </button>
         ))}
+        {!fixedWork && onBook && (
+          <button type="button" className="cr-entry book" disabled={importing} onClick={() => bookFile.current?.click()}>
+            {importing ? <LoaderCircle className="spin" size={18} /> : <Library size={18} />}<strong>I have a book</strong>
+            <span>An EPUB (or HTML, Markdown, text). Chapters and front matter are recognised; you see how it was understood before anything is recorded.</span>
+          </button>
+        )}
+        <input ref={bookFile} type="file" hidden accept=".epub,.html,.htm,.xhtml,.md,.markdown,.txt,application/epub+zip"
+          onChange={(event) => { const file = event.target.files?.[0]; if (file) void importBook(file); }} />
       </div>
       <textarea
         className="cr-input"
@@ -443,7 +470,7 @@ function Composer({ works, fixedWork, notify, onStarted, assistantReady }: {
   );
 }
 
-function Home({ notify, open }: { notify: (message: string) => void; open: (work: string, part: string | null) => void }) {
+function Home({ notify, open }: { notify: (message: string) => void; open: (work: string, part: string | null, tab?: Tab) => void }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [assistantReady, setAssistantReady] = useState(true);
   const load = useCallback(() => creatorApi.overview().then(setOverview).catch((error: Error) => notify(error.message)), [notify]);
@@ -460,14 +487,14 @@ function Home({ notify, open }: { notify: (message: string) => void; open: (work
         action={<AssistantChip notify={notify} onChange={setAssistantReady} />}
       />
       <div className="cr-home-grid">
-        <Composer works={overview?.works ?? []} notify={notify} onStarted={open} assistantReady={assistantReady} />
+        <Composer works={overview?.works ?? []} notify={notify} onStarted={open} assistantReady={assistantReady} onBook={(work) => open(work, null, 'book')} />
         <section className="cr-works">
           <div className="cr-works-head"><h2>Your works</h2>{overview && <span>{overview.works.length}</span>}</div>
           {overview && overview.works.length === 0 && <p className="cr-empty">Nothing here yet. Your first production becomes a work you can come back to: add chapters or episodes, keep the cast, change any line.</p>}
           {overview?.works.map((work) => {
             const duration = work.parts.reduce((sum, part) => sum + (part.duration || 0), 0);
             return (
-              <button key={work.id} type="button" className={`cr-work-card ${last?.work === work.id ? 'recent' : ''}`} onClick={() => open(work.id, last?.work === work.id ? last.part : null)}>
+              <button key={work.id} type="button" className={`cr-work-card ${last?.work === work.id ? 'recent' : ''}`} onClick={() => (last?.work === work.id ? open(work.id, last.part, last.tab) : open(work.id, null, work.kind === 'book' && work.parts.length > 1 ? 'book' : 'script'))}>
                 <div className="cr-work-top"><strong>{work.title}</strong><Pill>{KIND_LABELS[work.kind] ?? 'Text'}</Pill></div>
                 <span className="cr-work-meta">
                   {work.parts.length} {partNoun(work.kind)}{work.parts.length === 1 ? '' : 's'}
@@ -642,7 +669,8 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
           <InlineText value={work.title} className="cr-title-input" onSave={(title) => void act(() => creatorApi.updateWork(workId, { title }))} />
         </div>
         <div className="segmented cr-tabs" role="tablist">
-          {([['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['music', 'Sound', AudioLines], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
+          {([...(work.book ? [['book', work.book.form === 'collection' ? 'Collection' : 'Book', Library] as const] : []),
+            ['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['music', 'Sound', AudioLines], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={route.tab === id} className={route.tab === id ? 'active' : ''} onClick={() => go({ tab: id })}>
               <Icon size={14} /> {label}
               {id === 'cast' && (uncast + proposed > 0) && <em>{uncast + proposed}</em>}
@@ -673,20 +701,30 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
         <aside className="cr-parts">
           <span className="eyebrow">{noun}s</span>
           {work.parts.map((entry, index) => (
-            <button key={entry.id} type="button" className={`cr-part ${entry.id === partId ? 'active' : ''}`} onClick={() => go({ part: entry.id })}>
-              <i className={`cr-dot ${entry.status}`} />
-              <span><strong>{entry.title || `${noun} ${index + 1}`}</strong><small>{entry.duration ? formatClock(entry.duration) : entry.status === 'draft' ? 'draft' : 'not produced'}</small></span>
-            </button>
+            <div key={entry.id}>
+              {entry.group && entry.group !== work.parts[index - 1]?.group && <span className="cr-part-group">{entry.group}</span>}
+              <button type="button" className={`cr-part ${entry.id === partId && route.tab !== 'book' ? 'active' : ''}`}
+                onClick={() => go({ part: entry.id, ...(route.tab === 'book' ? { tab: 'script' as Tab } : {}) })}>
+                <i className={`cr-dot ${entry.approved ? 'approved' : entry.status}`} />
+                <span><strong>{entry.title || `${noun} ${index + 1}`}</strong>
+                  <small>{entry.approved ? 'approved' : entry.status === 'previewed' ? 'preview ready' : entry.duration && entry.status === 'produced' ? formatClock(entry.duration)
+                    : entry.status === 'draft' ? (work.book ? 'not prepared' : 'draft') : 'not produced'}</small></span>
+              </button>
+            </div>
           ))}
-          <button type="button" className="cr-part add" onClick={() => setAdding(true)}><Plus size={15} /> Add {noun === 'episode' ? 'an' : 'a'} {noun}</button>
+          {!work.book && <button type="button" className="cr-part add" onClick={() => setAdding(true)}><Plus size={15} /> Add {noun === 'episode' ? 'an' : 'a'} {noun}</button>}
         </aside>
 
         <div className="cr-main">
           {partJobs.map((job) => <JobBanner key={job.id} job={job} onStop={() => void creatorApi.cancelJob(job.id).then((result) => track(result.job))} />)}
+          {route.tab === 'book' && work.book && (
+            <BookTab work={work} act={act} notify={notify} busy={editing.length > 0} assistantReady={assistantReady} jobs={Object.values(jobs)}
+              open={(target, tab) => go({ part: target, tab: tab ?? 'script' })} />
+          )}
           {route.tab === 'script' && (part
             ? <ScriptTab work={work} part={part} colours={colours} act={act} notify={notify} busy={partJobs.length > 0} plan={plan} setPlan={setPlan} go={go} assistantReady={assistantReady} />
             : <p className="cr-empty">{work.parts.length ? 'Opening…' : `This work has no ${noun}s yet.`}</p>)}
-          {route.tab === 'cast' && <CastTab work={work} colours={colours} act={act} notify={notify} busy={editing.length > 0} assistantReady={assistantReady} />}
+          {route.tab === 'cast' && <CastTab work={work} colours={colours} act={act} notify={notify} busy={editing.length > 0} assistantReady={assistantReady} partId={partId} />}
           {route.tab === 'music' && (part
             ? <SoundTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady}
               music={<MusicTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady} go={go} />} />
@@ -737,7 +775,7 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [filter, setFilter] = useState<'all' | 'check'>('all');
+  const [filter, setFilter] = useState<'all' | 'check' | 'silent'>('all');
   const [cue, setCue] = useState<CueSheet | null>(null);
   const [nowPlaying, setNowPlaying] = useState<string | null>(null);
   const [editingText, setEditingText] = useState(false);
@@ -760,7 +798,10 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
     (segment.role === 'speech' && segment.state.state !== 'silent' && (segment.speaker == null || ((segment.confidence ?? 1) < 0.7 && !(segment.locked || []).includes('speaker'))))
     || (segment.state.state === 'ok' && (segment.state.level === 'warn' || segment.state.level === 'fail'))
     || !!segment.previous_pick || segment.state.state === 'unvoiced' || segment.state.state === 'stale';
-  const visible = filter === 'check' ? part.segments.filter(needsCheck) : part.segments;
+  // what is not heard, and why: muted by hand or skipped by the work's rule (ADR-0018) - stage directions are not text to hear
+  const notHeard = (segment: Segment) => segment.state.why === 'muted' || segment.state.why === 'tag-rule' || (segment.role === 'tag' && !!segment.speak && work.settings.speaker_tags === 'skip');
+  const visible = filter === 'check' ? part.segments.filter(needsCheck) : filter === 'silent' ? part.segments.filter(notHeard) : part.segments;
+  const silentCount = part.segments.filter((segment) => segment.state.why === 'muted' || segment.state.why === 'tag-rule').length;
   const progress = partProgress(part.counts);
   const order = part.segments.map((segment) => segment.id);
 
@@ -834,8 +875,9 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
           <div className={`cr-master ${part.cut_current && part.complete ? '' : 'outdated'}`}>
             <audio ref={master} controls preload="metadata" src={cutFileUrl(work.id, part.id, lastCut.id, 'master.wav')} onTimeUpdate={onTime} onPause={onTime} onEnded={() => setNowPlaying(null)} />
             <span>
-              {formatClock(lastCut.duration)} · mix {lastCut.id.replace('c', '#')}
-              {!(part.cut_current && part.complete) && <em> · does not include your latest changes yet</em>}
+              {formatClock(lastCut.duration)} · {lastCut.preview ? <strong>Preview</strong> : <>mix {lastCut.id.replace('c', '#')}</>}
+              {lastCut.preview ? <em> · {lastCut.preview.why || 'a stretch of the chapter'}</em>
+                : !(part.cut_current && part.complete) && <em> · does not include your latest changes yet</em>}
             </span>
             <Button variant="ghost" onClick={() => go({ tab: 'export' })}><Download size={14} /> Export</Button>
           </div>
@@ -855,6 +897,10 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
               <button type="button" className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>Everything</button>
               <button type="button" className={filter === 'check' ? 'active' : ''} onClick={() => setFilter('check')}>
                 To check {part.segments.filter(needsCheck).length > 0 && <em>{part.segments.filter(needsCheck).length}</em>}
+              </button>
+              <button type="button" className={filter === 'silent' ? 'active' : ''} onClick={() => setFilter('silent')}
+                title="Passages that are in the text but not in the audio: muted by hand, or attributions the work's rule skips - and the exceptions you made.">
+                Not heard {silentCount > 0 && <em>{silentCount}</em>}
               </button>
             </div>
             {part.counts.uncertain > 0 && <span className="cr-flag warn"><AlertTriangle size={13} /> {part.counts.uncertain} speaker{part.counts.uncertain === 1 ? '' : 's'} unsure</span>}
@@ -922,11 +968,22 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                   gap={!!previous && previous.paragraph !== segment.paragraph}
                   onSelect={(event) => select(segment.id, event)}
                   onPlay={() => { const take = pickedTake(segment); if (take) { master.current?.pause(); player.toggle(segment.id, takeUrl(work.id, take.id)); } }}
+                  onSpeak={busy ? undefined : (speak) => void act(() => creatorApi.updateSegments(work.id, part.id, [segment.id], { speak, ...(speak ? { silent: false } : {}) }))}
                 />
               </div>
             );
           })}
           {filter === 'check' && visible.length === 0 && <p className="cr-empty">Nothing needs your attention.</p>}
+          {filter === 'silent' && (
+            <p className="cr-silent-note">
+              {visible.length === 0 ? 'Every passage of the text is heard.' : <>
+                {(part.counts.tag_rule ?? 0) > 0 && <>{part.counts.tag_rule} attribution{part.counts.tag_rule === 1 ? ' is' : 's are'} skipped by this work's rule (<button type="button" className="cr-link" onClick={() => go({ tab: 'cast' })}>Cast &amp; world → Speaker names</button>). </>}
+                {(part.counts.muted ?? 0) > 0 && <>{part.counts.muted} passage{part.counts.muted === 1 ? ' is' : 's are'} muted. </>}
+                {(part.counts.exceptions ?? 0) > 0 && <>{part.counts.exceptions} attribution{part.counts.exceptions === 1 ? ' is' : 's are'} heard as an exception. </>}
+                Select a passage to change it, or tell the director ("read this attribution anyway").
+              </>}
+            </p>
+          )}
         </div>}
 
         {!empty && (
@@ -960,15 +1017,16 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   );
 }
 
-function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap, onSelect, onPlay }: {
+function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap, onSelect, onPlay, onSpeak }: {
   segment: Segment; work: Work; colour?: string; name?: string; selected: boolean; playing: boolean; inMix: boolean; gap: boolean;
-  onSelect: (event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void; onPlay: () => void;
+  onSelect: (event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => void; onPlay: () => void; onSpeak?: (speak: boolean | null) => void;
 }) {
   const state = segment.state.state;
   const direction = segment.direction || {};
   const take = pickedTake(segment);
   const unsure = segment.role === 'speech' && state !== 'silent' && (segment.speaker == null || ((segment.confidence ?? 1) < 0.7 && !(segment.locked || []).includes('speaker')));
-  const skippedTag = segment.role === 'tag' && work.settings.speaker_tags === 'skip';
+  const skippedTag = segment.state.why === 'tag-rule';
+  const exception = segment.role === 'tag' && !!segment.speak && work.settings.speaker_tags === 'skip' && !segment.silent;
   const reasons = take?.screen?.reasons ?? [];
   const classes = ['cr-seg', segment.role, state, selected ? 'selected' : '', inMix ? 'in-mix' : '', gap ? 'gap' : '', skippedTag || segment.silent ? 'muted' : ''].filter(Boolean).join(' ');
   return (
@@ -979,7 +1037,9 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
         {state === 'pending' ? <LoaderCircle className="spin" size={14} /> : playing ? <Pause size={14} /> : take ? <Play size={14} /> : state === 'silent' ? <VolumeX size={13} /> : <i className="cr-seg-dot" />}
       </button>
       <div className="cr-seg-who">
-        {segment.role === 'speech' ? <strong>{name ?? 'Who?'}</strong> : segment.role === 'stage' ? <em>stage</em> : segment.role === 'heading' ? <em>title</em> : <em>{name ?? 'narrator'}</em>}
+        {segment.role === 'speech' ? <strong>{name ?? 'Who?'}</strong>
+          : segment.role === 'thought' ? <strong title={segment.thought_voice === 'narrator' || (!segment.thought_voice && work.settings.thoughts === 'narrator') ? 'A thought, voiced by the narrator' : 'A thought, voiced by the character as an inner voice'}>{name ?? 'Who?'}<small className="cr-thinks">thinks</small></strong>
+            : segment.role === 'stage' ? <em>stage</em> : segment.role === 'heading' ? <em>title</em> : <em>{name ?? 'narrator'}</em>}
       </div>
       <div className="cr-seg-body">
         <p className="cr-seg-text">{segment.text}</p>
@@ -1004,6 +1064,17 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
         )}
       </div>
       <div className="cr-seg-flags">
+        {skippedTag && (
+          <span className="cr-flag skipped" title="An attribution: this work skips them (Cast &amp; world → Speaker names). Not in the audio.">
+            skipped{onSpeak && <button type="button" onClick={(event) => { event.stopPropagation(); onSpeak(true); }} title="Read this attribution anyway">speak</button>}
+          </span>
+        )}
+        {exception && (
+          <span className="cr-flag okay" title="Heard although the work skips attributions: an exception">
+            exception{onSpeak && <button type="button" onClick={(event) => { event.stopPropagation(); onSpeak(null); }} title="Follow the work's rule again">undo</button>}
+          </span>
+        )}
+        {segment.silent && state === 'silent' && <span className="cr-flag skipped" title="Muted: not in the audio">muted</span>}
         {unsure && <span className="cr-flag warn" title={segment.alt_speaker ? `Could also be ${segment.alt_speaker}` : 'The speaker is uncertain'}><AlertTriangle size={12} /> speaker?</span>}
         {state === 'unvoiced' && segment.speaker && <span className="cr-flag warn">no voice</span>}
         {state === 'stale' && <span className="cr-flag stale"><RefreshCw size={12} /> {stateLabel(segment).toLowerCase()}</span>}
@@ -1447,6 +1518,35 @@ function SegmentInspector({ segment, work, part, colours, act, notify, busy, pla
           </select>
         </Field>
       )}
+      {['speech', 'thought', 'narration', 'tag'].includes(segment.role) && (
+        <div className="cr-form-grid two">
+          <Field label="What it is" hint="Speech is said aloud; a thought is thought (voiced by the character as an inner voice, or by the narrator); narration and attributions belong to the narrator.">
+            <select value={segment.role} onChange={(event) => void update({ role: event.target.value, ...(event.target.value === 'thought' || event.target.value === 'speech' ? { speaker: segment.speaker } : {}) })}>
+              <option value="speech">Speech</option>
+              <option value="thought">A thought</option>
+              <option value="narration">Narration</option>
+              <option value="tag">Attribution (“said she”)</option>
+            </select>
+          </Field>
+          {segment.role === 'thought' && (
+            <Field label="Voiced by" hint={`The work's default: ${work.settings.thoughts === 'narrator' ? 'the narrator' : 'the character'}.`}>
+              <select value={segment.thought_voice ?? ''} onChange={(event) => void update({ thought_voice: event.target.value || null })}>
+                <option value="">As the work decides</option>
+                <option value="character">The character, inward</option>
+                <option value="narrator">The narrator</option>
+              </select>
+            </Field>
+          )}
+          {segment.role === 'tag' && work.settings.speaker_tags === 'skip' && (
+            <Field label="Heard" hint="This work skips attributions. An exception reads this one anyway.">
+              <select value={segment.speak ? 'yes' : ''} onChange={(event) => void update({ speak: event.target.value === 'yes' ? true : null, ...(event.target.value === 'yes' ? { silent: false } : {}) })}>
+                <option value="">No - as the rule says</option>
+                <option value="yes">Yes - an exception</option>
+              </select>
+            </Field>
+          )}
+        </div>
+      )}
       {segment.role === 'speech' && (segment.confidence ?? 1) < 0.7 && !(segment.locked || []).includes('speaker') && (
         <Button onClick={() => void update({ confirm_speaker: true })}><Check size={14} /> The speaker is right</Button>
       )}
@@ -1504,6 +1604,18 @@ function SegmentInspector({ segment, work, part, colours, act, notify, busy, pla
             <Field label="Read as" hint="Only how it is spoken (a name, a number, an abbreviation). The text itself does not change.">
               <input value={spoken} placeholder={segment.spoken_text} onChange={(event) => setSpoken(event.target.value)} onBlur={() => { if (spoken !== (segment.spoken || '')) void update({ spoken }); }} />
             </Field>
+            {segment.speaker && (() => {
+              const accent = work.characters.find((item) => item.id === segment.speaker)?.accent;
+              return (
+                <Field label="Accent in this line" hint={accent ? `The character speaks with ${accent}. Write another accent for an imitation, or "none".` : 'Only for an imitation or a deliberate change of accent.'}>
+                  <input key={`accent-${segment.id}`} defaultValue={direction.accent ?? ''} placeholder={accent || 'as the character'}
+                    onBlur={(event) => {
+                      const value = event.target.value.trim();
+                      if (value !== (direction.accent ?? '')) void update({ direction: { accent: value === '' ? null : value.toLowerCase() === 'none' ? '' : value } });
+                    }} />
+                </Field>
+              );
+            })()}
             <Field label="Pause before (ms)" hint="Empty: decided from the text's structure.">
               <input type="number" min={0} max={6000} step={50} value={segment.gap_ms ?? ''} placeholder="automatic"
                 onChange={(event) => void update({ gap_ms: event.target.value === '' ? null : Number(event.target.value) })} />
@@ -1581,8 +1693,8 @@ function TakeItem({ take, segment, workId, player, onUse }: { take: Take; segmen
 
 // ── cast ─────────────────────────────────────────────────────────────────
 
-function CastTab({ work, colours, act, notify, busy, assistantReady }: {
-  work: Work; colours: Record<string, string>; act: Act; notify: (message: string) => void; busy: boolean; assistantReady: boolean;
+function CastTab({ work, colours, act, notify, busy, assistantReady, partId }: {
+  work: Work; colours: Record<string, string>; act: Act; notify: (message: string) => void; busy: boolean; assistantReady: boolean; partId: string | null;
 }) {
   const [voices, setVoices] = useState<SavedVoice[]>([]);
   const [picking, setPicking] = useState<Character | null>(null);
@@ -1593,6 +1705,11 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
   const loadVoices = useCallback(() => creatorApi.voices().then((result) => setVoices(result.voices)).catch(() => setVoices([])), []);
   useEffect(() => { void loadVoices(); }, [loadVoices, work.updated_at]);
   useEffect(() => { creatorApi.earlierVoices(work.id).then((result) => setEarlier(result.voices)).catch(() => setEarlier({})); }, [work.id, work.updated_at]);
+  const collection = work.book?.form === 'collection';
+  const [allTales, setAllTales] = useState(false);
+  // a collection: the cast of the tale that is open (and the storyteller); every tale has a cast of its own
+  const shown = collection && !allTales && partId ? work.characters.filter((character) => !character.story || character.story === partId) : work.characters;
+  const proposedNow = shown.filter((character) => character.voice?.status === 'proposed');
   const open = work.characters.filter((character) => !character.voice?.profile_id);
   const saveBible = (key: string, value: string) => void act(() => creatorApi.updateWork(work.id, { bible: { [key]: value } }));
   const pickingNow = picking ? work.characters.find((character) => character.id === picking.id) ?? null : null;
@@ -1602,6 +1719,13 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
         <div className="cr-section-head">
           <div><h2>Cast</h2><p>Who speaks, who they are, and which voice plays them. Voices stay with their characters across every {partNoun(work.kind)}.</p></div>
           <div className="cr-row-actions">
+            {collection && <label className="cr-check-row"><input type="checkbox" checked={allTales} onChange={(event) => setAllTales(event.target.checked)} /> Every tale</label>}
+            {proposedNow.length > 0 && (
+              <Button disabled={busy} title="The proposed voices become the cast: they are kept for every later chapter, and nothing is designed again for them."
+                onClick={() => void act(() => creatorApi.approveCast(work.id))}>
+                <Check size={15} /> Keep all {proposedNow.length} proposed
+              </Button>
+            )}
             {open.length > 0 && (
               <>
                 <input className="cr-cast-note" value={note} placeholder="casting wish (optional)" onChange={(event) => setNote(event.target.value)} />
@@ -1614,7 +1738,7 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
         </div>
         {!assistantReady && open.length > 0 && <Notice>Without the assistant, new voices are designed from each character's notes. Choose saved voices by hand for more control.</Notice>}
         <div className="cr-cast-grid">
-          {work.characters.map((character) => (
+          {shown.map((character) => (
             <CharacterCard key={character.id} character={character} work={work} colour={colours[character.id]} act={act} busy={busy} player={player} onPick={() => setPicking(character)}
               earlier={earlier[character.id] ?? []} notify={notify} />
           ))}
@@ -1661,6 +1785,18 @@ function CastTab({ work, colours, act, notify, busy, assistantReady }: {
             <select value={work.settings.expressive ?? 'on'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { expressive: event.target.value } }))}>
               <option value="on">Perform them (experimental)</option>
               <option value="off">Off: direct them as ordinary speech</option>
+            </select>
+          </Field>
+          <Field label="Thoughts" hint="Who voices what a character thinks. A single passage can decide otherwise (Script → select it → What it is).">
+            <select value={work.settings.thoughts ?? 'character'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { thoughts: event.target.value } }))}>
+              <option value="character">The character, as an inner voice</option>
+              <option value="narrator">The narrator</option>
+            </select>
+          </Field>
+          <Field label="Accents" hint="A character's accent is said again in every directed take, where the voice would otherwise lose it. Takes without direction carry it from the voice itself.">
+            <select value={work.settings.accent_hold ?? 'on'} onChange={(event) => void act(() => creatorApi.updateWork(work.id, { settings: { accent_hold: event.target.value } }))}>
+              <option value="on">Keep each character's accent</option>
+              <option value="off">Off</option>
             </select>
           </Field>
           <Field label="Timing" hint="Natural: every pause is the silence you hear, and it follows the scene: quick in a quarrel, room after a weighty line, a held moment where one is directed; a line someone interrupts is performed in full flow. Classic is the earlier way (pauses between the edges of the takes). Switching makes a new mix from the same takes; only interrupted lines are recorded again with the next Produce.">
@@ -1745,6 +1881,17 @@ function CharacterCard({ character, work, colour, act, busy, player, onPick, ear
       )}
       <Field label="Who they are"><InlineText multiline value={character.description} placeholder="Temperament, role in the story." onSave={(description) => update({ description })} /></Field>
       <Field label="How they speak"><InlineText multiline value={character.delivery} placeholder="One sentence a director would give." onSave={(delivery) => update({ delivery })} /></Field>
+      <Field label="Accent or dialect" hint="Kept in every directed take (a faithful take keeps the accent of the voice's own recording). Leave empty for none.">
+        <InlineText value={character.accent ?? ''} placeholder="e.g. British English, Received Pronunciation" onSave={(accent) => update({ accent })} />
+      </Field>
+      {(character.arc?.length ?? 0) > 0 && (
+        <details className="cr-details" open>
+          <summary>Across the book</summary>
+          {character.arc!.map((entry) => (
+            <p key={entry.part} className="cr-history"><strong>{work.parts.find((p) => p.id === entry.part)?.title ?? entry.part}.</strong> {entry.note}</p>
+          ))}
+        </details>
+      )}
       <Field label={`Expressive range · ${character.range >= 0.8 ? 'full' : character.range >= 0.6 ? 'restrained' : 'flat'}`} hint="How far this character's voice moves with emotion. A deliberately flat character stays flat even in strong moments.">
         <input type="range" min={0.2} max={1} step={0.1} value={character.range} onChange={(event) => update({ range: Number(event.target.value) })} />
       </Field>

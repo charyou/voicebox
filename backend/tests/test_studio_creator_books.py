@@ -411,3 +411,22 @@ def test_a_form_of_address_keeps_two_people_of_one_family_apart():
     created = doc.add_characters(work, {"id": "p001"}, [{"name": "Mrs. Dursley", "gender": "f"}])
     assert created
     assert work["characters"][-1]["name"] == "Mrs. Dursley"
+
+
+def test_reading_keeps_everyone_the_chapters_have_speaking():
+    digests = {"p001": {"people": [{"name": "Scrooge", "speaks": True}, {"name": "Marley", "speaks": True, "who": "his late partner"},
+                                   {"name": "Bob", "speaks": True}]},
+               "p002": {"people": [{"name": "Scrooge", "speaks": True}, {"name": "Tiny Tim", "speaks": True, "who": "a small boy"}]}}
+    reply = {"people": [{"name": "Ebenezer Scrooge", "aliases": ["Scrooge", "Marley"], "first": "p001", "chapters": ["p001"], "accent": "Native standard German"},
+                        {"name": "Bob Cratchit", "aliases": ["Bob"], "chapters": ["p001"]}]}
+    result = bw.normalise_together(reply, ["p001", "p002"], digests)
+    people = {p["name"]: p for p in result["people"]}
+    assert people["Ebenezer Scrooge"]["aliases"] == ["Scrooge"]  # "answers to both names" does not make Marley an alias
+    assert people["Ebenezer Scrooge"]["chapters"] == ["p001", "p002"]
+    assert people["Ebenezer Scrooge"]["accent"] == ""  # a standard accent is no accent to remind a voice of
+    assert people["Marley"]["from_notes"] and people["Tiny Tim"]["first"] == "p002"
+    work = {"characters": [], "bible": {}}
+    bw.apply_reading(work, result, digests)
+    assert {c["name"] for c in work["characters"]} == {"Ebenezer Scrooge", "Bob Cratchit", "Marley", "Tiny Tim"}
+    bw.apply_reading(work, result, digests)  # reading again replaces what a reading alone made: no duplicates
+    assert len(work["characters"]) == 4

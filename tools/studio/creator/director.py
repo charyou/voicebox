@@ -333,7 +333,7 @@ def normalise_understanding(reply: dict, work: dict, source: str) -> dict:
             "name": name, "aliases": [_clip(a, 60) for a in (raw.get("aliases") or []) if _clip(a, 60)][:6], "role": role,
             "gender": raw.get("gender") if raw.get("gender") in {"f", "m", "n"} else "", "age": _clip(raw.get("age"), 30),
             "description": _clip(raw.get("description"), 400), "delivery": _clip(raw.get("delivery"), 240),
-            "voice_brief": _clip(raw.get("voice_brief"), 900), "range": span, "accent": _clip(raw.get("accent"), 80),
+            "voice_brief": _clip(raw.get("voice_brief"), 900), "range": span, "accent": real_accent(raw.get("accent")),
             "evidence": evidence if _quote_occurs(evidence, source) else "",
         })
     for raw in reply.get("updates") or []:
@@ -547,6 +547,21 @@ def _name_tokens(value: str) -> tuple[tuple[str, ...], str]:
     words = [t for t in st.slug(value, "").split("-") if t and t not in _ARTICLES]
     address = next((_ADDRESS[t] for t in words if t in _ADDRESS), "")
     return tuple(t for t in words if t not in _ADDRESS), address
+
+
+_NO_ACCENT = re.compile(
+    r"^(?:none|-|n/?a|neutral|standard|unmarked|plain|hochdeutsch|standarddeutsch"
+    r"|(?:native )?(?:standard|neutral|unmarked|general|plain|clear) (?:german|english|deutsch|accent)(?: accent| pronunciation)?"
+    r"|native (?:german|english|deutsch)(?: speaker)?)\.?$", re.IGNORECASE)
+
+
+def real_accent(value: Any) -> str:
+    """An accent worth reminding a voice of, or "": "Native standard German" or "no strong regional markers" is the
+    absence of an accent (an assistant fills the field anyway), not one to keep."""
+    text = _clip(value, 80)
+    if not text or _NO_ACCENT.match(text) or re.search(r"no (?:strong |particular |notable |regional )*(?:accent|regional markers|dialect)", text, re.IGNORECASE):
+        return ""
+    return text
 
 
 def match_character(characters: list[dict], name: str) -> dict | None:
@@ -908,7 +923,7 @@ def normalise_revision(reply: dict, work: dict, part: dict) -> dict:
         new_characters.append({"name": name, "role": "character", "gender": raw.get("gender") if raw.get("gender") in {"f", "m", "n"} else "",
                                "age": _clip(raw.get("age"), 30), "description": _clip(raw.get("description"), 400),
                                "delivery": _clip(raw.get("delivery"), 240), "voice_brief": _clip(raw.get("voice_brief"), 900),
-                               "accent": _clip(raw.get("accent"), 80)})
+                               "accent": real_accent(raw.get("accent"))})
     changes = []
     for raw in reply.get("changes") or []:
         if not isinstance(raw, dict) or raw.get("id") not in by_id:

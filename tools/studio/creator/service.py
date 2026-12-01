@@ -890,6 +890,11 @@ class Creator(BookOps):
                             current[key] = patch["direction"][key].strip()[: director.INSTRUCT_MAX if key == "instruct" else 40]
                     if "intensity" in patch["direction"]:
                         current["intensity"] = min(5, max(1, int(patch["direction"]["intensity"])))
+                    if "accent" in patch["direction"]:  # a line's own accent: "" none, text another one, None the character's
+                        if patch["direction"]["accent"] is None:
+                            current.pop("accent", None)
+                        else:
+                            current["accent"] = str(patch["direction"]["accent"]).strip()[:80]
                     if "event" in patch["direction"]:
                         if patch["direction"]["event"] in director.EVENTS:
                             current["event"] = patch["direction"]["event"]

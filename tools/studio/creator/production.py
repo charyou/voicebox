@@ -373,8 +373,10 @@ class Flows:
         if speaking:
             speakers = {(doc.voice_owner(work, s) or {}).get("id") for s in part.get("segments", []) if st.is_spoken(s, work)}
             return [c["id"] for c in visible if c["id"] in speakers and not (c.get("voice") or {}).get("profile_id")]
+        # before the lines are directed only the narrator and the people who carry the book (several chapters, an arc):
+        # a minor part the reading thought might speak is cast once the lines show that it does
         return [c["id"] for c in visible if not (c.get("voice") or {}).get("profile_id")
-                and (c.get("role") == "narrator" or part_id in (c.get("chapters") or []) or c.get("first_part") == part_id)]
+                and (c.get("role") == "narrator" or (part_id in (c.get("chapters") or []) and (len(c.get("chapters") or []) >= 2 or c.get("arc"))))]
 
     def cast(self, job: Job, work_id: str, character_ids: list[str] | None = None, note: str = "", design_only: bool = False,
              part_id: str | None = None) -> None:

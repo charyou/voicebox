@@ -324,9 +324,10 @@ class BookOps:
         job.progress(message="Bringing the chapters together: the people, their development, places and motifs")
         pairs = [(self.store.part(work_id, p), digests[p]) for p in order if p in digests]
         reply = self.assistant.json("read", bw.BRING_TOGETHER_INSTRUCTIONS, bw.together_prompt(self.store.work(work_id), pairs), ("people",))
-        result = bw.normalise_together(reply, [p for p in order if p in digests])
+        result = bw.normalise_together(reply, [p for p in order if p in digests], digests)
         counts: dict = {}
-        self.store.update_work(work_id, lambda w: counts.update(bw.apply_reading(w, result, digests)) or None)
+        speaking = {s.get("speaker") for p in order for s in self.store.part(work_id, p).get("segments", []) if s.get("speaker")}
+        self.store.update_work(work_id, lambda w: counts.update(bw.apply_reading(w, result, digests, speaking)) or None)
         job.progress(done=done["n"] + 1)
         self.store.log(work_id, "book.read", {"chapters": len(pairs), "people": len(result["people"]), "added": len(counts.get("added", []))}, by="assistant")
         names = [c.get("name") for c in self.store.work(work_id)["characters"] if c["id"] in counts.get("added", [])]

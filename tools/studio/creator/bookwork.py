@@ -36,8 +36,9 @@ Return a JSON object:
              "evidence": "an exact short quote from this chapter that shows them"}],
  "places": ["the places where the chapter plays, a few words each"],
  "motifs": ["recurring sounds, songs, objects or phrases worth carrying through the book (a bell, a song, a catchphrase)"]}
-List every person who speaks, also minor ones (a boy in the street who answers once). Two people with the same family name are two
-entries (Mr. and Mrs. Cratchit). A narrator who tells the story is not a person of this list."""
+List every person who speaks, also minor ones (a boy in the street who answers once), and ghosts, animals or things that talk. Two
+people with the same family name are two entries (Mr. and Mrs. Cratchit). An alias is only a name used for THIS person; when the text
+says someone answers to another person's name, that name is not an alias. A narrator who tells the story is not a person of this list."""
 
 BRING_TOGETHER_INSTRUCTIONS = """You prepare the audiobook production of a whole book. Each chapter was read separately; here are the notes.
 Bring them together into what the production keeps for the whole book: who the people are and how each of them develops from chapter
@@ -54,7 +55,11 @@ Rules:
   and how much it moves, timbre and texture, typical pace and energy, personality. A voice that can carry the whole arc (someone who
   turns from bitter to joyful needs a voice that can do both). Describe the voice, not the plot.
 - "telling" and "narration": how the book should be told, from its genre and audience (see the telling modes below).
-- Only people who speak are cast; leave out people who are only mentioned.
+- List EVERY person the notes have speaking, also the minor ones, also ghosts, animals and things that talk. For someone who speaks
+  in only one chapter, keep it short: name, aliases, gender, age, description and chapters (no voice_brief, no arc). Leave out
+  people who are only mentioned.
+- An alias is only a name used for that same person. Two entries of one chapter's notes are two people; never make one the alias of
+  the other (a man who "answers to both names" of a firm does not become his late partner).
 
 Telling modes: calm = """ + director.TELLINGS["calm"] + """ natural = """ + director.TELLINGS["natural"] + """ lively = """ + director.TELLINGS["lively"] + """
 
@@ -107,7 +112,7 @@ def normalise_chapter(reply: dict, text: str) -> dict:
             "name": _clip(raw.get("name"), 80), "aliases": [_clip(a, 60) for a in raw.get("aliases") or [] if _clip(a, 60)][:6],
             "speaks": bool(raw.get("speaks", True)), "gender": raw.get("gender") if raw.get("gender") in {"f", "m", "n"} else "",
             "age": _clip(raw.get("age"), 30), "who": _clip(raw.get("who"), 300), "now": _clip(raw.get("now"), 300),
-            "accent": _clip(raw.get("accent"), 80), "evidence": evidence if director._quote_occurs(evidence, text) else "",
+            "accent": director.real_accent(raw.get("accent")), "evidence": evidence if director._quote_occurs(evidence, text) else "",
         })
     return {"summary": _clip(reply.get("summary"), 900), "mood": _clip(reply.get("mood"), 60), "people": people,
             "places": [_clip(p, 80) for p in reply.get("places") or [] if _clip(p, 80)][:12],
@@ -136,7 +141,72 @@ def together_prompt(work: dict, digests: list[tuple[dict, dict]]) -> str:
     return "\n".join(lines)
 
 
-def normalise_together(reply: dict, chapter_ids: list[str]) -> dict:
+_DESCRIPTIVE = {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einer", "einen", "sein", "seine", "ihr", "ihre", "mein", "meine", "unser", "unsere",
+                "the", "a", "an", "his", "her", "my", "our", "their", "this", "that", "dieser", "diese", "jener", "lieber", "liebe", "dear"}
+
+
+def _as_character(person: dict) -> dict:
+    return {"id": st.slug(person["name"], "x").replace("-", "_"), "name": person["name"], "aliases": person.get("aliases") or [], "gender": person.get("gender", "")}
+
+
+def reconcile(people: list[dict], digests: dict[str, dict], chapter_ids: list[str]) -> list[dict]:
+    """Make the people of the book agree with the notes of its chapters, which are more reliable than one long answer
+    about all of them (a real reading lost Jacob Marley into Scrooge, who "answered to both names", and gave Scrooge
+    one chapter instead of five):
+
+    * an alias goes when a chapter's notes list it as a person of their own beside this one;
+    * the chapters where someone speaks are every chapter whose notes have them speaking, plus what the answer said;
+    * nobody the notes have speaking is lost: a person no entry covers is added from the notes (a minor part)."""
+    order = {c: k for k, c in enumerate(chapter_ids)}
+    for person in people:
+        for chapter, digest in digests.items():
+            names = [q["name"] for q in digest.get("people", [])]
+            if not any(director.match_character([_as_character({**person, "aliases": []})], n) for n in names):
+                continue
+            person["aliases"] = [a for a in person.get("aliases") or [] if not any(
+                st.slug(a, "") == st.slug(n, "") and not director.match_character([_as_character({**person, "aliases": []})], n) for n in names)]
+    # which chapters someone speaks in is read from the notes by their name, or by an alias that is a name: unique to
+    # them and not a description ("the gentleman", "Vater", "der Junge" belong to somebody else in another chapter)
+    alias_owners: dict[str, int] = {}
+    for person in people:
+        for alias in {st.slug(a, "") for a in person.get("aliases") or []}:
+            alias_owners[alias] = alias_owners.get(alias, 0) + 1
+
+    def names_of(person: dict) -> set[str]:
+        own = {st.slug(person["name"], "")}
+        for alias in person.get("aliases") or []:
+            key = st.slug(alias, "")
+            first = alias.strip().split(" ", 1)[0].lower()
+            if key and alias_owners.get(key) == 1 and first not in _DESCRIPTIVE and alias.strip()[:1].isupper() and len(alias.split()) <= 3:
+                own.add(key)
+        return own - {""}
+
+    for person in people:
+        found = set(person.get("chapters") or [])
+        own = names_of(person)
+        by_name = _as_character({**person, "aliases": []})
+        for chapter, digest in digests.items():
+            if chapter in order and any(q.get("speaks") and (st.slug(q["name"], "") in own or director.match_character([by_name], q["name"]))
+                                        for q in digest.get("people", [])):
+                found.add(chapter)
+        person["chapters"] = sorted(found, key=order.get)
+        if person["chapters"] and (not person.get("first") or order.get(person["first"], 10**6) > order[person["chapters"][0]]):
+            person["first"] = person["chapters"][0]
+    for chapter in sorted(digests, key=lambda c: order.get(c, 10**6)):
+        for q in digests[chapter].get("people", []):
+            if not q.get("speaks") or chapter not in order:
+                continue
+            key = st.slug(q["name"], "")
+            if any(director.match_character([_as_character(p)], q["name"]) or key in {st.slug(n, "") for n in (p["name"], *(p.get("aliases") or []))}
+                   for p in people):
+                continue  # somebody covers them, if only by a description: a reading never doubles a person
+            people.append({"name": q["name"], "aliases": q.get("aliases") or [], "role": "character", "gender": q.get("gender", ""), "age": q.get("age", ""),
+                           "description": q.get("who", ""), "delivery": "", "voice_brief": "", "range": 1.0, "accent": director.real_accent(q.get("accent")),
+                           "first": chapter, "chapters": [chapter], "arc": [], "relations": "", "from_notes": True})
+    return people
+
+
+def normalise_together(reply: dict, chapter_ids: list[str], digests: dict[str, dict] | None = None) -> dict:
     known = set(chapter_ids)
     people = []
     seen: set[str] = set()
@@ -161,7 +231,7 @@ def normalise_together(reply: dict, chapter_ids: list[str]) -> dict:
             "name": _clip(raw.get("name"), 80), "aliases": [_clip(a, 60) for a in raw.get("aliases") or [] if _clip(a, 60)][:8],
             "role": "character", "gender": raw.get("gender") if raw.get("gender") in {"f", "m", "n"} else "", "age": _clip(raw.get("age"), 30),
             "description": _clip(raw.get("description"), 400), "delivery": _clip(raw.get("delivery"), 240),
-            "voice_brief": _clip(raw.get("voice_brief"), 900), "range": span, "accent": _clip(raw.get("accent"), 80),
+            "voice_brief": _clip(raw.get("voice_brief"), 900), "range": span, "accent": director.real_accent(raw.get("accent")),
             "first": first, "chapters": sorted(set(chapters), key=chapter_ids.index), "arc": sorted(arc, key=lambda a: chapter_ids.index(a["part"])),
             "relations": _clip(raw.get("relations"), 300),
         })
@@ -173,20 +243,24 @@ def normalise_together(reply: dict, chapter_ids: list[str]) -> dict:
         "form": reply.get("form") if reply.get("form") in {"novel", "collection"} else "", "form_why": _clip(reply.get("form_why"), 240),
         "premise": _clip(reply.get("premise"), 500), "style": _clip(reply.get("style"), 400), "narration": _clip(reply.get("narration"), 400),
         "telling": reply.get("telling") if reply.get("telling") in director.TELLINGS else "", "telling_why": _clip(reply.get("telling_why"), 240),
-        "people": people, "places": places, "motifs": motifs,
+        "people": reconcile(people, digests, chapter_ids) if digests else people, "places": places, "motifs": motifs,
     }
 
 
-def apply_reading(work: dict, result: dict, digests: dict[str, dict]) -> dict:
+def apply_reading(work: dict, result: dict, digests: dict[str, dict], speaking: set[str] | frozenset = frozenset()) -> dict:
     """Write what reading the book found into the work: the people (new ones with what the reading knows; known ones
     keep everything the author or an interpretation decided and only gain their arc and chapters), the book's memory,
-    the premise. Returns counts."""
+    the premise. Reading again replaces what an earlier reading alone made (a person without a voice, a line or
+    anything the author set); people of one reading are never merged with each other. Returns counts."""
+    work["characters"] = [c for c in work.get("characters", []) if not (
+        c.get("by") == "reading" and not (c.get("voice") or {}).get("profile_id") and not c.get("locked") and c["id"] not in speaking)]
+    before = list(work["characters"])
     added, updated = [], []
     for person in result["people"]:
-        existing = director.match_character(work.get("characters", []), person["name"])
+        existing = director.match_character(before, person["name"])
         if existing is None:
             for alias in person["aliases"]:
-                existing = director.match_character(work.get("characters", []), alias)
+                existing = director.match_character(before, alias)
                 if existing is not None:
                     break
         if existing is None:
