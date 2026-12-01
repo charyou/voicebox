@@ -23,7 +23,7 @@ nothing pushed).
 | Staging apart from understanding: the reading proposes 2–3 stagings (experience, narrator persona, telling, sound, gains/risks); recommended one used until the author chooses or writes an intention; in every prompt, telling and narrator casting | `bookwork.normalise_visions`, `work.vision`, *Book* tab → *Staging* | implemented · tested · run (three distinct stagings for *Weihnachtslied*; not listened) |
 | Waiting asks once per batch (a 264-take round had exhausted the local ports: Windows Tcpip 4227); 3 min grace for a slow server | `voicebox.wait` | implemented · tested · cause found in the system log |
 | A reading never gives a cast character an accent; a standard in any words is no accent | `bookwork.apply_reading`, `director.real_accent` | implemented · tested (a second reading had marked 93 takes stale; caught, cleared, nothing re-rendered) |
-| Dickens chapter 1 produced | see *Working context* | PRODUCTION_RESULT |
+| Dickens chapter 1 produced; chapter 2 prepared | scratch store, through the *Book* tab | chapter 1: **43:35 from 363 takes**, 45 marked for the ears, the preview mix replaced by the chapter mix, stage *produced*, **not approved** (left to the owner); about 60 minutes of rendering in two runs (the first broke at 201/315 on port exhaustion, fixed, resumed without re-rendering anything). Chapter 2: 319 passages, voices only for its newcomers, preview 1:37, stage *preview ready* |
 
 **What the owner can do now:** restart Studio (`start-studio.bat`; companion and UI changed). Then either import a
 book (*Creator* → *I have a book*) or open the scratch copies (below). On *Weihnachtslied*: *Book* tab → hear the
@@ -85,9 +85,12 @@ server code changed), listening, a real sound design iteration, a voice request 
 - The history captures every part per step: book edits in a 194-tale collection take about a second.
 - The owner's running Studio would serve the new UI against old Python until restarted.
 
-**Exact next action:** the owner restarts Studio, opens *Weihnachtslied* in the scratch store (or imports the EPUB
-in his own store) and listens to the chapter 1 preview and cast; then *Prepare* chapter 2 and check that only its
-newcomers (Geist der vergangenen Weihnacht, Fanny, Fezziwig, Belle, …) get new voices.
+**Exact next action:** the owner opens the scratch store (the dev Studio of this session may still run at
+http://127.0.0.1:7864/studio.html; otherwise start Studio with `VOICEBOX_STUDIO_CREATOR_DIR=<repo>\data\studio-creator-books`
+on another port, or import the EPUB into his own store after a restart) and listens: *Weihnachtslied* → *Book* →
+chapter 1 (43:35; start with the 45 marked takes via *Listen*), the cast, and the *Staging* section (does *Am Kamin,
+mit kaltem Zug* match his idea? one click chooses another or his own words). Then *Approve* chapter 1, hear the
+chapter 2 preview and *Keep these voices*.
 ## Earlier — Session 32 (2026-11-30): natural timing — one montage for narration, conversation and quarrel (default for new works, not listened)
 
 Decision: `docs/adr/0017-creator-natural-timing.md`; evidence: L-2026-11-70; what the
