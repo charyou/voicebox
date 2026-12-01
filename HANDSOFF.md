@@ -4,7 +4,7 @@
 
 **Read this block first.** Decision: `docs/adr/0018-creator-books.md`; findings L-2026-12-71 (books, reading,
 name matching) and L-2026-12-72 (why accents are lost); what the brief asked and where it landed, hypotheses
-checked, defects seen, opportunities: `docs/harvest/2026-12-01-creator-books.md`; reference `tools/studio/CREATOR.md`
+checked, defects seen, opportunities: `docs/harvest/2026-12-01-creator-books.md`; product lessons of the real book, decisions challenged, opportunities (staging auditions, a production line with a listening plan, narrator-first casting, cast economics): `docs/harvest/2026-12-01-creator-books-knowledge-and-opportunities.md`; reference `tools/studio/CREATOR.md`
 (section *Books*, new routes). Branch `feature/creator-books` (from `feature/creator-natural-timing` at `208255d`;
 nothing pushed).
 
