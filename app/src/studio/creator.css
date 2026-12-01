@@ -608,3 +608,9 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 .cr-plan-extra.new { color: var(--studio-mint); }
 .cr-plan-extra.rule { color: var(--studio-accent); }
 
+/* a book of many chapters or a collection of many tales: the list scrolls by itself instead of pushing the work away */
+.cr-parts { max-height: calc(100vh - 140px); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+.cr-parts > div { display: contents; }
+@media (max-width: 1280px) {
+  .cr-parts { max-height: 132px; }
+}

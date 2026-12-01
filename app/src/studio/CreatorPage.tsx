@@ -654,7 +654,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
   }
   if (!work) return <div className="cr-loading"><LoaderCircle className="spin" size={18} /> Opening…</div>;
   const colours = speakerColours(work.characters);
-  const noun = partNoun(work.kind);
+  const noun = work.book?.form === 'collection' ? 'tale' : partNoun(work.kind);
   // a video only reads a finished cut: it never holds the part (a change made meanwhile becomes a new cut)
   const editing = running.filter((job) => !JOBS_READING_A_CUT.has(job.kind));
   const partJobs = editing.filter((job) => !job.part_id || job.part_id === partId);
