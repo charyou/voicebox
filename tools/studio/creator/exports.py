@@ -342,10 +342,13 @@ def video_spec(sheet: dict, *, disclosure: str = "", register_of=None, words: di
         # a short (ADR-0019): the headline a stranger reads first, where each clip comes from, and an end card
         spec["subtitle"] = ""
         clips = short.get("clips") or []
-        if len({clip.get("part_title") for clip in clips}) > 1:
-            spec["clips"] = [{"start": clip["start"], "end": clip["end"], "label": clip.get("part_title") or ""} for clip in clips]
-        elif clips:
-            spec["subtitle"] = clips[0].get("part_title") or "" if clips[0].get("part_title") != sheet["work"]["title"] else ""
+        several = len({clip.get("part_title") for clip in clips}) > 1
+        # where each clip comes from (when they come from several places) and who speaks in it (the shelf)
+        spec["clips"] = [{"start": clip["start"], "end": clip["end"], "label": (clip.get("part_title") or "") if several else "",
+                          "speakers": list(dict.fromkeys(cue["speaker"] for cue in sheet["cues"] if cue.get("clip") == clip.get("id")))}
+                         for clip in clips]
+        if clips and not several and clips[0].get("part_title") != sheet["work"]["title"]:
+            spec["subtitle"] = clips[0].get("part_title") or ""
         if short.get("hook"):
             spec["hook"] = short["hook"]
         if short.get("end_card"):

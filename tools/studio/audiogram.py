@@ -296,6 +296,11 @@ class Audiogram:
         else:
             self.cx, self.cy, self.radius = w // 2, int(h * 0.40), unit * 0.155
             self.caption_x, self.caption_y, self.caption_w, self.caption_chars = w // 2, int(h * 0.72), w * 0.86, 34
+        if spec.get("hook"):  # a short's headline needs room above the stage
+            if h > w:
+                self.cy = int(h * 0.43)
+            elif w == h:
+                self.cy, self.radius = int(h * 0.47), unit * 0.13
         self.fonts = {"caption": font("caption", int(unit * 0.058)), "label": font("label", int(unit * 0.026)),
                       "title": font("label", int(unit * 0.034)), "small": font("label", int(unit * 0.021)),
                       "event": font("italic", int(unit * 0.036)), "counter": font("label", int(unit * 0.030)),
@@ -536,7 +541,7 @@ class Audiogram:
             return
         w, h = self.width, self.height
         line_height = int(self.fonts["hook"].size * 1.22)
-        x, y = (self.caption_x, int(h * 0.20)) if w > h else (w // 2, top)
+        x, y = (self.caption_x, int(h * 0.25)) if w > h else (w // 2, top)
         for k, text in enumerate(self._hook_lines):
             draw.text((x, y + k * line_height), text, font=self.fonts["hook"], fill=(250, 251, 255, fade), anchor="ma")
 
@@ -555,16 +560,74 @@ class Audiogram:
         line_height = int(self.fonts["card"].size * 1.2)
         for k, text in enumerate(title):
             draw.text((w // 2, cy + (k - len(title)) * line_height), text, font=self.fonts["card"], fill=(250, 251, 255, alpha), anchor="ma")
-        for k, text in enumerate(self._wrap(card["text"], self.fonts["card_text"], w * 0.80, 3)):
+        line = "" if card["text"].strip().lower() == (self.spec.get("title") or "").strip().lower() else card["text"]
+        for k, text in enumerate(self._wrap(line, self.fonts["card_text"], w * 0.80, 3)):
             draw.text((w // 2, cy + int(unit * 0.035) + k * int(self.fonts["card_text"].size * 1.3)), text, font=self.fonts["card_text"],
                       fill=(190, 198, 215, alpha), anchor="ma")
+
+    def _title_line(self, draw: ImageDraw.ImageDraw, margin: int) -> str:
+        """The title in capitals, shortened with an ellipsis where it would reach the small print on the right."""
+        if getattr(self, "_title_cache", None) is None:
+            text = (self.spec.get("title") or "").upper()
+            room = self.width - 2 * margin
+            if self.spec.get("disclosure"):
+                room -= draw.textbbox((0, 0), self.spec["disclosure"], font=self.fonts["small"])[2] + int(self.unit * 0.04)
+            while text and draw.textlength(text, font=self.fonts["title"]) > room:
+                text = text[:-2].rstrip() + "…"
+            self._title_cache = text
+        return self._title_cache
+
+    def _shelf_keys(self, t: float) -> list[str]:
+        """Who is on the shelf: everybody, or in a short the speakers of the clip heard now."""
+        keys = [key for key, entry in self.speakers.items() if entry.get("shelf", True)]
+        clips = [clip for clip in self.spec.get("clips") or [] if clip.get("speakers")]
+        if not clips:
+            return keys
+        now = next((clip for clip in clips if clip["start"] <= t <= clip["end"] + 0.4), None)
+        if now is None:
+            now = min(clips, key=lambda clip: abs(clip["start"] - t))
+        return [key for key in keys if key in set(now["speakers"])]
+
+    @staticmethod
+    def _shelf_rows(keys: list[str], widths: dict, room: float, dot: int, gap: int, pad: int) -> list[list[str]]:
+        """One row when it fits, else two balanced rows (as always); only when a half does not fit either, rows fill
+        up one after the other (at most three; who does not fit is left off rather than drawn off the frame)."""
+        def width(row):
+            return sum(widths[key] for key in row) + len(row) * (dot * 2 + pad) + gap * (len(row) - 1)
+
+        if width(keys) <= room:
+            return [keys]
+        halves = [keys[: (len(keys) + 1) // 2], keys[(len(keys) + 1) // 2 :]]
+        if all(width(row) <= room for row in halves):
+            return halves
+        rows: list[list[str]] = [[]]
+        for key in keys:
+            if rows[-1] and width([*rows[-1], key]) > room:
+                if len(rows) == 3:
+                    break
+                rows.append([])
+            rows[-1].append(key)
+        return rows
+
+    def _most_shelf_rows(self, draw: ImageDraw.ImageDraw, margin: int) -> int:
+        if getattr(self, "_shelf_most", None) is None:
+            unit = self.unit
+            dot, gap, pad = int(unit * 0.011), int(unit * 0.045), int(unit * 0.014)
+            sets = [self._shelf_keys(clip["start"]) for clip in self.spec.get("clips") or []] or [self._shelf_keys(0.0)]
+            most = 0
+            for keys in sets:
+                if len(keys) > 1:
+                    widths = {key: draw.textbbox((0, 0), self.speakers[key]["label"], font=self.fonts["label"])[2] for key in keys}
+                    most = max(most, len(self._shelf_rows(keys, widths, self.width - 2 * margin, dot, gap, pad)))
+            self._shelf_most = most
+        return self._shelf_most
 
     def _chrome(self, draw: ImageDraw.ImageDraw, t: float, cue) -> None:
         w, h, unit = self.width, self.height, self.unit
         margin = int(unit * 0.06)
         fade = int(255 * ease(t / 0.8) * ease((self.duration - t) / 0.6))
         if self.spec.get("title"):
-            draw.text((margin, margin), self.spec["title"].upper(), font=self.fonts["title"], fill=(235, 238, 245, fade))
+            draw.text((margin, margin), self._title_line(draw, margin), font=self.fonts["title"], fill=(235, 238, 245, fade))
         subtitle = self.spec.get("subtitle")
         for clip in self.spec.get("clips") or []:  # a short from several places: where the passage heard now comes from
             if clip["start"] <= t <= clip["end"] + 0.4:
@@ -575,7 +638,7 @@ class Audiogram:
             box = draw.textbbox((0, 0), self.spec["disclosure"], font=self.fonts["small"])
             draw.text((w - margin - box[2], margin + int(unit * 0.008)), self.spec["disclosure"], font=self.fonts["small"], fill=(150, 158, 175, fade))
         # the shelf: who is in this piece, the active one lit (a square short with a headline has no room for both)
-        keys = [key for key, entry in self.speakers.items() if entry.get("shelf", True)]
+        keys = self._shelf_keys(t)
         if self._hook_lines and w == h:
             keys = []
         shelf_rows = 0
@@ -583,12 +646,12 @@ class Audiogram:
             shelf_y = margin + int(unit * 0.125)
             widths = {key: draw.textbbox((0, 0), self.speakers[key]["label"], font=self.fonts["label"])[2] for key in keys}
             dot, gap, pad = int(unit * 0.011), int(unit * 0.045), int(unit * 0.014)
+            rows = self._shelf_rows(keys, widths, w - 2 * margin, dot, gap, pad)
+            shelf_rows = len(rows)
 
             def row_width(row):
                 return sum(widths[key] for key in row) + len(row) * (dot * 2 + pad) + gap * (len(row) - 1)
 
-            rows = [keys] if row_width(keys) <= w - 2 * margin else [keys[: (len(keys) + 1) // 2], keys[(len(keys) + 1) // 2 :]]
-            shelf_rows = len(rows)
             for row_index, row in enumerate(rows):
                 x = (w - row_width(row)) // 2
                 y = shelf_y + row_index * int(unit * 0.042)
@@ -602,7 +665,9 @@ class Audiogram:
                     draw.text((x + 2 * dot + pad, y), self.speakers[key]["label"], font=self.fonts["label"], fill=(235, 238, 245, alpha), anchor="lm")
                     x += 2 * dot + pad + widths[key] + gap
         if self._hook_lines:
-            top = margin + int(unit * (0.125 + 0.042 * shelf_rows + 0.035)) if shelf_rows else margin + int(unit * 0.105)
+            # the headline stays where it is when the shelf changes (a square short has no shelf beside a headline)
+            rows = 0 if w == h else max(shelf_rows, self._most_shelf_rows(draw, margin))
+            top = margin + int(unit * (0.125 + 0.042 * rows + 0.035)) if rows else margin + int(unit * 0.105)
             self._hook(draw, top, int(fade * ease((self.spec.get("end_card") or {}).get("start", self.duration) - t + 0.6)))
         for counter in self.spec.get("counters") or []:
             if counter["start"] <= t <= counter.get("end", self.duration):
