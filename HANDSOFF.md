@@ -3,7 +3,9 @@
 ## Current state — Session 34 (2026-12-02): Creator moments and shorts — teasers from finished productions (beta, not listened)
 
 **Read this block first.** Decision: `docs/adr/0019-creator-moments-and-shorts.md`; findings L-2026-12-75; what the brief
-asked and where it landed, decisions challenged, opportunities: `docs/harvest/2026-12-02-creator-moments.md`; reference
+asked and where it landed, decisions challenged, opportunities: `docs/harvest/2026-12-02-creator-moments.md`; firsthand
+knowledge, pitfalls, the upcoming directions challenged (exports, agents, video, CTAs) and ranked opportunities:
+`docs/harvest/2026-12-02-creator-moments-knowledge-and-opportunities.md`; reference
 `tools/studio/CREATOR.md` (section *Moments and shorts*, new routes); export schema `docs/creator/export-format.md`
 (*Shorts*); video `docs/creator/video.md` (*Shorts*). Branch `feature/creator-moments` (from `feature/creator-books` at
 `d71112e`; nothing pushed).
@@ -82,6 +84,12 @@ again after the short was made (unit-tested only).
 - Sources keep about 30 MB per minute of clip (with layers); renders nobody exported are replaced, exported ones stay.
 - Shorts are outside the work's history: *Delete this work* removes them with the work; *Duplicate* does not copy them.
 - The owner's running Studio serves the new UI against old Python until restarted.
+
+**Found in the knowledge harvest, not fixed (quick wins, each small):** `words._norm` keeps apostrophes, so the first
+and last word of every single-quoted line (English texts) never match the aligner and are estimated - captions and
+clip cut points; the WAV export copies `master.wav` instead of hard-linking it; render QA (leaks, silences, LUFS,
+dBTP) exists only as a scratch script; chapter MP3s may exceed -1 dBTP (sample-peak limiter; unmeasured); 49 masters
+beside their layers (8.0 GB of the owner's 30 GB store) are re-derivable.
 
 **Exact next action:** the owner restarts Studio and listens to the director's shorts on the copies (paths above,
 about 7 minutes in all), then tries **M** while listening to *Weihnachtslied* chapter 1 in their own store and makes

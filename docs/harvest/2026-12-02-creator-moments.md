@@ -1,6 +1,7 @@
 # Harvest 2026-12-02 — Creator moments and shorts
 
-Decision: [ADR-0019](../adr/0019-creator-moments-and-shorts.md). Findings: L-2026-12-75. Reference:
+Decision: [ADR-0019](../adr/0019-creator-moments-and-shorts.md). Findings: L-2026-12-75. Firsthand knowledge, the
+upcoming directions challenged and ranked opportunities: [knowledge and opportunities](2026-12-02-creator-moments-knowledge-and-opportunities.md). Reference:
 `tools/studio/CREATOR.md` (*Moments and shorts*). Immutable; items graduate to `HANDSOFF.md` or ADRs.
 
 ## 1. What the brief asked and where it landed
