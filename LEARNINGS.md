@@ -2629,3 +2629,26 @@ find. **Not heard yet: everything below is text and measurement.**
 - Afterwards, in the Creator itself, the owner found the director working "very well" and wants to validate it on
   their own works before anything changes. Open ideas, none decided: more moments and ideas to pick from, a bed under a
   montage of different places, reading only the newest production of a text twice present.
+
+## L-2026-12-78 · Brackets in running text are four jobs, not a length: 40 in the owner's works, read by kind
+
+Counted 2026-12-02 in the owner's store (`data/studio-creator`, running text, script labels excluded): 40 round
+brackets in five works - 17 of one or two words, 16 of three to eight, 7 longer. Length does not say what a bracket
+is: glosses of old and dialect words (Grimm: "Itsche (Kröte)", but also "Placken (wie man die Güter nannte)"), the
+narrator's asides (Dickens: "(Scrooge hatte den Schnupfen)", "(wahrscheinlich schlechte Minister)" - three words, a
+joke, not a gloss), a quoted word (Harry Potter: "(‘Shan’t!’)"), and stage directions (in scripts, already left out).
+Before ADR-0020 the speech model got every prose bracket as written; six produced passages had takes made that way
+(Weihnachtslied 3, Alice, Harry Potter, the Itsche).
+
+- **Rules alone** find every bracket and read them acceptably (each kept bracket between pauses: "Itsche – Kröte –
+  sitzen"), but misclassify short asides as glosses and cannot inflect an apposition ("eine Kröte", "einer Kröte").
+- **The assistant** (owner's ChatGPT, text only, three Dickens passages in the dev Studio on a copy) classified all
+  three as asides, including "wahrscheinlich schlechte Minister", and its readings passed the word check (kept
+  words, dashes only).
+- **The check is what makes the assistant safe here:** a reading may add at most three small words per gloss, never
+  reword, drop or keep what should go; a failed reading falls back to the rules with the assistant's kinds. A number
+  respelled in a different order ("15:12" -> "fünfzehn Uhr zwölf") does not pass and gets the rules' reading.
+- **Re-interpretation would have undone an automatic reading** and outdated its takes (the test found it): a reading
+  of the same words now survives a new interpretation.
+
+Not heard yet: whether asides between pauses and appositions sound natural in the owner's voices.

@@ -165,6 +165,18 @@ textarea.cr-inline { min-height: 44px; line-height: 1.5; font-size: 12px; margin
 .cr-intensity u { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.14); text-decoration: none; }
 .cr-intensity u.on { background: currentColor; opacity: .85; }
 .cr-say { font-size: 11px; color: var(--studio-subtle); }
+.cr-brackets { display: flex; flex-direction: column; gap: 10px; margin: 0 0 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--studio-border-strong); background: rgba(255,255,255,.02); }
+.cr-brackets > header { display: flex; align-items: flex-start; gap: 10px; }
+.cr-brackets > header span { flex: 1; font-size: 12px; color: var(--studio-subtle); }
+.cr-brackets-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cr-brackets ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow: auto; }
+.cr-brackets li { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--studio-border); }
+.cr-brackets li.read { opacity: .78; }
+.cr-brackets p { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.cr-brackets p small { display: inline-block; min-width: 132px; margin-right: 8px; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--studio-subtle); }
+.cr-brackets-text mark { background: rgba(240, 192, 90, .18); color: inherit; border-radius: 3px; padding: 0 2px; }
+.cr-brackets-heard { color: var(--studio-subtle); }
+.cr-brackets-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cr-seg-flags { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 5px; }
 
 .cr-director { position: sticky; bottom: -42px; z-index: 5; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--studio-border-strong); background: rgba(16,19,24,.96); backdrop-filter: blur(10px); box-shadow: 0 -12px 40px rgba(0,0,0,.4); margin-bottom: 6px; }

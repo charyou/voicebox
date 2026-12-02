@@ -221,6 +221,17 @@ class FakeAssistant:
                                    {"op": "unwrap"}], "shape": "prose", "notes": "Removed page numbers and joined split words."}
             return {"recipe": [{"op": "drop_lines", "pattern": r"^\s*\d+\s*$"}, {"op": "replace", "pattern": "Queen", "with": "King"},
                                {"op": "join_hyphenated"}, {"op": "unwrap"}], "shape": "prose"}
+        if task == "brackets":
+            # a gloss after a word becomes an apposition with an article; a longer remark an aside; one answer rewrites
+            passages = []
+            for n, text in re.findall(r"^\[(\d+)\] [^|]+\| (.+)$", prompt, flags=re.M):
+                kinds = ["gloss" if len(inner.split()) == 1 else "aside" for inner in re.findall(r"\(([^()]+)\)", text)]
+                say = re.sub(r" \((\w+)\)", r", eine \1,", text)
+                say = re.sub(r" \(([^()]+)\)", " \u2013 \\1 \u2013", say)  # an aside between pauses (en dashes)
+                if "Treppe" in text:
+                    say = "Er stieg die Treppe hinunter."  # not the text any more: the rules read this one
+                passages.append({"n": int(n), "brackets": kinds, "say": say})
+            return {"passages": passages}
         if task == "write":
             return {"title": "The Kettle", "kind": "podcast", "notes": "Kept it short.",
                     "text": "# Cold open\n\nHOST: Welcome back to Small Hours. Tonight, a kettle.\n(the kettle starts to whistle)\nMIRA: Is it supposed to do that?\nHOST: It has opinions, Mira. Let it speak."}

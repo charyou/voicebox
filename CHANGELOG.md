@@ -30,6 +30,12 @@ without guessing from GPU vendor or server version.
   you ask for is kept. Every short measures its own loudness and peaks when it is rendered.
 - **Listening Lab.** Every take can say why it exists, and teasers are rated by whether you want
   to keep listening; the director's proposals can be heard side by side there.
+- **Creator: brackets read aloud.** A listener hears no bracket: a word explained in brackets is
+  read as an apposition ("die Itsche, eine Kröte"), a narrator's aside between pauses, a stage
+  direction not at all - only in how the passage is read; the text, subtitles and exports keep
+  every bracket. Passages already recorded are offered the new reading in the script and change
+  only when you take it. A short that ends inside a line now stops cleanly between two words, or
+  fades out from the last word if you choose.
 - **Creator exports.** A WAV export no longer copies the mix (it takes no extra space), an MP3 is
   kept under -1 dBTP when its mix would pass it, and words in quotation marks keep their exact
   times in subtitles and videos.

@@ -21,6 +21,7 @@ import zlib
 from typing import Any
 
 from . import bookwork as bw
+from . import brackets as br
 from . import director
 from . import document as doc
 from . import history as hs
@@ -312,11 +313,41 @@ class Flows:
 
         self.store.update_both(work_id, part_id, change)
         self.store.log(work_id, "part.interpreted", {"part": part_id, **{k: v for k, v in stats.items()}}, by="assistant")
+        self.read_brackets(job, work_id, part_id)
         new = stats.get("new_characters", [])
         job.log(f"Interpreted: {len(self.store.part(work_id, part_id)['segments'])} passages, "
                 f"{len(new)} new character{'s' if len(new) != 1 else ''}"
                 + (f", {stats['uncertain']} speaker{'s' if stats['uncertain'] != 1 else ''} to check" if stats.get("uncertain") else "") + ".")
         job.result(new_characters=new, uncertain=stats.get("uncertain", 0), memory_updates=stats.get("updates", 0))
+
+    def read_brackets(self, job: Job, work_id: str, part_id: str) -> int:
+        """Round brackets are read the way a narrator would (``brackets``): a gloss as an apposition, an aside between
+        pauses, a direction left out - in the reading form only. Passages that already have takes keep theirs: their
+        reading is proposed in the script instead (``Creator.brackets``). Returns how many passages it set."""
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        wanted = [s for s in part.get("segments", []) if br.has_brackets(s, work) and not s.get("takes") and "spoken" not in (s.get("locked") or [])]
+        if not wanted:
+            return 0
+        read_from = {s["id"]: br.source(s) for s in wanted}
+        readings = br.propose(self.assistant, st.scoped(work, part), [br.item(s, work) for s in wanted], log=job.log)
+        done: list[str] = []
+
+        def change(target: dict) -> None:
+            for seg in target.get("segments", []):
+                reading = readings.get(seg["id"])
+                # unchanged since it was read: the same words, still no take, still no reading of the author's
+                if reading and br.source(seg) == read_from.get(seg["id"]) and not seg.get("takes") and "spoken" not in (seg.get("locked") or []):
+                    br.apply(seg, reading)
+                    done.append(seg["id"])
+
+        self.store.update_part(work_id, part_id, change)
+        if done:
+            kinds = [k for s in done for k in readings[s]["kinds"]]
+            summary = ", ".join(f"{kinds.count(k)} {br.KIND_WORDS[k]}" for k in br.KINDS if kinds.count(k))
+            by = "the assistant" if any(readings[s]["by"] == "assistant" for s in done) else "rules"
+            job.log(f"Brackets read aloud in {len(done)} passage{'s' if len(done) != 1 else ''} ({summary}; by {by}).")
+            self.store.log(work_id, "brackets.read", {"part": part_id, "ids": done[:40], "kinds": summary}, by="assistant" if by != "rules" else "system")
+        return len(done)
 
     def interpret(self, job: Job, work_id: str, part_id: str, note: str = "", cast: bool = False) -> None:
         """Understand, then direct. With ``cast`` the voices are cast while the lines are being directed."""

@@ -19,6 +19,7 @@ import wave
 from pathlib import Path
 from typing import Any
 
+from . import brackets as br
 from . import director
 from . import document as doc
 from . import exports as ex
@@ -951,6 +952,89 @@ class Creator(BookOps, MomentOps):
         if ids:
             self.store.log(work_id, "segments.edited", {"part": part_id, "ids": ids[:20], "fields": sorted(patch)[:8]})
         return self.part(work_id, part_id)
+
+    # ── brackets: how a passage with round brackets is read aloud ────────
+    def brackets(self, work_id: str, part_id: str, payload: dict | None = None) -> dict:
+        """The passages of a part with round brackets: how each is heard now, what each bracket is, and a reading for
+        those still read as written (the assistant's when it was asked, ``brackets.render`` otherwise). ``{"ask":
+        true}`` asks the assistant (a job; its readings are kept as proposals); ``{"use": [ids]}`` takes the proposals of
+        these passages (``use_brackets``). A passage with a take needs a new one after it reads differently."""
+        payload = payload or {}
+        if payload.get("use"):
+            return self.use_brackets(work_id, part_id, {"ids": [str(i) for i in payload["use"]]})
+        if payload.get("ask"):
+            if not self.assistant.status()["ready"]:
+                raise st.CreatorError("Reading brackets with the assistant needs it signed in. The rules' readings are there without it.", 401, "assistant_required")
+            return {"job": self.jobs.start("brackets", "Reading brackets", self._brackets_flow(work_id, part_id), work_id=work_id, part_id=part_id)}
+        work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+        rows = []
+        for seg in part.get("segments", []):
+            if seg.get("kind") == "line" or seg.get("role") in {"stage", "heading"} or not br.find(seg.get("text") or "") or not st.is_spoken(seg, work):
+                continue
+            literal = br.has_brackets(seg, work)
+            proposal = self._bracket_proposal(seg, work) if literal else None
+            rows.append({"id": seg["id"], "text": seg.get("text") or "", "heard": doc.spoken(seg), "literal": literal,
+                         "kinds": (proposal or {}).get("kinds") or (seg.get("brackets") or {}).get("kinds") or [],
+                         "by": (proposal or {}).get("by") or (seg.get("brackets") or {}).get("by") or ("author" if "spoken" in (seg.get("locked") or []) else None),
+                         "proposal": proposal, "takes": len([t for t in seg.get("takes") or [] if t.get("status") == "ok"])})
+        return {"brackets": rows, "kinds": br.KIND_WORDS, "assistant": bool(self.assistant.status()["ready"])}
+
+    @staticmethod
+    def _bracket_proposal(seg: dict, work: dict) -> dict:
+        """The assistant's kept proposal while the passage still reads what it was made for, else the rules'."""
+        kept = seg.get("bracket_proposal") or {}
+        if kept.get("source") == br.source(seg) and kept.get("spoken"):
+            return {k: kept[k] for k in ("kinds", "reading", "spoken", "by")}
+        text = br.source(seg)
+        kinds = [br.guess(text, b) for b in br.find(text)]
+        reading = br.render(text, kinds)
+        return {"kinds": kinds, "reading": reading, "spoken": br.reading_form(text, seg.get("kind") or "prose", reading), "by": "rules"}
+
+    def _brackets_flow(self, work_id: str, part_id: str):
+        def flow(job: Job) -> None:
+            work, part = self.store.work(work_id), self.store.part(work_id, part_id)
+            wanted = [s for s in part.get("segments", []) if br.has_brackets(s, work)]
+            if not wanted:
+                job.log("No passage reads a bracket as written.")
+                return
+            job.progress("brackets", f"Reading the brackets of {len(wanted)} passage{'s' if len(wanted) != 1 else ''}")
+            read_from = {s["id"]: br.source(s) for s in wanted}
+            readings = br.propose(self.assistant, st.scoped(work, part), [br.item(s, work) for s in wanted], log=job.log)
+
+            def change(target: dict) -> None:
+                for seg in target.get("segments", []):
+                    reading = readings.get(seg["id"])
+                    if reading and br.source(seg) == read_from.get(seg["id"]):
+                        seg["bracket_proposal"] = {**reading, "source": read_from[seg["id"]]}
+
+            self.store.update_part(work_id, part_id, change)
+            asked = sum(1 for r in readings.values() if r["by"] == "assistant")
+            job.log(f"Proposed readings for {len(readings)} passage{'s' if len(readings) != 1 else ''}: {asked} by the assistant, "
+                    f"{len(readings) - asked} by the rules (the assistant's reading did not keep the words). Nothing is changed until you take them.")
+            job.result(proposed=len(readings), assistant=asked)
+
+        return flow
+
+    @recorded("Reading form · brackets")
+    def use_brackets(self, work_id: str, part_id: str, payload: dict) -> dict:
+        """These passages read their brackets as proposed (their reading form; the text keeps every bracket). The
+        reading is the author's from now on: a new interpretation keeps it. A passage with a take needs a new one."""
+        ids = {str(i) for i in payload.get("ids") or []}
+        work = self.store.work(work_id)
+        done: list[str] = []
+
+        def change(part: dict) -> None:
+            for seg in part.get("segments", []):
+                if seg["id"] in ids and br.has_brackets(seg, work):
+                    br.apply(seg, self._bracket_proposal(seg, work))
+                    seg.pop("bracket_proposal", None)
+                    doc._lock(seg, "spoken")
+                    done.append(seg["id"])
+
+        self.store.update_part(work_id, part_id, change)
+        if done:
+            self.store.log(work_id, "brackets.used", {"part": part_id, "ids": done[:40]})
+        return {**self.brackets(work_id, part_id), **self.part(work_id, part_id)}
 
     @recorded("Split a passage")
     def split_segment(self, work_id: str, part_id: str, segment_id: str, payload: dict) -> dict:

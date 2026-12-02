@@ -33,6 +33,12 @@ moments mostly narration (v2: 2 of 22); the Scrooge request answered with v1's 5
 answered with 51-97 s passages. 33 shorts rendered, every render within -14.2 to -15.3 LUFS; the experiment checked in
 the dev Studio. Not run: listening, the broad suites, MCP.
 
+- **Brackets read aloud (ADR-0020):** a round bracket is a gloss (read as an apposition), an aside (between
+  pauses), a quote, a direction (not read) or an omitted note - in the reading form only. Rules find every bracket;
+  the assistant classifies and reads (text only); `brackets.check` keeps every word outside and the bracket's own
+  words. New passages are read after an interpretation; produced passages are offered the reading in *Script* →
+  *Brackets* and change only when taken (then *Reading changed*, a new take). 40 brackets in the owner's works
+  (L-2026-12-78).
 - **Cuts inside a line:** a clip that starts or ends at a word is cut where the voice is quietest between that word
   and the next (measured in the recording), not at a fixed 140 ms after it, which let the next word begin (owner's
   report; 60 ms of "gerne" measured in their short). New per clip: fade out from the end word (1.5 or 3 s), the

@@ -806,6 +806,7 @@ def _backend_control_handler(
                         "export": lambda: service.export(work, part, body()),
                         "video": lambda: service.export_video(work, part, body()),
                         "segments": lambda: service.update_segments(work, part, body()),
+                        "brackets": lambda: service.brackets(work, part, body()),
                         "heard": lambda: service.heard(work, part, body()),
                         "open": lambda: service.open_folder(work, part),
                         "prepare": lambda: service.prepare(work, part, body()),

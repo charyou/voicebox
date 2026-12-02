@@ -91,6 +91,8 @@ export interface Segment {
   text: string;
   spoken?: string | null;
   spoken_text: string;
+  /** How its round brackets are read (the reading form says it): one kind per bracket, and who decided. */
+  brackets?: { kinds: BracketKind[]; by: string; of: string };
   speaker: string | null;
   alt_speaker?: string | null;
   confidence?: number;
@@ -177,6 +179,31 @@ export interface PartCounts {
   tag_rule?: number;
   exceptions?: number;
   thoughts?: number;
+  /** Heard passages that still read a round bracket as written (Script → Brackets). */
+  brackets?: number;
+}
+
+export type BracketKind = 'gloss' | 'aside' | 'quote' | 'direction' | 'omit';
+
+/** How one bracket passage is read aloud (`tools/studio/creator/brackets.py`): its text keeps every bracket. */
+export interface BracketRow {
+  id: string;
+  text: string;
+  /** What the speech model is given now. */
+  heard: string;
+  /** Still read as written (a proposal waits). */
+  literal: boolean;
+  kinds: BracketKind[];
+  by: 'assistant' | 'rules' | 'author' | null;
+  proposal: { kinds: BracketKind[]; reading: string; spoken: string; by: 'assistant' | 'rules' } | null;
+  /** Takes it has: they were made reading the bracket as written, so taking a reading needs a new take. */
+  takes: number;
+}
+
+export interface BracketsView {
+  brackets: BracketRow[];
+  kinds: Record<BracketKind, string>;
+  assistant: boolean;
 }
 
 /** A change the intake made that is not certain, or that removed words (`tools/studio/creator/intake.py`). */
@@ -895,6 +922,9 @@ export const creatorApi = {
     call<{ part: Part; touched: string[]; job?: CreatorJob }>(`${partPath(work, part)}/apply`, 'POST', { plan }),
   updateSegments: (work: string, part: string, ids: string[], patch: Record<string, unknown>) =>
     call<{ part: Part }>(`${partPath(work, part)}/segments`, 'POST', { ids, patch }),
+  /** Bracket passages and their readings; `ask` asks the assistant (a job), `use` takes the proposals of these passages. */
+  brackets: (work: string, part: string, payload: { ask?: boolean; use?: string[] } = {}) =>
+    call<BracketsView & { part?: Part; job?: CreatorJob }>(`${partPath(work, part)}/brackets`, 'POST', payload),
   /** Store listening verdicts; `apply` starts the one job that records "again" passages and applies the notes. */
   heard: (work: string, part: string, payload: { verdicts?: Array<{ segment: string; take?: string; verdict: HeardVerdict | null; note?: string }>; apply?: boolean }) =>
     call<{ part: Part; job?: CreatorJob }>(`${partPath(work, part)}/heard`, 'POST', payload),
@@ -1216,7 +1246,7 @@ export function stateLabel(segment: Pick<Segment, 'state'>): string {
       return state.level === 'fail' ? 'Take has a defect' : state.level === 'warn' ? 'Take to check' : state.heard === 'good' ? 'Heard: good' : 'Ready';
     case 'missing': return 'Not rendered yet';
     case 'pending': return 'Rendering';
-    case 'stale': return state.why === 'voice' ? 'Voice changed' : state.why === 'text' ? 'Wording changed' : state.why === 'retake' ? 'Retake requested' : state.why === 'interruption' ? 'Interruption changed' : 'Direction changed';
+    case 'stale': return state.why === 'voice' ? 'Voice changed' : state.why === 'text' ? 'Wording changed' : state.why === 'reading' ? 'Reading changed' : state.why === 'retake' ? 'Retake requested' : state.why === 'interruption' ? 'Interruption changed' : 'Direction changed';
     case 'unvoiced': return 'No voice yet';
     default: return 'Not spoken';
   }

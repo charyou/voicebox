@@ -129,6 +129,7 @@ import type {
   WorkKind,
 } from './creator';
 import { BookTab } from './CreatorBook';
+import { BracketsPanel } from './CreatorBrackets';
 import { MarkButton, MomentsTab } from './CreatorMoments';
 import { SoundTab } from './CreatorSound';
 import { InlineText } from './creatorWidgets';
@@ -817,13 +818,14 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   const [editingText, setEditingText] = useState(false);
   const [listening, setListening] = useState(false);
   const [marks, setMarks] = useState<MomentMark[]>([]);
+  const [bracketsOpen, setBracketsOpen] = useState(false);
   const lastMark = useRef<{ id: string; at: number; part: string; end: number; count: number } | null>(null);
   const player = usePlayer();
   const master = useRef<HTMLAudioElement | null>(null);
   const names = useMemo(() => Object.fromEntries(work.characters.map((character) => [character.id, character.name])), [work.characters]);
   const lastCut = part.cuts[part.cuts.length - 1];
 
-  useEffect(() => { setSelected([]); setAnchor(null); setFilter('all'); setEditingText(false); setListening(false); }, [part.id]);
+  useEffect(() => { setSelected([]); setAnchor(null); setFilter('all'); setEditingText(false); setListening(false); setBracketsOpen(false); }, [part.id]);
   // moments kept in this chapter (ADR-0019): which passages belong to one, for the marks in the text
   useEffect(() => {
     setMarks([]);
@@ -1115,6 +1117,12 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
               </button>
             </div>
             {part.counts.uncertain > 0 && <span className="cr-flag warn"><AlertTriangle size={13} /> {part.counts.uncertain} speaker{part.counts.uncertain === 1 ? '' : 's'} unsure</span>}
+            {((part.counts.brackets ?? 0) > 0 || bracketsOpen || part.segments.some((segment) => segment.brackets)) && (
+              <Button className={bracketsOpen ? 'active' : ''} onClick={() => setBracketsOpen((open) => !open)}
+                title="Round brackets cannot be heard: how each one is read aloud (an explained word, an aside, a direction left out).">
+                ( ) Brackets{(part.counts.brackets ?? 0) > 0 ? ` · ${part.counts.brackets} read as written` : ''}
+              </Button>
+            )}
             {toHear.unheard > 0 && (
               <Button onClick={openListening} title="Listen to takes one after the other and say what you hear: good, again, or the wrong feeling.">
                 <Ear size={14} /> Listen{toHear.check > 0 ? ` · ${toHear.check} to check` : ''}
@@ -1129,6 +1137,8 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
             <span className="cr-toolbar-hint">Click selects (Shift/Ctrl: several) · double-click or right-click plays the mix from there · P with a passage selected</span>
           </div>
         )}
+
+        {bracketsOpen && !empty && <BracketsPanel work={work} part={part} act={act} busy={busy} onClose={() => setBracketsOpen(false)} />}
 
         {part.needs_interpretation && !empty && (
           <Notice tone="warning">The text was edited. <button type="button" className="cr-link" onClick={() => void act(() => creatorApi.interpret(work.id, part.id))}>Interpret it again</button> to bring speakers and direction up to date. Passages that did not change keep their takes.</Notice>

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 
+from . import brackets as br
 from . import director
 from . import mix as mx
 from . import store as st
@@ -176,8 +177,9 @@ def apply_interpretation(work: dict, part: dict, atoms: list[dict], understandin
             seg.update({"role": entry["role"], "speaker": entry["speaker"], "alt_speaker": entry["alt"], "confidence": round(entry["confidence"], 2)})
         if "direction" not in locked:
             seg["direction"] = entry["direction"]
-        if "spoken" not in locked:
+        if "spoken" not in locked and not br.kept(seg, seg["text"]):  # a bracket reading of the same words stays: its takes were made from it
             seg["spoken"] = entry["say"] or None
+            seg.pop("brackets", None)
         if "entry" not in locked:
             seg["entry"] = entry["entry"]
             seg.pop("entry_ms", None)
@@ -473,7 +475,10 @@ def state(work: dict, seg: dict, paths: dict | None = None) -> dict:
     if seg.get("retake"):
         return {**info, "state": "stale", "why": "retake"}
     if pick.get("fingerprint") != wanted and seg.get("accepted") != wanted:
-        return {**info, "state": "stale", "why": _why_stale(pick, plan)}
+        why = _why_stale(pick, plan)
+        if why == "text" and seg.get("spoken") and not seg.get("edited"):
+            why = "reading"  # the words are the same; how they are read changed (a reading form, brackets read aloud)
+        return {**info, "state": "stale", "why": why}
     level = (pick.get("screen") or {}).get("level", "ok")
     heard = heard_verdict(pick)
     if heard == "good":
@@ -744,7 +749,7 @@ def sound_signature(work: dict, part: dict) -> list:
 def view(work: dict, part: dict) -> dict:
     """The part as the UI and agents see it: every segment with its derived state, plus production totals."""
     counts = {"spoken": 0, "ok": 0, "missing": 0, "stale": 0, "unvoiced": 0, "pending": 0, "flagged": 0, "uncertain": 0,
-              "heard": 0, "follow_up": 0, "muted": 0, "tag_rule": 0, "exceptions": 0, "thoughts": 0}
+              "heard": 0, "follow_up": 0, "muted": 0, "tag_rule": 0, "exceptions": 0, "thoughts": 0, "brackets": 0}
     segments = []
     skipping = (work.get("settings") or {}).get("speaker_tags") == "skip"
     for seg in part["segments"]:
@@ -768,6 +773,8 @@ def view(work: dict, part: dict) -> dict:
                 counts["follow_up"] += info["heard"] != "good"
             if seg.get("role") == "speech" and (seg.get("speaker") is None or float(seg.get("confidence") or 1.0) < 0.7) and "speaker" not in (seg.get("locked") or []):
                 counts["uncertain"] += 1
+            if br.has_brackets(seg, work):
+                counts["brackets"] += 1  # still read as written: a listener hears no bracket (Script -> Brackets)
         segments.append({**seg, "state": info, "spoken_text": spoken(seg) if info["state"] != "silent" else ""})
     last_cut = part["cuts"][-1] if part.get("cuts") else None
     return {**part, "segments": segments, "counts": counts,
