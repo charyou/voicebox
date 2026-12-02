@@ -264,7 +264,19 @@ export function MomentsTab({ work, partId, act, notify, assistantReady, jobs, sh
             <Button variant="ghost" onClick={() => setSelected([])}><X size={14} /> Clear</Button>
           </div>
         )}
-        {view.dismissed > 0 && <p className="studio-hint">{view.dismissed} dismissed moment{view.dismissed === 1 ? ' is' : 's are'} hidden; the director does not propose {view.dismissed === 1 ? 'it' : 'them'} again.</p>}
+        {view.dismissed > 0 && (
+          <details className="cr-details cr-dismissed">
+            <summary>{view.dismissed} dismissed moment{view.dismissed === 1 ? '' : 's'} - the director does not propose {view.dismissed === 1 ? 'it' : 'them'} again</summary>
+            <ul>
+              {view.dismissed_list.map((item) => (
+                <li key={item.id}>
+                  <span>{item.title}</span>
+                  <button type="button" className="cr-link" onClick={() => void act(() => creatorApi.updateMoment(work.id, item.id, { status: item.by === 'author' ? 'saved' : 'proposed' })).then(() => load())}>Bring back</button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
       </section>
 
       <section className="studio-card">
@@ -274,6 +286,7 @@ export function MomentsTab({ work, partId, act, notify, assistantReady, jobs, sh
         {shorts.length === 0
           ? <p className="cr-empty">No shorts yet. Make one from a moment or an idea above.</p>
           : <div className="cr-short-list">{shorts.map((short) => <ShortRow key={short.id} short={short} onOpen={() => openShort(short.id)} />)}</div>}
+        <ShortStyleEditor work={work} view={view} act={act} onChanged={() => void load()} />
       </section>
     </div>
   );
@@ -333,7 +346,9 @@ function MomentCard({ moment, work, audition, selected, onSelect, onKeep, onDism
         ))}
       </ol>
       {(lines.length > 3 || moment.skip.length > 0 || open) && (
-        <button type="button" className="cr-link cr-moment-more" onClick={() => setOpen((value) => !value)}>{open ? 'Less' : `All ${moment.passages.length} passages`}</button>
+        <button type="button" className="cr-link cr-moment-more" onClick={() => setOpen((value) => !value)}>
+          {open ? 'Less' : `Every line${moment.passages.length > lines.length ? ` (${moment.passages.length - lines.length} not heard)` : ''}`}
+        </button>
       )}
       {open && !proposed && (
         <div className="cr-moment-grow">
@@ -382,7 +397,7 @@ function IdeaCard({ idea, tracks, onBuild, onOpen, onDismiss }: {
         {idea.clips.map((clip, index) => (
           <li key={`${clip.moment}-${index}`} className={clip.missing ? 'missing' : ''}>
             {index > 0 && <span className="cr-idea-transition">{TRANSITION_LABELS[clip.transition]}</span>}
-            <span><b>{clip.title ?? 'a moment that is gone'}</b> <small>{clip.part_title} · {formatClock(clip.seconds)}{clip.level === 'text' ? ' · text only' : ''}</small></span>
+            <span><b>{clip.title ?? 'a moment that is gone'}</b> <small>{clip.part_title} · {formatClock(clip.seconds)}{clip.partial ? ' · part of it' : ''}{clip.level === 'text' ? ' · text only' : ''}</small></span>
           </li>
         ))}
       </ol>
@@ -880,6 +895,43 @@ function ShortExport({ work, shortId, view, act, notify, videoJob, onFormat, onD
       )}
       {work.characters.some((character) => character.voice?.kind === 'cloned') && <p className="studio-hint">This production uses cloned voices. Keep a visible note when you publish it.</p>}
     </section>
+  );
+}
+
+/** What every new short of this work starts with: the book's look and sound for its teasers. Each short can change
+ * all of it for itself. */
+function ShortStyleEditor({ work, view, act, onChanged }: { work: Work; view: MomentsView; act: Act; onChanged: () => void }) {
+  const style = view.style;
+  const set = (patch: Parameters<typeof creatorApi.updateShortStyle>[1]) => void act(() => creatorApi.updateShortStyle(work.id, patch)).then(onChanged);
+  const track = view.tracks.find((item) => item.id === style.track);
+  return (
+    <details className="cr-details cr-short-style">
+      <summary>
+        How new shorts start · {FORMAT_LABELS[style.format]} · {track ? `♪ ${track.title}` : 'no music of their own'} · {style.target.min}-{style.target.max} s
+      </summary>
+      <div className="cr-form-grid">
+        <Field label="Format of the video">
+          <select value={style.format} onChange={(event) => set({ format: event.target.value as ShortFormat })}>
+            {(Object.keys(FORMAT_LABELS) as ShortFormat[]).map((format) => <option key={format} value={format}>{FORMAT_LABELS[format]}</option>)}
+          </select>
+        </Field>
+        <Field label="Music under every short" hint={view.tracks.length ? undefined : 'Import a theme in the Sound tab first.'}>
+          <select value={style.track ?? ''} disabled={!view.tracks.length} onChange={(event) => set({ track: event.target.value || null })}>
+            <option value="">None (the scenes keep their own)</option>
+            {view.tracks.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+          </select>
+        </Field>
+        <Field label="End card" hint="Shown under the title at the end of every video, e.g. where to hear the whole story.">
+          <InlineText value={style.end_card} placeholder={work.title} onSave={(end_card) => set({ end_card })} />
+        </Field>
+        <Field label="Length to aim at">
+          <select value={`${style.target.min}-${style.target.max}`} onChange={(event) => { const [min, max] = event.target.value.split('-').map(Number); set({ target: { min, max } }); }}>
+            {LENGTH_PRESETS.slice(1).map((preset) => preset.value && <option key={preset.label} value={`${preset.value.min}-${preset.value.max}`}>{preset.label}</option>)}
+          </select>
+        </Field>
+      </div>
+      <p className="studio-hint">Ideas of the director bring their own music and length; everything stays editable in each short.</p>
+    </details>
   );
 }
 

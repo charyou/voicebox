@@ -54,6 +54,8 @@ MASTER_RATE = 48000
 MIN_MOMENT_S = 3.0
 MAX_MOMENT_S = 240.0
 MAX_PER_PART = 6        # the director is selective: a chapter rarely has more moments worth posting
+MAX_CANDIDATES = 24     # moments the ideas step sees at once (each with its lines)
+MAX_LINES = 16          # lines of one moment shown to the ideas step
 DEFAULT_TARGET = {"min": 30, "max": 60}
 WORDS_FALLBACK_CPS = 14.0  # characters per second when nothing measured is known (a part not produced yet)
 STYLE_DEFAULT = {"format": "short", "track": None, "level": "low", "end_card": "", "target": DEFAULT_TARGET}
@@ -255,10 +257,12 @@ def describe(store: st.CreatorStore, work: dict, parts: dict[str, dict], moment:
     seconds, measured = seconds_of(work, part, ids, mixed)
     names = {c["id"]: c.get("name") for c in work.get("characters", [])}
     skip = set(moment.get("skip") or [])
+    cues = {cue["segment"]: cue for cue in (mixed[1].get("cues") or [])} if mixed else {}
     out.update(seconds=seconds, measured=measured, evidence=evidence(work, part, ids, mixed),
                quote=quote([seg.get("text") or "" for seg in segments if seg["id"] in set(ids)]),
                passages=[{"id": seg["id"], "speaker": names.get(seg.get("speaker"), seg.get("speaker")), "role": seg.get("role"),
-                          "text": seg.get("text") or "", "heard": seg["id"] in set(ids), "left_out": seg["id"] in skip}
+                          "text": seg.get("text") or "", "heard": seg["id"] in set(ids), "left_out": seg["id"] in skip,
+                          **({"seconds": round(cues[seg["id"]]["end"] - cues[seg["id"]]["start"], 2)} if seg["id"] in cues else {})}
                          for seg in segments],
                mix=mixed[0] if mixed else None)
     if mixed is not None:
@@ -319,13 +323,19 @@ moment exactly as it is, and one montage in which passages from different places
 portrait, a mysterious trailer, a comedic sequence. Not every teaser benefits from several clips: never force a
 montage, and never combine passages in a way that tells a story the book does not tell. Each idea:
 {"title": "", "kind": "standalone | montage | character | trailer", "idea": "what the short is, one sentence",
-"why": "why it works for a stranger", "clips": [{"moment": <number of the moment>, "transition": how the NEXT clip comes in:
+"why": "why it works for a stranger", "clips": [{"moment": <number of the moment>, "from": <first line>, "to": <last line>,
+"transition": how the NEXT clip comes in:
 "cut" (abrupt: comedy, a sharp contrast), "pause" (a breath of silence), "crossfade" (the places blend), "dip" (fade to
 silence and back), "music" (a music bed carries across)}], "music": "none" | "original" (the music of the scenes) |
 the name of one of the work's tracks for a bed under the whole short, "length": seconds you recommend,
 "hook": the headline a stranger reads first on screen (at most eight words, no spoilers, not a summary),
 "caption": a post text (at most 200 characters), "end_card": what the screen says at the end (title of the work and
-where to hear it, short)}"""
+where to hear it, short)}
+"from" and "to" are optional: the first and the last line of the moment that belong in the short, as listed
+("3.2" is line 2 of moment 3: write {"moment": 3, "from": "3.2", "to": "3.5"}), when only part of a moment belongs in it
+- a trailer usually needs a few lines of each place, not whole scenes. Use each stretch once. A short is as long as its
+lines (their seconds are given) plus about one second for each transition: keep it within the length the author asks
+for."""
 
 IDEAS_INSTRUCTIONS = """You are the teaser editor of an audio production. The candidate moments below were found in its
 finished chapters (each with its length, what is known about its performance, and why it was chosen). Turn the best of
@@ -404,8 +414,11 @@ def book_lines(work: dict, part: dict) -> list[str]:
     return lines
 
 
-def wish_lines(request: str, length: dict | None, saved: list[dict], part: dict, ids: list[str]) -> list[str]:
+def wish_lines(request: str, length: dict | None, saved: list[dict], part: dict, ids: list[str], *, of: int = 1) -> list[str]:
     lines = []
+    if of > 1:
+        lines.append(f"THIS STEP READS ONE OF {of} CHAPTERS. The shorts are put together in a later step from the moments of "
+                     "all of them: propose the moments of this chapter that would serve the request; do not plan the montage here.")
     if request.strip():
         lines.append(f"THE AUTHOR ASKS: {request.strip()[:600]}")
         lines.append("Answer this request first, within the rules above. If it asks for a number of moments, give that many "
@@ -424,14 +437,14 @@ def wish_lines(request: str, length: dict | None, saved: list[dict], part: dict,
 
 def scout_prompt(work_context: str, work: dict, part: dict, mixed: tuple[str, dict] | None, *, request: str = "",
                  length: dict | None = None, saved: list[dict] | None = None, tracks: list[dict] | None = None,
-                 ideas: bool = False) -> tuple[str, list[str]]:
+                 ideas: bool = False, of: int = 1) -> tuple[str, list[str]]:
     lines, ids = passage_lines(work, part, mixed)
     head = [work_context, "", *book_lines(work, part)]
     if not mixed:
         head.append("This chapter is NOT produced yet: durations are unknown; these are candidates from the text.")
     if ideas and tracks:
         head.append("THE WORK'S MUSIC (for a bed under a short): " + "; ".join(f"\"{t.get('title')}\"" for t in tracks[:12]))
-    body = [*head, "", *wish_lines(request, length, saved or [], part, ids), "", "PASSAGES:", *lines]
+    body = [*head, "", *wish_lines(request, length, saved or [], part, ids, of=of), "", "PASSAGES:", *lines]
     return "\n".join(body), ids
 
 
@@ -449,9 +462,12 @@ def ideas_prompt(work_context: str, candidates: list[dict], *, request: str = ""
         known = {"heard": "heard and kept by the author", "mixed": "in the mix", "text": "text only, not produced"}[ev.get("level", "text")]
         lines.append(f"M{k} | {item.get('part_title')} | {_clock(item.get('seconds'))} | {item.get('kind')} | {known}"
                      f"{' | strong delivery' if ev.get('strong') else ''} | standalone {item.get('standalone', 2)} | spoiler {item.get('spoiler', 'none')}")
-        lines.append(f"    \"{item.get('title')}\": {item.get('quote')}")
-        if item.get("why"):
-            lines.append(f"    why: {item['why']}")
+        lines.append(f"    \"{item.get('title')}\"" + (f" - why: {item['why']}" if item.get("why") else ""))
+        heard = [passage for passage in item.get("passages") or [] if passage.get("heard")]
+        for n, passage in enumerate(heard[:MAX_LINES], start=1):
+            who = passage.get("speaker") if passage.get("role") in {"speech", "thought"} else "Narrator"
+            text = re.sub(r"\s+", " ", passage.get("text") or "").strip()
+            lines.append(f"    {k}.{n} [{passage.get('seconds', '?')}s] {who}: {text[:220]}{'…' if len(text) > 220 else ''}")
     return "\n".join(lines)
 
 
@@ -460,6 +476,16 @@ def _int(value: Any, default: int | None = None) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _line(value: Any) -> int | None:
+    """A line of a moment as the ideas step names it: ``"3.2"`` (line 2 of moment 3), ``3.2`` or ``2``."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip().lstrip("Mm")
+    if "." in text:
+        text = text.split(".", 1)[1]
+    return _int(text)
 
 
 def _text(value: Any, limit: int) -> str:
@@ -531,9 +557,28 @@ def read_ideas(reply: dict, candidates: list[dict], tracks: list[dict], *, by_an
                 problems.append(f"idea {position}: moment {clip} is not one of the candidates")
                 continue
             transition = (clip.get("transition") if isinstance(clip, dict) else None) or "pause"
-            clips.append({"moment": target["id"], "transition": transition if transition in TRANSITIONS else "pause"})
+            entry = {"moment": target["id"], "next": transition if transition in TRANSITIONS else "pause"}
+            heard = [passage for passage in target.get("passages") or [] if passage.get("heard")]
+            first = _line(clip.get("from")) if isinstance(clip, dict) else None
+            last = _line(clip.get("to")) if isinstance(clip, dict) else None
+            last = first if last is None else last
+            if heard and first is not None and last is not None and 1 <= first <= len(heard) and 1 <= last <= len(heard) and (first, last) != (1, len(heard)):
+                first, last = min(first, last), max(first, last)
+                entry.update({"from": heard[first - 1]["id"], "to": heard[last - 1]["id"]})
+                entry["seconds"] = round(sum(float(p.get("seconds") or 0) for p in heard[first - 1: last]), 2) or None
+            else:
+                entry["seconds"] = target.get("seconds")
+            if any(c["moment"] == entry["moment"] and c.get("from") == entry.get("from") and c.get("to") == entry.get("to") for c in clips):
+                problems.append(f"idea {position}: the same stretch twice")
+                continue
+            clips.append(entry)
         if not clips:
             continue
+        # the director says how the NEXT clip comes in; a short keeps on each clip how IT comes in
+        for k, clip in enumerate(clips):
+            clip["transition"] = clips[k - 1]["next"] if k else "pause"
+        for clip in clips:
+            clip.pop("next")
         music = _text(raw.get("music"), 80)
         track = None
         if music and music.lower() not in {"none", "original", "no", "-"}:

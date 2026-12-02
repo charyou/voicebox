@@ -33,7 +33,7 @@ class MomentAssistant(base.FakeAssistant):
             numbers = [int(n) for n in re.findall(r"^M(\d+) \|", prompt, flags=re.M)]
             return {"ideas": [
                 {"title": "Rude guests", "kind": "montage", "idea": "Two rudenesses, back to back.", "why": "Comedy by contrast.",
-                 "clips": [{"moment": numbers[0], "transition": "cut"}, {"moment": numbers[-1]}], "music": "Tea waltz", "length": 30,
+                 "clips": [{"moment": numbers[0], "from": 1, "to": 2, "transition": "cut"}, {"moment": numbers[-1]}], "music": "Tea waltz", "length": 30,
                  "hook": "Never insult a hatter", "caption": "A tea party nobody survives politely.", "end_card": "Alice in Wonderland - the full chapter"},
                 {"title": "Nonsense", "kind": "standalone", "clips": [{"moment": 99}]},  # not a candidate: dropped
             ], "notes": "One good montage."}
@@ -136,7 +136,9 @@ def test_the_director_proposes_moments_and_shorts_and_its_answer_is_checked(crea
     assert "out of range" not in json.dumps(view["runs"])
     [idea] = view["ideas"]  # the idea with an unknown moment is dropped
     assert idea["music"] == next(t["id"] for t in view["tracks"])
-    assert [c["transition"] for c in idea["clips"]] == ["cut", "pause"]
+    assert [c["transition"] for c in idea["clips"]] == ["pause", "cut"]  # the director said: cut into the next clip
+    assert idea["clips"][0]["partial"]  # the first two lines of the moment only
+    assert re.search(r"^    1\.2 \[\d+\.\d+s\] ", next(p for t, p in creator.assistant.calls if "CANDIDATE MOMENTS" in p), flags=re.M)
     assert idea["playable"]
     assert idea["seconds"] > 5
 
@@ -155,6 +157,9 @@ def test_the_director_proposes_moments_and_shorts_and_its_answer_is_checked(crea
     assert short["render"]["current"]
     assert not short["problems"]
     assert all(not clip["keep_music"] for clip in short["short"]["clips"])  # the bed replaces the scenes' own music
+    first = short["short"]["clips"][0]
+    assert first["to"] == idea["clips"][0]["to"]
+    assert first["to"] != titles["Your hair wants cutting"]["to"]
     assert creator.moments_view(work_id)["shorts"][0]["id"] == short["short"]["id"]
 
 
@@ -334,5 +339,14 @@ def test_ideas_find_the_works_music_by_its_name():
     ]}, candidates, tracks)
     assert [i["music"] for i in ideas] == ["m01", "original"]
     assert ideas[0]["kind"] == "montage"
-    assert [c["transition"] for c in ideas[0]["clips"]] == ["pause", "dip"]
+    assert [c["transition"] for c in ideas[0]["clips"]] == ["pause", "pause"]
     assert problems == ["idea 3: moment {'moment': 3} is not one of the candidates"]
+    ideas, _ = mo.read_ideas({"ideas": [{"title": "D", "clips": [{"moment": 1, "transition": "dip"}, {"moment": 2, "transition": "cut"}]}]}, candidates, tracks)
+    assert [c["transition"] for c in ideas[0]["clips"]] == ["pause", "dip"]  # "dip" was how the second one comes in
+    # part of a moment, named the way the lines are listed ("1.2" is line 2 of moment 1); the same stretch twice is once
+    lines = [{"id": f"s{k}", "heard": True, "seconds": 2.0, "role": "speech", "text": "x"} for k in range(1, 6)]
+    with_lines = [{**candidates[0], "passages": lines}, {**candidates[1], "passages": lines}]
+    ideas, problems = mo.read_ideas({"ideas": [{"title": "E", "clips": [{"moment": 1, "from": "1.2", "to": "1.4"}, {"moment": 2, "from": 2.3, "to": 2.3},
+                                                                         {"moment": "M1", "from": "1.2", "to": "1.4"}]}]}, with_lines, tracks)
+    assert [(c.get("from"), c.get("to"), c["seconds"]) for c in ideas[0]["clips"]] == [("s2", "s4", 6.0), ("s3", "s3", 2.0)]
+    assert problems == ["idea 1: the same stretch twice"]

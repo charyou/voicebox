@@ -1437,7 +1437,7 @@ export type Transition = 'cut' | 'pause' | 'crossfade' | 'dip' | 'music';
 export type ShortFormat = 'short' | 'square' | 'landscape';
 
 export interface MomentEvidence { level: EvidenceLevel; passages: number; heard_good?: number; strong?: number; doubts?: number; events?: string[]; speakers?: string[]; cut?: string | null }
-export interface MomentPassage { id: string; speaker: string | null; role: string; text: string; heard: boolean; left_out: boolean }
+export interface MomentPassage { id: string; speaker: string | null; role: string; text: string; heard: boolean; left_out: boolean; seconds?: number }
 export interface Moment {
   id: string; part: string; from: string; to: string; skip: string[]; title: string; note?: string; kind?: string; hook?: string; why?: string; listen?: string;
   standalone?: number; spoiler?: 'none' | 'minor' | 'major'; by: MomentBy; status: MomentStatus; run?: string; request?: string;
@@ -1446,7 +1446,7 @@ export interface Moment {
   heard_in?: { cut?: string; at?: number }; created_at?: string; updated_at?: string;
 }
 export interface MomentMark { id: string; title: string; from: string; to: string; segments: string[]; by: MomentBy }
-export interface IdeaClip { moment: string; transition: Transition; title?: string | null; part_title?: string | null; seconds?: number | null; level?: EvidenceLevel | null; missing?: boolean }
+export interface IdeaClip { moment: string; transition: Transition; from?: string; to?: string; partial?: boolean; title?: string | null; part_title?: string | null; seconds?: number | null; level?: EvidenceLevel | null; missing?: boolean }
 export interface MomentIdea {
   id: string; title: string; kind: 'standalone' | 'montage' | 'character' | 'trailer'; idea: string; why: string; clips: IdeaClip[]; music: string;
   length_s: number | null; hook: string; caption: string; end_card: string; by: MomentBy; status: 'proposed' | 'built' | 'dismissed'; short?: string | null;
@@ -1461,6 +1461,7 @@ export interface ShortBrief {
 export interface MusicChoice { id: string; title: string; duration_s?: number }
 export interface MomentsView {
   moments: Moment[]; ideas: MomentIdea[]; runs: MomentRun[]; style: ShortStyle; dismissed: number; shorts: ShortBrief[];
+  dismissed_list: Array<{ id: string; title: string; part: string; by: MomentBy }>;
   parts: Array<{ id: string; title: string; mixed: boolean; status: string }>; tracks: MusicChoice[]; jobs: CreatorJob[];
 }
 export interface ClipState { state: 'current' | 'same' | 'changed' | 'pending' | 'gone' | 'unmixed'; reasons: string[]; cut?: string; kept?: boolean }

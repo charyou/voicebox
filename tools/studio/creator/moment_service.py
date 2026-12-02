@@ -72,13 +72,16 @@ class MomentOps:
             if idea.get("status") == "dismissed":
                 continue
             clips = [{**clip, "title": (by_id.get(clip["moment"]) or {}).get("title"), "part_title": (by_id.get(clip["moment"]) or {}).get("part_title"),
-                      "seconds": (by_id.get(clip["moment"]) or {}).get("seconds"), "level": ((by_id.get(clip["moment"]) or {}).get("evidence") or {}).get("level"),
+                      "seconds": clip.get("seconds") or (by_id.get(clip["moment"]) or {}).get("seconds"),
+                      "level": ((by_id.get(clip["moment"]) or {}).get("evidence") or {}).get("level"), "partial": bool(clip.get("from")),
                       "missing": clip["moment"] not in by_id} for clip in idea.get("clips") or []]
             ideas.append({**idea, "clips": clips, "seconds": round(sum(c["seconds"] or 0 for c in clips) + 0.9 * max(0, len(clips) - 1), 1),
                           "playable": all(c["level"] in {"heard", "mixed"} for c in clips)})
         return {
             "moments": moments, "ideas": ideas, "runs": data["runs"][-6:], "style": data["style"],
             "dismissed": sum(1 for m in data["moments"] if m.get("status") == "dismissed"),
+            "dismissed_list": [{"id": m["id"], "title": m.get("title"), "part": m.get("part"), "by": m.get("by")}
+                               for m in data["moments"] if m.get("status") == "dismissed"][-40:],
             "shorts": [self._short_brief(work, s, parts) for s in shorts],
             "parts": [{"id": entry["id"], "title": entry.get("title"), "mixed": bool(entry.get("duration")) or bool(self._has_mix(work_id, entry["id"])),
                        "status": entry.get("status")} for entry in work.get("parts", [])],
@@ -319,7 +322,8 @@ class MomentOps:
                 if mixed is None:
                     return part_id, [], [], ""
                 return part_id, mo.fact_candidates(work, part, mixed, existing=existing), [], ""
-            prompt, ids = mo.scout_prompt(director.work_context(work, part), work, part, mixed, request=request, length=length, saved=existing)
+            prompt, ids = mo.scout_prompt(director.work_context(work, part), work, part, mixed, request=request, length=length, saved=existing,
+                                          of=len(part_ids))
             if not ids:
                 return part_id, [], ["nothing heard in this chapter"], ""
             reply = self.assistant.json("moments", mo.SCOUT_INSTRUCTIONS, prompt, ("moments",))
@@ -337,7 +341,7 @@ class MomentOps:
                 job.progress(done=done, message=f"{len(found)} moment{'s' if len(found) != 1 else ''} so far")
         job.check()
         titles = {entry["id"]: entry.get("title") for entry in work.get("parts", [])}
-        parts = self._parts_of(work, {m["part"] for m in found} | {m["part"] for m in existing if m.get("status") == "saved"})
+        parts = self._parts_of(work, {m["part"] for m in found} | {m["part"] for m in existing if m.get("status") == "saved"} | set(part_ids))
 
         def store_run(data: dict) -> tuple[dict, list[dict]]:
             run = {"id": mo.new_id(data, "run"), "at": st.now(), "request": request, "length": length, "parts": part_ids,
@@ -354,9 +358,13 @@ class MomentOps:
         run, made = mo.change(self.store, work_id, store_run)
         job.progress(done=len(part_ids), message="Thinking about shorts")
         candidates = [mo.describe(self.store, work, parts, m) for m in made]
+        # what a short can be made of: the moments the author kept anywhere in the work, the proposals of these
+        # chapters nobody decided on yet, and what was found now
+        made_ids = {m["id"] for m in made}
         kept = [mo.describe(self.store, work, parts, m) for m in mo.load(self.store, work_id)["moments"]
-                if m.get("status") == "saved" and m.get("part") in parts]
-        pool_of = [c for c in [*kept, *candidates] if c.get("anchor") == "ok"]
+                if m["id"] not in made_ids and m.get("part") in parts
+                and (m.get("status") == "saved" or (m.get("status") == "proposed" and m.get("part") in part_ids))]
+        pool_of = [c for c in [*kept, *candidates] if c.get("anchor") == "ok" and (c.get("evidence") or {}).get("level") != "text"][-mo.MAX_CANDIDATES:]
         for item in pool_of:
             item["part_title"] = item.get("part_title") or titles.get(item["part"])
         ideas: list[dict] = []
@@ -450,7 +458,12 @@ class MomentOps:
         if idea:
             for clip in idea.get("clips") or []:
                 if clip["moment"] in by_id:
-                    sources.append(by_id[clip["moment"]])
+                    moment = by_id[clip["moment"]]
+                    if clip.get("from") and clip.get("to"):  # the director used part of the moment
+                        part = self.store.part(work_id, moment["part"])
+                        inside = {s["id"] for s in mo.span(part, clip["from"], clip["to"])}
+                        moment = {**moment, "from": clip["from"], "to": clip["to"], "skip": [s for s in moment.get("skip") or [] if s in inside]}
+                    sources.append(moment)
                     transitions.append(clip.get("transition"))
         for moment_id in payload.get("moments") or []:
             if moment_id not in by_id:

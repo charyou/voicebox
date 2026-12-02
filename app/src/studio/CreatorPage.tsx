@@ -817,7 +817,7 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   const [editingText, setEditingText] = useState(false);
   const [listening, setListening] = useState(false);
   const [marks, setMarks] = useState<MomentMark[]>([]);
-  const lastMark = useRef<{ id: string; at: number; part: string } | null>(null);
+  const lastMark = useRef<{ id: string; at: number; part: string; end: number; count: number } | null>(null);
   const player = usePlayer();
   const master = useRef<HTMLAudioElement | null>(null);
   const names = useMemo(() => Object.fromEntries(work.characters.map((character) => [character.id, character.name])), [work.characters]);
@@ -964,15 +964,20 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
     if (live && cue) ids = markRange(cue.cues.map((item) => ({ segment: item.segment, start: item.start })), element.currentTime);
     else if (!segments) ids = selected;
     if (!ids.length) { notify(lastCut ? 'Play the mix or select passages, then press M to keep a moment.' : 'There is no mix yet.'); return; }
+    // M again a little later on the lines that follow grows the same moment; a jump elsewhere starts a new one
     const recent = lastMark.current;
-    const extend = live && recent && recent.part === part.id && Date.now() - recent.at < 90_000 ? recent.id : undefined;
+    const startsAt = cue?.cues.find((item) => item.segment === ids[0])?.start ?? 0;
+    const extend = live && recent && recent.part === part.id && Date.now() - recent.at < 90_000 && startsAt - recent.end < 15 ? recent.id : undefined;
     try {
       const result = await creatorApi.addMoment(work.id, { part: part.id, segments: ids, extend,
         heard_in: live && lastCut && element ? { cut: lastCut.id, at: Math.round(element.currentTime * 10) / 10 } : undefined });
       setMarks(result.marks);
-      lastMark.current = live ? { id: result.moment.id, at: Date.now(), part: part.id } : null;
-      notify(extend ? `“${result.moment.title}” grows: ${result.moment.passages.filter((p) => p.heard).length} passages, ${formatClock(result.moment.seconds)}.`
-        : `Moment kept: “${result.moment.title}”${live ? ' - press M again on the next lines to take them in' : ''}. It is in the Moments tab.`);
+      const count = result.moment.passages.filter((p) => p.heard).length;
+      const lines = `${count} passage${count === 1 ? '' : 's'}, ${formatClock(result.moment.seconds)}`;
+      lastMark.current = live ? { id: result.moment.id, at: Date.now(), part: part.id, end: result.moment.at?.end ?? startsAt, count } : null;
+      notify(extend && recent?.count === count ? `This is in “${result.moment.title}” already (${lines}).`
+        : extend ? `“${result.moment.title}” grows: ${lines}.`
+          : `Moment kept: “${result.moment.title}” (${lines})${live ? ' - press M again on the next lines to take them in' : ''}. It is in the Moments tab.`);
     } catch (error) {
       notify((error as Error).message);
     }
@@ -1215,6 +1220,15 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
               <button type="button" role="menuitem" disabled={!inMix} onClick={() => { setMenu(null); void markMoment(selected.includes(segment.id) ? selected : [segment.id]); }}
                 title="Keep these passages as a moment for a short">
                 <Bookmark size={13} /> Keep as a moment{selected.length > 1 && selected.includes(segment.id) ? ` (${selected.length} passages)` : ''} <kbd>M</kbd>
+              </button>
+              <button type="button" role="menuitem" disabled={!inMix}
+                onClick={() => {
+                  setMenu(null);
+                  const ids = selected.includes(segment.id) ? selected : [segment.id];
+                  void act(() => creatorApi.createShort(work.id, { clips: [{ part: part.id, segments: ids }] })).then((made) => { if (made) go({ tab: 'moments', short: made.short.id }); });
+                }}
+                title="A short of its own from these passages: shape it, add music, export it">
+                <Scissors size={13} /> Make a short from {selected.length > 1 && selected.includes(segment.id) ? 'these passages' : 'this passage'}
               </button>
               {!inMix && <small>{lastCut ? 'This passage is not in the newest mix yet.' : 'There is no mix yet.'}</small>}
             </div>
