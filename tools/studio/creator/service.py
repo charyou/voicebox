@@ -33,6 +33,7 @@ from . import text as tx
 from . import words as wd
 from .book_service import BOOK_SETTINGS, BookOps
 from .book_service import voice_names as book_voice_names
+from .moment_service import MomentOps
 from .production import Flows, Job, Jobs, runon_end
 from .steps import _shape, recorded
 
@@ -50,7 +51,7 @@ def _heard_record(seg: dict, take: dict) -> dict:
             "screen": screen.get("level"), "reasons": [reason.get("code") for reason in screen.get("reasons", [])]}
 
 API_VERSION = 1
-READ_ONLY_JOBS = {"video"}  # reads an immutable cut; never holds the documents
+READ_ONLY_JOBS = {"video", "short-video", "moments"}  # read immutable cuts or only read the documents; never hold them
 WORK_ONLY = "\x00"  # a history scope that matches no part: the step covers the work's own aspects only
 # jobs that change the documents as one user action: one undo step each, and a safety version first when there is
 # something to protect (ADR-0014). Producing, mixing and video are not steps: their picks follow the user's decisions.
@@ -127,7 +128,7 @@ def _character_label(self, work_id: str, character_id: str, patch: dict | None =
     return f"{name}: " + ", ".join(k.replace("_", " ") for k in patch)[:60]
 
 
-class Creator(BookOps):
+class Creator(BookOps, MomentOps):
     def __init__(self, store: st.CreatorStore, assistant, voicebox) -> None:
         self.store = store
         self.assistant = assistant

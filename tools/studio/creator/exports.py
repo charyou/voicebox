@@ -335,8 +335,23 @@ def video_spec(sheet: dict, *, disclosure: str = "", register_of=None, words: di
             entry["words"] = [[word["text"], word["start"] if word.get("start") is not None else cue["end"],
                                word["end"] if word.get("end") is not None else cue["end"]] for word in timed]
         cues.append(entry)
-    return {"title": sheet["work"]["title"], "subtitle": sheet["part"]["title"] if sheet["part"]["title"] != sheet["work"]["title"] else "",
+    spec = {"title": sheet["work"]["title"], "subtitle": sheet["part"]["title"] if sheet["part"]["title"] != sheet["work"]["title"] else "",
             "disclosure": disclosure, "speakers": speakers, "cues": cues}
+    short = sheet.get("short")
+    if isinstance(short, dict):
+        # a short (ADR-0019): the headline a stranger reads first, where each clip comes from, and an end card
+        spec["subtitle"] = ""
+        clips = short.get("clips") or []
+        if len({clip.get("part_title") for clip in clips}) > 1:
+            spec["clips"] = [{"start": clip["start"], "end": clip["end"], "label": clip.get("part_title") or ""} for clip in clips]
+        elif clips:
+            spec["subtitle"] = clips[0].get("part_title") or "" if clips[0].get("part_title") != sheet["work"]["title"] else ""
+        if short.get("hook"):
+            spec["hook"] = short["hook"]
+        if short.get("end_card"):
+            last = max((clip.get("voice_end") or clip["end"] for clip in clips), default=sheet["duration"])
+            spec["end_card"] = {"text": short["end_card"], "start": round(min(max(last + 0.3, sheet["duration"] - 3.0), sheet["duration"] - 1.2), 3)}
+    return spec
 
 
 DEFAULT_VIDEO_LINE = "Voicebox Studio · {date}"

@@ -77,6 +77,7 @@ import {
   listenItems,
   listenQueue,
   listenSeconds,
+  markRange,
   musicUrl,
   partNoun,
   partProgress,
@@ -108,6 +109,7 @@ import type {
   Inventory,
   ListenItem,
   ListenMode,
+  MomentMark,
   Overview,
   Part,
   PlanChange,
@@ -127,12 +129,13 @@ import type {
   WorkKind,
 } from './creator';
 import { BookTab } from './CreatorBook';
+import { MarkButton, MomentsTab } from './CreatorMoments';
 import { SoundTab } from './CreatorSound';
 import { InlineText } from './creatorWidgets';
 import './creator.css';
 
-type Tab = 'book' | 'script' | 'cast' | 'music' | 'export';
-interface Route { work: string | null; part: string | null; tab: Tab }
+type Tab = 'book' | 'script' | 'cast' | 'music' | 'moments' | 'export';
+interface Route { work: string | null; part: string | null; tab: Tab; short?: string | null }
 
 const LAST_KEY = 'voicebox-studio-creator-last';
 const DRAFT_KEY = 'voicebox-studio-creator-draft';
@@ -142,7 +145,8 @@ const LANGUAGES: Array<[string, string]> = [['', 'Detect'], ['en', 'English'], [
 function readRoute(): Route {
   const query = new URLSearchParams(window.location.hash.split('?')[1] || '');
   const tab = query.get('tab');
-  return { work: query.get('work'), part: query.get('part'), tab: tab === 'cast' || tab === 'export' || tab === 'music' || tab === 'book' ? tab : 'script' };
+  return { work: query.get('work'), part: query.get('part'), tab: tab === 'cast' || tab === 'export' || tab === 'music' || tab === 'book' || tab === 'moments' ? tab : 'script',
+           short: query.get('short') };
 }
 
 function writeRoute(route: Route): void {
@@ -150,11 +154,32 @@ function writeRoute(route: Route): void {
   if (route.work) query.set('work', route.work);
   if (route.part) query.set('part', route.part);
   if (route.work && route.tab !== 'script') query.set('tab', route.tab);
+  if (route.work && route.tab === 'moments' && route.short) query.set('short', route.short);
   const text = query.toString();
   window.location.hash = `/creator${text ? `?${text}` : ''}`;
   try {
     if (route.work) localStorage.setItem(LAST_KEY, JSON.stringify(route));
   } catch { /* storage is a convenience only */ }
+}
+
+const FOCUS_KEY = 'voicebox-studio-creator-focus';
+
+/** Passages to select when the script opens next (from a moment's "In the script"); kept for one opening only. */
+function focusLater(part: string, segments: string[]): void {
+  try { sessionStorage.setItem(FOCUS_KEY, JSON.stringify({ part, segments })); } catch { /* a convenience only */ }
+}
+
+function takeFocus(part: string): string[] | null {
+  try {
+    const raw = sessionStorage.getItem(FOCUS_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as { part: string; segments: string[] };
+    if (value.part !== part) return null;
+    sessionStorage.removeItem(FOCUS_KEY);
+    return value.segments;
+  } catch {
+    return null;
+  }
 }
 
 /** One audio element for every take button on the page. */
@@ -197,6 +222,7 @@ export function CreatorPage({ notify }: { notify: (message: string) => void }) {
   const go = useCallback((next: Partial<Route>) => {
     const merged = { ...readRoute(), ...next };
     if (!merged.work) merged.part = null;
+    if (merged.tab !== 'moments' || next.short === null) merged.short = next.short ?? (merged.tab === 'moments' ? merged.short : null);
     writeRoute(merged);
     setRouteState(merged);
   }, []);
@@ -633,6 +659,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.closest('input, textarea, select, [contenteditable="true"]'))) return;  // the field's own undo
+      if (route.tab === 'moments' && route.short) return;  // a short has its own undo
       const key = event.key.toLowerCase();
       if (key !== 'z' && key !== 'y') return;
       const redo = key === 'y' || event.shiftKey;
@@ -642,7 +669,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editingJobs, history, step]);
+  }, [editingJobs, history, step, route.tab, route.short]);
   const restored = useCallback(() => { void loadWork(); void loadPart(); loadHistory(); }, [loadWork, loadPart, loadHistory]);
 
   if (missing) {
@@ -674,7 +701,7 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
         </div>
         <div className="segmented cr-tabs" role="tablist">
           {([...(work.book ? [['book', work.book.form === 'collection' ? 'Collection' : 'Book', Library] as const] : []),
-            ['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['music', 'Sound', AudioLines], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
+            ['script', 'Script', PenLine], ['cast', 'Cast & world', Users], ['music', 'Sound', AudioLines], ['moments', 'Moments', Bookmark], ['export', 'Export', Download]] as const).map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" aria-selected={route.tab === id} className={route.tab === id ? 'active' : ''} onClick={() => go({ tab: id })}>
               <Icon size={14} /> {label}
               {id === 'cast' && (uncast + proposed > 0) && <em>{uncast + proposed}</em>}
@@ -733,6 +760,11 @@ function WorkView({ route, go, notify }: { route: Route; go: (next: Partial<Rout
             ? <SoundTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady}
               music={<MusicTab work={work} part={part} act={act} notify={notify} busy={partJobs.length > 0} assistantReady={assistantReady} go={go} />} />
             : <p className="cr-empty">Add a {noun} first.</p>)}
+          {route.tab === 'moments' && (
+            <MomentsTab work={work} partId={partId} act={act} notify={notify} assistantReady={assistantReady} jobs={Object.values(jobs)}
+              shortId={route.short ?? null} openShort={(short) => go({ tab: 'moments', short })}
+              goToScript={(target, segments) => { focusLater(target, segments); go({ part: target, tab: 'script' }); }} />
+          )}
           {route.tab === 'export' && (part ? <ExportTab work={work} part={part} act={act} notify={notify} jobs={Object.values(jobs)} /> : <p className="cr-empty">Nothing to export yet.</p>)}
         </div>
         {versionsOpen && (
@@ -784,12 +816,24 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   const [nowPlaying, setNowPlaying] = useState<string | null>(null);
   const [editingText, setEditingText] = useState(false);
   const [listening, setListening] = useState(false);
+  const [marks, setMarks] = useState<MomentMark[]>([]);
+  const lastMark = useRef<{ id: string; at: number; part: string } | null>(null);
   const player = usePlayer();
   const master = useRef<HTMLAudioElement | null>(null);
   const names = useMemo(() => Object.fromEntries(work.characters.map((character) => [character.id, character.name])), [work.characters]);
   const lastCut = part.cuts[part.cuts.length - 1];
 
   useEffect(() => { setSelected([]); setAnchor(null); setFilter('all'); setEditingText(false); setListening(false); }, [part.id]);
+  // moments kept in this chapter (ADR-0019): which passages belong to one, for the marks in the text
+  useEffect(() => {
+    setMarks([]);
+    creatorApi.momentMarks(work.id, part.id).then((result) => setMarks(result.marks)).catch(() => setMarks([]));
+  }, [work.id, part.id]);
+  const markOf = useMemo(() => {
+    const out = new Map<string, { mark: MomentMark; first: boolean }>();
+    for (const mark of marks) mark.segments.forEach((id, index) => { if (!out.has(id)) out.set(id, { mark, first: index === 0 }); });
+    return out;
+  }, [marks]);
   useEffect(() => {
     setCue(null);
     if (lastCut) creatorApi.cut(work.id, part.id, lastCut.id).then((result) => setCue(result.cut)).catch(() => setCue(null));
@@ -911,6 +955,51 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
     if (entry) setNowPlaying(entry.segment);
     else if (!element || element.ended) setNowPlaying(null);
   };
+  /** Keep a moment: while the mix plays, what was just heard (pressed again on the next lines, the same moment
+   * grows); otherwise the selected passages. Listening goes on. */
+  const markMoment = async (segments?: string[]) => {
+    const element = master.current;
+    const live = !segments && !!element && !element.paused && !!cue;
+    let ids = segments ?? [];
+    if (live && cue) ids = markRange(cue.cues.map((item) => ({ segment: item.segment, start: item.start })), element.currentTime);
+    else if (!segments) ids = selected;
+    if (!ids.length) { notify(lastCut ? 'Play the mix or select passages, then press M to keep a moment.' : 'There is no mix yet.'); return; }
+    const recent = lastMark.current;
+    const extend = live && recent && recent.part === part.id && Date.now() - recent.at < 90_000 ? recent.id : undefined;
+    try {
+      const result = await creatorApi.addMoment(work.id, { part: part.id, segments: ids, extend,
+        heard_in: live && lastCut && element ? { cut: lastCut.id, at: Math.round(element.currentTime * 10) / 10 } : undefined });
+      setMarks(result.marks);
+      lastMark.current = live ? { id: result.moment.id, at: Date.now(), part: part.id } : null;
+      notify(extend ? `“${result.moment.title}” grows: ${result.moment.passages.filter((p) => p.heard).length} passages, ${formatClock(result.moment.seconds)}.`
+        : `Moment kept: “${result.moment.title}”${live ? ' - press M again on the next lines to take them in' : ''}. It is in the Moments tab.`);
+    } catch (error) {
+      notify((error as Error).message);
+    }
+  };
+  useEffect(() => {
+    // "M" keeps a moment without stopping the mix
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if ((target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]')) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key.toLowerCase() === 'm' && !event.repeat) {
+        event.preventDefault();
+        void markMoment();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  // "In the script" from a moment: select its passages and show them
+  useEffect(() => {
+    const wanted = takeFocus(part.id);
+    if (!wanted?.length) return;
+    const present = wanted.filter((id) => part.segments.some((segment) => segment.id === id));
+    if (!present.length) return;
+    setSelected(present);
+    setAnchor(present[0]);
+    window.setTimeout(() => reveal(present[0], true), 80);
+  }, [part.id, part.segments, reveal]);
   useEffect(() => {
     // "P" plays the mix from the selected passage (for everybody who does not double-click or right-click)
     const onKey = (event: KeyboardEvent) => {
@@ -995,6 +1084,7 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                 <ArrowDown size={14} /> To the preview
               </Button>
             )}
+            <MarkButton disabled={!cue} onMark={() => void markMoment()} />
             <Button variant="ghost" onClick={() => go({ tab: 'export' })}><Download size={14} /> Export</Button>
           </div>
         )}
@@ -1080,6 +1170,8 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
                   name={segment.speaker ? names[segment.speaker] : undefined}
                   selected={selected.includes(segment.id)}
                   inPreview={!!previewIds?.has(segment.id)}
+                  moment={markOf.get(segment.id)}
+                  onMoment={() => go({ tab: 'moments' })}
                   onPlayMix={() => playFrom(segment.id)}
                   onMenu={(x, y) => { setMenu({ id: segment.id, x, y }); if (!selected.includes(segment.id)) select(segment.id, { shiftKey: false, ctrlKey: false, metaKey: false }); }}
                   playing={player.playing === segment.id}
@@ -1120,6 +1212,10 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
               <button type="button" role="menuitem" disabled={!take} onClick={() => { setMenu(null); if (take) { master.current?.pause(); player.toggle(segment.id, takeUrl(work.id, take.id)); } }}>
                 <Mic2 size={13} /> Play this take alone
               </button>
+              <button type="button" role="menuitem" disabled={!inMix} onClick={() => { setMenu(null); void markMoment(selected.includes(segment.id) ? selected : [segment.id]); }}
+                title="Keep these passages as a moment for a short">
+                <Bookmark size={13} /> Keep as a moment{selected.length > 1 && selected.includes(segment.id) ? ` (${selected.length} passages)` : ''} <kbd>M</kbd>
+              </button>
               {!inMix && <small>{lastCut ? 'This passage is not in the newest mix yet.' : 'There is no mix yet.'}</small>}
             </div>
           );
@@ -1156,10 +1252,10 @@ function ScriptTab({ work, part, colours, act, notify, busy, plan, setPlan, go, 
   );
 }
 
-function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap, onSelect, onPlay, onSpeak, inPreview, onPlayMix, onMenu }: {
+function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap, onSelect, onPlay, onSpeak, inPreview, onPlayMix, onMenu, moment, onMoment }: {
   segment: Segment; work: Work; colour?: string; name?: string; selected: boolean; playing: boolean; inMix: boolean; gap: boolean;
   onSelect: (event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean; detail?: number }) => void; onPlay: () => void; onSpeak?: (speak: boolean | null) => void;
-  inPreview?: boolean; onPlayMix?: () => void; onMenu?: (x: number, y: number) => void;
+  inPreview?: boolean; onPlayMix?: () => void; onMenu?: (x: number, y: number) => void; moment?: { mark: MomentMark; first: boolean }; onMoment?: () => void;
 }) {
   const state = segment.state.state;
   const direction = segment.direction || {};
@@ -1168,7 +1264,8 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
   const skippedTag = segment.state.why === 'tag-rule';
   const exception = segment.role === 'tag' && !!segment.speak && work.settings.speaker_tags === 'skip' && !segment.silent;
   const reasons = take?.screen?.reasons ?? [];
-  const classes = ['cr-seg', segment.role, state, selected ? 'selected' : '', inMix ? 'in-mix' : '', gap ? 'gap' : '', skippedTag || segment.silent ? 'muted' : '', inPreview ? 'in-preview' : ''].filter(Boolean).join(' ');
+  const classes = ['cr-seg', segment.role, state, selected ? 'selected' : '', inMix ? 'in-mix' : '', gap ? 'gap' : '', skippedTag || segment.silent ? 'muted' : '', inPreview ? 'in-preview' : '',
+    moment ? 'in-moment' : ''].filter(Boolean).join(' ');
   return (
     <div className={classes} style={{ ['--speaker' as string]: colour ?? '#5b6370' }} onClick={(event) => onSelect(event)} role="button" tabIndex={0} data-segment={segment.id}
       onDoubleClick={(event) => { event.preventDefault(); window.getSelection()?.removeAllRanges(); onPlayMix?.(); }}
@@ -1184,6 +1281,12 @@ function SegmentRow({ segment, work, colour, name, selected, playing, inMix, gap
             : segment.role === 'stage' ? <em>stage</em> : segment.role === 'heading' ? <em>title</em> : <em>{name ?? 'narrator'}</em>}
       </div>
       <div className="cr-seg-body">
+        {moment?.first && (
+          <button type="button" className="cr-moment-mark" title="A moment you kept - open the Moments tab"
+            onClick={(event) => { event.stopPropagation(); onMoment?.(); }}>
+            <Bookmark size={11} /> {moment.mark.title}
+          </button>
+        )}
         <p className="cr-seg-text">{segment.text}</p>
         {segment.role !== 'stage' && state !== 'silent' && (direction.event || direction.instruct || (direction.emotion && direction.emotion !== 'neutral')) && (
           <span className={`cr-dir ${emotionFamily(direction.emotion)}`}>

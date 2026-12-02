@@ -298,7 +298,10 @@ class Audiogram:
             self.caption_x, self.caption_y, self.caption_w, self.caption_chars = w // 2, int(h * 0.72), w * 0.86, 34
         self.fonts = {"caption": font("caption", int(unit * 0.058)), "label": font("label", int(unit * 0.026)),
                       "title": font("label", int(unit * 0.034)), "small": font("label", int(unit * 0.021)),
-                      "event": font("italic", int(unit * 0.036)), "counter": font("label", int(unit * 0.030))}
+                      "event": font("italic", int(unit * 0.036)), "counter": font("label", int(unit * 0.030)),
+                      "hook": font("caption", int(unit * (0.060 if h > w else 0.050))), "card": font("caption", int(unit * 0.068)),
+                      "card_text": font("label", int(unit * 0.036))}
+        self._hook_lines = self._wrap(spec.get("hook") or "", self.fonts["hook"], w * (0.50 if w > h else 0.86), 2 if h >= w else 3)
         self._background()
         self._stage_grid()
         self.set_texts()
@@ -502,7 +505,59 @@ class Audiogram:
         draw = ImageDraw.Draw(image, "RGBA")
         self._chrome(draw, t, cue)
         self._captions(draw, t, cue)
+        self._end_card(draw, t)
         return image
+
+    def _wrap(self, text: str, typeface, width: float, lines: int) -> list[str]:
+        """``text`` broken into at most ``lines`` lines that fit ``width`` (the last one shortened with an ellipsis)."""
+        words = text.split()
+        if not words:
+            return []
+        pen = ImageDraw.Draw(Image.new("L", (8, 8)))
+        out, line = [], ""
+        for word in words:
+            trial = f"{line} {word}".strip()
+            if line and pen.textlength(trial, font=typeface) > width:
+                out.append(line)
+                line = word
+            else:
+                line = trial
+        out.append(line)
+        if len(out) > lines:
+            out = out[:lines]
+            while out[-1] and pen.textlength(out[-1] + "…", font=typeface) > width:
+                out[-1] = out[-1].rsplit(" ", 1)[0] if " " in out[-1] else out[-1][:-1]
+            out[-1] += "…"
+        return out
+
+    def _hook(self, draw: ImageDraw.ImageDraw, top: int, fade: int) -> None:
+        """A short's headline: what a stranger reads first, above the stage (in the caption column when landscape)."""
+        if not self._hook_lines:
+            return
+        w, h = self.width, self.height
+        line_height = int(self.fonts["hook"].size * 1.22)
+        x, y = (self.caption_x, int(h * 0.20)) if w > h else (w // 2, top)
+        for k, text in enumerate(self._hook_lines):
+            draw.text((x, y + k * line_height), text, font=self.fonts["hook"], fill=(250, 251, 255, fade), anchor="ma")
+
+    def _end_card(self, draw: ImageDraw.ImageDraw, t: float) -> None:
+        """The end of a short: the stage dims, the work's title and a line (where to hear it) come up."""
+        card = self.spec.get("end_card") or {}
+        start = float(card.get("start", self.duration))
+        if not card.get("text") or t < start:
+            return
+        w, h, unit = self.width, self.height, self.unit
+        light = ease((t - start) / 0.6)
+        draw.rectangle((0, 0, w, h), fill=(5, 6, 10, int(190 * light)))
+        alpha = int(255 * light * ease((self.duration - t) / 0.4 + 0.25))
+        cy = int(h * (0.42 if h > w else 0.45))
+        title = self._wrap(self.spec.get("title") or "", self.fonts["card"], w * 0.84, 2)
+        line_height = int(self.fonts["card"].size * 1.2)
+        for k, text in enumerate(title):
+            draw.text((w // 2, cy + (k - len(title)) * line_height), text, font=self.fonts["card"], fill=(250, 251, 255, alpha), anchor="ma")
+        for k, text in enumerate(self._wrap(card["text"], self.fonts["card_text"], w * 0.80, 3)):
+            draw.text((w // 2, cy + int(unit * 0.035) + k * int(self.fonts["card_text"].size * 1.3)), text, font=self.fonts["card_text"],
+                      fill=(190, 198, 215, alpha), anchor="ma")
 
     def _chrome(self, draw: ImageDraw.ImageDraw, t: float, cue) -> None:
         w, h, unit = self.width, self.height, self.unit
@@ -510,13 +565,20 @@ class Audiogram:
         fade = int(255 * ease(t / 0.8) * ease((self.duration - t) / 0.6))
         if self.spec.get("title"):
             draw.text((margin, margin), self.spec["title"].upper(), font=self.fonts["title"], fill=(235, 238, 245, fade))
-        if self.spec.get("subtitle"):
-            draw.text((margin, margin + int(unit * 0.046)), self.spec["subtitle"], font=self.fonts["small"], fill=(150, 158, 175, fade))
+        subtitle = self.spec.get("subtitle")
+        for clip in self.spec.get("clips") or []:  # a short from several places: where the passage heard now comes from
+            if clip["start"] <= t <= clip["end"] + 0.4:
+                subtitle = clip.get("label") or subtitle
+        if subtitle:
+            draw.text((margin, margin + int(unit * 0.046)), subtitle, font=self.fonts["small"], fill=(150, 158, 175, fade))
         if self.spec.get("disclosure"):
             box = draw.textbbox((0, 0), self.spec["disclosure"], font=self.fonts["small"])
             draw.text((w - margin - box[2], margin + int(unit * 0.008)), self.spec["disclosure"], font=self.fonts["small"], fill=(150, 158, 175, fade))
-        # the shelf: who is in this piece, the active one lit
+        # the shelf: who is in this piece, the active one lit (a square short with a headline has no room for both)
         keys = [key for key, entry in self.speakers.items() if entry.get("shelf", True)]
+        if self._hook_lines and w == h:
+            keys = []
+        shelf_rows = 0
         if len(keys) > 1:
             shelf_y = margin + int(unit * 0.125)
             widths = {key: draw.textbbox((0, 0), self.speakers[key]["label"], font=self.fonts["label"])[2] for key in keys}
@@ -526,6 +588,7 @@ class Audiogram:
                 return sum(widths[key] for key in row) + len(row) * (dot * 2 + pad) + gap * (len(row) - 1)
 
             rows = [keys] if row_width(keys) <= w - 2 * margin else [keys[: (len(keys) + 1) // 2], keys[(len(keys) + 1) // 2 :]]
+            shelf_rows = len(rows)
             for row_index, row in enumerate(rows):
                 x = (w - row_width(row)) // 2
                 y = shelf_y + row_index * int(unit * 0.042)
@@ -538,6 +601,9 @@ class Audiogram:
                     draw.ellipse((x, y - dot, x + 2 * dot, y + dot), fill=(*colour, alpha))
                     draw.text((x + 2 * dot + pad, y), self.speakers[key]["label"], font=self.fonts["label"], fill=(235, 238, 245, alpha), anchor="lm")
                     x += 2 * dot + pad + widths[key] + gap
+        if self._hook_lines:
+            top = margin + int(unit * (0.125 + 0.042 * shelf_rows + 0.035)) if shelf_rows else margin + int(unit * 0.105)
+            self._hook(draw, top, int(fade * ease((self.spec.get("end_card") or {}).get("start", self.duration) - t + 0.6)))
         for counter in self.spec.get("counters") or []:
             if counter["start"] <= t <= counter.get("end", self.duration):
                 seconds = t - counter["start"]

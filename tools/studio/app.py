@@ -707,6 +707,8 @@ def _backend_control_handler(
                     self._send(405, {"detail": "Method not allowed"})
             elif rest and rest[0] == "history":
                 self._creator_history(service, method, work, rest[1:], body)
+            elif rest and rest[0] in {"moments", "shorts"}:
+                self._creator_moments(service, method, work, rest, body, query)
             elif method == "GET" and rest == ["inventory"]:
                 self._send(200, service.inventory(work, query.get("part") or None))
             elif method == "POST" and rest == ["duplicate"]:
@@ -832,6 +834,59 @@ def _backend_control_handler(
                     self._send(200, service.delete_export(work, part, tail[1], tail[3]))
                 else:
                     self._send(404, {"detail": "Not found"})
+            else:
+                self._send(404, {"detail": "Not found"})
+
+        def _creator_moments(self, service: Any, method: str, work: str, rest: list[str], body, query: dict[str, str]) -> None:
+            """Moments and shorts of a work (ADR-0019)."""
+            count = len(rest)
+            download = (lambda path: path.name) if query.get("download") else (lambda path: None)
+            if rest == ["moments"] and method == "GET":
+                self._send(200, service.moments_view(work, query.get("part") or None) if not query.get("marks") else service.moment_marks(work, query["marks"]))
+            elif rest == ["moments"] and method == "POST":
+                self._send(200, service.add_moment(work, body()))
+            elif rest == ["moments", "find"] and method == "POST":
+                self._send(200, service.find_moments(work, body()))
+            elif rest == ["moments", "style"] and method == "PATCH":
+                self._send(200, service.update_style(work, body()))
+            elif count == 3 and rest[:2] == ["moments", "ideas"] and method == "PATCH":
+                self._send(200, service.update_idea(work, rest[2], body()))
+            elif count == 2 and rest[0] == "moments" and method in {"PATCH", "DELETE"}:
+                self._send(200, service.update_moment(work, rest[1], body()) if method == "PATCH" else service.delete_moment(work, rest[1]))
+            elif count == 3 and rest[0] == "moments" and rest[2] == "audio" and method == "GET":
+                self._send_file(service.moment_audio(work, rest[1]), "audio/wav")
+            elif rest == ["shorts"] and method == "POST":
+                self._send(200, service.create_short(work, body()))
+            elif count == 2 and rest[0] == "shorts":
+                if method == "GET":
+                    self._send(200, service.short_view(work, rest[1]))
+                elif method == "PATCH":
+                    self._send(200, service.update_short(work, rest[1], body()))
+                elif method == "DELETE":
+                    self._send(200, service.delete_short(work, rest[1]))
+                else:
+                    self._send(405, {"detail": "Method not allowed"})
+            elif count == 3 and rest[0] == "shorts" and method == "POST":
+                actions = {
+                    "render": lambda: service.render_view(work, rest[1], body()),
+                    "undo": lambda: service.undo_short(work, rest[1], "undo"),
+                    "redo": lambda: service.undo_short(work, rest[1], "redo"),
+                    "refresh": lambda: service.refresh_short(work, rest[1], body()),
+                    "keep": lambda: service.keep_short_recordings(work, rest[1], body()),
+                    "duplicate": lambda: service.duplicate_short(work, rest[1], body()),
+                    "export": lambda: service.export_short(work, rest[1], body()),
+                    "video": lambda: service.short_video(work, rest[1], body()),
+                }
+                action = actions.get(rest[2])
+                if action is None:
+                    self._send(404, {"detail": "Not found"})
+                else:
+                    self._send(200, action())
+            elif count == 5 and rest[0] == "shorts" and rest[2] == "clips" and rest[4] == "words" and method == "GET":
+                self._send(200, service.clip_words(work, rest[1], rest[3]))
+            elif count == 6 and rest[0] == "shorts" and rest[2] == "cuts" and rest[4] == "files" and method == "GET":
+                path = service.short_file(work, rest[1], rest[3], rest[5])
+                self._send_file(path, mimetypes.guess_type(path.name)[0] or "application/octet-stream", download(path))
             else:
                 self._send(404, {"detail": "Not found"})
 

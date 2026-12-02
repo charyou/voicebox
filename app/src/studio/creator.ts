@@ -146,7 +146,7 @@ export interface CreatorSettings {
 
 /** Jobs that only read a finished, immutable cut (a video): the part stays editable while they run, and a change
  * makes a new cut instead of touching the one being rendered. */
-export const JOBS_READING_A_CUT = new Set(['video']);
+export const JOBS_READING_A_CUT = new Set(['video', 'short-video', 'moments']);
 
 /** The video line as the companion fills it in (exports.video_line): {date} short in the work's language. */
 export function videoLinePreview(template: string, at: string, language: string, work: string, part: string): string {
@@ -979,6 +979,41 @@ export const creatorApi = {
   deleteRule: (work: string, rule: string) => call<{ work: Work }>(`${workPath(work)}/rules/${enc(rule)}`, 'DELETE'),
   /** Bring chapters interpreted before a rule existed up to date (a job; nothing is recorded). */
   applyRules: (work: string, parts?: string[]) => call<{ job: CreatorJob }>(`${workPath(work)}/rules/apply`, 'POST', parts ? { parts } : {}),
+
+  // ── moments and shorts (ADR-0019) ──
+  moments: (work: string, part?: string) => call<MomentsView>(`${workPath(work)}/moments${part ? `?part=${enc(part)}` : ''}`),
+  /** The kept moments of one chapter, for the script's marks. */
+  momentMarks: (work: string, part: string) => call<{ marks: MomentMark[] }>(`${workPath(work)}/moments?marks=${enc(part)}`),
+  /** Keep a moment: passages of one chapter (`segments`, or `from`/`to`); `extend` grows a moment marked a moment ago. */
+  addMoment: (work: string, payload: { part: string; segments?: string[]; from?: string; to?: string; skip?: string[]; title?: string; extend?: string; heard_in?: { cut?: string; at?: number } }) =>
+    call<{ moment: Moment; marks: MomentMark[] }>(`${workPath(work)}/moments`, 'POST', payload),
+  updateMoment: (work: string, moment: string, patch: { title?: string; note?: string; status?: MomentStatus; skip?: string[]; grow?: { side: 'before' | 'after'; by: 1 | -1 } }) =>
+    call<{ moment: Moment }>(`${workPath(work)}/moments/${enc(moment)}`, 'PATCH', patch),
+  deleteMoment: (work: string, moment: string) => call<{ deleted: string }>(`${workPath(work)}/moments/${enc(moment)}`, 'DELETE'),
+  /** The director looks for moments and proposes shorts (a job); without the assistant the production's facts do. */
+  findMoments: (work: string, payload: { parts?: string[]; request?: string; length?: { min: number; max: number } | null }) =>
+    call<{ job: CreatorJob }>(`${workPath(work)}/moments/find`, 'POST', payload),
+  updateIdea: (work: string, idea: string, patch: { status: 'dismissed' | 'proposed' }) => call<{ idea: MomentIdea }>(`${workPath(work)}/moments/ideas/${enc(idea)}`, 'PATCH', patch),
+  updateShortStyle: (work: string, patch: Partial<ShortStyle>) => call<{ style: ShortStyle }>(`${workPath(work)}/moments/style`, 'PATCH', patch),
+  createShort: (work: string, payload: { moments?: string[]; idea?: string; clips?: Array<{ part: string; from?: string; to?: string; segments?: string[] }>; title?: string }) =>
+    call<ShortView>(`${workPath(work)}/shorts`, 'POST', payload),
+  short: (work: string, short: string) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}`),
+  /** Change a short and hear it again at once (the same recordings: never a voice). */
+  updateShort: (work: string, short: string, patch: Record<string, unknown>) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}`, 'PATCH', patch),
+  deleteShort: (work: string, short: string) => call<{ deleted: string; kept_exports: number; freed_bytes: number }>(`${workPath(work)}/shorts/${enc(short)}`, 'DELETE'),
+  renderShort: (work: string, short: string, force = false) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}/render`, 'POST', { force }),
+  undoShort: (work: string, short: string) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}/undo`, 'POST', {}),
+  redoShort: (work: string, short: string) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}/redo`, 'POST', {}),
+  /** Take the chapters' newest recordings for some clips (or every clip that changed). */
+  refreshShort: (work: string, short: string, clips?: string[]) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}/refresh`, 'POST', clips ? { clips } : {}),
+  /** Keep the recordings a short was made with although its chapter changed. */
+  keepShortRecordings: (work: string, short: string, clips?: string[]) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}/keep`, 'POST', clips ? { clips } : {}),
+  duplicateShort: (work: string, short: string) => call<ShortView>(`${workPath(work)}/shorts/${enc(short)}/duplicate`, 'POST', {}),
+  exportShort: (work: string, short: string, formats: string[], cut?: string) =>
+    call<{ files: ExportFile[]; all: ExportFile[]; cut: string; folder: string }>(`${workPath(work)}/shorts/${enc(short)}/export`, 'POST', { formats, ...(cut ? { cut } : {}) }),
+  shortVideo: (work: string, short: string, format?: string) => call<{ job: CreatorJob }>(`${workPath(work)}/shorts/${enc(short)}/video`, 'POST', format ? { format } : {}),
+  /** The words of a clip's first and last passages, to start or end it inside them. */
+  clipWords: (work: string, short: string, clip: string) => call<{ clip: string; passages: ClipWords[] }>(`${workPath(work)}/shorts/${enc(short)}/clips/${enc(clip)}/words`),
 };
 
 // ── history types and helpers ────────────────────────────────────────────
@@ -1093,6 +1128,9 @@ export function stepTitle(step: HistoryStep | null, verb: 'Undo' | 'Redo'): stri
 export const musicUrl = (work: string, track: string) => `${BASE}${workPath(work)}/music/${enc(track)}/audio`;
 export const soundUrl = (asset: string) => `${BASE}/sounds/${enc(asset)}/audio`;
 export const takeUrl = (work: string, take: string) => `${BASE}${workPath(work)}/takes/${enc(take)}.wav`;
+export const momentAudioUrl = (work: string, moment: string, stamp = '') => `${BASE}${workPath(work)}/moments/${enc(moment)}/audio${stamp ? `?v=${enc(stamp)}` : ''}`;
+export const shortFileUrl = (work: string, short: string, cut: string, name: string, download = false) =>
+  `${BASE}${workPath(work)}/shorts/${enc(short)}/cuts/${enc(cut)}/files/${enc(name)}${download ? '?download=1' : ''}`;
 export const cutFileUrl = (work: string, part: string, cut: string, name: string, download = false) =>
   `${BASE}${partPath(work, part)}/cuts/${enc(cut)}/files/${enc(name)}${download ? '?download=1' : ''}`;
 
@@ -1388,4 +1426,116 @@ export function nextBookStep(view: BookView): BookStep {
   if (chapter.stage === 'imported') return { kind: 'prepare', chapter, noun };
   if (chapter.stage === 'produced') return { kind: 'approve', chapter, noun };
   return { kind: 'review', chapter, noun };
+}
+
+// ── moments and shorts (ADR-0019) ────────────────────────────────────────
+
+export type MomentStatus = 'saved' | 'proposed' | 'dismissed';
+export type MomentBy = 'author' | 'director' | 'facts';
+export type EvidenceLevel = 'heard' | 'mixed' | 'text';
+export type Transition = 'cut' | 'pause' | 'crossfade' | 'dip' | 'music';
+export type ShortFormat = 'short' | 'square' | 'landscape';
+
+export interface MomentEvidence { level: EvidenceLevel; passages: number; heard_good?: number; strong?: number; doubts?: number; events?: string[]; speakers?: string[]; cut?: string | null }
+export interface MomentPassage { id: string; speaker: string | null; role: string; text: string; heard: boolean; left_out: boolean }
+export interface Moment {
+  id: string; part: string; from: string; to: string; skip: string[]; title: string; note?: string; kind?: string; hook?: string; why?: string; listen?: string;
+  standalone?: number; spoiler?: 'none' | 'minor' | 'major'; by: MomentBy; status: MomentStatus; run?: string; request?: string;
+  seconds: number | null; measured: boolean; quote: string; evidence: MomentEvidence; passages: MomentPassage[]; part_title: string | null;
+  anchor: 'ok' | 'part_gone' | 'passages_gone' | 'nothing_heard'; mix?: string | null; at?: { cut: string; start: number; end: number } | null;
+  heard_in?: { cut?: string; at?: number }; created_at?: string; updated_at?: string;
+}
+export interface MomentMark { id: string; title: string; from: string; to: string; segments: string[]; by: MomentBy }
+export interface IdeaClip { moment: string; transition: Transition; title?: string | null; part_title?: string | null; seconds?: number | null; level?: EvidenceLevel | null; missing?: boolean }
+export interface MomentIdea {
+  id: string; title: string; kind: 'standalone' | 'montage' | 'character' | 'trailer'; idea: string; why: string; clips: IdeaClip[]; music: string;
+  length_s: number | null; hook: string; caption: string; end_card: string; by: MomentBy; status: 'proposed' | 'built' | 'dismissed'; short?: string | null;
+  run?: string; request?: string; seconds: number; playable: boolean; created_at?: string;
+}
+export interface MomentRun { id: string; at: string; request: string; length: { min: number; max: number } | null; parts: string[]; by: 'director' | 'facts'; notes: Record<string, string>; problems: string[]; moments?: number; ideas?: number }
+export interface ShortStyle { format: ShortFormat; track: string | null; level: 'low' | 'medium' | 'high'; end_card: string; target: { min: number; max: number } }
+export interface ShortBrief {
+  id: string; title: string; hook: string; format: ShortFormat; clips: number; parts: string[]; duration: number | null; render: string | null;
+  exports: number; changed: number; updated_at: string; created_at: string; by: MomentBy;
+}
+export interface MusicChoice { id: string; title: string; duration_s?: number }
+export interface MomentsView {
+  moments: Moment[]; ideas: MomentIdea[]; runs: MomentRun[]; style: ShortStyle; dismissed: number; shorts: ShortBrief[];
+  parts: Array<{ id: string; title: string; mixed: boolean; status: string }>; tracks: MusicChoice[]; jobs: CreatorJob[];
+}
+export interface ClipState { state: 'current' | 'same' | 'changed' | 'pending' | 'gone' | 'unmixed'; reasons: string[]; cut?: string; kept?: boolean }
+export interface ShortClipRow {
+  id: string; part: string; part_title: string | null; cut: string; source: string; from: string; to: string; start: number; end: number;
+  voice_start: number; voice_end: number; transition: { kind: Transition; ms: number } | null; estimated_cut: boolean; music: boolean; sound: boolean;
+}
+export interface ShortClip {
+  id: string; part: string; from: string; to: string; skip: string[]; moment: string | null; start_word: number; end_word: number | null;
+  keep_music: boolean; keep_sound: boolean; layers_db: number; gain_db: number; lead_s?: number; tail_s?: number;
+  transition: { kind: Transition; ms: number }; source: string | null; part_title: string | null;
+  passages: Array<{ id: string; speaker: string; speaker_id: string | null; role: string; text: string; left_out: boolean }>;
+  around: { before: { id: string; text: string; speaker: string } | null; after: { id: string; text: string; speaker: string } | null };
+  state: ClipState; recording: { cut: string; at: string; preview: boolean } | null; placed?: ShortClipRow;
+}
+export interface ShortBed { track: string | null; level: 'low' | 'medium' | 'high'; intro_s: number; outro_s: number; offset_s: number }
+export interface Short {
+  id: string; title: string; hook: string; caption: string; end_card: string; format: ShortFormat; target: { min: number; max: number } | null;
+  bed: ShortBed; clips: ShortClip[]; created_at: string; updated_at: string; by: MomentBy; from_idea?: string | null;
+}
+export interface ShortRender {
+  id: string; at: string; duration: number; signature: string; current: boolean; clips: ShortClipRow[];
+  cues: Array<{ segment: string; start: number; end: number; speaker: string; text: string; clip: string; part: string; passage: string }>;
+  envelope: number[]; credits: Array<{ title?: string; credit?: string | null; license?: string }>; bed: { track: string; title: string } | null;
+  estimated: boolean; files: ExportFile[];
+}
+export interface ShortView {
+  short: Short; render: ShortRender | null; renders: Array<{ id: string; at: string; duration: number; files: ExportFile[] }>;
+  steps: { undo: string | null; redo: string | null }; speakers: Record<string, string>; tracks: MusicChoice[]; jobs: CreatorJob[];
+  problems?: string[]; refreshed?: number; step?: string;
+}
+export interface ClipWords { passage: string; text: string; words: string[]; measured: boolean[]; estimated: boolean; first: boolean; last: boolean }
+
+export const TRANSITION_LABELS: Record<Transition, string> = { cut: 'Hard cut', pause: 'Pause', crossfade: 'Crossfade', dip: 'Dip', music: 'Through the music' };
+export const TRANSITION_HINTS: Record<Transition, string> = {
+  cut: 'The next clip comes in at once: comedy, a sharp contrast, lines that follow on.',
+  pause: 'A breath of silence between two places.',
+  crossfade: 'The two places blend into each other under the pause.',
+  dip: 'Fade to silence and back: time passes, the scene changes.',
+  music: 'The music of the short carries across; the places step back.',
+};
+export const TRANSITION_MS: Record<Transition, number> = { cut: 250, pause: 900, crossfade: 1200, dip: 1000, music: 1600 };
+export const EVIDENCE_LABELS: Record<EvidenceLevel, string> = { heard: 'heard by you', mixed: 'in the mix', text: 'text only' };
+export const EVIDENCE_HINTS: Record<EvidenceLevel, string> = {
+  heard: 'Every take in it was heard by you and kept.',
+  mixed: 'Produced and in a mix; not every take was heard by you yet.',
+  text: 'The chapter is not produced yet: a candidate from the text. Produce the chapter to hear it.',
+};
+export const LENGTH_PRESETS: Array<{ label: string; value: { min: number; max: number } | null }> = [
+  { label: 'Director decides', value: null }, { label: '15–20 s', value: { min: 15, max: 20 } }, { label: '30–60 s', value: { min: 30, max: 60 } },
+  { label: '60–90 s', value: { min: 60, max: 90 } }, { label: 'up to 2 min', value: { min: 90, max: 120 } },
+];
+export const MOMENT_BY: Record<MomentBy, string> = { author: 'yours', director: 'the director', facts: 'production facts' };
+
+/** Where a short stands against the length it aims at: `short`, `fits` or `long`. */
+export function lengthFit(seconds: number | null | undefined, target: { min: number; max: number } | null): 'short' | 'fits' | 'long' | null {
+  if (seconds == null || !target) return null;
+  if (seconds < target.min - 0.5) return 'short';
+  if (seconds > target.max + 0.5) return 'long';
+  return 'fits';
+}
+
+/** A passage for a card: whitespace folded, cut at a word with an ellipsis. */
+export function passageQuote(text: string, limit = 120): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length > limit ? `${clean.slice(0, limit).replace(/\s+\S*$/, '')}…` : clean;
+}
+
+/** Which passages M marks while the mix plays: the one heard now, and the one before it when the current one began
+ * less than `reaction` seconds ago (M is pressed after something was heard). `order`: the passages of the mix in
+ * order with their start times. */
+export function markRange(order: Array<{ segment: string; start: number }>, now: number, reaction = 1.5): string[] {
+  let index = -1;
+  for (let k = 0; k < order.length; k += 1) if (order[k].start <= now + 0.05) index = k;
+  if (index < 0) return order.length ? [order[0].segment] : [];
+  const current = order[index];
+  return now - current.start < reaction && index > 0 ? [order[index - 1].segment, current.segment] : [current.segment];
 }
