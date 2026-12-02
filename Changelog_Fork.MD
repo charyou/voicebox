@@ -6,6 +6,64 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 34 — 2026-12-02 — Creator: moments and shorts (marking, the director as teaser editor, shorts from finished mixes)
+
+Branch `feature/creator-moments` (from `feature/creator-books` at `d71112e`; nothing pushed). Studio companion + UI +
+the video template; no server, engine or checkpoint change. Decision: ADR-0019. Findings: L-2026-12-75.
+Harvest: `docs/harvest/2026-12-02-creator-moments.md`.
+
+### Changes
+
+- **Moments** (`creator/moments.py`, `creator/moment_service.py`): a range of passages of one chapter, kept in
+  `moments.json`, never a time in a mix; heard on its own from the newest mix that has it (a preview counts);
+  evidence instead of a score (heard by the author, in a mix, text only; strong deliveries, events, doubts).
+- **Marking while listening**: *M* in the script keeps the line the mix plays (and the one before when the current
+  one has just begun), *M* on the following lines grows the moment; selected passages, the context menu and a button
+  in the player do the same; marks in the text.
+- **The director as teaser editor**: one call per chapter as it is heard (seconds, directions, verdicts, strong
+  deliveries; what happens later, so nothing is spoiled), then one call for ideas of shorts that may use stretches of
+  moments; requests in plain words and a length; answers checked (heard passages, 3-240 s, no repeats, known
+  moments, a stretch once, music by name); earlier proposals stay until kept or dismissed. Without the assistant,
+  production facts propose stretches and say so.
+- **Shorts**: a document of its own with clips (lines left out, start/end inside a line by word, the scene's music
+  and sound, levels), transitions whose `ms` is the silence between voices, a bed of the work's music, headline, post
+  text, end card, target length, format; its own undo; duplicate; delete keeping exported renders. Sources: the
+  stretch of a chapter mix around a clip, kept layer by layer and shared. The montage masks voices to the kept lines,
+  keeps the scene's balance, shapes rooms by the transition, levels speech to -17 dB active (about -14 LUFS).
+  Renders are immutable cuts in the chapter schema: MP3, WAV, SRT/VTT, transcript, production JSON and video come
+  from the existing exports. When a chapter is mixed again, each clip says what changed; *Use the new recordings* or
+  *Keep these*.
+- **Video template** (`audiogram.py`, `exports.video_spec`): a short's headline above the stage, the chapter label
+  and the speakers of the clip heard now, an end card; for every video a title that fits beside the small print and a
+  shelf that wraps instead of leaving the frame (one row and two balanced rows unchanged).
+- **UI**: the *Moments* tab (this chapter or the whole book; ask the director; ideas; moments with play, keep,
+  dismiss, grow, select for a montage; shorts; the work's style for new shorts; dismissed moments to bring back) and
+  the short editor in place (headline, player with a clip timeline, clips with passages, word cut points, growth,
+  layers and levels, transitions between clips, music, length, end card, post text, export and video, its own undo).
+
+### Validation
+
+Studio suites 159 passed (test_studio_creator, _sound, _books, _moments 9, test_studio_api, test_alignment,
+test_studio_lab_store, test_studio_audiogram); the moments and audiogram suites again after the last small changes; Ruff clean; typecheck clean; 58 contract tests passed. Real stack (copies of
+*Weihnachtslied*, *Castle Victoria*, *Grand Slams*, *Alice* in a scratch store; six director runs, 19 assistant calls): moments found
+and built into shorts through the UI and the routes, a 9:16 video rendered and inspected frame by frame, stills in
+all three formats, four shorts measured (no leaks, exact silences, -14.5 to -14.9 LUFS, -1.0 dBTP), update detection
+on a real chapter. Not run: the broad backend suite (no server code changed), listening by the owner, MCP.
+
+### Not done
+
+- The owner's ears on a short. A spoken intro or outro, a per-work visual identity in the video, free cut points on a
+  waveform, publishing, MCP tools (ADR-0019, *Consequences*).
+
+### Files
+
+`tools/studio/creator/{moments,moment_service}.py` (new), `tools/studio/creator/{service,exports}.py`,
+`tools/studio/{app,audiogram}.py`, `app/src/studio/CreatorMoments.tsx` (new), `app/src/studio/{CreatorPage.tsx,creator.ts,creator.css}`,
+`backend/tests/test_studio_creator_moments.py` (new), `app/tests/creator-contracts.test.mjs`, `docs/adr/0019-creator-moments-and-shorts.md` (new),
+`docs/harvest/2026-12-02-creator-moments.md` (new),
+`docs/creator/{export-format,video}.md`, `tools/studio/{CREATOR,HANDOFF}.md`, `ARCHITECTURE.md`, `LEARNINGS.md`,
+`AGENTS.md` = `CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`.
+
 ## Session 33 — 2026-12-01 — Creator: books (EPUB import, reading a book once, one chapter at a time, corrections)
 
 Branch `feature/creator-books` (from `feature/creator-natural-timing` at `208255d`; nothing pushed). Studio
@@ -116,43 +174,10 @@ No rendering in this session; no video of a natural cut; no MCP tool for the tem
 
 ## Session 31 — 2026-11-29 — Creator sound direction: places, sounds and silence as a layer of the mix
 
-Branch `feature/creator-sound-direction` (from `feature/creator-expressive-engine`). Studio companion + UI + one
-research builder; no server, engine or checkpoint change. Decision: ADR-0016. Findings: L-2026-11-69. Harvest:
-`docs/harvest/2026-11-29-creator-sound-direction.md`.
-
-### Changes
-
-- **Sound world, soundscape, stance** (`creator/sound.py`): a work's places and things with a sound, a part's
-  ambiences and events anchored to passages with tiers and the words of the text they come from, and
-  `off | subtle | atmospheric | cinematic` as a filter over one plan.
-- **Sound library and source** (`creator/soundlib.py`): one Studio-wide library, content-addressed, with origin,
-  licence and measures; a technical check on arrival; Openverse (Freesound, Wikimedia Commons; CC0 / CC BY; no key)
-  as the one real source; local files.
-- **The sound director**: one assistant call per part, a note revises the design and keeps ids and the author's
-  settings; events need evidence in the text; music changes asked for in a note go through the score.
-- **Finding recordings**: library first (only a sure match), progressive search, the assistant orders candidates
-  and proposes other words, a clean recording preferred, only what the stance plays is fetched, alternatives kept.
-- **The sound layer of a cut**: beds and events beside voice and music, `sound.wav`, cue sheet rows and credits;
-  a part without sound keeps its signature and its path.
-- History aspect `sound:<part>`; exports with `sound`, `credits`, `…_credits.txt`; `without-sound.wav` for
-  comparing; `create` with `sound`.
-- UI: the *Music* tab became *Sound* (hub with the mix and a by-ear comparison, amount of sound, note; *Scene by
-  scene*; *Sounds of this work*; the music cards); marks in the script; an option in the composer.
-- Listening experiment `sound-direction` (8 A/B trials and a rating) built by
-  `backend/benchmarks/sound_direction_lab.py`.
-
-### Validation
-
-Studio suites 119 passed (test_studio_creator 62, test_studio_creator_sound 11, test_studio_api, test_alignment,
-test_studio_lab_store, test_studio_audiogram); Ruff clean; typecheck clean; 55 contract tests passed. Real stack:
-three copies of real productions through the Creator routes and the UI (plan, sourcing, mix, stance, note,
-comparison), mixes measured. Not run: the broad backend suite (no server code changed), a production from scratch
-with `sound` on the real stack (tested against fakes), English beyond *Castle Victoria*, a video of a cut with sound.
-
-### Not done
-
-- The owner's listening (`sound-direction`). Sound on a word, room acoustics on voices, a generator as a second
-  source, a library page, MCP tools (harvest, section 5).
+Sound world per work, soundscape per part (ambiences and events anchored to passages, tiers, evidence in the text),
+a stance as a filter, the sound director (one call per part; notes revise), a Studio-wide sound library with
+Openverse as source and a technical check, the sound layer of a cut with credits, the *Sound* tab, listening
+experiment `sound-direction` (ADR-0016, L-2026-11-69).
 
 ### Files
 

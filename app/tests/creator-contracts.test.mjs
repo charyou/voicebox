@@ -17,12 +17,17 @@ import {
   musicUrl,
   listenQueue,
   listenSeconds,
+  lengthFit,
+  markRange,
+  momentAudioUrl,
   missingSounds,
   nextBookStep,
   partProgress,
+  passageQuote,
   pickedTake,
   relativeTime,
   restoreMessage,
+  shortFileUrl,
   silenceReason,
   soundByScene,
   soundUrl,
@@ -390,4 +395,57 @@ test('A book always has one next step: read, prepare, listen, approve - a collec
   assert.equal(nextBookStep(view('novel', [chapter('p1', 'approved')], { at: 'x' })).kind, 'done');
   assert.equal(nextBookStep(view('collection', [chapter('t1', 'imported'), chapter('t2', 'imported')])).kind, 'choose');
   assert.equal(nextBookStep(view('collection', [chapter('t1', 'imported'), chapter('t2', 'prepared')])).chapter.part, 't2');
+});
+
+test('Moments and shorts: the documented routes, marking what was just heard, the length a short aims at (ADR-0019)', async () => {
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+    return jsonResponse({ moment: { id: 'm001' }, marks: [], job: { id: 'j1' }, short: { id: 'sh001' } });
+  };
+  try {
+    await creatorApi.moments('w', 'p001');
+    await creatorApi.momentMarks('w', 'p001');
+    await creatorApi.addMoment('w', { part: 'p001', segments: ['s0003'], extend: 'm001', heard_in: { cut: 'c004', at: 12.3 } });
+    await creatorApi.updateMoment('w', 'm001', { grow: { side: 'after', by: 1 } });
+    await creatorApi.findMoments('w', { parts: ['p001'], request: 'the funniest', length: { min: 30, max: 60 } });
+    await creatorApi.createShort('w', { idea: 'i001' });
+    await creatorApi.updateShort('w', 'sh001', { clip: 'k1', patch: { start_word: 2 } });
+    await creatorApi.undoShort('w', 'sh001');
+    await creatorApi.refreshShort('w', 'sh001');
+    await creatorApi.exportShort('w', 'sh001', ['mp3']);
+    await creatorApi.shortVideo('w', 'sh001', 'short');
+    await creatorApi.clipWords('w', 'sh001', 'k1');
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.deepEqual(calls.map((call) => `${call.method ?? 'GET'} ${call.url}`), [
+    'GET /studio-control/creator/works/w/moments?part=p001',
+    'GET /studio-control/creator/works/w/moments?marks=p001',
+    'POST /studio-control/creator/works/w/moments',
+    'PATCH /studio-control/creator/works/w/moments/m001',
+    'POST /studio-control/creator/works/w/moments/find',
+    'POST /studio-control/creator/works/w/shorts',
+    'PATCH /studio-control/creator/works/w/shorts/sh001',
+    'POST /studio-control/creator/works/w/shorts/sh001/undo',
+    'POST /studio-control/creator/works/w/shorts/sh001/refresh',
+    'POST /studio-control/creator/works/w/shorts/sh001/export',
+    'POST /studio-control/creator/works/w/shorts/sh001/video',
+    'GET /studio-control/creator/works/w/shorts/sh001/clips/k1/words',
+  ]);
+  assert.deepEqual(calls[2].body, { part: 'p001', segments: ['s0003'], extend: 'm001', heard_in: { cut: 'c004', at: 12.3 } });
+  assert.deepEqual(calls[6].body, { clip: 'k1', patch: { start_word: 2 } });
+  assert.equal(shortFileUrl('w', 'sh001', 'c002', 'a b.mp3', true), '/studio-control/creator/works/w/shorts/sh001/cuts/c002/files/a%20b.mp3?download=1');
+  assert.equal(momentAudioUrl('w', 'm001'), '/studio-control/creator/works/w/moments/m001/audio');
+  // M marks the line heard now - and the one before it when the current one has only just begun
+  const order = [{ segment: 's1', start: 0 }, { segment: 's2', start: 4 }, { segment: 's3', start: 9 }];
+  assert.deepEqual(markRange(order, 6.5), ['s2']);
+  assert.deepEqual(markRange(order, 9.6), ['s2', 's3']);
+  assert.deepEqual(markRange(order, 0.2), ['s1']);
+  assert.equal(lengthFit(47, { min: 30, max: 60 }), 'fits');
+  assert.equal(lengthFit(75, { min: 30, max: 60 }), 'long');
+  assert.equal(lengthFit(20, { min: 30, max: 60 }), 'short');
+  assert.equal(lengthFit(20, null), null);
+  assert.equal(passageQuote('One  two\nthree four five', 12), 'One two…');
 });

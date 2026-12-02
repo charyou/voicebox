@@ -473,7 +473,7 @@ class MomentOps:
         for raw in payload.get("clips") or []:
             part = self.store.part(work_id, str(raw.get("part") or ""))
             first, last, skip = self._range_of(work, part, raw)
-            sources.append({"part": part["id"], "from": first, "to": last, "skip": skip, "id": None})
+            sources.append({"part": part["id"], "from": first, "to": last, "skip": skip, "id": None, "title": self._title_for(work, part, first, last, skip)})
             transitions.append(None)
         if not sources:
             raise st.CreatorError("Choose at least one moment for the short.", 400)

@@ -389,7 +389,10 @@ function IdeaCard({ idea, tracks, onBuild, onOpen, onDismiss }: {
         <Film size={15} />
         <strong>{idea.title}</strong>
         <Pill>{KIND_WORDS[idea.kind] ?? idea.kind}</Pill>
-        <span>{formatClock(idea.seconds)}{idea.length_s ? ` · aims at ${formatClock(idea.length_s)}` : ''}</span>
+        <span className={idea.length_s && (idea.seconds > idea.length_s * 1.35 || idea.seconds < idea.length_s * 0.6) ? 'off' : ''}
+          title={idea.length_s ? 'How long its clips are, against the length the director recommends' : undefined}>
+          {formatClock(idea.seconds)}{idea.length_s ? ` · aims at ${formatClock(idea.length_s)}` : ''}
+        </span>
       </div>
       {idea.hook && <p className="cr-idea-hook">“{idea.hook}”</p>}
       {idea.idea && <p className="cr-idea-text">{idea.idea}</p>}
@@ -443,13 +446,21 @@ function ShortEditor({ work, shortId, act, notify, jobs, moments, onClose, onCha
   const [playing, setPlaying] = useState(false);
   const load = useCallback(async () => {
     try {
-      setView(await creatorApi.short(work.id, shortId));
+      const loaded = await creatorApi.short(work.id, shortId);
+      setView(loaded);
+      // an outdated render (the short or the montage changed since) is made again: about a second, no voice
+      if (loaded.short.clips.length && !loaded.render?.current) setView(await creatorApi.renderShort(work.id, shortId));
     } catch (error) {
       if ((error as { status?: number }).status === 404) setMissing(true);
       else notify((error as Error).message);
     }
   }, [work.id, shortId, notify]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    // a short opens at its top, wherever the page was scrolled to (the script, the list of moments)
+    document.querySelector('.studio-main')?.scrollTo({ top: 0 });
+    window.scrollTo({ top: 0 });
+  }, [shortId]);
   const videoJob = jobs.filter((job) => job.kind === 'short-video' && (job as CreatorJob & { short?: string }).short === shortId)
     .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
   const videoStatus = videoJob?.status;

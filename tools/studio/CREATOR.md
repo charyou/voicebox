@@ -8,6 +8,7 @@ music), [ADR-0012](../../docs/adr/0012-creator-music-sections-and-themes.md) (mu
 [ADR-0015](../../docs/adr/0015-played-dialogue-word-anchored-timing.md) (interruptions in full flow, held moments),
 [ADR-0017](../../docs/adr/0017-creator-natural-timing.md) (natural timing),
 [ADR-0016](../../docs/adr/0016-creator-sound-direction.md) (sound direction: places, sounds, silence),
+[ADR-0019](../../docs/adr/0019-creator-moments-and-shorts.md) (moments and shorts: teasers from finished mixes),
 [ADR-0014](../../docs/adr/0014-creator-history-versions-undo-restore.md) (versions, undo, selective restore, duplicates; reference
 [`docs/creator/versions.md`](../../docs/creator/versions.md)). Export schema:
 [`docs/creator/export-format.md`](../../docs/creator/export-format.md). Field reports and open questions:
@@ -43,6 +44,8 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | Sound (2026-11-29, not listened to by the owner yet) | *Sound* tab → **Develop the sound**. The director reads the text for what should be heard beside the voices: places (a kitchen, a river), the few single sounds the text names (a telephone, three steps), where it stays dry and why - and proposes how much of it should be heard. Recordings are found by themselves in open libraries and checked; the part is mixed again from the same takes. **Amount of sound** (*Director · Voices only · Subtle · Atmospheric · Cinematic*) turns the same plan up, down or off with one click. *Compare by ear* plays the same mix without its sound design, the voices alone, or the sound or music alone; the player says what the mix contains and, when the mix is older than the plan, what it lacks (music imported after the mix is the usual reason a mix "sounds like voices only"; the places sit far under the voices by design and duck under speech). A note changes the design ("only the quiet room, no single sounds", "the steps should be stronger", "this scene without music, keep the rain"); *Scene by scene* shows every place and sound with its reason and a switch; *Sounds of this work* holds the recordings, their alternatives and your own files. A new production can ask for it from the start (*Let the director add places and sounds…*). |
 | Changing things safely | **↶ ↷** (Ctrl+Z) undo one logical step; **Versions** saves, names, pins, restores and deletes whole states; *What differs* → *Bring back* returns one decision (a voice, the music, a passage) and keeps everything done since; the Cast card offers earlier voices. Safety points are made before big changes without asking. Takes are never lost; nothing is rendered again that already exists. |
 | Two interpretations, or cleaning up | ⋯ → *Duplicate…* makes an independent work (every take, the current mix, a fresh history); ⋯ → *Delete this work…* and *Remove this episode…* show what goes and keep exported files unless told otherwise. |
+| Something is worth hearing again | While the mix plays in *Script*, press **M** (or *Moment* in the player, or the context menu): the passage you just heard is kept as a moment and marked in the text; M again on the next lines takes them in. Selected passages work too. The **Moments** tab lists them (this chapter or the whole book), plays each as it would stand alone, and makes a short of one or several. |
+| A teaser, a short, a trailer | *Moments* → ask the director (optional words: "the three funniest moments", "a mysterious teaser without spoilers", "introduce Scrooge"; a length) → **Find moments**. It proposes moments (with why, what to listen for, whether it stands alone, spoiler risk, what is proven by ear) and **ideas for shorts** (one moment, or a montage of stretches from anywhere in the book, with transitions, music, a headline and a post text). *Build this short*, or select moments yourself and *Make a short*, or *Make a short from these passages* in the script. The short opens in place: hear it, reorder clips, leave lines out, start or end inside a line (by word), choose how each clip comes in (hard cut · pause · crossfade · dip · through the music) and the silence between the voices, keep or drop the scene's music and sound, put a theme of the work under it, write the headline and end card; every change is heard again in about a second, nothing is recorded again. Export MP3, WAV, subtitles or a video (9:16, 1:1, 16:9). |
 | Export | *Export* tab: MP3 in one click; WAV, production JSON, subtitles, transcript, raw takes, video on demand. With music or sound the mix is stereo and the layers are also kept apart (`voice.wav`, `music.wav`, `sound.wav`). A recording that asks for a credit travels with it: `…_credits.txt` is written beside every export. |
 
 ## Modules (`tools/studio/creator/`)
@@ -70,6 +73,8 @@ take). Retrospective and bets: [`…creator-retrospective-and-bets.md`](../../do
 | `bookwork.py` | reading a book (chapter digests, bringing them together, reconciling with the digests, applying it to the cast), choosing a preview, the stage of a chapter |
 | `book_service.py` | the book operations of the service (import, the book view, entries, initials, reading, prepare, preview, approvals, standing rules, voice requests from a note) |
 | `steps.py` | the undo-step decorator shared by the service and its book operations |
+| `moments.py` | moments (anchors to passages, evidence, previews), the teaser editor's prompts and the checks of its answers, candidates from production facts, shorts as documents, sources (stretches of a mix kept layer by layer), what changed in a clip's chapter, and the montage of a short (ADR-0019) |
+| `moment_service.py` | the moment and short operations of the service: marking, finding (a job), ideas, creating, editing and rendering shorts, their own undo, refreshing or keeping recordings, exports and video |
 
 ## Routes (`/studio-control/creator/…`, token-protected loopback companion)
 
@@ -120,6 +125,11 @@ Agents and scripts use the same routes as the UI. Everything that calls the assi
 | `GET works/<w>/history` · `POST …/history/versions` `{name?, pinned?}` · `PATCH/DELETE …/history/versions/<v>` | versions (newest first, with their mixes and exports) and recent undo steps · save · rename/pin · delete (pinned ones refuse) |
 | `GET …/history/versions/<v>/diff` · `POST …/history/restore` `{version | step, aspects?}` | what differs from now, item by item · restore all or the given aspects (a safety version first; one undo step; takes merged; refused with 409 while a job edits the work) |
 | `POST …/history/undo` · `POST …/history/redo` · `GET …/history/voices` | undo/redo one logical step · earlier voices per character |
+| `GET works/<w>/moments[?part=]` · `GET works/<w>/moments?marks=<part>` | every moment (described: passages, seconds, evidence, where it is heard), the director's ideas, the shorts, the work's short style, which chapters have a mix · the kept moments of one chapter for the script |
+| `POST works/<w>/moments` `{part, segments | from, to, skip?, title?, extend?, heard_in?}` · `PATCH/DELETE works/<w>/moments/<m>` `{title?, note?, status: saved|dismissed|proposed, grow: {side, by}, from?, to?, skip?}` · `GET works/<w>/moments/<m>/audio` | keep a moment (`extend` grows one marked a moment ago) · rename, keep a proposal, dismiss it (never proposed again), grow or shrink · hear it as it would stand alone (from the newest mix that has it) |
+| `POST works/<w>/moments/find` `{parts?, request?, length?: {min, max}}` · `PATCH works/<w>/moments/ideas/<i>` `{status}` · `PATCH works/<w>/moments/style` `{format?, track?, level?, end_card?, target?}` | the director finds moments and proposes shorts (job; production facts without the assistant) · dismiss an idea · what new shorts start with |
+| `POST works/<w>/shorts` `{moments? | idea? | clips: [{part, segments | from, to}], title?}` · `GET/PATCH/DELETE works/<w>/shorts/<s>` | a new short, rendered at once · the short with its clips, their state, the newest render (clips and lines on its timeline, files) · edit and hear it again (`title`, `hook`, `caption`, `end_card`, `format`, `target`, `bed`; `clip` + `patch` (`skip`, `start_word`, `end_word`, `keep_music`, `keep_sound`, `layers_db`, `gain_db`, `lead_s`, `tail_s`, `transition`), `move`, `remove`, `add`, `grow`; `render: false` only saves) · delete (exported renders stay) |
+| `POST …/shorts/<s>/render` `{force?}` · `undo` · `redo` · `refresh` `{clips?}` · `keep` `{clips?}` · `duplicate` · `export` `{formats, cut?}` · `video` `{format?}` · `GET …/shorts/<s>/clips/<k>/words` · `GET …/shorts/<s>/cuts/<c|latest>/files/<name>` | render · the short's own undo and redo · take the chapters' new recordings · keep the old ones · a copy to try something else · MP3/WAV/SRT/VTT/transcript/production JSON · a video (job) · the words of a clip's first and last lines (aligned on the way when the server can) · a file of a render |
 | `GET works/<w>/inventory[?part=]` · `POST works/<w>/duplicate` `{title?, parts?}` | what a work or episode holds on disk · an independent copy (hard links where possible) |
 | `DELETE works/<w>?purge=1&exports=keep|delete` · `DELETE …/parts/<p>?purge=1&exports=…&versions=0|1` · `DELETE …/cuts/<c>/files/<name>` | delete a work for good · remove an episode with its mixes (takes stay while versions hold it unless `versions=1`) · delete one export. Without `purge` the old soft delete |
 
@@ -361,6 +371,55 @@ two tales interpreted · **not listened to by the owner**).
   collection of 194 tales makes a book edit take about a second. An accent reminder is not measured. A preview is
   chosen from the interpretation, not from audio. A collection's tale that spans several parts needs `story` set by
   hand (no route yet). The owner's Studio keeps the Python it loaded: restart it for any of this.
+
+## Moments and shorts (2026-12-02, ADR-0019)
+
+Maturity: **beta** (implemented · technically tested · the director run on copies of *Weihnachtslied*, *Castle
+Victoria* and *Grand Slams*; shorts built from its ideas and by hand, exported and drawn as video · **not listened to
+by the owner**).
+
+- **A moment** (`works/<w>/moments.json`): `{id, part, from, to, skip, title, note, kind, hook, why, listen, standalone
+  (1-3), spoiler (none|minor|major), by: author|director|facts, status: saved|proposed|dismissed, run, request,
+  heard_in}`. Described on the fly: its passages, the newest mix that has them, its measured seconds, its evidence
+  (`heard` · `mixed` · `text`; strong deliveries, events, doubts). The same file keeps the director's **ideas**
+  (`{title, kind, idea, why, clips: [{moment, from?, to?, transition, seconds}], music: none|original|<track>,
+  length_s, hook, caption, end_card, status: proposed|built|dismissed, short}`), its **runs** (request, length,
+  chapters, notes, what was set aside and why) and the work's **style** for new shorts.
+- **The director** reads each chapter in the scope as it is heard (one call each, three in parallel; numbered passages
+  with speaker, seconds, direction, verdicts, strong deliveries; what happens later in the book, so that nothing is
+  spoiled) and then turns the candidates - the author's kept moments, undecided proposals of these chapters, new
+  ones - into at most three ideas; it may use stretches of a moment. Checked: real heard passages, 3-240 s measured,
+  not kept/dismissed/proposed before (60 % overlap), known moments, a stretch once, music by name. Without the
+  assistant `fact_candidates` proposes up to three stretches per chapter (exchanges, strong deliveries, events, takes
+  kept by ear) and says that they are facts.
+- **A short** (`works/<w>/shorts/<id>/short.json`, `steps.json` its undo, `cuts/<c>/` its renders): clips `{part, from,
+  to, skip, moment, start_word, end_word, keep_music, keep_sound, layers_db, gain_db, lead_s?, tail_s?, transition:
+  {kind, ms}, source}`; `bed {track, level: low|medium|high, intro_s, outro_s}`; `title`, `hook`, `caption`,
+  `end_card`, `format` (`short` · `square` · `landscape`), `target {min, max}`. `transition.ms` is the silence between
+  the last word before and the first word after (cut 250, pause 900, crossfade 1200, dip 1000, through the music
+  1600 by default); consecutive passages of one scene follow on with a hard cut, a jump elsewhere gets a pause, or the
+  music when there is a bed. A bed replaces the scenes' own music unless the author brings it back.
+- **Sources** (`works/<w>/shorts/sources/<id>/`): the stretch of a chapter mix around a clip's passages (6 s of room
+  each side), as `voice.wav` (+ `music.wav`, `sound.wav`) or the master of a mix without layers, and `source.json`
+  (the mix, its signature, the lines with times relative to the stretch, what music and sound lay under it, the
+  credits). Made once per stretch of a mix, shared, removed with the last short that uses it.
+- **The montage** (`moments.render`): voices only on the kept lines, places and music as mixed, holes for left-out
+  lines, rooms shaped by the transitions, a bed ducked under the voices (`music.render_bed`), one gain to -17 dB active
+  speech (about -14 LUFS), the limiter at -1 dBFS. Measured on four real shorts: no voice outside the kept lines
+  (digital silence), the silences between clips exactly as set, -14.5 to -14.9 LUFS, true peak -1.0 dBFS, no clipped
+  sample; about 0.6-0.8 s per render for 80 s.
+- **A clip and its chapter**: `current` (it plays from the newest mix that has it), `same` (mixed again, nothing here
+  changed), `changed` (a new take, other pauses, another level, other music or sound under it), `pending` (changes in
+  the chapter not produced yet), `gone` (its passages left the chapter; the short keeps playing them). *Use the new
+  recordings* re-extracts from the newest mix; *Keep these* marks the clip as kept until the chapter changes again.
+- **Video**: the chapter template with the headline above the stage, the chapter label and the shelf of the clip heard
+  now, an end card (the work's title and the short's line) in the last seconds; captions word by word where the takes
+  are aligned (aligned on the way, then cached). About a minute of drawing for a 80-second short on the reference
+  machine.
+- **Limits.** Cuts are at words and at passage boundaries (no free cut points, no waveform editor). No spoken intro or
+  outro, no per-work visual identity, no stereo placement. A clip from a preview mix plays from the preview. The
+  director's judgement is a proposal; whether a short works is the author's ear. Moments of a collection's tale are
+  scoped like everything else in it, but the director is not told about other tales.
 
 ## Known limits (2026-11-25)
 

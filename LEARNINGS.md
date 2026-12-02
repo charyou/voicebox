@@ -2473,3 +2473,37 @@ path for all but strong lines (`voice_paths`), at a cost in expressiveness.
   "gender-neutral" for two of three stagings whose German text said *Ein Erzähler* (a generic masculine). VoiceDesign
   needs one concrete voice; the request now says so, and the re-run answered "a man of about fifty". Three narrator
   auditions took ~1 min each including model load. Not listened to.
+
+## L-2026-12-75 · Moments and shorts on real productions: the director is a good teaser editor once it may cut inside a moment; a short at -17 dB active speech lands at -14.5 LUFS
+
+Measured and run on copies of *Weihnachtslied* (chapter 1 mix c016 with music and sound, chapter 2 a preview),
+*Castle Victoria*, *Grand Slams* (three texts) and *Alice* (an old mono mix without layers); dev Studio on the scratch
+store, the owner's backend only for health; assistant: the owner's ChatGPT session, six runs with 19 calls in all. Not listened.
+
+- **The director as teaser editor.** First run on the whole *Weihnachtslied* (2 calls + 1): five moments, every one
+  "stands alone", none a spoiler, each with a hook, a reason and what to listen for (the narrator's mock-serious
+  doornail, Fred's invitation, the chain on the stairs, Marley's "business", Belle's guessing game in the chapter-2
+  preview); it judged the preview's last request to the ghost "too short to stand alone". Three ideas, distinct
+  (suspense standalone, absurd opening, a character montage that used one of the author's own moments). A request
+  ("introduce Scrooge without prior knowledge", 30-60 s) gave exactly one moment (the narrator's portrait, 58 s) and
+  one idea with the scenes' own music. *Castle Victoria*: three moments (comic, eerie, a performance) and a note that
+  the mantel-side asides are the least clear in the mix - a production remark nobody asked for.
+- **Trailers need parts of moments.** On *Grand Slams* ("a trailer over all three texts", 30-60 s) the ideas wanted
+  "M1, about 15 s" of 45-60 s moments, but could only reference whole ones: 2:30 for a 43-second idea. Ideas now see
+  every line of every candidate with its measured seconds and name stretches; the first answer wrote `2.3` where an
+  integer was asked and got single lines (parsed now as "line 3 of moment 2", with the form shown in the prompt).
+  After that: five stretches from three texts, 49 s of lines, rendered 56.2 s for 30-60 s, transitions pause - cut -
+  dip - pause as proposed. Each chapter call of a multi-chapter run also complained that it could not see the other
+  texts; it is now told that the montage comes in a later step.
+- **The director's transition semantics.** It says how the *next* clip comes in; storing that on the clip itself turned
+  its "dip" into a "cut". Read ideas shift it by one.
+- **The montage, measured** on four shorts (2-5 clips, with and without a bed, mono and layered sources): voice outside
+  the kept lines is digital silence (no neighbouring line leaks in, although rooms reach into neighbours' tails);
+  silences between clips equal the transition's `ms` to the millisecond; -14.5 to -14.9 LUFS integrated with speech
+  at -17 dB active, true peak -1.0 dBFS, no clipped sample (the voice layer alone touched full scale before it was
+  limited too). A render of 80 s takes 0.6-0.8 s; a moment preview 0.1 s; an 80-second 9:16 video about a minute.
+- **Video template.** Long work titles ran into the small print, and eight speakers overflowed the shelf's two
+  balanced rows in 9:16 - both also true of chapter videos; fixed without changing one-row or balanced two-row
+  layouts. A headline needed room: the ring's spikes reach ~1.2 radii, so the stage moves down in 9:16 and 1:1.
+- **Marking while listening.** M on a 9-second line pressed twice said "grows: 1 passages"; it now says the line is in
+  the moment already, and only lines within 15 s of the moment grow it.

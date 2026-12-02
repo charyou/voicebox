@@ -1,8 +1,96 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 33 (2026-12-01): Creator books — EPUB import, reading a book once, one chapter at a time, corrections (beta, not listened)
+## Current state — Session 34 (2026-12-02): Creator moments and shorts — teasers from finished productions (beta, not listened)
 
-**Read this block first.** Decision: `docs/adr/0018-creator-books.md`; findings L-2026-12-71 (books, reading,
+**Read this block first.** Decision: `docs/adr/0019-creator-moments-and-shorts.md`; findings L-2026-12-75; what the brief
+asked and where it landed, decisions challenged, opportunities: `docs/harvest/2026-12-02-creator-moments.md`; reference
+`tools/studio/CREATOR.md` (section *Moments and shorts*, new routes); export schema `docs/creator/export-format.md`
+(*Shorts*); video `docs/creator/video.md` (*Shorts*). Branch `feature/creator-moments` (from `feature/creator-books` at
+`d71112e`; nothing pushed).
+
+| Item | State | Label |
+|---|---|---|
+| Moments: passages of a chapter (`moments.json`), heard alone from the newest mix that has them, evidence (heard · in the mix · text only, strong deliveries, events, doubts) | `creator/moments.py`, `moment_service.py` | implemented · tested · used on four real copies |
+| Marking while listening: **M** in the script (the line playing, the one before when it has just begun; M again grows the moment), context menu, *Moment* button, marks in the text | `CreatorPage.tsx` | implemented · used in the browser on *Weihnachtslied* |
+| The director as teaser editor: one call per chapter as heard (seconds, directions, verdicts, strong deliveries, what happens later), one call for ideas (stretches of moments allowed); requests and lengths; answers checked; production facts without the assistant | `moments.SCOUT_INSTRUCTIONS`, `IDEAS_INSTRUCTIONS`, `fact_candidates`, `MomentOps.find_moments` | implemented · tested · **run six times with the real assistant** (19 calls) on *Weihnachtslied*, *Castle Victoria*, *Grand Slams* |
+| Shorts: clips, left-out lines, start/end inside a line by word, transitions (cut · pause · crossfade · dip · through the music; `ms` = silence between voices), the scenes' music and sound, levels, a bed of the work's music, headline, end card, post text, target length, format, own undo, duplicate, delete | `moments.render`, `MomentOps` | implemented · tested · used in the browser; **8 shorts made on the copies** (3 by hand, 5 from the director's ideas) |
+| A short never changes by itself: sources are stretches of the chapter mix kept layer by layer; each clip says what changed in its chapter; *Use the new recordings* / *Keep these* | `moments.excerpt`, `source_state` | implemented · tested (fake retake) · checked on *Alice* with a staged newer mix |
+| Exports and video: renders are cuts in the chapter schema (MP3, WAV, SRT/VTT, transcript, JSON); the video has the headline, the clip's chapter label and speakers, an end card; titles fit, shelves wrap | `exports.video_spec`, `audiogram.py` | implemented · tested · a 9:16 video rendered and inspected; stills in 9:16, 1:1, 16:9 |
+| *Moments* tab: this chapter or the whole book, ask the director, ideas, moments, shorts, style for new shorts, dismissed moments; the short editor in place | `CreatorMoments.tsx` | implemented · used in the browser (dev Studio on the copies) |
+| Audio of the shorts, measured | `scratchpad analyse_shorts.py` | 8 shorts: no voice outside the kept lines (digital silence), silences between clips exactly as set, -14.5 to -14.9 LUFS; renders 0.6-0.8 s for 80 s |
+
+**What the owner can do now:** restart Studio (`start-studio.bat`: companion, UI and video template changed; until then
+the *Moments* tab says it is not available). Then, in any produced work: *Script* → play the mix, press **M** where
+something is worth hearing again (M again on the next lines takes them in) → *Moments* tab → play it, *Make a short*.
+Or *Moments* → (optional) a wish such as "die drei witzigsten Momente" and a length → **Find moments** → *Build this
+short* on an idea → listen, shape, *MP3* / *Video*. To hear what the director made on the copies without doing
+anything: the MP3s in `data/studio-creator-moments/works/<work>/shorts/<short>/cuts/c001/exports/` (*Weihnachtslied*:
+`sh002` *Ein guter Geschäftsmann* (montage), `sh003` *Was die Treppe heraufkommt*, `sh004` *Welcher Nagel ist am
+totesten?*, `sh005` *Scrooge, kälter als der Winter*; *Castle Victoria*: `sh001`, `sh002`; *Grand Slams*: `sh001` *Einer
+hört mit* (a trailer over three texts)), and the 9:16 video of the hand-made montage
+`weihnachtslied-…/shorts/sh001/cuts/c005/exports/…_short.mp4`. The first listening questions: does a short work for a
+stranger? are the cut points natural (where a clip starts and ends, how lines left out close up)? is a transition
+audible as intended (pause, cut, dip)? is the level right next to other social audio (-14.5 LUFS)?
+
+**Facts and corrected assumptions.**
+- A moment anchored to a cut and a time would have broken at the next mix: draft mixes are replaced (ADR-0014). Segment
+  ids are the stable anchor; a short, by contrast, needs the exact sound it was made with - hence sources.
+- The director is good at this task from the first call (L-2026-12-75): selective, spoiler-aware, honest about a
+  preview that is "too short to stand alone". What it needed was the ability to cut inside a moment (trailers) and
+  to be told that a multi-chapter montage comes in a later step.
+- The director says how the *next* clip comes in; a short stores how *a clip* comes in - shifted when ideas are read.
+- A model wrote `2.3` for "line 3 of moment 2" where an integer was asked: line references are parsed as written now.
+- `history` in any answer is read by the page as the work's undo state: a short's own undo is called `steps`.
+
+**What the changes mean for existing works.** Nothing changes by itself: `moments.json` and `shorts/` appear only when
+used; no chapter, take, mix or version is touched; the history is unchanged. Chapter videos: drawn exactly as before
+except where they were broken (a title running into the small print now ends with "…"; a speaker shelf that fit
+neither one row nor two balanced rows now wraps into three instead of leaving the frame).
+
+**Working context.**
+- **The owner's Studio (7860) and backend (17493) ran during the whole session.** UI edits in this checkout reached
+  their open Studio through Vite as they were made; their companion keeps its old Python (the *Moments* tab answers
+  "not available" there until a restart). Their store `data/studio-creator` was only read (copied).
+- Dev Studio on port 7865 with the scratch store `data/studio-creator-moments` (`.claude/launch.json` → scratchpad
+  launcher; it reused the owner's backend, rendered nothing): *Weihnachtslied*, *Grand Slams*, *Castle Victoria
+  (copy)*, *Alice*, *Harry Potter (reinterpreted)*; documents and history copied, takes, word times and music
+  hard-linked, only the newest mix of each part linked (no extra space for audio; shorts, sources and renders about
+  340 MB). **Keep it until the owner has listened**; delete it afterwards.
+- Sent to the assistant (the owner's ChatGPT session): the passages of *Weihnachtslied* chapter 1 and the chapter-2
+  preview, *Castle Victoria*, the three *Grand Slams* texts, with names, directions and verdict words. No audio. No
+  backup was run (no migration; new files only).
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_creator_sound.py backend\tests\test_studio_creator_books.py backend\tests\test_studio_creator_moments.py backend\tests\test_studio_api.py backend\tests\test_alignment.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run3 -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator_moments.py
+cd app; npm run typecheck; npm run test:studio-contracts
+```
+
+Results: 159 passed (test_studio_creator 71, _sound 11, _books 18, _moments 9, the API, alignment, lab store and
+audiogram suites 50); after the last small changes (limiter ceiling, a short's title from its passage) the moments and
+audiogram suites again: 23 passed; Ruff clean; typecheck clean; 58 contract tests passed. Not run: the broad backend suite (no
+server code changed), listening, MCP, a short of a collection's tale, a short with a clip from a chapter interpreted
+again after the short was made (unit-tested only).
+
+**Risks.**
+- Nothing was heard. Cut points inside a line use the aligner's word times where a take is aligned and estimates
+  otherwise (shown dotted, and the short says "a cut point is estimated"); a word can be clipped.
+- The director's judgement of "works for a stranger" is a proposal; it was convincing on four works and never wrong
+  about passages, but its lengths were wrong once (fixed by ideas that may cut inside moments).
+- Sources keep about 30 MB per minute of clip (with layers); renders nobody exported are replaced, exported ones stay.
+- Shorts are outside the work's history: *Delete this work* removes them with the work; *Duplicate* does not copy them.
+- The owner's running Studio serves the new UI against old Python until restarted.
+
+**Exact next action:** the owner restarts Studio and listens to the director's shorts on the copies (paths above,
+about 7 minutes in all), then tries **M** while listening to *Weihnachtslied* chapter 1 in their own store and makes
+one short by hand. Verdicts worth recording: which shorts work for a stranger, and whether any cut or transition
+sounds wrong.
+
+## Earlier — Session 33 (2026-12-01): Creator books — EPUB import, reading a book once, one chapter at a time, corrections (beta, not listened)
+
+Decision: `docs/adr/0018-creator-books.md`; findings L-2026-12-71 (books, reading,
 name matching) and L-2026-12-72 (why accents are lost); what the brief asked and where it landed, hypotheses
 checked, defects seen, opportunities: `docs/harvest/2026-12-01-creator-books.md`; product lessons of the real book, decisions challenged, opportunities (staging auditions, a production line with a listening plan, narrator-first casting, cast economics): `docs/harvest/2026-12-01-creator-books-knowledge-and-opportunities.md`; reference `tools/studio/CREATOR.md`
 (section *Books*, new routes). Branch `feature/creator-books` (from `feature/creator-natural-timing` at `208255d`;

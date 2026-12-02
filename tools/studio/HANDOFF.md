@@ -1,6 +1,6 @@
 # Voicebox Studio deep-dive handoff
 
-**Updated:** 2026-12-01
+**Updated:** 2026-12-02
 **Scope:** `tools/studio`, `app/src/studio`, and the small persisted/backend API
 surface required by Studio.  
 **Launch command:** `python tools/studio/app.py`
@@ -9,6 +9,26 @@ This document explains why the current Studio is structured as it is. Read it
 before changing Studio UX, workflow boundaries, persistence, or backend
 supervision. Performance evidence remains governed by `AGENTS.md` and
 `ROADMAP-STATUS.md`.
+
+## 2026-12-02 Creator: moments and shorts
+
+Decision: [ADR-0019](../../docs/adr/0019-creator-moments-and-shorts.md); routes and fields in [CREATOR.md](CREATOR.md)
+(section *Moments and shorts*). New HTTP surface under `works/<w>/moments…` and `works/<w>/shorts…` (companion only;
+no server change). UI: a *Moments* tab between *Sound* and *Export* (`CreatorMoments.tsx`; a short opens in place,
+`&short=<id>` in the URL), **M** / *Moment* / context menu in the script, moment marks in the text.
+
+Lessons:
+
+- **Anchor to what the author means, not to the file it was heard in.** A moment is passages; a mix is replaced by
+  the next draft. A short, on the other hand, must keep the sound it was made with: two different anchors for two
+  different promises.
+- **Marking must not stop listening.** M marks what was just heard (the line before too when the current one has just
+  begun) and grows on the next lines; the toast says what happened, including "already in it".
+- **A short has its own undo.** The work's Ctrl+Z does not reach it, and inside an open short Ctrl+Z is the short's -
+  two histories, each where its edits are made.
+- **A model's references need the form spelled out.** "3.2" is clear to a reader and was an integer 3 to a parser.
+- **The page's generic action handler reads `history`, `work`, `part`, `job` from any answer**: a short's own undo
+  information is called `steps` for that reason.
 
 ## 2026-12-01 Creator: books
 

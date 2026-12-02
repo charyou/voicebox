@@ -156,7 +156,7 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
 |---|---|---|
 | Voicebox server (`backend/`, upstream-shaped) | engines, model residency, profiles/samples, generation + history, the serial GPU queue, capability reporting, engine-level batching, speaker conditioning, speaker space + voice recipes (`generations.conditioning`) | workflow drafts, editorial state, exports/mixing, cloud LLM calls |
 | ROCm acceleration (`backend/backends/qwen_*`, `benchmarks/`, runtimes) | CodePredictor/Talker modes, graph capture, runtime selection, qualification harnesses | product workflows, Studio state |
-| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, the Creator (works, interpretation, casting, production documents, cuts, music, sound direction and the sound library, exports; ADR-0009, ADR-0011, ADR-0016), Podcast jobs/mixing/export (legacy), assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
+| Voicebox Studio (`app/src/studio`, `tools/studio`) + companion | workflow UI, drafts, the Creator (works, interpretation, casting, production documents, cuts, music, sound direction and the sound library, exports, moments and shorts; ADR-0009, ADR-0011, ADR-0016, ADR-0019), Podcast jobs/mixing/export (legacy), assistant prompts and model knowledge packs, supervision, Studio MCP, Lab store (Voice Lab sessions, experiments, listening feedback) | model loading, inference, a second profile store |
 
 - The only Studio→server dependency is the versioned HTTP contract plus the
   capability document. Capability negotiation describes observable API
@@ -326,6 +326,10 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   flow are never text of the work - not shown, not exported as words, never heard past `mix.RUNON_MAX_S` after the
   written words, in any mix or audition. Word alignment runs when something needs words (a run-on take, an export
   with words), is cached per take, and is never repeated for a mix change.
+- Moments and shorts (ADR-0019): a moment names passages of a chapter, never a time in a mix; a short plays from
+  the stretches of the mixes it was made from and never changes by itself - when its chapter changes it says what
+  changed and the author takes the new recording or keeps the old one. Making or shaping a short never renders a
+  voice; what a moment is known to be is evidence (heard by the author, in a mix, text only), never a score.
 - Forced frames (`expression` on a batch row, ADR-0010) are experimental and opt-in per row: a batch without
   one must take the unchanged path, hooks never outlive a batch, no checkpoint is modified. In the Creator an
   expressive take always says how it was made, is always marked for the ear, and falls back to directed speech

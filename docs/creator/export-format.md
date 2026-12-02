@@ -124,6 +124,29 @@ rendered, `take.runon_words` how many of its words are the passage. `segments[].
 transcript contain the passage's words only. A raw take in the take archive is the whole take, continuation
 included; rebuild a mix from `start`, `end` and the take's `offset_s`, never from the whole file.
 
+## Shorts (ADR-0019)
+
+A short is rendered into cuts of its own, in the same schema, so every export above works on it unchanged:
+
+```
+data/studio-creator/works/<work>/shorts/<short>/
+  short.json                       the short: clips, transitions, bed, headline, end card, renders
+  cuts/<cut>/master.wav            the short (stereo, 48 kHz, 16-bit; speech at about -14 LUFS, true peak -1 dBFS)
+  cuts/<cut>/voice.wav             its voices alone (mono 48 kHz; drives the video's picture)
+  cuts/<cut>/cut.json, exports/    as for a chapter; file names use the short's title in place of the part's
+data/studio-creator/works/<work>/shorts/sources/<source>/   the stretches of chapter mixes the clips play from
+```
+
+Differences in the cue sheet and the manifest: `part` is the short (`{"id": "sh001", "title": …, "kind": "short"}`);
+a segment's `id` is `<part>/<segment>` of the chapter it comes from (`p003/s0042`; a passage used twice gets
+`#2`), with `part` and `passage` beside it and `clip` naming the clip; `start`/`end` are seconds of the short; a line
+started or ended inside by the author carries `words_from`/`words_to` (indices into the passage's words) and its
+`text` is the words heard; `take.offset_s` is the point of the take where the line begins in the short. `music` lists
+the bed (a theme of the work) if there is one; `credits` the recordings of the chapters' sound design that are heard.
+`cut.json` adds `short`: `{hook, end_card, caption, format, clips: [{id, part, part_title, cut, source, from, to,
+start, end, voice_start, voice_end, transition, estimated_cut, music, sound}], bed, gain_db, estimated, sources,
+signature}`. The take archive (`stems`) is not offered for shorts.
+
 ## Rebuilding the mix from raw takes
 
 For every segment: load `take.file`, skip `take.offset_s` seconds, trim trailing silence, apply `gain_db`, place it

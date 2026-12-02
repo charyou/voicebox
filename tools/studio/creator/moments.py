@@ -50,6 +50,7 @@ MARGIN_S = 6.0          # a source keeps this much of the mix around its passage
 LEAD_S = 0.5            # room before the first words of a short (the place is heard first)
 TAIL_S = 1.4            # room after the last words (the place, the music, ring out)
 REEL_ACTIVE_DB = -17.0  # active speech level of a short: about -14 LUFS, where social platforms normalise
+REEL_CEILING = 0.85     # the limiter's ceiling (-1.4 dBFS): true peaks stay under -1 dBTP after MP3/AAC encoding
 MASTER_RATE = 48000
 MIN_MOMENT_S = 3.0
 MAX_MOMENT_S = 240.0
@@ -778,7 +779,7 @@ def signature(short: dict, sources: dict[str, dict], work: dict) -> str:
     clips = [{**{k: v for k, v in clip.items() if k not in {"moment", "acknowledged"}},
               "recording": (sources.get(clip.get("source") or "") or {}).get("id")} for clip in short.get("clips") or []]
     return st.fingerprint(clips, short.get("bed"), tracks.get((short.get("bed") or {}).get("track") or ""), short.get("hook"),
-                          short.get("end_card"), short.get("title"), "reel", 1)
+                          short.get("end_card"), short.get("title"), "reel", 2)  # raise when the montage changes what the same short sounds like
 
 
 # ── sources: the stretch of a mix a clip plays from ────────────────────
@@ -1272,8 +1273,8 @@ def render(short: dict, sources: dict[str, dict], readers: dict[str, Layers], *,
         layers[: len(music_bed)] += music_bed[: len(layers)]
         bed_record = {"track": bed["track"], "title": track.get("title"), "level": bed.get("level"), "start": 0.0, "end": round(total, 3)}
     master_gain = float(min(max(10 ** ((REEL_ACTIVE_DB - speech_level) / 20), 0.25), 4.0))
-    stereo = mx.limit((_stereo(voice) + layers) * master_gain)
-    return {"master": stereo, "voice": mx.limit(voice * master_gain), "rate": rate, "cues": cues, "clips": clip_rows,
+    stereo = mx.limit((_stereo(voice) + layers) * master_gain, ceiling=REEL_CEILING)
+    return {"master": stereo, "voice": mx.limit(voice * master_gain, ceiling=REEL_CEILING), "rate": rate, "cues": cues, "clips": clip_rows,
             "duration": round(frames / rate, 3), "credits": list(credits.values()), "bed": bed_record,
             "gain_db": round(20 * math.log10(master_gain), 1), "estimated": any(p["estimated"] for p in plans), "speakers": speakers or {}}
 

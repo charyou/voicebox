@@ -20,6 +20,18 @@ creator/exports.py     content: who speaks when,       look: one template ("ligh
 | Encoding | `encode_video`, `encode_parallel`, `mux` | Independent of the look: any object with `frames(a, b)` and a worker command can use it. libx264 medium CRF 19, AAC 192k, faststart, metadata. |
 | Orchestration | `service.export_video`, Export tab | One video per (cut, format): file `<work>_<part>_<cut>_<format>.mp4`. Runs as a cancellable job; aligns words first. |
 
+## Shorts (ADR-0019, 2026-12-02)
+
+A short's video is the same template on the short's own cut. `video_spec` adds, when the cut has a `short` block:
+`hook` (the headline, drawn above the stage; the stage moves down to make room: 9:16 `cy` 0.43, 1:1 `cy` 0.47 with a
+smaller ring and no shelf, 16:9 in the caption column), `clips` (each clip's chapter label - shown as the subtitle
+while the clip is heard, when the clips come from several places - and its speakers: the shelf shows only the clip's
+speakers) and `end_card` (`{text, start}`: the stage dims, the work's title and the line come up for the last
+seconds; a line equal to the title is not repeated). For every video, a title is shortened with an ellipsis where it
+would reach the small print, and a shelf that fits neither one row nor two balanced rows fills up to three rows
+instead of leaving the frame (one row and two balanced rows are drawn exactly as before). An 80-second short draws in
+about a minute with the numba stage on the reference machine.
+
 ## Where a richer video product will hit limits
 
 1. **Identity of a video.** Today a video is named by cut and format. Templates, clips, looks and variants need a
@@ -28,8 +40,8 @@ creator/exports.py     content: who speaks when,       look: one template ("ligh
    variant arrives; nothing today prevents it.
 2. **Look vs content.** The narrator/character style choice belongs to the template, not to `video_spec`.
 3. **Time ranges.** The renderer can already draw any stretch (`frame_range(start, end)`); exports always draw the
-   whole cut. Clips need the range in the recipe, captions and the progress bar relative to the clip, and a
-   fade at both ends.
+   whole cut. Shorts (ADR-0019) solved the product need differently: a short is a cut of its own, so its video is a
+   whole cut again.
 4. **Assets and looks.** Cover, background image, brand colours, fonts: a per-work *look* (like the video line:
    Studio default, work override) handed to the template as parameters. The background is already a precomputed
    layer, so an image background costs nothing per frame.

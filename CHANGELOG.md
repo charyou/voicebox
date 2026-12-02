@@ -15,6 +15,15 @@ without guessing from GPU vendor or server version.
 
 ### Studio
 
+- **Creator: moments and shorts (beta).** Press *M* while a chapter plays to keep what you just
+  heard as a moment; the director can look through a chapter or the whole book for moments a
+  stranger would stop for - funny, eerie, a great performance, never a spoiler - and propose
+  shorts: one moment as it is, or a montage of stretches from anywhere in the book. A short is
+  shaped in place (order, lines left out, start or end inside a line, hard cut, pause, crossfade
+  or dip between clips, the scene's music and sound, a theme of the work under it, a headline
+  and an end card) and heard again in about a second, without recording a voice. Export MP3,
+  WAV, subtitles or a captioned video in 9:16, 1:1 or 16:9. A short keeps the recordings it was
+  made with; when a chapter changes, it says what changed and you choose.
 - **Creator: sound direction (beta).** The director can now read a text for what should be
   heard beside the voices - places, the few single sounds the text names, and where it
   should stay dry - and proposes how much of it a piece bears. Recordings are found by
