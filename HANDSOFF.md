@@ -1,6 +1,6 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 36 (2026-12-02): the director's shorts to hear in Research; short and long (beta, not listened)
+## Current state — Session 36 (2026-12-02): the director's shorts to hear in Research; short and long (beta, heard once)
 
 **Read this block first.** Findings L-2026-12-77 (and L-2026-12-76 before it); reference `tools/studio/CREATOR.md`
 (*Moments and shorts*: the brief, the director lab with `listen` / `experiment`), `tools/studio/LAB.md` (take `note`,
@@ -13,7 +13,7 @@ pushed.
 
 | Item | State | Label |
 |---|---|---|
-| Listening experiment `moments-director`: 33 shorts of the director (v1, v2, v3; four works; with and without a request), 21 minutes, 8 trials on the open questions, each take with what the director said about it | `backend/tests/results/expressive/moments-director-20261202/` (ignored), built by `moments_director_lab listen` + `experiment` | implemented · rendered (read-only from the mixes) · checked in the dev Studio · **not heard** |
+| Listening experiment `moments-director`: 33 shorts of the director (v1, v2, v3; four works; with and without a request), 21 minutes, 8 trials on the open questions, each take with what the director said about it | `backend/tests/results/expressive/moments-director-20261202/` (ignored), built by `moments_director_lab listen` + `experiment` | implemented · rendered (read-only from the mixes) · checked in the dev Studio · **heard once by the owner (inconclusive)** |
 | Listening Lab: a take explains itself (*Why this take*), criterion "Want to keep listening" (`pull`), loudness as a measurement | `ListeningLab.tsx`, `research.ts`, `lab_store.py` | implemented · tested · used in the browser |
 | Director v3: three kinds of material as equals (narration counts), `echo`, ideas by use (`use`), an asked length decides | `creator/moments.py`, `moment_service.py`, `CreatorMoments.tsx` | implemented · tested · run with the real assistant on four works and two requests (text) · not heard |
 
@@ -81,10 +81,21 @@ Not run: the broad Studio suites (only moments and the lab changed since Session
   around it.
 - One run per version: wording swings the ideas step, and runs differ beyond the strongest material.
 
-**Exact next action:** the owner restarts Studio and does the 8 trials of `moments-director` (about 10 minutes). Notes
-and ♥ on any take are welcome. Then the agent reads the answers
-(`backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only moments-director`) and changes the
-ideas step only where the ear disagrees with it: beats vs scenes, montage on/off, sample lengths.
+**Heard (details L-2026-12-77, *Heard*).** The owner did all 8 trials: inconclusive overall, no length bias either way
+(long pieces usable 5 / pull 4, an 8 s clip usable 5 / pull 3); the strongest pull is character and mystery (the
+director's montage pull 5; the Blutsauger portrait, found only on request). Corrected: the Marley montage the owner
+liked was hand-built in Session 34, not a v1 proposal; *Grand Slams* p001 and p003 are the same text (p001 the older
+production), which confounded `gs-ohren` and `gs-trailer`; nothing is voiced again for a short. Then, in the Creator
+itself, the owner found the director working "very well". **Decision: no change to the director for now.**
+Word-level start/end of a clip exists in the short editor (*Start or end inside a line*) but the owner looked for it at
+the waveform at the top and did not know it existed.
+
+**Exact next action:** none waiting on the agent for the director. The owner validates it on their own works. Open
+ideas, to take up only on their verdict: more moments and ideas to pick from; a bed under a montage of different places;
+reading only the newest production when a text is present twice; making the word-level trim easier to find; and (owner's
+idea, not decided) one- and two-word bracket glosses ("die Itsche (Kröte)") turned into an apposition in the reading
+form only - 14 such glosses in *Kinder- und Hausmärchen*, none elsewhere; inside a character's dialect line the gloss is
+not the character's word.
 
 ## Earlier — Session 35 (2026-12-02): Moments and shorts in the owner's Studio; four quick wins; a teaser editor that leads with the strongest moment (beta, not listened)
 

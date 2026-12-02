@@ -33,9 +33,14 @@ moments mostly narration (v2: 2 of 22); the Scrooge request answered with v1's 5
 answered with 51-97 s passages. 33 shorts rendered, every render within -14.2 to -15.3 LUFS; the experiment checked in
 the dev Studio. Not run: listening, the broad suites, MCP.
 
+### Heard
+
+The owner did the 8 trials (inconclusive; no length bias either way; strongest pull: character and mystery, the montage
+pull 5) and then found the director working very well in the Creator: no change for now (L-2026-12-77, *Heard*).
+
 ### Not done
 
-The owner's ears on the comparison. Word-level start and end for moments, so that a narrated passage can be cut inside
+Word-level start and end for moments, so that a narrated passage can be cut inside
 by the director. A montage step of its own (only if the ear says montages are worth it).
 
 ### Files

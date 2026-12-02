@@ -2606,3 +2606,26 @@ find. **Not heard yet: everything below is text and measurement.**
   moments share, but whether a montage is worth more than its clips is open (trial `wl-montage`).
 - **Run to run.** Two runs on one work agree on the strongest material and differ in the rest; one run per version is
   a reading, not a distribution.
+
+**Heard (2026-12-02, the owner, all 8 trials once; verdict "inconclusive"; tendencies of one listener).**
+- Length is not the axis. Long carries: the 85 s door (usable 5, pull 4), the 99 s bookshop sample (pull 4, fit 4).
+  Short is usable but pulls less: 8 s (usable 5, pull 3); Alice 12 s "nice, but a bit random" (A/B: cannot judge).
+  The 30 s ballroom core beat the 56 s whole. "Length is earned" stays.
+- The strongest reactions are to character and mystery, not to a length: the director's one montage (pull 5, the
+  highest of the test), the narrator's "Oh, er war ein wahrer Blutsauger, dieser Scrooge!" ("I stick to it at once";
+  found by v1 and v3c only on the owner's request, by no version unasked), and a montage on the Marley thread.
+- That Marley montage (*Scrooge und Marley, glaube ich*, scratch store sh001) was **not a director proposal**: it was
+  built by script in Session 34 to test the hand path (four moments saved in one second, no run, no idea). It shows
+  what a montage can be: a thread that tells nothing and makes curious, with one bed of the work's music under all of
+  it and the scenes' music off. The director's montage had chosen no music, so each clip brought its own sound design
+  across a 0.9 s pause: "you clearly hear it is a montage, it takes me out".
+- Two trials were confounded by the material, not the brief: *Grand Slams* holds the same text twice (p001, an older
+  production with "S-Bahn" and almost no sound design; p003 *Nicht stumm*, current, "Ess Bahn", music and nine
+  sounds). The director read both as texts of their own: the 14 s beat came from p001 and the 44 s scene from p003, so
+  "B has much more sound, it feels like the piece" is the production; the trailer's "errors" are p001's. Nothing was
+  voiced again - every short is cut from existing mixes. The owner accepts older-version material.
+- The trials were built around length questions; the funniest and most mysterious takes (Türnagel, Blutsauger) were in
+  the experiment but in no trial - "nothing surprisingly funny or absurd" is partly the trial design.
+- Afterwards, in the Creator itself, the owner found the director working "very well" and wants to validate it on
+  their own works before anything changes. Open ideas, none decided: more moments and ideas to pick from, a bed under a
+  montage of different places, reading only the newest production of a text twice present.
