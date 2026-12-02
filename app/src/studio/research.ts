@@ -9,7 +9,7 @@
 
 import type { LabSession, LabTake } from './voiceLab.ts';
 
-export type CriterionId = 'preference' | 'naturalness' | 'identity' | 'expressiveness' | 'fit' | 'usability';
+export type CriterionId = 'preference' | 'naturalness' | 'identity' | 'expressiveness' | 'fit' | 'usability' | 'pull';
 
 export type CriterionInfo = { label: string; scale: 'ab' | '1-5'; low?: string; high?: string };
 
@@ -25,6 +25,9 @@ export type ExperimentTake = {
   voice?: string | null;
   method?: string;
   metrics?: Record<string, number | boolean>;
+  /** Why this take exists, in the words of whoever made it (e.g. what the director said about a short). Shown where
+   * the take is not blind: in the take list, in a rating trial, after an A/B answer is revealed. */
+  note?: string;
 };
 
 export type ExperimentTrial = {
@@ -181,6 +184,7 @@ export function armOf(detail: ExperimentDetail, takeId: string | undefined): Exp
 
 const METRIC_LABELS: Record<string, [string, (value: number) => string]> = {
   duration_s: ['Duration', (v) => `${v.toFixed(1)} s`],
+  lufs: ['Loudness', (v) => `${v.toFixed(1)} LUFS`],
   wer: ['Word error', (v) => `${Math.round(v * 100)} %`],
   gender_score: ['Gender axis', (v) => `${v > 0 ? '+' : ''}${v.toFixed(2)} (${v > 0 ? 'female' : 'male'} side)`],
   f0_median: ['Pitch (F0)', (v) => `${Math.round(v)} Hz`],

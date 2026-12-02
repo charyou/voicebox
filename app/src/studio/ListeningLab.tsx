@@ -234,6 +234,11 @@ function ExperimentView({ experimentId, notify, onChanged }: { experimentId: str
   );
 }
 
+function TakeNote({ note }: { note?: string }) {
+  if (!note) return null;
+  return <details className="lab-take-why"><summary>Why this take</summary><p>{note}</p></details>;
+}
+
 function TakePlayer({ experimentId, take, label, reveal, autoFocus }: {
   experimentId: string; take: ExperimentTake | undefined; label: string; reveal?: ReactNode; autoFocus?: boolean;
 }) {
@@ -333,7 +338,7 @@ function TrialRunner({ detail, record, onDone }: {
     if (!(reveal && complete)) return null;
     const take = takeById(detail, takeId);
     const arm = armOf(detail, takeId);
-    return <span className="lab-reveal">{arm?.role === 'baseline' ? 'Baseline · ' : ''}{take?.label || arm?.label}</span>;
+    return <span className="lab-reveal" title={take?.note}>{arm?.role === 'baseline' ? 'Baseline · ' : ''}{take?.label || arm?.label}</span>;
   };
 
   return (
@@ -377,6 +382,7 @@ function TrialRunner({ detail, record, onDone }: {
       {trial.kind !== 'ab' && (
         <>
           <TakePlayer experimentId={manifest.id} take={takeById(detail, trial.take)} label="Take" reveal={revealLabel(trial.take)} />
+          {takeById(detail, trial.take)?.note && <TakeNote note={takeById(detail, trial.take)?.note} />}
           <div className="lab-ratings">
             {trialCriteria(trial).map((criterion) => {
               const info = detail.criteria[criterion] || { label: criterion };
@@ -522,6 +528,7 @@ function TakesPanel({ detail, record }: { detail: ExperimentDetail; record: (eve
                   {take.voice && <small>{take.voice}</small>}
                   <audio controls preload="none" src={audioSrc(detail.manifest.id, take)} />
                   {take.instruct && <p className="lab-take-instruct" title={take.instruct}>{take.instruct}</p>}
+                  {take.note && <TakeNote note={take.note} />}
                   <div className="lab-metrics">{formatMetrics(take.metrics).map((metric) => <span key={metric.label}>{metric.label} <b>{metric.value}</b></span>)}</div>
                   <div className="lab-flag-row">
                     {(['favorite', 'interesting', 'problem'] as const).map((flag) => (

@@ -279,6 +279,10 @@
 .lab-take-card audio { width: 100%; height: 36px; }
 .lab-take-instruct { display: -webkit-box; overflow: hidden; margin: 0; color: var(--studio-muted); font-size: 10.5px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .lab-metrics { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--studio-subtle); font-size: 10px; }
+.lab-take-why { color: var(--studio-muted); font-size: 11px; line-height: 1.5; }
+.lab-take-why summary { cursor: pointer; color: var(--studio-subtle); font-size: 10.5px; }
+.lab-take-why p { margin: 6px 0 0; white-space: pre-line; }
+.lab-trial .lab-take-why { margin: 8px 0 0; }
 .lab-metrics b { color: #c9cdd4; font-weight: 600; }
 .lab-flag-row { display: flex; flex-wrap: wrap; gap: 5px; }
 .lab-flag-row button { height: 25px; padding: 0 9px; cursor: pointer; color: var(--studio-muted); border: 1px solid var(--studio-border); border-radius: 999px; background: transparent; font-size: 10px; }

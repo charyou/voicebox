@@ -57,6 +57,8 @@ CRITERIA: dict[str, dict[str, Any]] = {
     "expressiveness": {"label": "Expressiveness", "scale": "1-5", "low": "flat", "high": "vivid, convincing"},
     "fit": {"label": "Matches the brief/wish", "scale": "1-5", "low": "not at all", "high": "exactly"},
     "usability": {"label": "Usable in a production", "scale": "1-5", "low": "no", "high": "yes, as is"},
+    # a teaser, an excerpt, a sample: does it make a stranger stay? (Creator moments and shorts, ADR-0019)
+    "pull": {"label": "Want to keep listening", "scale": "1-5", "low": "I would scroll on", "high": "I want to hear more"},
 }
 LAB_SESSION_PREFIX = "lab-"
 _REPO_ROOT = Path(__file__).resolve().parents[2]

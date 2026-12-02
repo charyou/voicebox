@@ -98,6 +98,7 @@ def test_feedback_is_append_only_and_the_latest_answer_counts(store) -> None:
     assert data["results"]["progress"] == {"answered": 3, "total": 3}
     assert any(c.get("comment") == "closer" for c in data["results"]["comments"])
     assert isinstance(data["swap"]["ab1"], bool)
+    assert data["criteria"]["pull"]["label"] == "Want to keep listening", "a teaser is rated by whether a stranger stays"
 
 
 def test_feedback_validation(store, lab) -> None:
