@@ -56,3 +56,13 @@ Six produced passages had takes reading their bracket as written.
 - Not decided by evidence yet: whether a gloss inside a character's dialect line should be read as an aside or
   omitted. The assistant chooses per passage; the author sees the choice and can change it.
 - Not heard yet: whether the pauses of an aside and the appositions sound natural in the voices the owner uses.
+
+## Addendum (2026-12-02, measured after the decision)
+
+The context above says an aside "ran on without a pause". That was assumed, not measured, and it is wrong. The owner's
+existing takes already pause at a bracket: 0.52-0.72 s into it and 0.24-0.54 s out of it, against a median gap between
+words of 0.06-0.08 s (five brackets in four passages, cached word alignments; L-2026-12-78). What the listener heard
+was the gloss ("Itsche, Kröte"). The decisions stand, but their weight is on glosses (the apposition needs the
+assistant) and on directions and omitted notes (never read). Reading an aside between dashes probably sounds like the
+bracket did; offering produced asides a new take is likely of little value (harvest
+`docs/harvest/2026-12-02-reading-interpretation.md`, section 3).

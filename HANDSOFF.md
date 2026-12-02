@@ -82,6 +82,11 @@ Not run: the broad Studio suites (only moments and the lab changed since Session
 - Strength is now relative: the "große Ohren" beat was rated 4 beside a 73 s arc rated 5, and v3b chose the scene
   around it.
 - One run per version: wording swings the ideas step, and runs differ beyond the strongest material.
+- Brackets (harvest `docs/harvest/2026-12-02-reading-interpretation.md`): the speech model already paused at brackets
+  (0.5-0.7 s), so *Brackets · N read as written* also counts asides whose retake probably changes nothing audible -
+  only glosses (the apposition) and directions are a sure gain. The director's own reading forms (`say`, 25 in the
+  owner's works) skip the quote/capital cleanup (6 carry »«, 1 capitals) and are checked loosely; reading decisions
+  are stored per passage ("Ess Bahn" fixed in one passage only).
 
 **Heard (details L-2026-12-77, *Heard*).** The owner did all 8 trials: inconclusive overall, no length bias either way
 (long pieces usable 5 / pull 4, an 8 s clip usable 5 / pull 3); the strongest pull is character and mystery (the
@@ -95,14 +100,17 @@ the waveform at the top and did not know it existed.
 **Exact next action:** the owner restarts Studio (`start-studio.bat`: the companion must load the new cut; the editor's
 new *stop at the word / fade out* control is visible at once through Vite but does nothing until the restart), opens
 *Kinder- und Hausmärchen* sh002 (its render is out of date because the cut changed; it renders again) and listens to
-the end on "»Ich hätte". Then, in a produced work with brackets (*Weihnachtslied* chapter 1 has three asides,
-*Kinder- und Hausmärchen* "Die drei Federn" the Itsche), *Script* → **( ) Brackets** → *Ask the assistant* → *Use* →
-*Render 1 change* and listen whether the aside's pauses and the apposition sound natural. Nothing waits on the agent
-for the director: the owner validates it on their own works. Open ideas, to take up only on their verdict: more moments and ideas to pick from; a bed under a montage of different places;
-reading only the newest production when a text is present twice; making the word-level trim easier to find; and (owner's
-idea, not decided) one- and two-word bracket glosses ("die Itsche (Kröte)") turned into an apposition in the reading
-form only - 14 such glosses in *Kinder- und Hausmärchen*, none elsewhere; inside a character's dialect line the gloss is
-not the character's word.
+the end on "»Ich hätte". Then *Kinder- und Hausmärchen* "Die drei Federn" → *Script* → **( ) Brackets** → *Ask the
+assistant* → *Use* on the Itsche → *Render 1 change*: does "eine große, dicke Itsche, eine Kröte, sitzen" sound
+natural? (The three Dickens asides can stay as recorded: the model already paused there.) Nothing waits on the agent
+for the director: the owner validates it on their own works.
+
+Open decisions for the owner: (1) whether *Brackets* should count only what would sound different (glosses,
+directions, omitted notes) instead of every bracket; (2) the 7 High German glosses in the Low German tales - read as
+"Aaft, also Obst" (now) or left out. Open ideas, only on the owner's verdict: more moments and ideas to pick from; a
+bed under a montage of different places; reading only the newest production when a text is present twice; making the
+word-level trim easier to find; reading decisions per work ("S-Bahn → Ess Bahn" everywhere) and one reading-prep list
+per chapter (harvest 2026-12-02 reading interpretation, section 5).
 
 ## Earlier — Session 35 (2026-12-02): Moments and shorts in the owner's Studio; four quick wins; a teaser editor that leads with the strongest moment (beta, not listened)
 

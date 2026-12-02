@@ -44,6 +44,12 @@ the dev Studio. Not run: listening, the broad suites, MCP.
   report; 60 ms of "gerne" measured in their short). New per clip: fade out from the end word (1.5 or 3 s), the
   subtitles ending with "…". Shorts with a cut inside a line render again; others keep their render.
 
+### Harvest
+
+`docs/harvest/2026-12-02-reading-interpretation.md`: the speech model already paused at brackets (0.5-0.7 s; the gloss
+was the audible problem - ADR-0020 addendum, L-2026-12-78); reading forms are rare, per passage, and the director's
+skip the quote/capital cleanup (L-2026-12-79); the Creator's reading layer, its risks and what stays untouched.
+
 ### Heard
 
 The owner did the 8 trials (inconclusive; no length bias either way; strongest pull: character and mystery, the montage

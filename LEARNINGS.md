@@ -2651,4 +2651,34 @@ Before ADR-0020 the speech model got every prose bracket as written; six produce
 - **Re-interpretation would have undone an automatic reading** and outdated its takes (the test found it): a reading
   of the same words now survives a new interpretation.
 
+- **Measured afterwards: the speech model already paused at brackets.** Cached word alignments of the owner's takes
+  (Qwen; five brackets in four passages): 0.52-0.72 s of silence into a bracket, 0.24-0.54 s out of it, against a
+  median gap between words of 0.06-0.08 s (90th percentile 0.38-0.62 s). ASR hears "Itsche, Kröte sitzen", "und
+  war, Scrooge betrachtete sie sehr genau aus". The assumption that asides "ran on without a pause" was wrong; the
+  audible problem was the gloss without its article. Dashes for asides probably sound like the bracket did, and the
+  rules alone ("Itsche – Kröte –") sound like what the model already did - the gain is the assistant's apposition and
+  leaving directions out (ADR-0020 addendum).
+
 Not heard yet: whether asides between pauses and appositions sound natural in the owner's voices.
+
+## L-2026-12-79 · Reading forms in practice: rare, mostly numbers and abbreviations, per passage - and the director's skip the cleanup
+
+Census of the owner's store (2026-12-02, read-only): 25 of 3,677 passages have a reading form (`seg.spoken`); 24 come
+from the director's `say`, 1 from the author ("S-Bahn" -> "Ess Bahn"). 16 are numbers or digit strings ("HIP 84051" ->
+"Ha-I-Pe acht vier null fünf eins", "15:12" -> "fünfzehn Uhr zwölf"), 8 letter-spellings and abbreviations ("VR" ->
+"Vau Er", "Mr" -> "Mister", "VII" -> "seven"), 1 punctuation only.
+
+- **A reading decision is a property of a word in a work, stored per passage.** The director repeats a respelling per
+  passage ("VR" twice); the author's one fix stayed in one passage, and the earlier production of the same text
+  (*Grand Slams* p001) still says "S-Bahn".
+- **Stored reading forms go to the speech model as they are.** `document.spoken` returns `seg.spoken` verbatim;
+  `text.spoken_text` - which removes quote marks and lowers capitals because the model spells or shouts them - never
+  runs on it. 6 of the 25 carry »«, 1 a word in capitals. Bracket readings are cleaned (`brackets.reading_form`); the
+  `say` path is not. Audible effect unmeasured.
+- **The `say` check is loose.** `director.close_reading` accepts a similarity ratio of 0.55: a reworded sentence can
+  pass. The typed word-diff of `brackets.check` is the first strict guard on a reading form.
+- **Five places compare written and spoken words, each with its own normalisation** (`text.spoken_text`,
+  `director.close_reading`, `brackets.check`, `words._to_displayed`, `screen.text_error` with its number words) - one
+  drift defect is known already (`words._norm` and apostrophes, L-2026-12-75).
+
+Details and what was deliberately left alone: `docs/harvest/2026-12-02-reading-interpretation.md`.
