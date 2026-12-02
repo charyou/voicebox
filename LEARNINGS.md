@@ -2507,3 +2507,60 @@ store, the owner's backend only for health; assistant: the owner's ChatGPT sessi
   layouts. A headline needed room: the ring's spikes reach ~1.2 radii, so the stage moves down in 9:16 and 1:1.
 - **Marking while listening.** M on a 9-second line pressed twice said "grows: 1 passages"; it now says the line is in
   the moment already, and only lines within 15 s of the moment grow it.
+
+## L-2026-12-76 · The teaser editor summarised because its brief aimed it at 30-60 s; told to let the material decide it finds beats ("Sie haben aber große Ohren", 11 s, 5/5)
+
+Run with `backend/benchmarks/moments_director_lab.py` on the scratch copies (`data/studio-creator-moments`), the Studio's
+assistant (the owner's ChatGPT session), text only: nothing rendered, nothing heard. v1 = the brief on `main` (Session
+34), v2 = the editor's brief, v2b/v2c = v2 with the dedupe and length fixes below. Raw answers and a side-by-side report:
+`backend/tests/results/moments-director/20261202/` and `…-trailer/` (ignored). About 32 assistant calls in the session.
+
+- **Where the conventional introduction came from.** Two causes, one of them ours: the *Grand Slams* runs that produced
+  the trailer *Einer hört mit* were asked for "Ein Trailer über alle drei Texte", 30-60 s - a request written by the
+  agent on the copies, not by the owner. But v1 aimed every answer there anyway: "no preference - recommend what the
+  material needs (30-60 seconds is usual)", a style default of 30-60 s for every new short, kinds from a closed list,
+  no notion of payoff or strength. Without any request v1 found 15 moments in four works, one of them 20 s or shorter
+  (medians 0:23-0:58). It saw the Little Red Riding Hood exchange and framed it inside a 24-25 s "Dass ich höflich
+  war?" (p001 s0020-s0028, again in p003) - never on its own.
+- **v2, no request** (beats = 20 s or less):
+
+  | Work | v1 moments · beats · median | v2 moments · beats · median | v2 ideas |
+  |---|---|---|---|
+  | *Grand Slams* (3 texts) | 6 · 1 · 0:23 | 8 · 6-7 · 0:11-0:12 | 0:09, 0:11 (both runs: the "große Ohren" beat alone) |
+  | *Castle Victoria* | 2 · 0 · 0:58 | 4 · 2 · 0:19 | 0:06, 0:28, 0:24 |
+  | *Weihnachtslied* ch. 1 | 4 · 0 · 0:51 | 6 · 2 · 0:27 | 0:14, 0:36, 0:34 |
+  | *Alice* ch. 2 | 3 · 0 · 0:35 | 3-4 · 1-2 · 0:17-0:25 | 0:16, 0:40 (v2c) |
+
+  It found what a stranger recognises: "Sie haben aber große Ohren" (p001 s0022-s0028, 11 s, strength 5, payoff
+  „Davon lebe ich.“ – „Ich auch.“), "Heute folgt er dir" (9 s), the pudding curse, the "Unterleib statt Unterwelt"
+  pun, "Der Mensch wäre mein Geschäft", "Have Some Wine" (16 s). *Somewhere They Visit* shrank from 54 to 28 s. It lost
+  the "Tot wie ein Türnagel" opening that v1 and Session 34 liked - whether that matters is the ear's call.
+- **A request is still followed.** The same trailer request on *Grand Slams* with v2c: one idea, a trailer of 57 s,
+  four stretches from the three texts - and it ends on the "große Ohren" beat whole, as the payoff (v1's trailer had
+  no such ending). The change is what the material is ranked by, not what the author may ask for.
+- **What the brief alone did not fix** (each fixed in code, tested):
+  - The 60 % overlap against earlier proposals was measured on the shorter range, so a beat inside a scene was
+    "proposed before" and dropped - the very beat we wanted. Now the share of the longer range (`same_range`), also
+    within one answer.
+  - *Grand Slams* has three versions of one text: both p001 and p003 got the same exchange. One moment per text now
+    (`text_key`: the words of the range without its skips). Ranges that only overlap in text (p001 s0001-s0004 vs p003
+    s0003-s0011, both "Einer ist nicht im Call") still both pass.
+  - Ideas of 0:04 (*Alice*, a slice of a beat) and 0:06 (*Castle Victoria*, a beat of 5.5 s): a short that is over before a stranger
+    has arrived. "Below about six seconds, give the beat the line before it": the re-run used the beat whole (0:16).
+  - The model calls 24-25 s exchanges "beat"; kept up to 30 s, above that the seconds decide (`form_of`).
+  - The ideas step saw candidates in chapter order and built from the first ones: the pool is now sorted (the
+    author's kept moments, then strength).
+- **Open.** Without a request every v2 idea was a standalone clip (v1's were too, mostly): no montage unasked in four
+  works. Strength is self-reported and was 4-5 for nearly everything proposed - a ranking within one answer, not a
+  calibrated scale. Two runs on one work agree on the strongest beat and differ in the rest. None of it is heard.
+- **The four harvest quick wins.** (1) `words._norm` kept quote marks around words, so in single-quoted dialogue the
+  first and last word of every line never matched the aligner and fell back to estimated times (captions, cut
+  points); the typographic apostrophe is folded too. (2) The WAV export is a hard link of `master.wav` (0.5-1 GB per
+  chapter); both files are never written in place, so it is safe. (3) Every short render measures itself (leaks,
+  silences, LUFS, dBTP, clipping); synthetic test voices reached -0.89 dBTP after the sample-peak limiter, so a render
+  is lowered by the excess above -1.1 dBTP. (4) True peaks of the owner's 12 chapter MP3s (ffmpeg ebur128, 4x): one
+  above -1 dBTP, *Castle Victoria* c003 at -0.6 (master -0.2); current masters measure -1.0 to -1.2 and their MP3s
+  less. Existing exports are left as they are; a new MP3 is encoded lower only when its master's true peak is above
+  -1 dBTP (`measured.json`). `mix.loudness_lufs` and `mix.true_peak_db` agree with ffmpeg within 0.1.
+- **A section break is not a passage.** A stage passage ("* * *", no take) inside a moment made it look unproduced
+  ("text only", no mix has it): `heard_ids` counted it. Fixed with `moments.is_heard`.

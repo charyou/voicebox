@@ -362,7 +362,12 @@ two tales interpreted · **not listened to by the owner**).
   <work> [--dry-run]` copies one work into a hidden folder, compares every file by SHA-256, adds the sound recordings
   it names to the target library (never replacing one), opens the copy with `transfer.check` and only then renames it
   into place; an existing work id in the target is refused, the source is never touched. Voices are server profiles
-  and are shared already.
+  and are shared already. `python -m tools.studio.creator.transfer moments <source store> <target store> <work>
+  [--dry-run]` brings only the director's moments, ideas and shorts (and their sources and renders) into the same work
+  of another store: every anchor is verified against the target's passages (same ids, same text), ids that are taken
+  are renumbered (a renumbered short is listed to be rendered again instead of copying its renders), a moment of
+  someone else that an idea or a short needs comes along as a proposal with a note, audio is hard-linked, and
+  `moments.json` is written last.
 - **Standing rules** (`work.rules`: `{id, text, by: author|director, at, on, from_note}`) are listed in
   `work_context` for every interpretation and note.
 - **Limits.** Reading a long novel costs one digest call per chapter. The bring-together answer for ~60 people is
@@ -375,12 +380,16 @@ two tales interpreted · **not listened to by the owner**).
 ## Moments and shorts (2026-12-02, ADR-0019)
 
 Maturity: **beta** (implemented · technically tested · the director run on copies of *Weihnachtslied*, *Castle
-Victoria* and *Grand Slams*; shorts built from its ideas and by hand, exported and drawn as video · **not listened to
-by the owner**).
+Victoria* and *Grand Slams*; shorts built from its ideas and by hand, exported and drawn as video; the teaser
+editor's second brief compared with the first on four works, text only (L-2026-12-76) · **not listened to by the
+owner**).
 
 - **A moment** (`works/<w>/moments.json`): `{id, part, from, to, skip, title, note, kind, hook, why, listen, standalone
-  (1-3), spoiler (none|minor|major), by: author|director|facts, status: saved|proposed|dismissed, run, request,
-  heard_in}`. Described on the fly: its passages, the newest mix that has them, its measured seconds, its evidence
+  (1-3), spoiler (none|minor|major), form (beat|scene|arc), strength (1-5), opening, payoff, by: author|director|facts,
+  status: saved|proposed|dismissed, run, request, heard_in}`. `form`: a beat works at once (a line or an exchange, to
+  about 20 s), a scene is a stretch that holds (to about a minute), an arc is longer because the build-up is the point;
+  a model's "beat" over 30 s is stored as what its seconds say. `strength` is the director's own estimate (5: it would
+  send it to a friend now); `payoff` is the line that lands, `opening` what a stranger hears first. Described on the fly: its passages, the newest mix that has them, its measured seconds, its evidence
   (`heard` · `mixed` · `text`; strong deliveries, events, doubts). The same file keeps the director's **ideas**
   (`{title, kind, idea, why, clips: [{moment, from?, to?, transition, seconds}], music: none|original|<track>,
   length_s, hook, caption, end_card, status: proposed|built|dismissed, short}`), its **runs** (request, length,
@@ -388,14 +397,31 @@ by the owner**).
 - **The director** reads each chapter in the scope as it is heard (one call each, three in parallel; numbered passages
   with speaker, seconds, direction, verdicts, strong deliveries; what happens later in the book, so that nothing is
   spoiled) and then turns the candidates - the author's kept moments, undecided proposals of these chapters, new
-  ones - into at most three ideas; it may use stretches of a moment. Checked: real heard passages, 3-240 s measured,
-  not kept/dismissed/proposed before (60 % overlap), known moments, a stretch once, music by name. Without the
-  assistant `fact_candidates` proposes up to three stretches per chapter (exchanges, strong deliveries, events, takes
-  kept by ear) and says that they are facts.
+  ones - into at most three ideas; it may use stretches of a moment. Its brief (`SCOUT_INSTRUCTIONS`, `IDEAS_RULES`)
+  is a social-media editor's, not a reviewer's: the strongest teaser is often not the best introduction; recognition
+  (a famous line, a fairy-tale formula, a cliché put where it does not belong) is a hook; comedy is setup and payoff;
+  start late, end early; a delivery counts more than a plot point; zero is a valid answer. **No length is suggested**
+  unless the author asks for one ("let the material decide: a beat can be 8 seconds, a scene that holds can be 90") -
+  the earlier "30-60 seconds is usual" turned every idea into a summary. The ideas step sees the candidates strongest
+  first (kept by the author, then by strength), is told that an introduction is never the default and that a beat is
+  an idea by itself, as short as it is (below about six seconds it gets the line before it). Checked: real heard
+  passages, 3-240 s measured, strength 3 or more, not kept/dismissed/proposed before and not twice in one answer
+  (`same_range`: 60 % of the longer range, so a beat inside a scene stays), one moment per text when chapters are
+  versions of one text (`text_key`), known moments, a stretch once, music by name. Without the assistant
+  `fact_candidates` proposes up to three stretches per chapter (a question answered short by another voice - a beat -,
+  exchanges, strong deliveries, events, takes kept by ear) and says that they are facts. A section break ("* * *", a
+  stage passage) is never a passage that must be heard.
+- **The director lab** (`backend/benchmarks/moments_director_lab.py run <store> <run folder> <work[:parts]>...
+  [--versions v1,v2|name=path] [--request ...] [--length a-b]`; `report <folder>`) runs two versions of `moments.py`
+  (`v1` = the one on `main`) on the same copies with the Studio's assistant, text only, and writes their moments and
+  ideas side by side to an ignored run folder. Nothing is stored in the Creator and nothing is heard: a reading aid
+  for a change of the brief, never a verdict.
 - **A short** (`works/<w>/shorts/<id>/short.json`, `steps.json` its undo, `cuts/<c>/` its renders): clips `{part, from,
   to, skip, moment, start_word, end_word, keep_music, keep_sound, layers_db, gain_db, lead_s?, tail_s?, transition:
   {kind, ms}, source}`; `bed {track, level: low|medium|high, intro_s, outro_s}`; `title`, `hook`, `caption`,
-  `end_card`, `format` (`short` · `square` · `landscape`), `target {min, max}`. `transition.ms` is the silence between
+  `end_card`, `format` (`short` · `square` · `landscape`), `target {min, max}` or `null` (the material decides; the
+  work's style starts there too unless the author chose a length - an old style that still carries the former 30-60 s
+  default without `target_set` is read as `null`). `transition.ms` is the silence between
   the last word before and the first word after (cut 250, pause 900, crossfade 1200, dip 1000, through the music
   1600 by default); consecutive passages of one scene follow on with a hard cut, a jump elsewhere gets a pause, or the
   music when there is a bed. A bed replaces the scenes' own music unless the author brings it back.
@@ -405,9 +431,14 @@ by the owner**).
   credits). Made once per stretch of a mix, shared, removed with the last short that uses it.
 - **The montage** (`moments.render`): voices only on the kept lines, places and music as mixed, holes for left-out
   lines, rooms shaped by the transitions, a bed ducked under the voices (`music.render_bed`), one gain to -17 dB active
-  speech (about -14 LUFS), the limiter at -1 dBFS. Measured on four real shorts: no voice outside the kept lines
-  (digital silence), the silences between clips exactly as set, -14.5 to -14.9 LUFS, true peak -1.0 dBFS, no clipped
-  sample; about 0.6-0.8 s per render for 80 s.
+  speech (about -14 LUFS), the limiter at -1 dBFS, then lowered by the excess if the true peak (4x oversampled) is
+  above -1.1 dBTP. Measured on four real shorts: no voice outside the kept lines (digital silence), the silences
+  between clips exactly as set, -14.5 to -14.9 LUFS, true peak -1.0 dBFS, no clipped sample; about 0.6-0.8 s per
+  render for 80 s. **Every render measures itself** (`moments.check`): voice outside the kept lines (-60 dBFS), the
+  silence heard between clips against the one asked for, loudness (-16.5 to -12.5 LUFS, BS.1770 gated), true peak
+  (at most -1 dBTP), clipped samples; `qa {ok, problems, lufs, true_peak_db, leak_db, clipped, silences}` is kept in
+  the render's `cut.json` (`short.qa`) and its record, and the editor shows it beside the render (a shield with LUFS ·
+  dBTP, or the first problem). It says what a measurement can say, never whether the short works.
 - **A clip and its chapter**: `current` (it plays from the newest mix that has it), `same` (mixed again, nothing here
   changed), `changed` (a new take, other pauses, another level, other music or sound under it), `pending` (changes in
   the chapter not produced yet), `gone` (its passages left the chapter; the short keeps playing them). *Use the new

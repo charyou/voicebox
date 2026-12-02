@@ -1,6 +1,85 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 34 (2026-12-02): Creator moments and shorts — teasers from finished productions (beta, not listened)
+## Current state — Session 35 (2026-12-02): Moments and shorts in the owner's Studio; four quick wins; a teaser editor that leads with the strongest moment (beta, not listened)
+
+**Read this block first.** Findings L-2026-12-76; reference `tools/studio/CREATOR.md` (*Moments and shorts*: the
+director's brief, the director lab, render QA; *Moving a production between stores*: `transfer moments`); export
+schema `docs/creator/export-format.md` (WAV link, `measured.json`, MP3 trim, a short's `qa`). Session 34 below is still
+the reference for the feature itself.
+
+**Branches (nothing pushed).** Local `main` was fast-forwarded to `feature/creator-moments` (harvest and docs included)
+and then took `51b6114`: at the owner's request `main` is now the fork's integration line (AGENTS.md/CLAUDE.md §4).
+`feature/moments-director` = `main` + `8912a46` (transfer, section break) + `91f30e4` (quick wins) + `20a01d0` (director,
+render QA) + this documentation. It is ready to be fast-forwarded into `main`; that is the owner's call.
+
+| Item | State | Label |
+|---|---|---|
+| The director's moments, ideas and shorts of the scratch copies in the owner's works: *Weihnachtslied* (m005-m010, the author's m001 brought along as a proposal because an idea uses it, ideas i001-i004, shorts sh002-sh005), *Castle Victoria (copy)* (m001-m003, i001-i002, sh001-sh002), *Grand Slams* (m001-m010, i003, sh001) | `transfer.copy_moments`, CLI `transfer moments` | implemented · tested · run on the owner's store, anchors and sources verified |
+| Quoted words keep their measured times (quote marks around a word, typographic apostrophe) | `words._norm` | implemented · tested |
+| WAV export = hard link of `master.wav` | `exports`, `st.link_or_copy` | implemented · tested |
+| MP3 export encoded lower only when the master's true peak is above -1 dBTP; survey of the owner's 12 chapter MP3s | `exports.mp3_trim_db`, `mix.true_peak_db`, `mix.loudness_lufs` | implemented · tested · measured (one export above: *Castle Victoria* c003, -0.6 dBTP; left as it is) |
+| Every short render measures itself (leaks, silences, LUFS, dBTP, clipping), lowered above -1.1 dBTP, shown in the editor | `moments.check`, `CreatorMoments.tsx` | implemented · tested |
+| The teaser editor's second brief: beats, scenes and arcs; strength, opening, payoff; no length anchor; ideas lead with strength; nested beats kept, one moment per text; fact beats | `moments.py`, `moment_service.py` | implemented · tested · **run with the real assistant on four works, text only** · not heard |
+| The director lab: two versions of the brief on the same copies, side by side | `backend/benchmarks/moments_director_lab.py` | implemented · used |
+
+**What the owner can do now.** Restart Studio (`start-studio.bat`; the companion's Python changed). The three works
+then show the director's moments, ideas and shorts on their *Moments* tab. Their renders show as outdated (the
+montage's generation changed with render QA) and render again when opened, in about a second; the MP3s exported from
+the earlier renders stay beside them. To hear the new teaser editor: *Grand Slams* → *Moments* → whole book → **Find
+moments** with no wish and no length (four assistant calls). Expected from the lab: a standalone short of about 11 s,
+"Sie haben aber große Ohren". The lab's v2 results were not written into any store.
+
+**Facts and corrected assumptions.**
+- The "conventional introduction" on *Grand Slams* had two causes. One was ours: the request on the copies was a
+  trailer over three texts, 30-60 s. The other was the brief, which aimed every answer at 30-60 s ("30-60 seconds is
+  usual", a style default of 30-60 s for every new short). Without that anchor the same model proposes beats of
+  9-16 s first. With the same trailer request it still makes a trailer, and ends it on the beat.
+- Deduplication measured overlap on the shorter range and so dropped a beat nested in a scene. Versions of one text
+  proposed the same passage twice. Both are fixed (L-2026-12-76).
+- The owner's chapter MP3s are below -1 dBTP except one older export. Current masters measure -1.0 to -1.2 dBTP.
+- A section break ("* * *") inside a moment made it look unproduced.
+
+**What the changes mean for existing works.** No chapter, take, mix, version or export was changed. The three works
+gained `moments.json` and `shorts/` (they had neither; staged, verified, renamed into place, audio hard-linked, so
+no backup was needed and none was run). A work's style that still carries the old 30-60 s default is read as "the
+material decides"; a length the author chose stays. New MP3 exports of a mix above -1 dBTP come out up to a dB
+quieter (`true_peak_trim_db` in the file record); new WAV exports take no space.
+
+**Working context.**
+- The owner's Studio (7860) and backend (17493) ran throughout. UI edits reached their Studio through Vite; their
+  companion keeps the old Python until a restart.
+- Scratch store `data/studio-creator-moments` and the dev Studio on 7865 (`.claude/launch.json` "studio-moments") are
+  unchanged apart from the lab's reads. **Keep it until the owner has listened**; delete it afterwards.
+- Sent to the assistant (the owner's ChatGPT session; about 32 calls): the passages of *Grand Slams*, *Alice* chapter
+  2, *Castle Victoria* and *Weihnachtslied* chapter 1, with names, directions and verdict words. No audio.
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator_moments.py -q --basetemp backend\tests\.tmp-run -p no:cacheprovider
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator.py backend\tests\test_studio_creator_sound.py backend\tests\test_studio_creator_books.py backend\tests\test_studio_api.py backend\tests\test_alignment.py backend\tests\test_studio_lab_store.py backend\tests\test_studio_audiogram.py -q --basetemp backend\tests\.tmp-run5 -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator_moments.py backend\benchmarks\moments_director_lab.py
+cd app; npm run typecheck; npm run test:studio-contracts
+backend\venv\Scripts\python.exe -m backend.benchmarks.moments_director_lab run data\studio-creator-moments backend\tests\results\moments-director\20261202 grand-slams castle-victoria-copy weihnachtslied-eine-gespenstergeschichte:p001 alice-s-adventures-in-wonderland:p002 --versions v1,v2
+backend\venv\Scripts\python.exe -m tools.studio.creator.transfer moments data\studio-creator-moments data\studio-creator <work>   # three works, after --dry-run
+```
+
+Results: moments 13 passed; the other Studio suites 150 passed (test_studio_creator, _sound, _books, test_studio_api, test_alignment, test_studio_lab_store, test_studio_audiogram); Ruff clean; typecheck clean; 58 contract tests passed. Not run: the broad
+backend suite (no server code changed), listening, MCP.
+
+**Risks.**
+- Nothing was heard. The new brief is judged on text alone. It finds shorter, sharper moments, but whether an 11 s beat
+  works for a stranger is the owner's ear. It may also over-correct: no montage was proposed without a request, and
+  strength is self-reported (4-5 for nearly everything).
+- The transferred renders will render again on opening. If a source of a chapter was mixed again in the meantime, the
+  clip says so (*Use the new recordings* / *Keep these*).
+
+**Exact next action:** the owner restarts Studio and listens to the director's shorts in their own works
+(*Weihnachtslied* sh002-sh005, *Castle Victoria* sh001-sh002, *Grand Slams* sh001). Then, on *Grand Slams*, they run
+**Find moments** with no wish and no length and listen to the beat it proposes. Verdicts worth recording: does an
+11-second beat work as a short? is the old 53-second trailer better or worse than the beat?
+
+## Earlier — Session 34 (2026-12-02): Creator moments and shorts — teasers from finished productions (beta, not listened)
 
 **Read this block first.** Decision: `docs/adr/0019-creator-moments-and-shorts.md`; findings L-2026-12-75; what the brief
 asked and where it landed, decisions challenged, opportunities: `docs/harvest/2026-12-02-creator-moments.md`; firsthand

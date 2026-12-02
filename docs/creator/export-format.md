@@ -13,9 +13,12 @@ data/studio-creator/works/<work>/cuts/<part>/
                                    voice.wav is kept beside it too. Each layer is as long as the master.
     without-sound.wav              a listening aid, made when somebody compares in the UI: the mix without sound.wav
     cut.json                       the cue sheet the exports are made from (internal; includes a draw envelope)
+    measured.json                  the master's true peak (dBTP, 4x oversampled), measured on the first MP3 export
     exports/
-      <work>_<part>_c003.wav       the mix again under a publishable name
-      <work>_<part>_c003_192k.mp3  MP3 (128 / 192 / 256 / 320 kbit/s; needs ffmpeg)
+      <work>_<part>_c003.wav       the mix itself under a publishable name (a hard link of master.wav where the file
+                                   system allows it, else a copy; both are never written in place)
+      <work>_<part>_c003_192k.mp3  MP3 (128 / 192 / 256 / 320 kbit/s; needs ffmpeg); lowered by the excess + 0.3 dB when
+                                   the master's true peak is above -1 dBTP (the file record says `true_peak_trim_db`)
       <work>_<part>_c003.json      the production manifest described below
       <work>_<part>_c003.srt       subtitles (SubRip)
       <work>_<part>_c003.vtt       subtitles (WebVTT)
@@ -131,7 +134,7 @@ A short is rendered into cuts of its own, in the same schema, so every export ab
 ```
 data/studio-creator/works/<work>/shorts/<short>/
   short.json                       the short: clips, transitions, bed, headline, end card, renders
-  cuts/<cut>/master.wav            the short (stereo, 48 kHz, 16-bit; speech at about -14 LUFS, true peak -1 dBFS)
+  cuts/<cut>/master.wav            the short (stereo, 48 kHz, 16-bit; speech at about -14 LUFS, true peak at most -1.1 dBTP)
   cuts/<cut>/voice.wav             its voices alone (mono 48 kHz; drives the video's picture)
   cuts/<cut>/cut.json, exports/    as for a chapter; file names use the short's title in place of the part's
 data/studio-creator/works/<work>/shorts/sources/<source>/   the stretches of chapter mixes the clips play from
@@ -145,7 +148,8 @@ started or ended inside by the author carries `words_from`/`words_to` (indices i
 the bed (a theme of the work) if there is one; `credits` the recordings of the chapters' sound design that are heard.
 `cut.json` adds `short`: `{hook, end_card, caption, format, clips: [{id, part, part_title, cut, source, from, to,
 start, end, voice_start, voice_end, transition, estimated_cut, music, sound}], bed, gain_db, estimated, sources,
-signature}`. The take archive (`stems`) is not offered for shorts.
+signature, qa}`; `qa` is what the render measured of itself: `{ok, problems, lufs, true_peak_db, leak_db, clipped,
+silences: [{clip, asked_ms, heard_ms}]}`. The take archive (`stems`) is not offered for shorts.
 
 ## Rebuilding the mix from raw takes
 

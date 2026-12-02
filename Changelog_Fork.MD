@@ -6,6 +6,56 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 35 — 2026-12-02 — Moments and shorts in main and in the owner's works; quick wins; a teaser editor with better instincts
+
+`main` fast-forwarded to `feature/creator-moments` and declared the fork's integration line (AGENTS.md/CLAUDE.md
+§4, at the owner's request); new work on `feature/moments-director` (nothing pushed). Studio companion + UI; no
+server, engine or checkpoint change. Findings: L-2026-12-76.
+
+### Changes
+
+- **Transfer of the director's results** (`creator/transfer.py`: `copy_moments`, CLI `transfer moments <src> <dst>
+  <work> [--dry-run]`): moments, ideas and shorts of one work merged into the same work of another store - anchors
+  verified by id and text, taken ids renumbered (a renumbered short is rendered again), references followed (a
+  moment of the author that an idea needs comes along as a proposal with a note), sources and renders hard-linked
+  and verified, `moments.json` written last. Run on *Weihnachtslied*, *Castle Victoria (copy)* and *Grand Slams* of
+  the owner's store.
+- **A section break is not a passage** (`moments.is_heard`): a "* * *" stage passage made a moment look unproduced.
+- **Quick wins:** quoted words keep their measured times (`words._norm`); the WAV export is a hard link of
+  `master.wav`; `mix.loudness_lufs` and `mix.true_peak_db` (BS.1770, 4x oversampled); an MP3 is encoded lower only
+  when its master's true peak is above -1 dBTP (`measured.json`); every short render measures itself
+  (`moments.check`: leaks, silences, LUFS, dBTP, clipping), is lowered above -1.1 dBTP, and the editor shows it.
+- **The teaser editor's second brief** (`moments.SCOUT_INSTRUCTIONS`, `IDEAS_RULES`): a social-media editor's
+  stance (the strongest teaser is often not the introduction; recognition, setup and payoff, performance, start late
+  and end early); moments carry `form` (beat · scene · arc), `strength` 1-5, `opening`, `payoff` and a kind in the
+  director's words; strength below 3 is dropped; no length anchor unless the author asks (the work's style target is
+  `null` by default; the old 30-60 s default is read as `null`); the ideas step sees candidates strongest first and
+  keeps a beat as short as it is (under about six seconds with the line before). Deduplication keeps a beat nested in
+  a scene (`same_range`) and one moment per text across versions (`text_key`); production facts find beats (a question
+  answered short by another voice). UI: form chip, strength, payoff; "Material decides" as a length.
+- **Director lab** (`backend/benchmarks/moments_director_lab.py`): two versions of the brief on the same copies, text
+  only, side by side.
+
+### Validation
+
+Moments suite 13 passed; the other Studio suites 150 passed; Ruff clean; typecheck clean; 58 contract tests passed. The lab on
+four works with the real assistant (about 32 calls in the session, text only): beats of 20 s or less went from 1 of 15
+moments to 12 of 21; on *Grand Slams* the "Sie haben aber große Ohren" exchange (11 s, strength 5) became a standalone
+idea in both runs; with the earlier trailer request the trailer ends on it. True peaks of the owner's 12 chapter MP3s
+measured (one above -1 dBTP). Not run: the broad backend suite (no server code changed), listening, MCP.
+
+### Not done
+
+Nothing heard. The lab's v2 proposals were not written into the owner's works. No montage was proposed without a
+request; strength is not calibrated.
+
+### Files
+
+`tools/studio/creator/{moments,moment_service,transfer,words,exports,mix}.py`,
+`app/src/studio/{CreatorMoments.tsx,creator.ts}`, `backend/tests/test_studio_creator_moments.py`,
+`backend/benchmarks/moments_director_lab.py` (new), `docs/creator/export-format.md`, `tools/studio/CREATOR.md`,
+`LEARNINGS.md`, `AGENTS.md` = `CLAUDE.md`, `CHANGELOG.md`, `HANDSOFF.md`.
+
 ## Session 34 — 2026-12-02 — Creator: moments and shorts (marking, the director as teaser editor, shorts from finished mixes)
 
 Branch `feature/creator-moments` (from `feature/creator-books` at `d71112e`; nothing pushed). Studio companion + UI +
@@ -127,41 +177,11 @@ Harvest: `docs/harvest/2026-12-01-creator-books.md`.
 `ARCHITECTURE.md`, `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`.
 ## Session 32 — 2026-11-30 — Creator: natural timing (one montage, heard pauses, a table that reads its context)
 
-Branch `feature/creator-natural-timing` (from `feature/creator-sound-direction`). Studio companion + UI + one
-research builder; no server, engine or checkpoint change. Decision: ADR-0017 (supersedes ADR-0015, decisions 1 and
-2). Findings: L-2026-11-70. Harvest: `docs/harvest/2026-11-30-natural-timing.md`.
-
-### Changes
-
-- **Diagnosis on real productions** (`backend/benchmarks/dialogue_natural_lab.py`): nine parts mixed three ways
-  from the same takes, the silence between lines measured in the takes themselves. The played mix left 174 ms at
-  a turn (classic 365 ms), its latches overlapped, 52 of 136 turns started while the line before was still heard.
-- **Natural timing** (`creator/mix.py`): every line placed by its heard speech (`speech_span`, no aligner), one
-  table in heard milliseconds for all transitions, a turn shaped by its context (`natural_pause`: tempo of the
-  exchange, the line before, a short reply, register, how fast the lines were spoken), a latch relative to its
-  exchange, beats, recovering and run-on interruptions as in played; cues carry `heard_gap_ms` and `pause_why`.
-  An entry that reaches back refers to a line of another character, never to the narrator's tag before it.
-- **Removed:** the experimental played montage and the alignment of takes before a mix; `played` is read as
-  `natural`. **Kept:** the classic montage per work as the earlier way, bit-identical.
-- **Default:** new works are created with natural timing; a work without the setting stays classic until its
-  author switches (*Cast & world* → *Timing*); the mix signature carries a generation number for the montage.
-- **Director:** told what the mix does by itself; a latch is an exception outside quarrels and banter; the tempo
-  of an exchange can change inside a scene (`"p"` → `segment.tempo`, also by note and in the inspector).
-- UI: *Timing* select (Natural / Classic), *Tempo from here* in the inspector, a chip in the script.
-- Listening experiment `dialogue-natural` (7 A/B trials and a rating).
-
-### Validation
-
-Studio suites 127 passed (test_studio_creator 71, of which 19 are the timing tests, rewritten for natural timing);
-Ruff clean; typecheck clean; 55 contract tests passed. Real material: nine parts of real productions on copies —
-no unasked collision in a natural mix (played: 55), turns in ordinary conversation near the classic medians, the
-quarrel the owner chose reproduced within about ±50 ms per line; classic bit-identical to the code before on all
-nine. Product path on a copy: a natural mix of an 18-minute part with music, exports with words, the UI.
-
-### Not done
-
-Not listened to. The director's new rules were not run with the real assistant (its usage limit was reached).
-No rendering in this session; no video of a natural cut; no MCP tool for the tempo mark.
+Natural timing (`creator/mix.py`): every line placed by its heard speech, one table in heard milliseconds for all
+transitions, a turn shaped by its context (`natural_pause`), latches relative to their exchange; the played montage
+and pre-mix alignment removed (`played` is read as `natural`); classic kept bit-identical; new works natural by
+default; the tempo of an exchange as a direction (`segment.tempo`); diagnosis lab `dialogue_natural_lab.py`;
+listening experiment `dialogue-natural` (ADR-0017, L-2026-11-70).
 
 ### Files
 
