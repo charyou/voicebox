@@ -377,7 +377,7 @@ class MomentOps:
             try:
                 reply = self.assistant.json("moments", mo.IDEAS_INSTRUCTIONS,
                                             mo.ideas_prompt(director.work_context(work, None), pool_of, request=request, length=length, tracks=tracks), ("ideas",))
-                ideas, trouble = mo.read_ideas(reply, pool_of, tracks)
+                ideas, trouble = mo.read_ideas(reply, pool_of, tracks, length=length)
                 problems.extend(trouble)
             except Exception as error:  # noqa: BLE001 - the moments stand; only the ideas are missing, and the log says why
                 job.log(f"No ideas for shorts this time: {error}")

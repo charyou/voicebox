@@ -1442,7 +1442,7 @@ export interface Moment {
   id: string; part: string; from: string; to: string; skip: string[]; title: string; note?: string; kind?: string; hook?: string; why?: string; listen?: string;
   standalone?: number; spoiler?: 'none' | 'minor' | 'major'; by: MomentBy; status: MomentStatus; run?: string; request?: string;
   /** beat (works at once, to ~20 s) · scene · arc; the director's strength 1-5; what lands, and what a stranger hears first */
-  form?: 'beat' | 'scene' | 'arc'; strength?: number | null; payoff?: string; opening?: string;
+  form?: 'beat' | 'scene' | 'arc'; strength?: number | null; payoff?: string; opening?: string; echo?: string;
   seconds: number | null; measured: boolean; quote: string; evidence: MomentEvidence; passages: MomentPassage[]; part_title: string | null;
   anchor: 'ok' | 'part_gone' | 'passages_gone' | 'nothing_heard'; mix?: string | null; at?: { cut: string; start: number; end: number } | null;
   heard_in?: { cut?: string; at?: number }; created_at?: string; updated_at?: string;
@@ -1450,6 +1450,8 @@ export interface Moment {
 export interface MomentMark { id: string; title: string; from: string; to: string; segments: string[]; by: MomentBy }
 export interface IdeaClip { moment: string; transition: Transition; from?: string; to?: string; partial?: boolean; title?: string | null; part_title?: string | null; seconds?: number | null; level?: EvidenceLevel | null; missing?: boolean }
 export interface MomentIdea {
+  /** where the director thinks it works best: a story, a short for a feed, a listening sample, ... */
+  use?: string;
   id: string; title: string; kind: 'standalone' | 'montage' | 'character' | 'trailer'; idea: string; why: string; clips: IdeaClip[]; music: string;
   length_s: number | null; hook: string; caption: string; end_card: string; by: MomentBy; status: 'proposed' | 'built' | 'dismissed'; short?: string | null;
   run?: string; request?: string; seconds: number; playable: boolean; created_at?: string;

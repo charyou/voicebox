@@ -362,6 +362,30 @@ def test_ideas_find_the_works_music_by_its_name():
     assert problems == ["idea 1: the same stretch twice"]
 
 
+def test_a_length_the_author_asks_for_decides_and_ideas_say_what_they_are_for():
+    """Without a wish the material decides; with one, nobody asking for a minute gets four (L-2026-12-77)."""
+    tracks = []
+    candidates = [{"id": "m001", "seconds": 237.0, "passages": [{"id": f"s{k}", "heard": True, "seconds": 18.0} for k in range(1, 14)]},
+                  {"id": "m002", "seconds": 11.0, "echo": "Rotkäppchen"}]
+    reply = {"ideas": [{"title": "All of it", "clips": [{"moment": 1}]},
+                       {"title": "The portrait", "use": "a listening sample", "clips": [{"moment": 1, "from": "1.1", "to": "1.3"}]},
+                       {"title": "Ears", "use": "a story", "clips": [{"moment": 2}]}]}
+    ideas, problems = mo.read_ideas(reply, candidates, tracks, length={"min": 30, "max": 60})
+    assert [i["title"] for i in ideas] == ["The portrait", "Ears"]
+    assert problems == ["idea 1: 237 s, where the author asked for 30-60 s"]
+    assert [i["use"] for i in ideas] == ["a listening sample", "a story"]
+    ideas, problems = mo.read_ideas(reply, candidates, tracks)  # no wish: four minutes may be what the material is
+    assert len(ideas) == 3
+    assert problems == []
+    wish = " ".join(mo.wish_lines("Stell Scrooge vor", {"min": 30, "max": 60}, [], {"id": "p001"}, []))
+    assert "That decides" in wish
+    assert "a 45-second scene" in mo.SCOUT_INSTRUCTIONS  # neither length is the default
+    assert "10-second joke" in mo.SCOUT_INSTRUCTIONS
+    assert "M2" in mo.ideas_prompt("", [{"id": "m002", "title": "Ears", "seconds": 11.0, "echo": "Rotkäppchen", "part_title": "x"},
+                                        {"id": "m003", "title": "Fox", "seconds": 9.0, "part_title": "x"}])
+    assert "echo: Rotkäppchen" in mo.ideas_prompt("", [{"id": "m002", "title": "Ears", "seconds": 11.0, "echo": "Rotkäppchen", "part_title": "x"}])
+
+
 def test_the_directors_moments_and_shorts_move_into_the_same_work_of_another_store(creator, tmp_path):
     transfer = importlib.import_module("voicebox_studio_creator.transfer")
     work_id, part_id, part = produced(creator)

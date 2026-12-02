@@ -311,28 +311,33 @@ def text_key(part: dict, moment: dict) -> str:
 # ── the director as teaser editor ──────────────────────────────────────
 
 SCOUT_INSTRUCTIONS = """You are the teaser editor of an audio production. It is finished: every passage below was performed and
-mixed. Find what would make a stranger stop scrolling - someone who knows nothing about this work, hears three seconds
-on a phone and decides whether to stay.
+mixed. Find what would make a stranger want to listen - and keep listening: someone who knows nothing about this work,
+hears the first seconds on a phone and decides whether to stay.
 
-Think like an editor who cuts clips for social media, not like a reviewer who introduces a story:
-- The strongest teaser is often NOT the best introduction. One extraordinary moment can be enough on its own: a
-  punchline, an absurd exchange, a line that turns something everybody knows upside down, a delivery that gives you
-  goosebumps, a sentence nobody expects. Look for these first, wherever they are in the chapter.
-- Recognition is a hook. A famous line, a fairy-tale formula, a proverb, a cliché, a situation everybody has lived
-  through - put where it does not belong - is understood instantly by strangers, in any language.
-- Comedy lives in setup and payoff. Find the line that lands and keep only what it needs: the setup a stranger needs to
-  get it, the payoff, a reaction if there is one. Everything before the setup and after the laugh is in the way.
-- Start as late and end as early as the moment allows. A beat of 8-15 seconds that lands beats 45 seconds that explain.
-  Longer is right only when the build-up IS the experience: suspense that tightens, a quarrel that escalates, a place
-  that needs time to be felt.
+Read the chapter for three kinds of material. They are equally valuable; a chapter may offer any of them, or none:
+- Moments that land at once: a punchline, an absurd exchange, a famous line or a fairy-tale formula put where it does
+  not belong, a sentence nobody expects, a delivery that gives you goosebumps. Recognition is understood instantly, in
+  any language. Comedy lives in setup and payoff: keep the setup a stranger needs, the payoff, a reaction if there is one.
+- Stretches that hold: a scene with an opening that grips and an end that pays off, suspense that tightens, a quarrel
+  that escalates, a place that needs time to be felt, an emotional turn, a portrait or a description so vivid that
+  nobody wants it to stop. Narration counts as much as dialogue - a famous opening, a cascade of words, a narrator's
+  irony - and one narrated passage can run 20 seconds: judge it by whether it holds, not by its length.
+- Pieces that could become something new beside moments from elsewhere in the book: a motif that returns, a line that
+  answers another, a character drawn in one stroke. Say so in "echo", so that the shorts can be built across chapters.
+
+Length is earned, never a goal: a 10-second joke, a 45-second scene and a 90-second atmosphere can each be the best
+teaser of a chapter. Start where it grips and end where it lands; cut what only explains, keep what holds. The
+strongest hook is not always the strongest teaser: an opening that grips should lead into something worth staying for.
+When a line inside a stretch is strong on its own, propose both - the line and the stretch around it (they may
+overlap) - and let the next step choose.
+
 - Performance counts: strong deliveries, a laugh, a whisper, a voice that breaks. A brilliant delivery of an unimportant
   line is worth more than a plot point.
 - It must work without context: a stranger may not know who anyone is, but must feel something - laugh, shiver, wonder -
   and want more. No spoilers of later turns (you are told what happens later); no cut that changes what the text means
   (leaving out a narrator's "he said" between two lines is fine; leaving out a "not" is not).
 
-Be selective and honest: propose only what you would really post; zero is a valid answer. When a scene is strong, ask
-whether its best seconds would be stronger alone - if so, propose that short version too (it may overlap the scene).
+Be selective and honest: propose only what you would really post; zero is a valid answer.
 
 PASSAGES are numbered [n]: "[n] who · what (speech, narration, thought, ...) · facts | the text". A moment is a range of
 consecutive passages "from" n "to" m (inclusive) of ONE chapter; "skip" lists passages inside the range to leave out
@@ -344,23 +349,34 @@ moment because of it.
 Write titles, hooks and captions in the language of the work. Reply as JSON:
 {"moments": [{"from": 12, "to": 14, "skip": [], "title": "at most six words", "kind": "one or two words of your own
 (funny, absurd, eerie, tender, a showdown, ...)", "form": "beat | scene | arc" (beat: an exchange or a line that works
-at once, up to about 20 s; scene: a stretch that holds, up to about a minute; arc: longer, only when the build-up is the
-point), "opening": "what a stranger hears in the first seconds", "payoff": "the line or moment that lands, quoted",
-"why": "one sentence: why a stranger would stop", "listen": "what to listen for in the performance (optional)",
-"strength": 1-5 (5: you would send it to a friend right now; 4: strong; 3: good for people who already like the work;
-lower: do not propose it), "standalone": 1-3 (3: needs no context at all), "spoiler": "none | minor | major"}],
+at once, up to about 20 s; scene: a stretch that holds, up to about a minute; arc: longer - an atmosphere, a build-up,
+a portrait that needs its time), "opening": "what a stranger hears in the first seconds", "payoff": "the line or moment
+that lands, quoted", "why": "one sentence: why a stranger would stop and stay", "listen": "what to listen for in the
+performance (optional)", "echo": "optional, a few words: the motif, contrast or trait this moment shares with others",
+"strength": 1-5 (5: the best of this chapter, you would send it to a friend right now - rarely more than two; 4:
+strong; 3: good for people who already like the work; lower: do not propose it), "standalone": 1-3 (3: needs no context
+at all), "spoiler": "none | minor | major"}],
 "notes": "one or two sentences about this chapter as a source of teasers"}"""
 
-IDEAS_RULES = """Shorts ("ideas"): up to three, genuinely different in what they make a stranger feel and in how long they
-are; fewer is fine.
-- Lead with strength, not with the story. A moment that is extraordinary on its own (strength 5, a beat that lands at
-  once) is an idea by itself, exactly as short as it is: do not wrap it in an introduction and do not pad it to a length.
-  Only below about six seconds is a short over before a stranger has arrived: then give the beat the line before it.
-- An introduction to the story or its characters is one possible idea, never the default.
-- A montage must be more than its clips: a running gag, a contrast, a character in three lines, a mystery that
-  tightens. Never force one, and never combine passages into a story the book does not tell.
+IDEAS_RULES = """Shorts ("ideas"): up to three; fewer is fine.
+- Short and long are not better or worse: they serve different uses. A moment that lands in seconds is the best story
+  clip, or the hook a feed stops for. A scene that holds from an opening that grips to an end that pays off keeps a
+  listener for a minute: the best listening sample, or a longer short. A montage makes something none of its clips is
+  alone: a running gag, a contrast, a character in three lines, moments of the whole book answering each other ("echo"
+  says what they share).
+- Without a request the author does not know yet what they need: offer the strongest idea for each use this material
+  serves really well - and only for those. Never pad a set, never force a montage, and never combine passages into a
+  story the book does not tell.
+- A moment that is extraordinary on its own is an idea exactly as long as it is: no introduction around it, no padding
+  (only below about six seconds give it the line before it). A strong line inside a strong scene can be an idea of its
+  own beside the scene.
+- The strongest hook is not always the strongest teaser: when a short opens with a hook, what follows must be worth
+  staying for. An introduction to the story or its characters is one possible idea, never the default.
+- When the author names a use (a story, a short for a feed, a listening sample for a bookshop, a trailer), every idea
+  serves it. These are considerations, not rules.
 Each idea:
-{"title": "", "kind": "standalone | montage | character | trailer", "idea": "what the short is, one sentence",
+{"title": "", "kind": "standalone | montage | character | trailer", "use": "where it works best, in a few words (a story,
+a short for a feed, a listening sample, ...)", "idea": "what the short is, one sentence",
 "why": "why it works for a stranger", "clips": [{"moment": <number of the moment>, "from": <first line>, "to": <last line>,
 "transition": how the NEXT clip comes in:
 "cut" (abrupt: comedy, a sharp contrast), "pause" (a breath of silence), "crossfade" (the places blend), "dip" (fade to
@@ -377,8 +393,8 @@ for, and otherwise let the material decide."""
 
 IDEAS_INSTRUCTIONS = """You are the teaser editor of an audio production. The candidate moments below were found in its
 finished chapters (each with its length, its form, how strong the editor who found it thought it was, its payoff, what is
-known about its performance, and every line with its seconds). Turn the best of them into shorts for social media:
-things a stranger who is scrolling past would stop for. A short works without knowing the story; it may leave a
+known about its performance, and every line with its seconds). Turn the best of them into shorts: things a
+stranger would stop for - and keep listening to. A short works without knowing the story; it may leave a
 question open but never confuses, never spoils a later turn, never distorts what the text means.
 
 """ + IDEAS_RULES + """
@@ -462,7 +478,10 @@ def wish_lines(request: str, length: dict | None, saved: list[dict], part: dict,
         lines.append("Answer this request first, within the rules above. If it asks for a number of moments, give that many "
                      "only if they exist.")
     if length:
-        lines.append(f"LENGTH: the author wants shorts of about {int(length.get('min') or 0)}-{int(length.get('max') or 0)} seconds.")
+        low, high = int(length.get("min") or 0), int(length.get("max") or 0)
+        lines.append(f"LENGTH: the author wants shorts of about {low}-{high} seconds. That decides, whatever the material would allow: "
+                     f"propose moments of about that length or shorter; of a longer stretch, propose the part that works in {low}-{high} "
+                     "seconds on its own.")
     else:
         lines.append("LENGTH: no preference - let the material decide: a beat can be 8 seconds, a scene that holds can be 90.")
     position = {seg_id: k + 1 for k, seg_id in enumerate(ids)}
@@ -493,8 +512,9 @@ def ideas_prompt(work_context: str, candidates: list[dict], *, request: str = ""
         lines.append("THE WORK'S MUSIC (for a bed under a short): " + "; ".join(f"\"{t.get('title')}\"" for t in tracks[:12]))
     if request.strip():
         lines.append(f"THE AUTHOR ASKS: {request.strip()[:600]}")
-    lines.append(f"LENGTH: about {int(length['min'])}-{int(length['max'])} seconds." if length
-                 else "LENGTH: no preference - as long as each idea needs; a single beat can be 8 seconds.")
+    lines.append(f"LENGTH: about {int(length['min'])}-{int(length['max'])} seconds - the author asked: every idea fits it (take the part of a "
+                 "longer moment that works on its own with \"from\" and \"to\")." if length
+                 else "LENGTH: no preference - as long as each idea needs: a beat of 8 seconds, a scene of a minute or more.")
     lines += ["", "CANDIDATE MOMENTS:"]
     for k, item in enumerate(candidates, start=1):
         ev = item.get("evidence") or {}
@@ -504,7 +524,7 @@ def ideas_prompt(work_context: str, candidates: list[dict], *, request: str = ""
                      f" | standalone {item.get('standalone', 2)} | spoiler {item.get('spoiler', 'none')}"
                      f"{' | kept by the author' if item.get('status') == 'saved' and item.get('by') == 'author' else ''}")
         lines.append(f"    \"{item.get('title')}\"" + (f" - payoff: {item['payoff']}" if item.get("payoff") else "")
-                     + (f" - why: {item['why']}" if item.get("why") else ""))
+                     + (f" - why: {item['why']}" if item.get("why") else "") + (f" - echo: {item['echo']}" if item.get("echo") else ""))
         heard = [passage for passage in item.get("passages") or [] if passage.get("heard")]
         for n, passage in enumerate(heard[:MAX_LINES], start=1):
             who = passage.get("speaker") if passage.get("role") in {"speech", "thought"} else "Narrator"
@@ -579,7 +599,7 @@ def read_moments(reply: dict, work: dict, part: dict, ids: list[str], mixed: tup
             "title": _text(raw.get("title"), 80) or quote([s.get("text") or "" for s in span(part, ids[first - 1], ids[first - 1])], 40, 0),
             "kind": kind or "dialogue", "form": raw.get("form") if raw.get("form") in FORMS and not (raw.get("form") == "beat" and seconds > 30) else form_of(seconds),
             "strength": max(1, min(5, strength)) if strength is not None else None,
-            "opening": _text(raw.get("opening"), 160), "payoff": _text(raw.get("payoff"), 200),
+            "opening": _text(raw.get("opening"), 160), "payoff": _text(raw.get("payoff"), 200), "echo": _text(raw.get("echo"), 100),
             "hook": _text(raw.get("hook") or raw.get("opening"), 120), "why": _text(raw.get("why"), 300), "listen": _text(raw.get("listen"), 200),
             "standalone": max(1, min(3, _int(raw.get("standalone"), 2) or 2)),
             "spoiler": raw.get("spoiler") if raw.get("spoiler") in SPOILERS else "none",
@@ -591,8 +611,10 @@ def read_moments(reply: dict, work: dict, part: dict, ids: list[str], mixed: tup
     return out, problems
 
 
-def read_ideas(reply: dict, candidates: list[dict], tracks: list[dict], *, by_answer: bool = False) -> tuple[list[dict], list[str]]:
-    """The director's ideas for shorts, checked: every clip is a known moment, transitions and music are real.
+def read_ideas(reply: dict, candidates: list[dict], tracks: list[dict], *, by_answer: bool = False,
+               length: dict | None = None) -> tuple[list[dict], list[str]]:
+    """The director's ideas for shorts, checked: every clip is a known moment, transitions and music are real, and an idea
+    keeps to a length the author asked for (half again as long at most; nobody asking for a minute wants four).
     ``candidates`` are the moments the reply may refer to (by position from 1, or by ``answer`` with ``by_answer``)."""
     out, problems = [], []
     lookup = {int(c["answer"]): c for c in candidates if c.get("answer")} if by_answer else {k: c for k, c in enumerate(candidates, start=1)}
@@ -626,6 +648,10 @@ def read_ideas(reply: dict, candidates: list[dict], tracks: list[dict], *, by_an
             clips.append(entry)
         if not clips:
             continue
+        heard_s = sum(float(c.get("seconds") or 0) for c in clips) + 0.9 * (len(clips) - 1)
+        if length and length.get("max") and heard_s > float(length["max"]) * 1.5:
+            problems.append(f"idea {position}: {round(heard_s)} s, where the author asked for {int(length.get('min') or 0)}-{int(length['max'])} s")
+            continue
         # the director says how the NEXT clip comes in; a short keeps on each clip how IT comes in
         for k, clip in enumerate(clips):
             clip["transition"] = clips[k - 1]["next"] if k else "pause"
@@ -642,7 +668,7 @@ def read_ideas(reply: dict, candidates: list[dict], tracks: list[dict], *, by_an
         length = _int(raw.get("length"))
         out.append({
             "title": _text(raw.get("title"), 80) or "Short", "kind": kind if kind in IDEA_KINDS else ("montage" if len(clips) > 1 else "standalone"),
-            "idea": _text(raw.get("idea"), 300), "why": _text(raw.get("why"), 300), "clips": clips,
+            "idea": _text(raw.get("idea"), 300), "why": _text(raw.get("why"), 300), "use": _text(raw.get("use"), 60), "clips": clips,
             "music": track or ("original" if music.lower() == "original" else "none"),
             "length_s": max(5, min(600, length)) if length else None,
             "hook": _text(raw.get("hook"), 90), "caption": _text(raw.get("caption"), 280), "end_card": _text(raw.get("end_card"), 120),

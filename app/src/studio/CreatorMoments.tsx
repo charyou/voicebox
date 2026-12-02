@@ -341,6 +341,7 @@ function MomentCard({ moment, work, audition, selected, onSelect, onKeep, onDism
       {moment.anchor !== 'ok' && <p className="cr-moment-why warn">{moment.anchor === 'part_gone' ? 'Its chapter was removed.' : moment.anchor === 'nothing_heard' ? 'Nothing in it is heard any more.' : 'Its passages changed in the chapter.'}</p>}
       {moment.hook && <p className="cr-moment-hook">“{moment.hook}”</p>}
       {moment.payoff && moment.payoff !== moment.hook && <p className="cr-moment-why" title="The line that lands">Payoff: {moment.payoff}</p>}
+      {moment.echo && <p className="cr-moment-why" title="What this moment shares with others - a montage can be built on it">Echo: {moment.echo}</p>}
       <ol className="cr-moment-lines">
         {shown.map((passage) => (
           <li key={passage.id} className={passage.heard ? '' : 'out'}>
@@ -399,6 +400,7 @@ function IdeaCard({ idea, tracks, onBuild, onOpen, onDismiss }: {
       </div>
       {idea.hook && <p className="cr-idea-hook">“{idea.hook}”</p>}
       {idea.idea && <p className="cr-idea-text">{idea.idea}</p>}
+      {idea.use && <p className="cr-moment-why" title="Where the director thinks this short works best">For: {idea.use}</p>}
       <ol className="cr-idea-clips">
         {idea.clips.map((clip, index) => (
           <li key={`${clip.moment}-${index}`} className={clip.missing ? 'missing' : ''}>
