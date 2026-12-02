@@ -71,8 +71,12 @@ and syncs them after a restart. Lab drafts in History without a session document
 }
 ```
 
-Criteria: `preference`, `naturalness`, `identity`, `expressiveness`, `fit`, `usability` (1–5 except A/B). Blind A/B
-sides are assigned by the store (stable hash) and shown as A/B; answers record the *take id*, never the letter.
+Criteria: `preference`, `naturalness`, `identity`, `expressiveness`, `fit`, `usability`, `pull` ("Want to keep
+listening", for teasers, excerpts and samples) (1–5 except A/B). Blind A/B sides are assigned by the store (stable hash)
+and shown as A/B; answers record the *take id*, never the letter. A take may carry `note`: why it exists, in the words of
+whoever made it (the director's reasons for a short); it is shown under *Why this take* where the take is not blind (the
+take list, a rating trial) and as a tooltip once an A/B answer is revealed. Creator shorts become an experiment with
+`backend.benchmarks.moments_director_lab listen` + `experiment` (`tools/studio/CREATOR.md`, *Moments and shorts*).
 Arms with a `method` from the Voice Lab catalog feed that method's evidence.
 
 ## From probe run to listening experiment

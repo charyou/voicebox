@@ -380,31 +380,41 @@ two tales interpreted · **not listened to by the owner**).
 ## Moments and shorts (2026-12-02, ADR-0019)
 
 Maturity: **beta** (implemented · technically tested · the director run on copies of *Weihnachtslied*, *Castle
-Victoria* and *Grand Slams*; shorts built from its ideas and by hand, exported and drawn as video; the teaser
-editor's second brief compared with the first on four works, text only (L-2026-12-76) · **not listened to by the
-owner**).
+Victoria* and *Grand Slams*; shorts built from its ideas and by hand, exported and drawn as video; three briefs of the
+teaser editor compared on four works (L-2026-12-76, L-2026-12-77) and rendered into the listening experiment
+`moments-director` · **the owner has heard the shorts of the first brief, not yet the comparison**).
 
 - **A moment** (`works/<w>/moments.json`): `{id, part, from, to, skip, title, note, kind, hook, why, listen, standalone
   (1-3), spoiler (none|minor|major), form (beat|scene|arc), strength (1-5), opening, payoff, by: author|director|facts,
   status: saved|proposed|dismissed, run, request, heard_in}`. `form`: a beat works at once (a line or an exchange, to
   about 20 s), a scene is a stretch that holds (to about a minute), an arc is longer because the build-up is the point;
   a model's "beat" over 30 s is stored as what its seconds say. `strength` is the director's own estimate (5: it would
-  send it to a friend now); `payoff` is the line that lands, `opening` what a stranger hears first. Described on the fly: its passages, the newest mix that has them, its measured seconds, its evidence
+  send it to a friend now - rarely more than two in a chapter); `payoff` is the line that lands, `opening` what a
+  stranger hears first, `echo` what it shares with other moments (a motif, a contrast, a trait: what a montage can be
+  built on). Described on the fly: its passages, the newest mix that has them, its measured seconds, its evidence
   (`heard` · `mixed` · `text`; strong deliveries, events, doubts). The same file keeps the director's **ideas**
   (`{title, kind, idea, why, clips: [{moment, from?, to?, transition, seconds}], music: none|original|<track>,
-  length_s, hook, caption, end_card, status: proposed|built|dismissed, short}`), its **runs** (request, length,
+  length_s, hook, caption, end_card, use, status: proposed|built|dismissed, short}`; `use` is where the director thinks
+  it works best: a story, a short for a feed, a listening sample, ...), its **runs** (request, length,
   chapters, notes, what was set aside and why) and the work's **style** for new shorts.
 - **The director** reads each chapter in the scope as it is heard (one call each, three in parallel; numbered passages
   with speaker, seconds, direction, verdicts, strong deliveries; what happens later in the book, so that nothing is
   spoiled) and then turns the candidates - the author's kept moments, undecided proposals of these chapters, new
-  ones - into at most three ideas; it may use stretches of a moment. Its brief (`SCOUT_INSTRUCTIONS`, `IDEAS_RULES`)
-  is a social-media editor's, not a reviewer's: the strongest teaser is often not the best introduction; recognition
-  (a famous line, a fairy-tale formula, a cliché put where it does not belong) is a hook; comedy is setup and payoff;
-  start late, end early; a delivery counts more than a plot point; zero is a valid answer. **No length is suggested**
-  unless the author asks for one ("let the material decide: a beat can be 8 seconds, a scene that holds can be 90") -
-  the earlier "30-60 seconds is usual" turned every idea into a summary. The ideas step sees the candidates strongest
-  first (kept by the author, then by strength), is told that an introduction is never the default and that a beat is
-  an idea by itself, as short as it is (below about six seconds it gets the line before it). Checked: real heard
+  ones - into at most three ideas; it may use stretches of a moment. Its brief (`SCOUT_INSTRUCTIONS`, `IDEAS_RULES`):
+  find what makes a stranger want to listen - and keep listening. A chapter is read for three kinds of material, equally
+  valuable: moments that land at once (a punchline, an absurd exchange, recognition - a famous line or a fairy-tale
+  formula where it does not belong -, a delivery), stretches that hold (a scene from an opening that grips to an end
+  that pays off, suspense, atmosphere, a portrait; **narration counts as much as dialogue**, and one narrated passage
+  can run 20 s), and pieces that could become something new beside others (`echo`). Length is earned, never a goal; a
+  strong line inside a stretch is proposed together with the stretch around it; zero is a valid answer. The ideas step
+  sees the candidates strongest first (kept by the author, then by strength) and is told that short and long serve
+  different uses: without a request it offers the strongest idea for each use the material really serves (a story
+  clip, a feed short, a listening sample, a montage) and only for those; a beat is an idea as short as it is (below
+  about six seconds it gets the line before it); the strongest hook is not always the strongest teaser; an
+  introduction is never the default. **A length the author asks for decides** (the scouting proposes moments of that
+  length, an idea more than half again as long is set aside); a use the author names shapes every idea. History: the
+  first brief aimed at "30-60 seconds" and summarised; the second ("a beat of 8-15 seconds beats 45 seconds that
+  explain") found beats but lost narration; a first third one chose only scenes (L-2026-12-76, L-2026-12-77). Checked: real heard
   passages, 3-240 s measured, strength 3 or more, not kept/dismissed/proposed before and not twice in one answer
   (`same_range`: 60 % of the longer range, so a beat inside a scene stays), one moment per text when chapters are
   versions of one text (`text_key`), known moments, a stretch once, music by name. Without the assistant
@@ -412,10 +422,14 @@ owner**).
   exchanges, strong deliveries, events, takes kept by ear) and says that they are facts. A section break ("* * *", a
   stage passage) is never a passage that must be heard.
 - **The director lab** (`backend/benchmarks/moments_director_lab.py run <store> <run folder> <work[:parts]>...
-  [--versions v1,v2|name=path] [--request ...] [--length a-b]`; `report <folder>`) runs two versions of `moments.py`
-  (`v1` = the one on `main`) on the same copies with the Studio's assistant, text only, and writes their moments and
-  ideas side by side to an ignored run folder. Nothing is stored in the Creator and nothing is heard: a reading aid
-  for a change of the brief, never a verdict.
+  [--versions v1,v2|name=path] [--request ...] [--length a-b] [--scouts <version>]`; `report <folder>`) runs versions
+  of `moments.py` (`v1` = the one on `main`) on the same copies with the Studio's assistant and writes their moments and
+  ideas side by side to an ignored run folder; `--scouts` reuses an earlier version's chapter answers so that only the
+  ideas step is asked again. `listen <store> <experiment folder> <result.json[@tag] | stored:<work>:<idea>[@tag]>...`
+  renders every idea exactly as the Creator renders a short, read-only from the chapter mixes (an older result is
+  replayed from its stored answers, no call; the same stretches proposed by two versions are one take), and
+  `experiment <folder>` publishes them in Studio → Research → Listening Lab, each take with what the director said about
+  it. Nothing is stored in the Creator; a text report is a reading aid, the listening experiment is where it is judged.
 - **A short** (`works/<w>/shorts/<id>/short.json`, `steps.json` its undo, `cuts/<c>/` its renders): clips `{part, from,
   to, skip, moment, start_word, end_word, keep_music, keep_sound, layers_db, gain_db, lead_s?, tail_s?, transition:
   {kind, ms}, source}`; `bed {track, level: low|medium|high, intro_s, outro_s}`; `title`, `hook`, `caption`,

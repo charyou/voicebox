@@ -24,9 +24,12 @@ without guessing from GPU vendor or server version.
   and an end card) and heard again in about a second, without recording a voice. Export MP3,
   WAV, subtitles or a captioned video in 9:16, 1:1 or 16:9. A short keeps the recordings it was
   made with; when a chapter changes, it says what changed and you choose. The director looks for
-  what makes a stranger stop scrolling rather than what introduces the story: a line or an
-  exchange that works in ten seconds is a short by itself, and no length is assumed unless you
-  ask for one. Every short measures its own loudness and peaks when it is rendered.
+  what makes a stranger want to listen - and keep listening: a ten-second joke, a scene with an
+  irresistible opening, a narrated passage that holds, or moments that answer each other across
+  the book. Each idea says what it is for (a story, a feed short, a listening sample); a length
+  you ask for is kept. Every short measures its own loudness and peaks when it is rendered.
+- **Listening Lab.** Every take can say why it exists, and teasers are rated by whether you want
+  to keep listening; the director's proposals can be heard side by side there.
 - **Creator exports.** A WAV export no longer copies the mix (it takes no extra space), an MP3 is
   kept under -1 dBTP when its mix would pass it, and words in quotation marks keep their exact
   times in subtitles and videos.

@@ -6,6 +6,45 @@ changed-file list; repeat so that no more than three sessions remain detailed.
 Do not include local benchmark outputs, environments, models, reference audio,
 transcripts, or secrets.
 
+## Session 36 — 2026-12-02 — The director's shorts to hear in Research; short and long
+
+On `main` (owner's choice); `main` pushed to `origin` at `5f1ab2b` at the owner's request, the commits after it local.
+Studio companion + UI; no server, engine or checkpoint change. Findings: L-2026-12-77.
+
+### Changes
+
+- **Listening Lab:** a take may carry `note` (*Why this take*: in the take list, in a rating trial, after an A/B
+  reveal); new criterion `pull` ("Want to keep listening"); loudness (`lufs`) as a known measurement.
+- **Director lab:** `listen` renders lab ideas (and ideas kept in a store) exactly as the Creator renders a short,
+  read-only from the chapter mixes; older results are replayed from their stored answers; the same stretches
+  proposed by two versions are one take. `experiment` publishes them as `moments-director` (33 shorts, 8 trials).
+  `run --scouts <version>` asks only the ideas step again.
+- **Director v3:** three kinds of material as equals (moments that land at once; stretches that hold, narration as much
+  as dialogue; pieces that could become something new beside others, `echo`); length earned, never a goal; strength
+  relative to the chapter. Ideas by use (`use`: a story clip, a feed short, a listening sample, a montage), only for the
+  uses the material really serves. A length the author asks for decides (an idea more than half again as long is set
+  aside). The Moments tab shows `echo` and `use`.
+
+### Validation
+
+Moments 14 + lab store 11 tests passed; Ruff clean on touched code; typecheck clean; 58 contract tests passed. Real
+assistant on four works and two requests (about 18 calls): v3b ideas range 13-82 s (v1: 19-51, v2: 6-40); 10 of 26
+moments mostly narration (v2: 2 of 22); the Scrooge request answered with v1's 58 s portrait; a bookshop sample request
+answered with 51-97 s passages. 33 shorts rendered, every render within -14.2 to -15.3 LUFS; the experiment checked in
+the dev Studio. Not run: listening, the broad suites, MCP.
+
+### Not done
+
+The owner's ears on the comparison. Word-level start and end for moments, so that a narrated passage can be cut inside
+by the director. A montage step of its own (only if the ear says montages are worth it).
+
+### Files
+
+`tools/studio/creator/{moments,moment_service}.py`, `tools/studio/lab_store.py`,
+`app/src/studio/{CreatorMoments.tsx,creator.ts,ListeningLab.tsx,research.ts,lab.css}`,
+`backend/benchmarks/moments_director_lab.py`, `backend/tests/{test_studio_creator_moments,test_studio_lab_store}.py`,
+`tools/studio/{CREATOR,LAB}.md`, `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`, `CHANGELOG.md`.
+
 ## Session 35 — 2026-12-02 — Moments and shorts in main and in the owner's works; quick wins; a teaser editor with better instincts
 
 `main` fast-forwarded to `feature/creator-moments` and declared the fork's integration line (AGENTS.md/CLAUDE.md
@@ -116,65 +155,20 @@ on a real chapter. Not run: the broad backend suite (no server code changed), li
 
 ## Session 33 — 2026-12-01 — Creator: books (EPUB import, reading a book once, one chapter at a time, corrections)
 
-Branch `feature/creator-books` (from `feature/creator-natural-timing` at `208255d`; nothing pushed). Studio
-companion + UI; no server, engine or checkpoint change. Decision: ADR-0018. Findings: L-2026-12-71, L-2026-12-72, L-2026-12-73.
-Harvest: `docs/harvest/2026-12-01-creator-books.md`.
-
-### Changes
-
-- **Book import** (`creator/books.py`): EPUB 2/3, HTML, Markdown/text → pieces in reading order → one shared
-  structure (roles with reasons, inclusion, groups, novel or collection, drop-cap letters restored from the book
-  itself, footnotes kept apart). Import route `PUT /creator/books`; nothing is interpreted, cast or rendered.
-- **Reading a novel once** (`creator/bookwork.py`): a digest per chapter, one answer for the book (people with their
-  arc per chapter, places, motifs, premise, telling), reconciled with the digests; every later interpretation is
-  told where each character stands in this chapter.
-- **One chapter at a time:** derived stages (imported → prepared → previewed → produced → approved), *Prepare*
-  (interpret, cast only this chapter's speakers, optional sound, a preview of about a minute), cast approval for a
-  chapter, chapter approval tied to its mix. A preview is a mix of its own from the chapter's takes.
-- **Collections:** a cast per tale (`character.story`, `store.visible_cast`), one narrator, the other tales' voices
-  offered as an ensemble.
-- **Corrections:** revision plans add characters, change what a passage is (speech · thought · narration ·
-  attribution), whether it is heard, who voices a thought, a character's accent, ask for another voice, propose a
-  standing rule (`work.rules`, `…/rules/apply`). Thoughts are a role. Forms of address keep Mr. and Mrs. apart; a
-  person the director names as new is matched strictly.
-- **Transparency:** `store.silence` (muted, tag rule, stage); *Not heard* filter; an attribution skipped by the rule
-  offers *speak*; exceptions are shown and undoable.
-- **Accents:** a character's accent is added to directed takes only (the speaker vector cannot carry it).
-- **Sound iterations:** `revise` / `add` / `scenes` / `anew`, kept items decided in code (`sound.merge`).
-- **Staging apart from understanding** (owner's request during the session): the reading proposes two or three
-  stagings, the recommended one is used until the author chooses or writes an intention; it guides every prompt,
-  the telling and the narrator's casting (`work.vision`, *Book* tab → *Staging*).
-- **Long productions:** waiting asks once per batch instead of once per take (a 264-take round had exhausted the
-  local ports), with 3 minutes of grace; a reading never gives a cast character an accent.
-- **UI:** *Book* tab (`CreatorBook.tsx`: next step, chapters, people, rules, structure, initials, source and rights),
-  *I have a book* on the start screen, inspector fields, plan card, cast tab for books and collections, sound modes.
-- **Part 2 (owner's review request, same day):** the Dickens production preserved in the owner's store after a
-  verified backup (`creator/transfer.py`: copy one work with its sound recordings, SHA-256 per file, opened before it
-  becomes visible); listening while editing (the text follows the mix until you take over; a click never moves the
-  audio; double-click, context menu, inspector or **P** play the mix from a passage; previews marked); the Sound tab
-  defect explained and fixed (the mix was older than the music; the player now names its contents and what an old
-  mix lacks, plays each layer alone, and remixes chapters up to 90 min on a stance change); *Hear each staging's
-  narrator* (`POST …/book/auditions`). Finding: L-2026-12-74.
-
-### Validation
-
-- `backend/tests/test_studio_creator_books.py` 17 tests; test_studio_creator 71 + test_studio_creator_sound 11
-  unchanged and passing; contract tests 57 (2 new); typecheck and Ruff clean.
-- Real stack (dev Studio on a scratch store, ChatGPT, ROCm backend): Dickens imported, read twice, chapter 1
-  prepared with 7 voices and a 1:30 preview, a correction note applied (new character, accent, rule), chapter 1
-  produced (see HANDSOFF); Grimm imported (194 tales), 5 unsure initials confirmed, two tales interpreted with
-  separate casts. **Nothing listened to.**
-- Part 2 in the browser on the scratch copy: follow / release / *Back to playback* / P / context menu / preview
-  marking exercised; chapter 1 remixed (c004) and every comparison button checked against its file and measured;
-  three staging auditions designed. Owner's store: Dickens copied and checked, nothing rendered there.
+Book import (EPUB/HTML/text → one structure, nothing interpreted), reading a novel once (digests, one answer for the
+book), one chapter at a time with derived stages and approvals, a cast per tale in collections, corrections by plan
+and standing rules, stagings apart from understanding, long productions without exhausting ports; part 2: the
+Dickens production copied into the owner's store (`creator/transfer.py`), listening while editing, the Sound tab
+defect fixed, narrator auditions per staging (ADR-0018, L-2026-12-71 to L-2026-12-74).
 
 ### Files
 
-`tools/studio/creator/{books,bookwork,book_service,steps,store,document,director,production,service,sound}.py`,
+`tools/studio/creator/{books,bookwork,book_service,steps,store,document,director,production,service,sound,transfer}.py`,
 `tools/studio/app.py`, `app/src/studio/{CreatorBook.tsx,CreatorPage.tsx,CreatorSound.tsx,creator.ts,creator.css}`,
 `app/tests/creator-contracts.test.mjs`, `backend/tests/test_studio_creator_books.py`,
 `docs/adr/0018-creator-books.md`, `docs/harvest/2026-12-01-creator-books.md`, `tools/studio/CREATOR.md`,
 `ARCHITECTURE.md`, `LEARNINGS.md`, `HANDSOFF.md`, `Changelog_Fork.MD`.
+
 ## Session 32 — 2026-11-30 — Creator: natural timing (one montage, heard pauses, a table that reads its context)
 
 Natural timing (`creator/mix.py`): every line placed by its heard speech, one table in heard milliseconds for all

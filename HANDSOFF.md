@@ -1,6 +1,92 @@
 # Voicebox Studio + Voicebox ROCm handoff
 
-## Current state — Session 35 (2026-12-02): Moments and shorts in the owner's Studio; four quick wins; a teaser editor that leads with the strongest moment (beta, not listened)
+## Current state — Session 36 (2026-12-02): the director's shorts to hear in Research; short and long (beta, not listened)
+
+**Read this block first.** Findings L-2026-12-77 (and L-2026-12-76 before it); reference `tools/studio/CREATOR.md`
+(*Moments and shorts*: the brief, the director lab with `listen` / `experiment`), `tools/studio/LAB.md` (take `note`,
+criterion `pull`). Session 35 below explains the integration and the quick wins.
+
+**Branch.** Working on `main` (owner's choice: no parallel production work). `main` was fast-forwarded to
+`feature/moments-director` and pushed to `origin` at `5f1ab2b` (owner's request). The commits after it - `6c22df8`
+(Listening Lab: take notes, `pull`, the lab renders), `9f37aeb` (Director v3) and this documentation - are local, not
+pushed.
+
+| Item | State | Label |
+|---|---|---|
+| Listening experiment `moments-director`: 33 shorts of the director (v1, v2, v3; four works; with and without a request), 21 minutes, 8 trials on the open questions, each take with what the director said about it | `backend/tests/results/expressive/moments-director-20261202/` (ignored), built by `moments_director_lab listen` + `experiment` | implemented · rendered (read-only from the mixes) · checked in the dev Studio · **not heard** |
+| Listening Lab: a take explains itself (*Why this take*), criterion "Want to keep listening" (`pull`), loudness as a measurement | `ListeningLab.tsx`, `research.ts`, `lab_store.py` | implemented · tested · used in the browser |
+| Director v3: three kinds of material as equals (narration counts), `echo`, ideas by use (`use`), an asked length decides | `creator/moments.py`, `moment_service.py`, `CreatorMoments.tsx` | implemented · tested · run with the real assistant on four works and two requests (text) · not heard |
+
+**What the owner can do now.** Restart Studio (`start-studio.bat`). This is required: the running companion does not
+know the new criterion and skips the experiment until it restarts. Then **Research → Listening Lab → "Director: Momente
+und Shorts – drei Fassungen zum Hören"**:
+- *Listen*: 8 trials, about 10 minutes. Beat against scene of the same Rotkäppchen exchange; the ballroom in two
+  lengths; a short punchline against a long exchange; two trailers for the same wish; an 85 s suspense scene; the one
+  montage; a 99 s listening sample; an 8 s clip.
+- *All takes*: all 33 shorts with ♥ / ✦ / ⚠ and a note on each, every one with *Why this take*.
+
+New *Find moments* runs in the owner's works use v3. Ideas there say what they are for ("For: …"); moments show their
+"Echo".
+
+**Facts and corrected assumptions** (details L-2026-12-77).
+- v2 did not lose "long teasers" so much as **narration**. A narrated passage runs 15-25 s, and moments end at passage
+  boundaries, so a brief that favours 8-15 s beats cannot propose a narrated portrait at all. v1 was not better at long
+  teasers either (its ideas sat at 19-51 s). The Scrooge portrait came from the owner's request: no version found it
+  unasked.
+- Scouting finds both kinds once asked to. The ideas step decides which survives, and it swung with its wording (v2:
+  only short; first v3: only scenes). The wording now gives each idea a use.
+- An asked length must win. Without that rule v3 answered "introduce Scrooge, 30-60 s" with 237 s; with it, it chose
+  v1's 58 s portrait.
+
+**What the changes mean for existing works.** Nothing in a work changes. Moments and shorts already made stay as they
+are. Ideas from new runs carry `use`; moments carry `echo`. An idea far longer than a length the author asked for is
+set aside, and the run says so.
+
+**Working context.**
+- The owner's Studio (7860) and backend (17493) ran throughout. UI edits reached it through Vite; the companion keeps
+  its old Python until a restart.
+- The dev Studio (7865, scratch store) was started to check the experiment in the browser. No feedback was recorded
+  there.
+- The lab reads the scratch store only; nothing was written into a work.
+- Sent to the assistant (the owner's ChatGPT session, about 18 calls): the passages of *Weihnachtslied* chapter 1,
+  *Castle Victoria*, *Grand Slams* and *Alice* chapter 2, with the two requests. No audio.
+
+**Commands run.**
+
+```powershell
+backend\venv\Scripts\python.exe -m backend.benchmarks.moments_director_lab run data\studio-creator-moments backend\tests\results\moments-director\20261202 weihnachtslied-eine-gespenstergeschichte:p001 castle-victoria-copy grand-slams alice-s-adventures-in-wonderland:p002 --versions v3=tools\studio\creator\moments.py
+backend\venv\Scripts\python.exe -m backend.benchmarks.moments_director_lab run … --versions v3b=tools\studio\creator\moments.py --scouts v3
+backend\venv\Scripts\python.exe -m backend.benchmarks.moments_director_lab run … weihnachtslied-eine-gespenstergeschichte:p001 --versions v3c=… --request "Stell Scrooge vor: …" --length 30-60
+backend\venv\Scripts\python.exe -m backend.benchmarks.moments_director_lab listen data\studio-creator-moments backend\tests\results\expressive\moments-director-20261202 <21 results and stored ideas>
+backend\venv\Scripts\python.exe -m backend.benchmarks.moments_director_lab experiment backend\tests\results\expressive\moments-director-20261202
+backend\venv\Scripts\python.exe -m pytest backend\tests\test_studio_creator_moments.py backend\tests\test_studio_lab_store.py -q --basetemp backend\tests\.tmp-run6 -p no:cacheprovider
+backend\venv\Scripts\python.exe -m ruff check tools\studio backend\tests\test_studio_creator_moments.py backend\benchmarks\moments_director_lab.py
+cd app; npm run typecheck; npm run test:studio-contracts
+```
+
+Results:
+- 25 passed (moments 14, lab store 11). Ruff clean on the touched code; `test_studio_lab_store.py` has older PT018 findings
+  that were left as they are.
+- Typecheck clean; 58 contract tests passed.
+- The experiment validates (33 takes, 8 trials) and plays in the dev Studio.
+- Every render passes its own QA: -14.2 to -15.3 LUFS, no problems.
+
+Not run: the broad Studio suites (only moments and the lab changed since Session 35), listening, MCP.
+
+**Risks.**
+- v3 is built on text and measurement. Which balance of short and long is right is the owner's ear, and the experiment
+  exists to answer it.
+- The `v3` arm mixes the first v3 ideas step (labelled "v3") with the current one ("v3b"/"v3c").
+- Strength is now relative: the "große Ohren" beat was rated 4 beside a 73 s arc rated 5, and v3b chose the scene
+  around it.
+- One run per version: wording swings the ideas step, and runs differ beyond the strongest material.
+
+**Exact next action:** the owner restarts Studio and does the 8 trials of `moments-director` (about 10 minutes). Notes
+and ♥ on any take are welcome. Then the agent reads the answers
+(`backend\venv\Scripts\python.exe -m backend.benchmarks.listening_digest --only moments-director`) and changes the
+ideas step only where the ear disagrees with it: beats vs scenes, montage on/off, sample lengths.
+
+## Earlier — Session 35 (2026-12-02): Moments and shorts in the owner's Studio; four quick wins; a teaser editor that leads with the strongest moment (beta, not listened)
 
 **Read this block first.** Findings L-2026-12-76; reference `tools/studio/CREATOR.md` (*Moments and shorts*: the
 director's brief, the director lab, render QA; *Moving a production between stores*: `transfer moments`); export

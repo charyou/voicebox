@@ -2564,3 +2564,45 @@ assistant (the owner's ChatGPT session), text only: nothing rendered, nothing he
   -1 dBTP (`measured.json`). `mix.loudness_lufs` and `mix.true_peak_db` agree with ffmpeg within 0.1.
 - **A section break is not a passage.** A stage passage ("* * *", no take) inside a moment made it look unproduced
   ("text only", no mix has it): `heard_ids` counted it. Fixed with `moments.is_heard`.
+
+## L-2026-12-77 · Short and long: the brief swung the director twice; the scouting finds both kinds once asked to, the choice of ideas decides which survives - and an asked length must win
+
+Same harness and copies as L-2026-12-76 (`backend/benchmarks/moments_director_lab.py`, scratch store, the owner's
+ChatGPT session, text for the director). New: every idea is rendered from the chapter mixes exactly as the Creator
+renders a short and published as the listening experiment `moments-director` (Studio → Research; 33 shorts, 21
+minutes, 8 trials). About 18 assistant calls. The owner's verdict so far: the 11 s "große Ohren" beat (text) and a
+one-minute narrated portrait of Scrooge (heard, made by v1 on the owner's request) are both what a teaser editor should
+find. **Not heard yet: everything below is text and measurement.**
+
+| Version (no request, four works) | Moments · mostly narration · ≤20 s · median | Ideas (seconds) |
+|---|---|---|
+| v1 (Session 34) | 15 · 3 · 1 · 0:40 | 19, 19, 20, 24, 25, 26, 35, 40, 47, 51, 51 |
+| v2 (Session 35) | 22 · 2 · 12 · 0:16 | 6, 9, 11, 14, 16, 24, 28, 34, 36, 40 |
+| v3, first ideas step | 26 · 10 · 7 · 0:31 | 24, 25, 35, 37, 42, 49, 51, 54, 54, 82 (one montage) |
+| v3b (now in the product) | same scouting | 13, 16, 20, 24, 37, 42, 51, 54, 54, 82 |
+
+- **What v2 lost was narration, not length as such.** Its moments were dialogue: 2 of 22 mostly narration (v1: 3 of
+  15). The portrait of Scrooge and the "Türnagel" opening are narration, and a narrated passage runs 15-25 s, so a brief
+  that says "a beat of 8-15 seconds beats 45 seconds that explain" cannot even express them - moments end at passage
+  boundaries. v1 was not "better at long teasers" either: its ideas sat in a 19-51 s band, and the portrait came from the
+  owner's request, not from its own reading (neither v1 nor v2 found it unasked).
+- **The scouting step, asked for three kinds of material as equals** (moments that land at once, stretches that hold -
+  narration as much as dialogue -, pieces that could become something new beside others), finds both: 7 beats and 10
+  narration-led moments in four works, often the beat and the scene around it as two candidates. It re-found v1's long
+  pieces ("Türnagel", the chain on the stairs) and v2's beats ("Vampires Live in Castles", "Have Some Wine").
+- **The ideas step decides which survives - and swings with its wording.** v2's "lead with strength... a beat is an
+  idea by itself" gave only short ideas; v3's "choose by what would hold a stranger best" gave only scenes (24-82 s; the
+  5/5 beats were candidates and were passed over). What worked (v3b): short and long serve different uses; without a
+  request offer the strongest idea for each use the material really serves (a story clip, a feed short, a listening
+  sample, a montage), each idea says what it is for. Same scouting answers, only the ideas step changed (`--scouts`).
+- **Strength is relative now** ("5: the best of this chapter, rarely more than two"). It ranks better and has a cost: the
+  "große Ohren" beat became 4 next to a 73 s arc rated 5, and v3b chose the 44 s scene that contains it rather than the
+  beat alone. That pair is the first listening trial.
+- **An asked length must win.** v3's "length is earned" made the director answer "introduce Scrooge, 30-60 s" with a
+  237 s stretch (the portrait and everything after it). The wish now says that the length decides, and an idea more
+  than half again as long as asked is set aside: the same request then gave exactly v1's 58 s portrait. A use in the
+  request works as intended: "a listening sample for a bookshop" gave 51-97 s of calm, characteristic passages.
+- **Montages stay rare** without a request (one in four works, from the v3 ideas step); `echo` gives the ideas step what
+  moments share, but whether a montage is worth more than its clips is open (trial `wl-montage`).
+- **Run to run.** Two runs on one work agree on the strongest material and differ in the rest; one run per version is
+  a reading, not a distribution.
