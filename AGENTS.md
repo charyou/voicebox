@@ -183,10 +183,13 @@ Detailed in `ARCHITECTURE.md` and ADR-0001.
   or the TTS server. Each assistant feature sends only the text it needs;
   never send audio or reference transcripts to a cloud LLM.
 - `upstream` (`jamiepine/voicebox`) is fetch-only; `origin` is the fork
-  `charyou/voicebox`. Keep local `main` aligned with `upstream/main`. Upstream
-  contributions are focused topic branches from `upstream/main`; aggregate
-  branches are never one upstream PR. Commit locally in coherent steps; no
-  push, PR or irreversible external action without the owner's request.
+  `charyou/voicebox`. Local `main` is the fork's integration line (since
+  2026-12-02, at the owner's request): finished feature branches are
+  fast-forwarded or merged into it; it no longer mirrors upstream. Upstream
+  contributions are focused topic branches from `upstream/main` itself;
+  aggregate branches are never one upstream PR. Commit locally in coherent
+  steps; no push, PR or irreversible external action without the owner's
+  request.
 
 ### Runtime
 
