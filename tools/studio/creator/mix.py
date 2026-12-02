@@ -584,3 +584,76 @@ def envelope(samples, rate: int, points: int = 600) -> list[float]:
     n = len(samples) // size
     peaks = np.max(np.abs(samples[: n * size].reshape(n, size)), axis=1)
     return [round(float(v), 3) for v in peaks / (float(peaks.max()) + 1e-9)]
+
+
+# ── what a finished piece measures: loudness and true peak (checks, never part of a mix) ──
+
+
+def _k_weighting(rate: int):
+    """The two biquads of ITU-R BS.1770 (a high shelf of +4 dB above ~1.5 kHz and the RLB high-pass at ~38 Hz),
+    designed for any sample rate as in the cookbook formulas pyloudnorm uses (within about 0.1 dB of the standard)."""
+    import numpy as np
+
+    def biquad(kind: str, fc: float, q: float, gain_db: float = 0.0):
+        a_lin = 10 ** (gain_db / 40)
+        w0 = 2 * np.pi * fc / rate
+        alpha, cos = np.sin(w0) / (2 * q), np.cos(w0)
+        if kind == "shelf":
+            root = 2 * np.sqrt(a_lin) * alpha
+            b = [a_lin * ((a_lin + 1) + (a_lin - 1) * cos + root), -2 * a_lin * ((a_lin - 1) + (a_lin + 1) * cos),
+                 a_lin * ((a_lin + 1) + (a_lin - 1) * cos - root)]
+            a = [(a_lin + 1) - (a_lin - 1) * cos + root, 2 * ((a_lin - 1) - (a_lin + 1) * cos), (a_lin + 1) - (a_lin - 1) * cos - root]
+        else:
+            b = [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2]
+            a = [1 + alpha, -2 * cos, 1 - alpha]
+        return np.array(b) / a[0], np.array(a) / a[0]
+
+    return biquad("shelf", 1500.0, 1 / np.sqrt(2), 4.0), biquad("highpass", 38.0, 0.5)
+
+
+def loudness_lufs(samples, rate: int) -> float | None:
+    """Integrated loudness in LUFS (BS.1770-4: K-weighting, 400 ms blocks every 100 ms, absolute gate -70 LUFS,
+    relative gate -10 LU). ``None`` without scipy or for silence."""
+    import numpy as np
+
+    try:
+        from scipy.signal import lfilter
+    except ImportError:
+        return None
+    x = np.asarray(samples, dtype=np.float64)
+    x = x[:, None] if x.ndim == 1 else x
+    (b1, a1), (b2, a2) = _k_weighting(rate)
+    y = lfilter(b2, a2, lfilter(b1, a1, x, axis=0), axis=0)
+    block, step = int(0.4 * rate), int(0.1 * rate)
+    if len(y) < block:
+        return None
+    power = np.cumsum(np.concatenate([np.zeros((1, y.shape[1])), y ** 2]), axis=0)
+    starts = np.arange(0, len(y) - block + 1, step)
+    z = (power[starts + block] - power[starts]) / block  # mean square per block and channel
+    energy = z.sum(axis=1)
+    loud = -0.691 + 10 * np.log10(energy + 1e-20)
+    gated = energy[loud > -70.0]
+    if not gated.size:
+        return None
+    relative = -0.691 + 10 * np.log10(gated.mean()) - 10.0
+    final = energy[(loud > -70.0) & (loud > relative)]
+    return round(float(-0.691 + 10 * np.log10(final.mean())), 2) if final.size else None
+
+
+def true_peak_db(samples, rate: int, chunk_s: float = 30.0) -> float | None:
+    """The highest peak between the samples too (4x oversampling, as BS.1770 measures true peak), in dBTP.
+    Chunked, so a whole chapter is measured without holding four times its samples. ``None`` without scipy."""
+    import numpy as np
+
+    try:
+        from scipy.signal import resample_poly
+    except ImportError:
+        return None
+    x = np.asarray(samples, dtype=np.float32)
+    x = x[:, None] if x.ndim == 1 else x
+    size, overlap, peak = int(chunk_s * rate), 64, 0.0
+    for start in range(0, len(x), size):
+        piece = x[max(0, start - overlap): start + size + overlap]
+        if len(piece) > 8:
+            peak = max(peak, float(np.max(np.abs(resample_poly(piece, 4, 1, axis=0)))))
+    return round(20 * float(np.log10(peak + 1e-12)), 2)

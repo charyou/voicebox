@@ -224,7 +224,10 @@ def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audi
     if "wav" in wanted:
         made["wav"] = out / f"{name}.wav"
         if not made["wav"].is_file():
-            shutil.copyfile(directory / "master.wav", made["wav"])
+            # the mix itself under a publishable name: a hard link (a chapter's master is up to 1-2 GB, and a mix is
+            # never written in place); deleting either name leaves the other intact. A copy where links are impossible.
+            st.link_or_copy(directory / "master.wav", made["wav"])
+    trim = 0.0
     if "mp3" in wanted:
         ffmpeg = ffmpeg_path()
         if ffmpeg is None:
@@ -232,7 +235,9 @@ def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audi
         kbps = mp3_kbps if mp3_kbps in (128, 192, 256, 320) else 192
         made["mp3"] = out / f"{name}_{kbps}k.mp3"
         if not made["mp3"].is_file():
-            command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(directory / "master.wav"), "-codec:a", "libmp3lame",
+            trim = mp3_trim_db(directory)
+            command = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(directory / "master.wav"),
+                       *(["-af", f"volume={trim:.2f}dB"] if trim else []), "-codec:a", "libmp3lame",
                        "-b:a", f"{kbps}k", "-metadata", f"title={sheet['part']['title']}", "-metadata", f"album={sheet['work']['title']}",
                        "-metadata", f"comment={FILE_COMMENT}", str(made["mp3"])]
             result = subprocess.run(command, capture_output=True, text=True, timeout=600, check=False)
@@ -277,7 +282,56 @@ def build(directory: Path, formats: list[str], *, mp3_kbps: int = 192, take_audi
         st.atomic_write_bytes(made["stems"], buffer.getvalue())
     st.atomic_write(directory.parent / "latest.json", json.dumps({"cut": sheet["cut"], "folder": directory.name, "at": sheet["created_at"],
                                                                  "duration": sheet["duration"]}, indent=1))
-    return [describe(path, kind) for kind, path in made.items()]
+    return [{**describe(path, kind), **({"true_peak_trim_db": trim} if kind == "mp3" and trim else {})} for kind, path in made.items()]
+
+
+TRUE_PEAK_CEILING_DB = -1.0  # where platforms want an encoded file's true peak
+TRUE_PEAK_MARGIN_DB = 0.3
+
+
+def master_true_peak(directory: Path) -> float | None:
+    """The true peak of a mix's master (dBTP), measured once in chunks and kept beside the mix (``measured.json``)."""
+    import wave
+
+    import numpy as np
+
+    from . import mix as mx
+
+    cache = directory / "measured.json"
+    known = st.read_json(cache)
+    if isinstance(known, dict) and "true_peak_db" in known:
+        return known["true_peak_db"]
+    peak = None
+    with wave.open(str(directory / "master.wav"), "rb") as handle:
+        rate, channels = handle.getframerate(), handle.getnchannels()
+        size = rate * 60
+        tail = np.zeros((0, channels), dtype=np.float32)
+        while True:
+            raw = handle.readframes(size)
+            if not raw:
+                break
+            chunk = np.frombuffer(raw, dtype="<i2").astype(np.float32).reshape(-1, channels) / 32768.0
+            value = mx.true_peak_db(np.concatenate([tail, chunk]), rate, chunk_s=60.0)
+            if value is None:
+                return None
+            peak = value if peak is None else max(peak, value)
+            tail = chunk[-64:]
+    if peak is not None:
+        st.atomic_write(cache, json.dumps({"true_peak_db": peak}))
+    return peak
+
+
+def mp3_trim_db(directory: Path) -> float:
+    """How much quieter an MP3 must be encoded so that its true peak stays under -1 dBTP: 0 for a master that is
+    under it already (the mixes since the limiter are at about -1.0 to -1.2 dBTP, and MP3 encoding measured lower
+    still), a fraction of a dB for an older master over it. The mix and its WAV export are never changed."""
+    try:
+        peak = master_true_peak(directory)
+    except (OSError, ValueError, EOFError):
+        return 0.0
+    if peak is None or peak <= TRUE_PEAK_CEILING_DB:
+        return 0.0
+    return -round(peak - TRUE_PEAK_CEILING_DB + TRUE_PEAK_MARGIN_DB, 2)
 
 
 def describe(path: Path, kind: str) -> dict:

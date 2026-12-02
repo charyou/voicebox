@@ -134,8 +134,13 @@ def ensure(store: st.CreatorStore, vb, work_id: str, sheet: dict, audio_of, prog
     return {"aligned": aligned, "missing": missing}
 
 
+_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
+
+
 def _norm(word: str) -> str:
-    return re.sub(r"[^\w']", "", word.lower())
+    """A word as both sides of a match spell it: lower case, letters, digits and inner apostrophes (it's, don't) - a
+    quote mark around a word is not part of it ('Your and hair,' are your and hair)."""
+    return re.sub(r"[^\w']", "", word.lower().translate(_APOSTROPHES)).strip("'")
 
 
 def _to_displayed(spoken_words: list[dict], displayed: list[str]) -> list[dict | None]:
