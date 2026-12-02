@@ -52,6 +52,7 @@ class MomentAssistant(base.FakeAssistant):
                  "why": "A crowded table with empty chairs.", "standalone": 3},
                 {"from": 999, "to": 1000, "title": "Out of range"},  # not a passage: dropped
                 {"from": at("'The fourth.'"), "to": at("'The fourth.'"), "title": "Too short"},  # under three seconds: dropped
+                {"from": at("'Two days wrong!'"), "to": at("'I told you butter"), "title": "Weak", "strength": 2},  # its own verdict: not worth it
             ], "notes": "Rude and funny."}
         return super().json(task, instructions, prompt, required)
 
@@ -125,6 +126,8 @@ def test_the_director_proposes_moments_and_shorts_and_its_answer_is_checked(crea
     scout = next(prompt for task, prompt in creator.assistant.calls if task == "moments" and "PASSAGES:" in prompt)
     assert "THE AUTHOR ASKS: the rudest exchanges" in scout
     assert "LENGTH: the author wants shorts of about 20-45 seconds." in scout
+    assert "30-60" not in mo.SCOUT_INSTRUCTIONS  # no length anchors the director unless the author asks
+    assert "30-60" not in scout
     assert re.search(r"^\[\d+\] Hatter · speech · \d+\.\ds", scout, flags=re.M)  # measured lengths of what is heard
     view = creator.moments_view(work_id)
     titles = {m["title"]: m for m in view["moments"]}
@@ -171,7 +174,8 @@ def test_without_the_assistant_the_production_facts_point_at_exchanges(creator):
     assert view["moments"]
     assert all(m["by"] == "facts" for m in view["moments"])
     assert all("Found by production facts" in m["why"] for m in view["moments"])
-    assert all(12 <= m["seconds"] <= 61 for m in view["moments"])
+    # stretches of 12-60 s, and a beat where a question is answered short by another voice (setup and payoff)
+    assert all(12 <= m["seconds"] <= 61 or (m.get("form") == "beat" and m["seconds"] <= 20) for m in view["moments"])
     assert view["ideas"]
     assert all(i["by"] == "facts" for i in view["ideas"])
     assert any("not by understanding the story" in entry["message"] for entry in job["log"])
@@ -211,7 +215,7 @@ def test_a_montage_keeps_its_transitions_its_cut_points_and_its_own_undo(creator
     words = creator.clip_words(work_id, short_id, "k1")["passages"]
     assert words[0]["words"][:3] == ["'Your", "hair", "wants"]
     assert not words[0]["estimated"]  # aligned on the way
-    assert words[0]["measured"][1:3] == [True, True]
+    assert all(words[0]["measured"])  # 'Your and cutting,' match the aligned words although quote marks stick to them
 
     # order, growth, removal; and its own undo
     view = creator.update_short(work_id, short_id, {"move": {"clip": "k2", "to": 0}})
@@ -230,6 +234,12 @@ def test_a_montage_keeps_its_transitions_its_cut_points_and_its_own_undo(creator
     assert [c["id"] for c in view["short"]["clips"]] == ["k2"]
     # renders nobody exported are replaced: only the newest is kept
     assert len(view["renders"]) == 1
+    # every render is checked: no voice outside the kept lines, the silences heard, loudness, true peak
+    qa = view["render"]["qa"]
+    assert qa["leak_db"] < -100
+    assert qa["true_peak_db"] <= -1.0
+    assert qa["lufs"] is not None
+    assert qa["clipped"] == 0
 
 
 def test_a_bed_of_the_works_music_lies_under_a_short_and_starts_before_the_voices(creator, monkeypatch):
@@ -395,3 +405,41 @@ def test_a_section_break_inside_a_moment_is_not_a_passage_that_must_be_heard():
     part = {"segments": [{"id": "s1", "role": "speech", "text": "Hello."}, {"id": "s2", "role": "stage", "kind": "prose", "text": "*  *  *"},
                          {"id": "s3", "role": "narration", "text": "Later."}]}
     assert mo.heard_ids(work, part, "s1", "s3") == ["s1", "s3"]
+
+
+def test_a_wav_export_is_the_mix_itself_and_an_mp3_keeps_its_true_peak_under_one_db(creator, tmp_path):
+    import os
+
+    work_id, part_id, _part = produced(creator)
+    made = creator.export(work_id, part_id, {"formats": ["wav"]})
+    folder = Path(made["folder"])
+    assert os.path.samefile(folder / made["files"][0]["name"], folder.parent / "master.wav")  # a link, not a 0.5-1 GB copy
+    # a master over -1 dBTP (an older mix) is encoded a little quieter; one under it is encoded as it is
+    rate = 48000
+    t = np.arange(rate) / rate
+    for name, level in (("hot", 0.885), ("calm", 0.5)):
+        cut = tmp_path / name
+        cut.mkdir()
+        # a tone at a quarter of the rate, sampled off its crests: the samples stay at ``level``, the wave between them does not
+        tone = (level * np.sin(2 * np.pi * (rate / 4) * t + np.pi / 4) / np.sin(np.pi / 4) * np.sin(np.pi / 4)).astype(np.float32)
+        (cut / "master.wav").write_bytes(mo.wav_bytes(np.stack([tone, tone], axis=1), rate))
+        trim = ex.mp3_trim_db(cut)
+        peak = json.loads((cut / "measured.json").read_text(encoding="utf-8"))["true_peak_db"]
+        if name == "hot":
+            assert peak > -1.0
+            assert trim == -round(peak + 1.0 + ex.TRUE_PEAK_MARGIN_DB, 2)
+        else:
+            assert trim == 0.0
+
+
+def test_a_beat_is_a_beat_and_a_new_work_does_not_aim_its_shorts_at_thirty_seconds(creator):
+    work_id, part_id, part = produced(creator)
+    assert mo.load(creator.store, work_id)["style"]["target"] is None
+    moment = creator.add_moment(work_id, {"part": part_id, "from": seg_id(part, "'Your hair wants cutting"), "to": seg_id(part, "'Your hair wants cutting")})["moment"]
+    view = creator.create_short(work_id, {"moments": [moment["id"]]})
+    assert view["short"]["target"] is None  # a line that lands in two seconds is not "too short"
+    assert mo.form_of(9.0) == "beat"
+    assert mo.form_of(40.0) == "scene"
+    assert mo.form_of(95.0) == "arc"
+    creator.update_style(work_id, {"target": {"min": 30, "max": 60}})
+    assert mo.load(creator.store, work_id)["style"]["target"] == {"min": 30, "max": 60}  # chosen by the author: kept

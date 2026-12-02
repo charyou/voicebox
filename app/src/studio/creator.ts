@@ -1441,6 +1441,8 @@ export interface MomentPassage { id: string; speaker: string | null; role: strin
 export interface Moment {
   id: string; part: string; from: string; to: string; skip: string[]; title: string; note?: string; kind?: string; hook?: string; why?: string; listen?: string;
   standalone?: number; spoiler?: 'none' | 'minor' | 'major'; by: MomentBy; status: MomentStatus; run?: string; request?: string;
+  /** beat (works at once, to ~20 s) · scene · arc; the director's strength 1-5; what lands, and what a stranger hears first */
+  form?: 'beat' | 'scene' | 'arc'; strength?: number | null; payoff?: string; opening?: string;
   seconds: number | null; measured: boolean; quote: string; evidence: MomentEvidence; passages: MomentPassage[]; part_title: string | null;
   anchor: 'ok' | 'part_gone' | 'passages_gone' | 'nothing_heard'; mix?: string | null; at?: { cut: string; start: number; end: number } | null;
   heard_in?: { cut?: string; at?: number }; created_at?: string; updated_at?: string;
@@ -1453,7 +1455,7 @@ export interface MomentIdea {
   run?: string; request?: string; seconds: number; playable: boolean; created_at?: string;
 }
 export interface MomentRun { id: string; at: string; request: string; length: { min: number; max: number } | null; parts: string[]; by: 'director' | 'facts'; notes: Record<string, string>; problems: string[]; moments?: number; ideas?: number }
-export interface ShortStyle { format: ShortFormat; track: string | null; level: 'low' | 'medium' | 'high'; end_card: string; target: { min: number; max: number } }
+export interface ShortStyle { format: ShortFormat; track: string | null; level: 'low' | 'medium' | 'high'; end_card: string; target: { min: number; max: number } | null }
 export interface ShortBrief {
   id: string; title: string; hook: string; format: ShortFormat; clips: number; parts: string[]; duration: number | null; render: string | null;
   exports: number; changed: number; updated_at: string; created_at: string; by: MomentBy;
@@ -1487,6 +1489,9 @@ export interface ShortRender {
   cues: Array<{ segment: string; start: number; end: number; speaker: string; text: string; clip: string; part: string; passage: string }>;
   envelope: number[]; credits: Array<{ title?: string; credit?: string | null; license?: string }>; bed: { track: string; title: string } | null;
   estimated: boolean; files: ExportFile[];
+  /** What the render measures (moments.check): voice outside the kept lines, silences heard, loudness, true peak. */
+  qa?: { ok: boolean; problems: string[]; lufs: number | null; true_peak_db: number | null; leak_db: number; clipped: number;
+    silences: Array<{ clip: string; asked_ms: number; heard_ms: number }> } | null;
 }
 export interface ShortView {
   short: Short; render: ShortRender | null; renders: Array<{ id: string; at: string; duration: number; files: ExportFile[] }>;

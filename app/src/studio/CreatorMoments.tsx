@@ -19,6 +19,7 @@ import {
   Redo2,
   RefreshCw,
   Scissors,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -334,10 +335,12 @@ function MomentCard({ moment, work, audition, selected, onSelect, onKeep, onDism
         {(ev.doubts ?? 0) > 0 && <span className="cr-flag warn" title="A take here was marked to check, or you asked for it again">{ev.doubts} take{ev.doubts === 1 ? '' : 's'} to check</span>}
         {moment.spoiler && moment.spoiler !== 'none' && <span className={`cr-flag ${moment.spoiler === 'major' ? 'fail' : 'warn'}`}>{moment.spoiler} spoiler</span>}
         {moment.standalone === 3 && <span className="cr-flag compare" title="Works without knowing the story">stands alone</span>}
-        <span className="cr-moment-by">{moment.by === 'author' ? 'yours' : `by ${MOMENT_BY[moment.by]}`}</span>
+        {moment.form && <span className="cr-flag neutral" title="beat: works at once · scene: a stretch that holds · arc: the build-up is the point">{moment.form}</span>}
+        <span className="cr-moment-by">{moment.by === 'author' ? 'yours' : `by ${MOMENT_BY[moment.by]}`}{moment.strength ? ` · ${moment.strength}/5` : ''}</span>
       </div>
       {moment.anchor !== 'ok' && <p className="cr-moment-why warn">{moment.anchor === 'part_gone' ? 'Its chapter was removed.' : moment.anchor === 'nothing_heard' ? 'Nothing in it is heard any more.' : 'Its passages changed in the chapter.'}</p>}
       {moment.hook && <p className="cr-moment-hook">“{moment.hook}”</p>}
+      {moment.payoff && moment.payoff !== moment.hook && <p className="cr-moment-why" title="The line that lands">Payoff: {moment.payoff}</p>}
       <ol className="cr-moment-lines">
         {shown.map((passage) => (
           <li key={passage.id} className={passage.heard ? '' : 'out'}>
@@ -561,6 +564,11 @@ function ShortEditor({ work, shortId, act, notify, jobs, moments, onClose, onCha
           </span>
           {saving ? <span className="cr-muted"><LoaderCircle className="spin" size={12} /> Rendering…</span> : render?.current ? <span className="cr-uptodate"><Check size={13} /> Up to date</span> : null}
           {render?.estimated && <span className="cr-flag warn" title="A cut inside a line uses estimated word times: listen to where it starts and ends">a cut point is estimated</span>}
+          {render?.qa && (render.qa.ok
+            ? <span className="cr-muted" title={`Checked after every render: no voice outside the kept lines, the silences between clips, loudness and true peak.${render.qa.silences.length ? ` Silences heard: ${render.qa.silences.map((item) => `${(item.heard_ms / 1000).toFixed(2)} s`).join(', ')}.` : ''}`}>
+              <ShieldCheck size={12} /> {render.qa.lufs != null ? `${render.qa.lufs.toFixed(1)} LUFS` : ''}{render.qa.true_peak_db != null ? ` · ${render.qa.true_peak_db.toFixed(1)} dBTP` : ''}
+            </span>
+            : <span className="cr-flag warn" title={render.qa.problems.join(' ')}>{render.qa.problems[0]}</span>)}
           {render?.bed && <span className="cr-muted"><Music size={12} /> {render.bed.title}</span>}
         </div>
         {changed.length > 0 && (
@@ -603,12 +611,14 @@ function ShortEditor({ work, shortId, act, notify, jobs, moments, onClose, onCha
           <section className="studio-card">
             <h3>Length</h3>
             <div className="cr-chip-row">
+              <button type="button" className={`cr-chip ${short.target ? '' : 'active'}`} onClick={() => void patch({ target: null })}
+                title="No aim: as long as the moment needs - a beat can be ten seconds">Material decides</button>
               {LENGTH_PRESETS.slice(1).map((preset) => (
                 <button key={preset.label} type="button" className={`cr-chip ${short.target && preset.value && short.target.min === preset.value.min && short.target.max === preset.value.max ? 'active' : ''}`}
                   onClick={() => void patch({ target: preset.value })}>{preset.label}</button>
               ))}
             </div>
-            <p className="studio-hint">What you aim at; nothing is cut by itself. Leave passages out, start or end inside a line, or remove a clip to get there.</p>
+            <p className="studio-hint">What you aim at, if anything; nothing is cut by itself. A moment that lands in ten seconds needs no more.</p>
           </section>
           <section className="studio-card">
             <h3>On screen and in the post</h3>
@@ -918,7 +928,7 @@ function ShortStyleEditor({ work, view, act, onChanged }: { work: Work; view: Mo
   return (
     <details className="cr-details cr-short-style">
       <summary>
-        How new shorts start · {FORMAT_LABELS[style.format]} · {track ? `♪ ${track.title}` : 'no music of their own'} · {style.target.min}-{style.target.max} s
+        How new shorts start · {FORMAT_LABELS[style.format]} · {track ? `♪ ${track.title}` : 'no music of their own'} · {style.target ? `${style.target.min}-${style.target.max} s` : 'length: the material decides'}
       </summary>
       <div className="cr-form-grid">
         <Field label="Format of the video">
@@ -936,7 +946,9 @@ function ShortStyleEditor({ work, view, act, onChanged }: { work: Work; view: Mo
           <InlineText value={style.end_card} placeholder={work.title} onSave={(end_card) => set({ end_card })} />
         </Field>
         <Field label="Length to aim at">
-          <select value={`${style.target.min}-${style.target.max}`} onChange={(event) => { const [min, max] = event.target.value.split('-').map(Number); set({ target: { min, max } }); }}>
+          <select value={style.target ? `${style.target.min}-${style.target.max}` : ''}
+            onChange={(event) => { if (!event.target.value) { set({ target: null }); return; } const [min, max] = event.target.value.split('-').map(Number); set({ target: { min, max } }); }}>
+            <option value="">The material decides</option>
             {LENGTH_PRESETS.slice(1).map((preset) => preset.value && <option key={preset.label} value={`${preset.value.min}-${preset.value.max}`}>{preset.label}</option>)}
           </select>
         </Field>

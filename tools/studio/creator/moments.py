@@ -40,6 +40,11 @@ from . import store as st
 SCHEMA = 1
 KINDS = ("funny", "absurd", "eerie", "suspense", "tender", "emotional", "character", "performance", "dialogue", "atmosphere", "quote", "action")
 IDEA_KINDS = ("standalone", "montage", "character", "trailer")
+FORMS = ("beat", "scene", "arc")  # an exchange or line that works at once (to ~20 s) · a stretch that holds (to ~1 min) · longer
+
+
+def form_of(seconds: float | None) -> str:
+    return "beat" if (seconds or 0) <= 20 else "scene" if (seconds or 0) <= 65 else "arc"
 SPOILERS = ("none", "minor", "major")
 TRANSITIONS = ("cut", "pause", "crossfade", "dip", "music")
 TRANSITION_MS = {"cut": 250, "pause": 900, "crossfade": 1200, "dip": 1000, "music": 1600}
@@ -59,7 +64,7 @@ MAX_CANDIDATES = 24     # moments the ideas step sees at once (each with its lin
 MAX_LINES = 16          # lines of one moment shown to the ideas step
 DEFAULT_TARGET = {"min": 30, "max": 60}
 WORDS_FALLBACK_CPS = 14.0  # characters per second when nothing measured is known (a part not produced yet)
-STYLE_DEFAULT = {"format": "short", "track": None, "level": "low", "end_card": "", "target": DEFAULT_TARGET}
+STYLE_DEFAULT = {"format": "short", "track": None, "level": "low", "end_card": "", "target": None}  # None: the material decides
 SHORT_FIELDS = ("title", "hook", "caption", "end_card", "format", "target", "clips", "bed")  # what an undo step restores
 
 
@@ -85,6 +90,8 @@ def load(store: st.CreatorStore, work_id: str) -> dict:
     if isinstance(data, dict):
         base.update({k: v for k, v in data.items() if k in base})
         base["style"] = {**STYLE_DEFAULT, **(data.get("style") or {})}
+        if base["style"].get("target") == DEFAULT_TARGET and not base["style"].get("target_set"):
+            base["style"]["target"] = None  # the old default aimed every short at 30-60 s; only an author's choice does now
     return base
 
 
@@ -286,49 +293,73 @@ def overlap(a: tuple[int, int], b: tuple[int, int]) -> float:
     return max(0, shared) / max(1, min(a[1] - a[0] + 1, b[1] - b[0] + 1))
 
 
+def same_range(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    """Two ranges that are the same moment: they share at least 60 % of the longer one. A beat inside a scene is not
+    the scene - its best seconds alone are another proposal."""
+    shared = min(a[1], b[1]) - max(a[0], b[0]) + 1
+    return max(0, shared) / max(1, max(a[1] - a[0] + 1, b[1] - b[0] + 1)) >= 0.6
+
+
+def text_key(part: dict, moment: dict) -> str:
+    """What a moment says, folded: two parts that are versions of one text (the owner keeps such versions) give the
+    same moment twice; the key finds it."""
+    left_out = set(moment.get("skip") or [])
+    words = " ".join(seg.get("text") or "" for seg in span(part, moment["from"], moment["to"]) if seg["id"] not in left_out)
+    return re.sub(r"[^\w]+", " ", words.lower()).strip()
+
+
 # ── the director as teaser editor ──────────────────────────────────────
 
-SCOUT_INSTRUCTIONS = """You are the teaser editor of an audio production. The production is finished: the passages below were
-performed and mixed. Find the moments in it that would make a stranger who is scrolling past stop and listen - and be
-honest when a chapter has none.
+SCOUT_INSTRUCTIONS = """You are the teaser editor of an audio production. It is finished: every passage below was performed and
+mixed. Find what would make a stranger stop scrolling - someone who knows nothing about this work, hears three seconds
+on a phone and decides whether to stay.
 
-What makes a moment worth sharing:
-- It works for someone who knows nothing about the story. It need not explain the plot or resolve anything, but it must
-  make an unfamiliar listener feel something (laugh, shiver, lean in, wonder) instead of leaving them confused.
-- A hook in the first seconds: a striking line, a strange situation, a voice that grabs.
-- Absurdity, humour, surprising dialogue, a memorable character who reveals themselves in how they talk.
-- A performance: lines marked as strong deliveries, a laugh, a whisper, a quarrel that builds, an exchange heard to its end.
-- Atmosphere and suspense that carry without context.
-- A natural shape: it starts where the moment starts (never mid-thought) and ends on a payoff, a punchline or an
-  intriguing open question.
-Listening impact beats literary importance: a small passage with a brilliant exchange is worth more than a major plot
-revelation.
+Think like an editor who cuts clips for social media, not like a reviewer who introduces a story:
+- The strongest teaser is often NOT the best introduction. One extraordinary moment can be enough on its own: a
+  punchline, an absurd exchange, a line that turns something everybody knows upside down, a delivery that gives you
+  goosebumps, a sentence nobody expects. Look for these first, wherever they are in the chapter.
+- Recognition is a hook. A famous line, a fairy-tale formula, a proverb, a cliché, a situation everybody has lived
+  through - put where it does not belong - is understood instantly by strangers, in any language.
+- Comedy lives in setup and payoff. Find the line that lands and keep only what it needs: the setup a stranger needs to
+  get it, the payoff, a reaction if there is one. Everything before the setup and after the laugh is in the way.
+- Start as late and end as early as the moment allows. A beat of 8-15 seconds that lands beats 45 seconds that explain.
+  Longer is right only when the build-up IS the experience: suspense that tightens, a quarrel that escalates, a place
+  that needs time to be felt.
+- Performance counts: strong deliveries, a laugh, a whisper, a voice that breaks. A brilliant delivery of an unimportant
+  line is worth more than a plot point.
+- It must work without context: a stranger may not know who anyone is, but must feel something - laugh, shiver, wonder -
+  and want more. No spoilers of later turns (you are told what happens later); no cut that changes what the text means
+  (leaving out a narrator's "he said" between two lines is fine; leaving out a "not" is not).
 
-Avoid: spoilers (you are told what happens later in the book - never give away a later turn, a reveal or the
-resolution), passages that only make sense with context, generic narration, edits that change what the text means
-(leaving out a narrator's "he said" between two lines of dialogue is fine; leaving out a "not" is not), anything you
-would have to explain.
+Be selective and honest: propose only what you would really post; zero is a valid answer. When a scene is strong, ask
+whether its best seconds would be stronger alone - if so, propose that short version too (it may overlap the scene).
 
-Be selective. Propose only moments you would really post. Zero is a valid answer; most chapters have one to four.
-Prefer 15-60 seconds; a single line can be 8 seconds, a scene can be 90 seconds or more when it truly holds.
-
-PASSAGES are numbered [n]: "[n] who · what (speech, narration, thought, ...) · facts | the text". A moment is a range of consecutive passages "from" n "to" m (inclusive) of ONE chapter;
-"skip" lists passages inside the range to leave out (only attributions or asides whose removal keeps the meaning).
-Seconds are measured in the mix where the chapter is produced; "heard: good" means the author listened and kept the
-take; "strong" marks a delivery the production left for the author's ears; events (laugh, whisper, cry) are performed.
-Prefer what is proven by ear when two moments are equally good, but never prefer a weak moment because it was heard.
+PASSAGES are numbered [n]: "[n] who · what (speech, narration, thought, ...) · facts | the text". A moment is a range of
+consecutive passages "from" n "to" m (inclusive) of ONE chapter; "skip" lists passages inside the range to leave out
+(attributions or asides whose removal keeps the meaning). Seconds are measured in the mix where the chapter is
+produced; "heard: good" means the author listened and kept the take; "strong" marks a delivery the production left for
+the author's ears; events (laugh, whisper, cry) are performed. What was heard and kept is proven; never prefer a weak
+moment because of it.
 
 Write titles, hooks and captions in the language of the work. Reply as JSON:
-{"moments": [{"from": 12, "to": 18, "skip": [], "title": "at most six words", "kind": "funny | absurd | eerie | suspense |
-tender | emotional | character | performance | dialogue | atmosphere | quote | action", "hook": "what grabs in the first
-seconds, a few words", "why": "one sentence: why a stranger would stop", "listen": "what to listen for in the
-performance (optional)", "standalone": 1-3 (3: needs no context at all), "spoiler": "none | minor | major"}],
+{"moments": [{"from": 12, "to": 14, "skip": [], "title": "at most six words", "kind": "one or two words of your own
+(funny, absurd, eerie, tender, a showdown, ...)", "form": "beat | scene | arc" (beat: an exchange or a line that works
+at once, up to about 20 s; scene: a stretch that holds, up to about a minute; arc: longer, only when the build-up is the
+point), "opening": "what a stranger hears in the first seconds", "payoff": "the line or moment that lands, quoted",
+"why": "one sentence: why a stranger would stop", "listen": "what to listen for in the performance (optional)",
+"strength": 1-5 (5: you would send it to a friend right now; 4: strong; 3: good for people who already like the work;
+lower: do not propose it), "standalone": 1-3 (3: needs no context at all), "spoiler": "none | minor | major"}],
 "notes": "one or two sentences about this chapter as a source of teasers"}"""
 
-IDEAS_RULES = """Shorts ("ideas"): propose up to three, meaningfully different, each built from the moments. For example one
-moment exactly as it is, and one montage in which passages from different places become something new - a character
-portrait, a mysterious trailer, a comedic sequence. Not every teaser benefits from several clips: never force a
-montage, and never combine passages in a way that tells a story the book does not tell. Each idea:
+IDEAS_RULES = """Shorts ("ideas"): up to three, genuinely different in what they make a stranger feel and in how long they
+are; fewer is fine.
+- Lead with strength, not with the story. A moment that is extraordinary on its own (strength 5, a beat that lands at
+  once) is an idea by itself, exactly as short as it is: do not wrap it in an introduction and do not pad it to a length.
+  Only below about six seconds is a short over before a stranger has arrived: then give the beat the line before it.
+- An introduction to the story or its characters is one possible idea, never the default.
+- A montage must be more than its clips: a running gag, a contrast, a character in three lines, a mystery that
+  tightens. Never force one, and never combine passages into a story the book does not tell.
+Each idea:
 {"title": "", "kind": "standalone | montage | character | trailer", "idea": "what the short is, one sentence",
 "why": "why it works for a stranger", "clips": [{"moment": <number of the moment>, "from": <first line>, "to": <last line>,
 "transition": how the NEXT clip comes in:
@@ -340,15 +371,15 @@ the name of one of the work's tracks for a bed under the whole short, "length": 
 where to hear it, short)}
 "from" and "to" are optional: the first and the last line of the moment that belong in the short, as listed
 ("3.2" is line 2 of moment 3: write {"moment": 3, "from": "3.2", "to": "3.5"}), when only part of a moment belongs in it
-- a trailer usually needs a few lines of each place, not whole scenes. Use each stretch once. A short is as long as its
-lines (their seconds are given) plus about one second for each transition: keep it within the length the author asks
-for."""
+- the payoff and what it needs, or a few lines of each place in a trailer. Use each stretch once. A short is as long as
+its lines (their seconds are given) plus about one second for each transition; keep it within a length the author asks
+for, and otherwise let the material decide."""
 
 IDEAS_INSTRUCTIONS = """You are the teaser editor of an audio production. The candidate moments below were found in its
-finished chapters (each with its length, what is known about its performance, and why it was chosen). Turn the best of
-them into shorts for social media: things a stranger who is scrolling past would stop for. A short works without
-knowing the story; it may leave a question open but never confuses, never spoils a later turn, never distorts what the
-text means.
+finished chapters (each with its length, its form, how strong the editor who found it thought it was, its payoff, what is
+known about its performance, and every line with its seconds). Turn the best of them into shorts for social media:
+things a stranger who is scrolling past would stop for. A short works without knowing the story; it may leave a
+question open but never confuses, never spoils a later turn, never distorts what the text means.
 
 """ + IDEAS_RULES + """
 
@@ -425,7 +456,7 @@ def wish_lines(request: str, length: dict | None, saved: list[dict], part: dict,
     lines = []
     if of > 1:
         lines.append(f"THIS STEP READS ONE OF {of} CHAPTERS. The shorts are put together in a later step from the moments of "
-                     "all of them: propose the moments of this chapter that would serve the request; do not plan the montage here.")
+                     "all of them: propose the strongest moments of this chapter (for the request, if there is one); do not plan the montage here.")
     if request.strip():
         lines.append(f"THE AUTHOR ASKS: {request.strip()[:600]}")
         lines.append("Answer this request first, within the rules above. If it asks for a number of moments, give that many "
@@ -433,7 +464,7 @@ def wish_lines(request: str, length: dict | None, saved: list[dict], part: dict,
     if length:
         lines.append(f"LENGTH: the author wants shorts of about {int(length.get('min') or 0)}-{int(length.get('max') or 0)} seconds.")
     else:
-        lines.append("LENGTH: no preference - recommend what the material needs (30-60 seconds is usual).")
+        lines.append("LENGTH: no preference - let the material decide: a beat can be 8 seconds, a scene that holds can be 90.")
     position = {seg_id: k + 1 for k, seg_id in enumerate(ids)}
     known = [m for m in saved if m.get("part") == part["id"] and m.get("from") in position and m.get("to") in position]
     if known:
@@ -462,14 +493,18 @@ def ideas_prompt(work_context: str, candidates: list[dict], *, request: str = ""
         lines.append("THE WORK'S MUSIC (for a bed under a short): " + "; ".join(f"\"{t.get('title')}\"" for t in tracks[:12]))
     if request.strip():
         lines.append(f"THE AUTHOR ASKS: {request.strip()[:600]}")
-    lines.append(f"LENGTH: about {int(length['min'])}-{int(length['max'])} seconds." if length else "LENGTH: recommend what the material needs.")
+    lines.append(f"LENGTH: about {int(length['min'])}-{int(length['max'])} seconds." if length
+                 else "LENGTH: no preference - as long as each idea needs; a single beat can be 8 seconds.")
     lines += ["", "CANDIDATE MOMENTS:"]
     for k, item in enumerate(candidates, start=1):
         ev = item.get("evidence") or {}
         known = {"heard": "heard and kept by the author", "mixed": "in the mix", "text": "text only, not produced"}[ev.get("level", "text")]
-        lines.append(f"M{k} | {item.get('part_title')} | {_clock(item.get('seconds'))} | {item.get('kind')} | {known}"
-                     f"{' | strong delivery' if ev.get('strong') else ''} | standalone {item.get('standalone', 2)} | spoiler {item.get('spoiler', 'none')}")
-        lines.append(f"    \"{item.get('title')}\"" + (f" - why: {item['why']}" if item.get("why") else ""))
+        lines.append(f"M{k} | {item.get('part_title')} | {_clock(item.get('seconds'))} | {item.get('form') or '-'} | {item.get('kind')}"
+                     f" | strength {item.get('strength', '?')} | {known}{' | strong delivery' if ev.get('strong') else ''}"
+                     f" | standalone {item.get('standalone', 2)} | spoiler {item.get('spoiler', 'none')}"
+                     f"{' | kept by the author' if item.get('status') == 'saved' and item.get('by') == 'author' else ''}")
+        lines.append(f"    \"{item.get('title')}\"" + (f" - payoff: {item['payoff']}" if item.get("payoff") else "")
+                     + (f" - why: {item['why']}" if item.get("why") else ""))
         heard = [passage for passage in item.get("passages") or [] if passage.get("heard")]
         for n, passage in enumerate(heard[:MAX_LINES], start=1):
             who = passage.get("speaker") if passage.get("role") in {"speech", "thought"} else "Narrator"
@@ -508,6 +543,7 @@ def read_moments(reply: dict, work: dict, part: dict, ids: list[str], mixed: tup
     index = segment_index(part)
     taken = [(index[m["from"]], index[m["to"]]) for m in existing or []
              if m.get("part") == part["id"] and m.get("from") in index and m.get("to") in index and m.get("status") in {"saved", "dismissed", "proposed"}]
+    answered: list[tuple[int, int]] = []
     for position, raw in enumerate(reply.get("moments") or [], start=1):
         if not isinstance(raw, dict):
             continue
@@ -527,20 +563,29 @@ def read_moments(reply: dict, work: dict, part: dict, ids: list[str], mixed: tup
             problems.append(f"moment {position}: {seconds:.0f} s is too {'short' if seconds < MIN_MOMENT_S else 'long'}")
             continue
         here = (index[ids[first - 1]], index[ids[last - 1]])
-        if any(overlap(here, other) >= 0.6 for other in taken):
+        if any(same_range(here, other) for other in taken):
             problems.append(f"moment {position}: proposed, kept or dismissed before")
             continue
-        kind = _text(raw.get("kind"), 20).lower()
+        if any(same_range(here, other) for other in answered):
+            problems.append(f"moment {position}: the same as another moment of this answer")
+            continue
+        kind = _text(raw.get("kind"), 24).lower()
+        strength = _int(raw.get("strength"))
+        if strength is not None and strength < 3:
+            problems.append(f"moment {position}: strength {strength}, not worth proposing by its own account")
+            continue
         out.append({
             "part": part["id"], "from": ids[first - 1], "to": ids[last - 1], "skip": skip,
             "title": _text(raw.get("title"), 80) or quote([s.get("text") or "" for s in span(part, ids[first - 1], ids[first - 1])], 40, 0),
-            "kind": kind if kind in KINDS else "dialogue",
-            "hook": _text(raw.get("hook"), 120), "why": _text(raw.get("why"), 300), "listen": _text(raw.get("listen"), 200),
+            "kind": kind or "dialogue", "form": raw.get("form") if raw.get("form") in FORMS and not (raw.get("form") == "beat" and seconds > 30) else form_of(seconds),
+            "strength": max(1, min(5, strength)) if strength is not None else None,
+            "opening": _text(raw.get("opening"), 160), "payoff": _text(raw.get("payoff"), 200),
+            "hook": _text(raw.get("hook") or raw.get("opening"), 120), "why": _text(raw.get("why"), 300), "listen": _text(raw.get("listen"), 200),
             "standalone": max(1, min(3, _int(raw.get("standalone"), 2) or 2)),
             "spoiler": raw.get("spoiler") if raw.get("spoiler") in SPOILERS else "none",
             "by": by, "status": "proposed", "seconds": seconds, "answer": position,
         })
-        taken.append(here)
+        answered.append(here)
         if len(out) >= MAX_PER_PART:
             break
     return out, problems
@@ -654,6 +699,27 @@ def fact_candidates(work: dict, part: dict, mixed: tuple[str, dict], *, existing
             windows.append((score, a, b, seconds))
     windows.sort(key=lambda w: -w[0])
     out = []
+    # a beat: a question answered short by another voice - setup and payoff in a few seconds, the one comic shape that
+    # production facts can see without understanding a word
+    beats = []
+    for k in range(1, len(heard)):
+        ask, answer = heard[k - 1], heard[k]
+        if ask.get("role") != "speech" or answer.get("role") != "speech" or ask.get("speaker") == answer.get("speaker"):
+            continue
+        reply = cues[answer["id"]]["end"] - cues[answer["id"]]["start"]
+        seconds = cues[answer["id"]]["end"] - cues[ask["id"]]["start"]
+        if (ask.get("text") or "").rstrip(" '\"»«“”‚‘’").endswith("?") and reply <= 3.5 and 3.0 <= seconds <= 20.0:
+            beats.append((values[k - 1] + values[k] + 2.0 - seconds / 10, k - 1, k, seconds))
+    for score, a, b, seconds in sorted(beats, key=lambda w: -w[0])[:1]:
+        here = (index[heard[a]["id"]], index[heard[b]["id"]])
+        if any(overlap(here, other) > 0 for other in taken):
+            continue
+        out.append({"part": part["id"], "from": heard[a]["id"], "to": heard[b]["id"], "skip": [],
+                    "title": quote([heard[b].get("text") or ""], 46, 0).strip("«»\"'„“ "), "kind": "exchange", "form": "beat",
+                    "payoff": heard[b].get("text") or "", "why": f"Found by production facts, not by understanding the story: a question "
+                    f"answered short by another voice - setup and payoff in {seconds:.0f} seconds.", "hook": "", "listen": "", "standalone": 2,
+                    "spoiler": "none", "by": "facts", "status": "proposed", "seconds": round(seconds, 2)})
+        taken.append(here)
     for score, a, b, seconds in windows:
         here = (index[heard[a]["id"]], index[heard[b]["id"]])
         if score <= 1.0 or any(overlap(here, other) > 0 for other in taken):
@@ -785,7 +851,7 @@ def signature(short: dict, sources: dict[str, dict], work: dict) -> str:
     clips = [{**{k: v for k, v in clip.items() if k not in {"moment", "acknowledged"}},
               "recording": (sources.get(clip.get("source") or "") or {}).get("id")} for clip in short.get("clips") or []]
     return st.fingerprint(clips, short.get("bed"), tracks.get((short.get("bed") or {}).get("track") or ""), short.get("hook"),
-                          short.get("end_card"), short.get("title"), "reel", 2)  # raise when the montage changes what the same short sounds like
+                          short.get("end_card"), short.get("title"), "reel", 3)  # raise when the montage changes what the same short sounds like
 
 
 # ── sources: the stretch of a mix a clip plays from ────────────────────
@@ -1280,9 +1346,68 @@ def render(short: dict, sources: dict[str, dict], readers: dict[str, Layers], *,
         bed_record = {"track": bed["track"], "title": track.get("title"), "level": bed.get("level"), "start": 0.0, "end": round(total, 3)}
     master_gain = float(min(max(10 ** ((REEL_ACTIVE_DB - speech_level) / 20), 0.25), 4.0))
     stereo = mx.limit((_stereo(voice) + layers) * master_gain, ceiling=REEL_CEILING)
-    return {"master": stereo, "voice": mx.limit(voice * master_gain, ceiling=REEL_CEILING), "rate": rate, "cues": cues, "clips": clip_rows,
+    voice_out = mx.limit(voice * master_gain, ceiling=REEL_CEILING)
+    peak = mx.true_peak_db(stereo, rate)
+    if peak is not None and peak > QA_TRUE_PEAK_DB - 0.1:
+        # the limiter holds the samples; between them a wave can still rise (bright voices, sound design): lower the
+        # whole short by what it rises above -1.1 dBTP - a fraction of a dB - instead of shipping an over
+        trim = 10 ** ((QA_TRUE_PEAK_DB - 0.1 - peak) / 20)
+        stereo, voice_out, master_gain = stereo * trim, voice_out * trim, master_gain * trim
+        peak = round(peak + 20 * math.log10(trim), 2)
+    return {"master": stereo, "voice": voice_out, "rate": rate, "cues": cues, "clips": clip_rows,
             "duration": round(frames / rate, 3), "credits": list(credits.values()), "bed": bed_record,
-            "gain_db": round(20 * math.log10(master_gain), 1), "estimated": any(p["estimated"] for p in plans), "speakers": speakers or {}}
+            "gain_db": round(20 * math.log10(master_gain), 1), "estimated": any(p["estimated"] for p in plans), "speakers": speakers or {},
+            "qa": check(stereo, voice_out, rate, cues, clip_rows, peak=peak)}
+
+
+QA_LEAK_DB = -60.0         # voice heard outside the kept lines above this is a leak
+QA_LUFS = (-16.5, -12.5)   # around -14 LUFS, where social platforms normalise
+QA_TRUE_PEAK_DB = -1.0
+SPEECH_FLOOR_DB = -45.0    # what counts as voice when the silence between two clips is measured
+
+
+def check(master, voice, rate: int, cues: list[dict], clips: list[dict], *, peak: float | None = None) -> dict:
+    """What a render measures, independently of how it was made: voice outside the kept lines (a neighbour's word
+    that leaked in), the silence heard between two clips against the one asked for, integrated loudness, true peak,
+    clipped samples. ``problems`` says in words what is off; nothing here judges whether the short is good."""
+    import numpy as np
+
+    from . import mix as mx
+
+    hop = max(1, int(rate * 0.01))
+    n = len(voice) // hop
+    level = 20 * np.log10(np.sqrt(np.mean(np.asarray(voice[: n * hop], dtype=np.float64).reshape(n, hop) ** 2, axis=1)) + 1e-12)
+    inside = np.zeros(n, dtype=bool)
+    for cue in cues:
+        inside[max(0, int(cue["start"] * 100) - 3): min(n, int(cue["end"] * 100) + 4)] = True
+    leak = float(level[~inside].max()) if (~inside).any() else -120.0
+    silences = []
+    speaking = level > SPEECH_FLOOR_DB
+    for before, after in itertools.pairwise(clips):
+        middle = int((before["voice_end"] + after["voice_start"]) / 2 * 100)
+        left = np.where(speaking[max(0, int(before["voice_start"] * 100)): middle])[0]
+        right = np.where(speaking[middle: min(n, int(after["voice_end"] * 100) + 1)])[0]
+        if left.size and right.size:
+            heard = (middle + int(right[0])) - (max(0, int(before["voice_start"] * 100)) + int(left[-1]) + 1)
+            asked = int(((after.get("transition") or {}).get("ms")) or 0)
+            silences.append({"clip": after["id"], "asked_ms": asked, "heard_ms": heard * 10})
+    lufs = mx.loudness_lufs(master, rate)
+    peak = mx.true_peak_db(master, rate) if peak is None else peak
+    clipped = int(np.sum(np.abs(master) >= 0.999))
+    problems = []
+    if leak > QA_LEAK_DB:
+        problems.append(f"A voice is heard outside the kept lines ({leak:.0f} dBFS).")
+    for item in silences:
+        if item["heard_ms"] < min(item["asked_ms"], 150) - 60 or item["heard_ms"] > item["asked_ms"] + 700:
+            problems.append(f"The silence before clip {item['clip']} is {item['heard_ms']} ms (asked {item['asked_ms']} ms).")
+    if lufs is not None and not QA_LUFS[0] <= lufs <= QA_LUFS[1]:
+        problems.append(f"{lufs:.1f} LUFS: {'quieter' if lufs < QA_LUFS[0] else 'louder'} than social audio (about -14).")
+    if peak is not None and peak > QA_TRUE_PEAK_DB:
+        problems.append(f"True peak {peak:.1f} dBTP (above -1).")
+    if clipped:
+        problems.append(f"{clipped} clipped samples.")
+    return {"ok": not problems, "problems": problems, "lufs": lufs, "true_peak_db": peak, "leak_db": round(leak, 1), "clipped": clipped,
+            "silences": silences}
 
 
 def _to_window(t: float, ranges: list[tuple[float, float]]) -> float:

@@ -340,6 +340,7 @@ class MomentOps:
                     notes[part_id] = note
                 job.progress(done=done, message=f"{len(found)} moment{'s' if len(found) != 1 else ''} so far")
         job.check()
+        found = self._one_per_text(work, found, existing, problems)
         titles = {entry["id"]: entry.get("title") for entry in work.get("parts", [])}
         parts = self._parts_of(work, {m["part"] for m in found} | {m["part"] for m in existing if m.get("status") == "saved"} | set(part_ids))
 
@@ -364,7 +365,10 @@ class MomentOps:
         kept = [mo.describe(self.store, work, parts, m) for m in mo.load(self.store, work_id)["moments"]
                 if m["id"] not in made_ids and m.get("part") in parts
                 and (m.get("status") == "saved" or (m.get("status") == "proposed" and m.get("part") in part_ids))]
-        pool_of = [c for c in [*kept, *candidates] if c.get("anchor") == "ok" and (c.get("evidence") or {}).get("level") != "text"][-mo.MAX_CANDIDATES:]
+        # the strongest first: what the author kept, then by the strength the scouting gave each (an idea step that sees
+        # an introduction before a brilliant beat tends to build the introduction)
+        pool_of = sorted([c for c in [*kept, *candidates] if c.get("anchor") == "ok" and (c.get("evidence") or {}).get("level") != "text"],
+                         key=lambda c: (c.get("status") != "saved" or c.get("by") != "author", -(c.get("strength") or 3)))[:mo.MAX_CANDIDATES]
         for item in pool_of:
             item["part_title"] = item.get("part_title") or titles.get(item["part"])
         ideas: list[dict] = []
@@ -409,6 +413,20 @@ class MomentOps:
                 + (f" ({len(problems)} proposal{'s' if len(problems) != 1 else ''} set aside: {problems[0]})" if problems else "") + ".")
         job.result(run=run["id"], moments=[m["id"] for m in made], ideas=[i["id"] for i in stored])
 
+    def _one_per_text(self, work: dict, found: list[dict], existing: list[dict], problems: list[str]) -> list[dict]:
+        """One moment per text: parts that are versions of one text propose the same lines twice."""
+        parts = self._parts_of(work, {m["part"] for m in [*found, *existing]})
+        seen = {mo.text_key(parts[m["part"]], m) for m in existing if m.get("part") in parts and mo.span(parts[m["part"]], m["from"], m["to"])}
+        out = []
+        for moment in found:
+            key = mo.text_key(parts[moment["part"]], moment)
+            if key and key in seen:
+                problems.append(f"{moment['part']}: “{moment.get('title')}” says what another moment says (a version of the same text)")
+                continue
+            seen.add(key)
+            out.append(moment)
+        return out
+
     def update_idea(self, work_id: str, idea_id: str, patch: dict) -> dict:
         def edit(data: dict) -> dict:
             idea = next((i for i in data["ideas"] if i["id"] == idea_id), None)
@@ -438,7 +456,9 @@ class MomentOps:
                 style["end_card"] = str(patch["end_card"] or "").strip()[:160]
             if isinstance(patch.get("target"), dict):
                 low, high = int(patch["target"].get("min") or 30), int(patch["target"].get("max") or 60)
-                style["target"] = {"min": max(5, min(low, high)), "max": max(5, max(low, high))}
+                style["target"], style["target_set"] = {"min": max(5, min(low, high)), "max": max(5, max(low, high))}, True
+            elif "target" in patch and patch["target"] is None:
+                style["target"], style["target_set"] = None, True  # the material decides
             return style
 
         return {"style": mo.change(self.store, work_id, edit)}
@@ -495,7 +515,7 @@ class MomentOps:
             clips.append(clip)
         first = sources[0]
         length = (idea or {}).get("length_s")
-        target = {"min": max(5, int(length * 0.75)), "max": int(length * 1.3) + 1} if length else dict(style.get("target") or mo.DEFAULT_TARGET)
+        target = {"min": max(5, int(length * 0.75)), "max": int(length * 1.3) + 1} if length else (dict(style["target"]) if style.get("target") else None)
         title = str(payload.get("title") or "").strip() or (idea or {}).get("title") or first.get("title") or "Short"
         end_card = (idea or {}).get("end_card") or style.get("end_card") or work.get("title") or ""
 
@@ -564,7 +584,7 @@ class MomentOps:
                 "render": ({**render, "current": current, "clips": list(rows.values()),
                             "cues": [{k: cue.get(k) for k in ("segment", "start", "end", "speaker", "text", "clip", "part", "passage")} for cue in (sheet or {}).get("cues") or []],
                             "envelope": (sheet or {}).get("envelope") or [], "credits": (sheet or {}).get("credits") or [], "bed": ((sheet or {}).get("short") or {}).get("bed"),
-                            "estimated": ((sheet or {}).get("short") or {}).get("estimated"),
+                            "estimated": ((sheet or {}).get("short") or {}).get("estimated"), "qa": ((sheet or {}).get("short") or {}).get("qa"),
                             "files": ex.listing(mo.short_dir(self.store, work_id, short_id) / "cuts" / render["id"])} if render else None),
                 "renders": [{**r, "files": ex.listing(mo.short_dir(self.store, work_id, short_id) / "cuts" / r["id"])} for r in reversed(short.get("renders") or [])],
                 # its own undo, apart from the work's history ("history" is the work's in every other answer)
@@ -819,10 +839,11 @@ class MomentOps:
                 "envelope": mx.envelope(result["master"].mean(axis=1), mo.MASTER_RATE),
                 "short": {"id": short_id, "hook": short.get("hook"), "end_card": short.get("end_card"), "caption": short.get("caption"),
                           "format": short.get("format"), "clips": result["clips"], "bed": result["bed"], "gain_db": result["gain_db"],
-                          "estimated": result["estimated"], "sources": sorted(sources), "signature": wanted},
+                          "estimated": result["estimated"], "sources": sorted(sources), "signature": wanted, "qa": result["qa"]},
             }
             st.atomic_write(directory / "cut.json", json.dumps(sheet, ensure_ascii=False, indent=1))
-            record = {"id": cut_id, "at": sheet["created_at"], "duration": sheet["duration"], "signature": wanted, "clips": len(result["clips"])}
+            record = {"id": cut_id, "at": sheet["created_at"], "duration": sheet["duration"], "signature": wanted, "clips": len(result["clips"]),
+                      "qa": {k: result["qa"][k] for k in ("ok", "lufs", "true_peak_db", "problems")}}
             previous = last
             short["renders"] = [*(short.get("renders") or []), record]
             short["next_cut"] = int(short.get("next_cut") or 1) + 1
