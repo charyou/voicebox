@@ -124,7 +124,7 @@ class MomentOps:
                 raise st.CreatorError("These passages are not in the chapter.", 400)
             chosen.sort(key=index.get)
             between = mo.span(part, chosen[0], chosen[-1])
-            skip = [seg["id"] for seg in between if seg["id"] not in set(chosen) and st.is_spoken(seg, work)]
+            skip = [seg["id"] for seg in between if seg["id"] not in set(chosen) and mo.is_heard(seg, work)]
             return chosen[0], chosen[-1], skip
         first, last = payload.get("from"), payload.get("to") or payload.get("from")
         if first not in index or last not in index:
@@ -136,7 +136,7 @@ class MomentOps:
 
     @staticmethod
     def _title_for(work: dict, part: dict, first: str, last: str, skip: list[str]) -> str:
-        segments = [s for s in mo.span(part, first, last) if s["id"] not in set(skip) and st.is_spoken(s, work)]
+        segments = [s for s in mo.span(part, first, last) if s["id"] not in set(skip) and mo.is_heard(s, work)]
         line = next((s for s in segments if s.get("role") == "speech"), segments[0] if segments else None)
         if line is None:
             return "Moment"
@@ -228,7 +228,7 @@ class MomentOps:
     @staticmethod
     def _grown(work: dict, part: dict, current: dict, grow: dict) -> dict:
         """One heard passage more (``by: 1``) or less (``by: -1``) at one end."""
-        heard = [s["id"] for s in part["segments"] if st.is_spoken(s, work)]
+        heard = [s["id"] for s in part["segments"] if mo.is_heard(s, work)]
         index = {s: k for k, s in enumerate(heard)}
         first, last = current["from"], current["to"]
         lo = index.get(first, next((index[s["id"]] for s in mo.span(part, first, last) if s["id"] in index), 0))
@@ -537,11 +537,11 @@ class MomentOps:
             if part is not None and mo.span(part, clip["from"], clip["to"]):
                 skip = set(clip.get("skip") or [])
                 for seg in mo.span(part, clip["from"], clip["to"]):
-                    if not st.is_spoken(seg, work):
+                    if not mo.is_heard(seg, work):
                         continue
                     passages.append({"id": seg["id"], "speaker": names.get(seg.get("speaker"), seg.get("speaker")) if seg.get("role") in {"speech", "thought"} else "Narrator",
                                      "speaker_id": seg.get("speaker"), "role": seg.get("role"), "text": seg.get("text") or "", "left_out": seg["id"] in skip})
-                heard = [s for s in part["segments"] if st.is_spoken(s, work)]
+                heard = [s for s in part["segments"] if mo.is_heard(s, work)]
                 index = {s["id"]: k for k, s in enumerate(heard)}
                 lo, hi = index.get(passages[0]["id"]) if passages else None, index.get(passages[-1]["id"]) if passages else None
                 if lo is not None and lo > 0:

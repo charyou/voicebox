@@ -350,3 +350,48 @@ def test_ideas_find_the_works_music_by_its_name():
                                                                          {"moment": "M1", "from": "1.2", "to": "1.4"}]}]}, with_lines, tracks)
     assert [(c.get("from"), c.get("to"), c["seconds"]) for c in ideas[0]["clips"]] == [("s2", "s4", 6.0), ("s3", "s3", 2.0)]
     assert problems == ["idea 1: the same stretch twice"]
+
+
+def test_the_directors_moments_and_shorts_move_into_the_same_work_of_another_store(creator, tmp_path):
+    transfer = importlib.import_module("voicebox_studio_creator.transfer")
+    work_id, part_id, part = produced(creator)
+    other_root = tmp_path / "other"
+    transfer.copy_work(creator.store.root, other_root, work_id)
+    other = C["service"].Creator(st.CreatorStore(other_root), MomentAssistant(), base.FakeVoicebox())
+    # the target has moments and a short of its own: their ids are taken
+    own = other.add_moment(work_id, {"part": part_id, "from": seg_id(part, "'Have some wine"), "to": seg_id(part, "'I don't see any wine")})["moment"]
+    other.create_short(work_id, {"moments": [own["id"]]})
+    # in the source: a moment kept by hand (a test), the director's proposals and an idea built into a short
+    creator.add_moment(work_id, {"part": part_id, "from": seg_id(part, "'The fourth."), "to": seg_id(part, "'Two days wrong!'")})
+    wait_for(creator, creator.find_moments(work_id, {})["job"])
+    idea = creator.moments_view(work_id)["ideas"][0]
+    built = creator.create_short(work_id, {"idea": idea["id"]})
+    report = transfer.copy_moments(creator.store.root, other_root, work_id)
+    assert report["problems"] == []
+    assert report["skipped"] == []
+    view = other.moments_view(work_id)
+    by_title = {m["title"]: m for m in view["moments"]}
+    assert by_title["Have some wine"]["id"] == own["id"]  # the target's own moment stays as it was
+    # kept by hand in the source and used by the director's idea: brought along, but only offered
+    assert by_title["The fourth."]["status"] == "proposed"
+    assert "Brought along" in by_title["The fourth."]["note"]
+    assert by_title["No room!"]["by"] == "director"
+    brought = view["ideas"][0]
+    assert brought["id"] == idea["id"]
+    assert all(not clip["missing"] for clip in brought["clips"])
+    assert report["renamed"]["moment"]  # m001 was the target's: the director's first moment got another id
+    assert report["rerender"] == [report["renamed"]["short"][built["short"]["id"]]]  # its id was taken: rendered again there
+    moved = other.render_view(work_id, report["rerender"][0])
+    assert moved["render"]["current"]
+    assert moved["short"]["clips"][0]["recording"]["cut"] == built["short"]["clips"][0]["recording"]["cut"]
+    assert brought["short"] == moved["short"]["id"]
+    again = transfer.copy_moments(creator.store.root, other_root, work_id, dry_run=True)
+    assert again["moments"]  # a second transfer would add copies: the command is for moving once
+
+
+def test_a_section_break_inside_a_moment_is_not_a_passage_that_must_be_heard():
+    # "* * *" is a stage passage without a voice: no mix has it, so it must not make a moment look unproduced
+    work = {"settings": {}, "characters": []}
+    part = {"segments": [{"id": "s1", "role": "speech", "text": "Hello."}, {"id": "s2", "role": "stage", "kind": "prose", "text": "*  *  *"},
+                         {"id": "s3", "role": "narration", "text": "Later."}]}
+    assert mo.heard_ids(work, part, "s1", "s3") == ["s1", "s3"]

@@ -127,10 +127,16 @@ def span(part: dict, first: str, last: str) -> list[dict]:
     return part["segments"][a: b + 1]
 
 
+def is_heard(seg: dict, work: dict) -> bool:
+    """Whether a passage is heard in a mix: voiced, and not a stage direction (a section break like "* * *" is a stage
+    passage with no voice; a mix never has it)."""
+    return st.is_spoken(seg, work) and seg.get("role") != "stage"
+
+
 def heard_ids(work: dict, part: dict, first: str, last: str, skip: list[str] | None = None) -> list[str]:
-    """The passages of a range that are heard: voiced, not left out."""
+    """The passages of a range that are heard: voiced, not a stage direction, not left out."""
     left_out = set(skip or [])
-    return [seg["id"] for seg in span(part, first, last) if seg["id"] not in left_out and st.is_spoken(seg, work)]
+    return [seg["id"] for seg in span(part, first, last) if seg["id"] not in left_out and is_heard(seg, work)]
 
 
 def quote(texts: list[str], head: int = 90, tail: int = 60) -> str:
@@ -368,7 +374,7 @@ def passage_lines(work: dict, part: dict, mixed: tuple[str, dict] | None) -> tup
     scenes = {s["id"]: s for s in part.get("scenes") or []}
     lines, ids, scene = [], [], None
     for seg in part.get("segments") or []:
-        if not st.is_spoken(seg, work) or (mixed is not None and seg["id"] not in cues):
+        if not is_heard(seg, work) or (mixed is not None and seg["id"] not in cues):
             continue
         if seg.get("scene") != scene:
             scene = seg.get("scene")
