@@ -16,6 +16,7 @@ pushed.
 | Listening experiment `moments-director`: 33 shorts of the director (v1, v2, v3; four works; with and without a request), 21 minutes, 8 trials on the open questions, each take with what the director said about it | `backend/tests/results/expressive/moments-director-20261202/` (ignored), built by `moments_director_lab listen` + `experiment` | implemented · rendered (read-only from the mixes) · checked in the dev Studio · **heard once by the owner (inconclusive)** |
 | Listening Lab: a take explains itself (*Why this take*), criterion "Want to keep listening" (`pull`), loudness as a measurement | `ListeningLab.tsx`, `research.ts`, `lab_store.py` | implemented · tested · used in the browser |
 | Director v3: three kinds of material as equals (narration counts), `echo`, ideas by use (`use`), an asked length decides | `creator/moments.py`, `moment_service.py`, `CreatorMoments.tsx` | implemented · tested · run with the real assistant on four works and two requests (text) · not heard |
+| A clip cut inside a line stops in the quietest point between two words (the owner heard the next word begin: measured 60 ms of it at -23 to -29 dB on their *Kinder- und Hausmärchen* short; now a clean decay to -88 dB); optional **fade out from the end word** (1.5 / 3 s, subtitles end with "…") | `moments.word_cut`, `quiet_finder`, `clip_plan`, `_voice_mask`; `end_fade`; editor control | implemented · tested · measured read-only on the owner's short · used in the dev Studio (copy) · **not heard; needs a Studio restart** |
 
 **What the owner can do now.** Restart Studio (`start-studio.bat`). This is required: the running companion does not
 know the new criterion and skips the experiment until it restarts. Then **Research → Listening Lab → "Director: Momente
@@ -90,7 +91,10 @@ itself, the owner found the director working "very well". **Decision: no change 
 Word-level start/end of a clip exists in the short editor (*Start or end inside a line*) but the owner looked for it at
 the waveform at the top and did not know it existed.
 
-**Exact next action:** none waiting on the agent for the director. The owner validates it on their own works. Open
+**Exact next action:** the owner restarts Studio (`start-studio.bat`: the companion must load the new cut; the editor's
+new *stop at the word / fade out* control is visible at once through Vite but does nothing until the restart), opens
+*Kinder- und Hausmärchen* sh002 (its render is out of date because the cut changed; it renders again) and listens to
+the end on "»Ich hätte". Nothing waits on the agent for the director: the owner validates it on their own works. Open
 ideas, to take up only on their verdict: more moments and ideas to pick from; a bed under a montage of different places;
 reading only the newest production when a text is present twice; making the word-level trim easier to find; and (owner's
 idea, not decided) one- and two-word bracket glosses ("die Itsche (Kröte)") turned into an apposition in the reading

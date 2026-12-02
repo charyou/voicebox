@@ -800,6 +800,14 @@ function ClipCard({ work, shortId, clip, index, count, saving, onPatch, onGrow, 
             <button type="button" className={mode === 'end' ? 'active' : ''} onClick={() => setMode('end')}>click sets the end</button>
           </span>
         )}
+        {clip.end_word != null && (
+          <span className="segmented small" title="At the last word: stop between two words, or let the line go on and fade away (a teaser that leaves you hanging)">
+            {[{ value: 0, label: 'stop at the word' }, { value: 1.5, label: 'fade out 1.5 s' }, { value: 3, label: 'fade out 3 s' }].map((option) => (
+              <button key={option.value} type="button" className={(clip.end_fade ?? 0) === option.value ? 'active' : ''} disabled={saving}
+                onClick={() => onPatch({ end_fade: option.value || null })}>{option.label}</button>
+            ))}
+          </span>
+        )}
         {(clip.start_word > 0 || clip.end_word != null) && <button type="button" className="cr-chip" disabled={saving} onClick={() => onPatch({ start_word: 0, end_word: null })}>whole lines again</button>}
         {heard.length > 1 && <button type="button" className="cr-chip" disabled={saving} onClick={() => onGrow('after', -1)}>− last passage</button>}
       </div>

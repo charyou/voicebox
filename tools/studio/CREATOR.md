@@ -431,14 +431,22 @@ teaser editor compared on four works (L-2026-12-76, L-2026-12-77) and rendered i
   `experiment <folder>` publishes them in Studio → Research → Listening Lab, each take with what the director said about
   it. Nothing is stored in the Creator; a text report is a reading aid, the listening experiment is where it is judged.
 - **A short** (`works/<w>/shorts/<id>/short.json`, `steps.json` its undo, `cuts/<c>/` its renders): clips `{part, from,
-  to, skip, moment, start_word, end_word, keep_music, keep_sound, layers_db, gain_db, lead_s?, tail_s?, transition:
-  {kind, ms}, source}`; `bed {track, level: low|medium|high, intro_s, outro_s}`; `title`, `hook`, `caption`,
+  to, skip, moment, start_word, end_word, end_fade?, keep_music, keep_sound, layers_db, gain_db, lead_s?, tail_s?,
+  transition: {kind, ms}, source}`; `bed {track, level: low|medium|high, intro_s, outro_s}`; `title`, `hook`, `caption`,
   `end_card`, `format` (`short` · `square` · `landscape`), `target {min, max}` or `null` (the material decides; the
   work's style starts there too unless the author chose a length - an old style that still carries the former 30-60 s
   default without `target_set` is read as `null`). `transition.ms` is the silence between
   the last word before and the first word after (cut 250, pause 900, crossfade 1200, dip 1000, through the music
   1600 by default); consecutive passages of one scene follow on with a hard cut, a jump elsewhere gets a pause, or the
   music when there is a bed. A bed replaces the scenes' own music unless the author brings it back.
+  **A cut inside a line** (`start_word` / `end_word`, *Start or end inside a line* in the editor) falls where the voice
+  is quietest between the kept word and the lost one (`moments.word_cut`, measured in the recording by
+  `quiet_finder`; without it, the middle of the gap the word times show), the ramp fitted into that gap - connected
+  speech leaves 80 ms or less, and the former fixed 140 ms after a word let the next one begin (measured on a real
+  short: 60 ms of the next word at -23 to -29 dB). `end_fade` (1.5 or 3 s in the editor, 0.5-6 accepted) lets the line
+  go on after the end word and fade away instead of stopping (a quick fall, then slowly to silence; never past the end
+  of that line); the subtitles stop at the word with "…". A cut inside a line is part of a render's signature
+  (`"words", 2`): shorts with one are heard again with the new cut, the others keep their render.
 - **Sources** (`works/<w>/shorts/sources/<id>/`): the stretch of a chapter mix around a clip's passages (6 s of room
   each side), as `voice.wav` (+ `music.wav`, `sound.wav`) or the master of a mix without layers, and `source.json`
   (the mix, its signature, the lines with times relative to the stretch, what music and sound lay under it, the

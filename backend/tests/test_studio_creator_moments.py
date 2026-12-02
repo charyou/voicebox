@@ -166,6 +166,72 @@ def test_the_director_proposes_moments_and_shorts_and_its_answer_is_checked(crea
     assert creator.moments_view(work_id)["shorts"][0]["id"] == short["short"]["id"]
 
 
+def _three_words(gap_s: float = 0.08):
+    """A source with one line of three words (tones), the next word beginning ``gap_s`` after the second ends."""
+    rate = mo.MASTER_RATE
+    t = np.arange(int(3.0 * rate)) / rate
+    voice = np.zeros(len(t), dtype=np.float32)
+    spans = [(0.50, 0.80), (0.85, 1.10), (1.10 + gap_s, 1.60)]
+    for a, b in spans:
+        inside = (t >= a) & (t < b)
+        voice[inside] = 0.3 * np.sin(2 * np.pi * 220 * t[inside])
+    source = {"id": "src-test", "part": "p001", "cut": "c001", "start": 0.0, "end": 3.0,
+              "cues": [{"segment": "s0001", "start": 0.45, "end": 1.65, "speech_start": 0.5, "speech_end": 1.6, "text": "Ich hätte gerne", "inside": True}]}
+    layers = mo.Layers.__new__(mo.Layers)
+    layers.source, layers.data = source, {"voice": voice}
+    words = [{"text": w, "start": a, "end": b} for w, (a, b) in zip(["Ich", "hätte", "gerne"], spans, strict=True)]
+    return source, layers, words
+
+
+def _level_db(samples) -> float:
+    return float(20 * np.log10(np.sqrt(np.mean(np.asarray(samples, dtype=np.float64) ** 2)) + 1e-12))
+
+
+def test_a_cut_inside_a_line_falls_between_two_words_and_may_fade_out_instead(creator):
+    source, layers, words = _three_words(0.08)
+    clip = {**mo.new_clip({"part": "p001", "from": "s0001", "to": "s0001"}, 1), "end_word": 1, "source": "src-test"}
+    short = {"clips": [clip], "bed": {}}
+
+    # the next word begins 80 ms after the kept one: the voice stops in that gap, never in "gerne"
+    made = mo.render(short, {"src-test": source}, {"src-test": layers}, words_of=lambda cue: words)
+    row, cue = made["clips"][0], made["cues"][0]
+    assert cue["text"] == "Ich hätte"
+    rate = made["rate"]
+    kept_end = row["voice_start"] + (1.10 - 0.50)  # where "hätte" ends on the short's timeline
+    assert _level_db(made["voice"][int((kept_end - 0.05) * rate): int((kept_end - 0.01) * rate)]) > -20  # the word itself is whole
+    assert _level_db(made["voice"][int((kept_end + 0.08) * rate): int((kept_end + 0.3) * rate)]) < -90  # nothing of the next word
+    assert made["qa"]["leak_db"] < -100  # (two tones are not social audio: only the leak check applies here)
+    # the plan alone (no recording to measure) still stops before the next word: the middle of the gap
+    plan = mo.clip_plan(clip, source, lambda cue: words)
+    assert 1.10 < plan["lines"][0]["end"] < 1.18
+    # with the recording: the quietest moment, as late as possible in the gap
+    plan = mo.clip_plan(clip, source, lambda cue: words, mo.quiet_finder(layers))
+    assert 1.12 < plan["lines"][0]["end"] <= 1.18
+    # a start inside the line: the word before never leaks in
+    start = {**clip, "start_word": 1, "end_word": None}
+    plan = mo.clip_plan(start, source, lambda cue: words, mo.quiet_finder(layers))
+    assert 0.80 <= plan["lines"][0]["start"] < 0.85
+
+    # fading out from the word instead: the voice goes on, falls away within the time asked, the words stop at the fade
+    faded = mo.normalise_short({"clips": [{**clip, "end_fade": 1.5}], "bed": {}}, {}, {"music": []})
+    assert faded["clips"][0]["end_fade"] == 1.5
+    made = mo.render({**faded, "clips": [{**faded["clips"][0], "source": "src-test"}]}, {"src-test": source}, {"src-test": layers},
+                     words_of=lambda cue: words)
+    row, cue = made["clips"][0], made["cues"][0]
+    assert cue["text"] == "Ich hätte …"
+    fade_from = row["voice_start"] + (1.10 - 0.50)
+    early = _level_db(made["voice"][int((fade_from + 0.15) * rate): int((fade_from + 0.25) * rate)])
+    late = _level_db(made["voice"][int((fade_from + 0.40) * rate): int((fade_from + 0.48) * rate)])
+    assert -60 < late < early - 6  # "gerne" is heard, fading (over what is left of its line: 0.55 s here)
+    assert _level_db(made["voice"][int((fade_from + 0.58) * rate): int((fade_from + 1.0) * rate)]) < -90  # its line ended: silence
+    # no fade without a word to fade from; whole lines again drop it
+    assert "end_fade" not in mo.normalise_short({"clips": [{**clip, "end_word": None, "end_fade": 3}], "bed": {}}, {}, {"music": []})["clips"][0]
+    # a short without a cut inside a line keeps its signature; one with a cut is heard again with the new cut
+    whole = {"clips": [{**clip, "end_word": None}], "bed": {}}
+    assert mo.signature(whole, {"src-test": source}, {"music": []}) == st.fingerprint(
+        [{**{k: v for k, v in whole["clips"][0].items() if k not in {"moment", "acknowledged"}}, "recording": "src-test"}], {}, None, None, None, None, "reel", 3)
+
+
 def test_without_the_assistant_the_production_facts_point_at_exchanges(creator):
     work_id, _part_id, _part = produced(creator)
     creator.assistant.ready = False

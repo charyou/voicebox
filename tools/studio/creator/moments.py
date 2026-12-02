@@ -845,6 +845,11 @@ def normalise_short(short: dict, parts: dict[str, dict], work: dict) -> dict:
         clip["skip"] = [str(s) for s in clip.get("skip") or []]
         clip["start_word"] = max(0, _int(clip.get("start_word"), 0) or 0)
         clip["end_word"] = _int(clip.get("end_word"))
+        fade = float(clip.get("end_fade") or 0.0) if clip["end_word"] is not None else 0.0
+        if fade > 0:  # fade out from the last word instead of stopping there (only where a clip ends inside a line)
+            clip["end_fade"] = round(max(0.5, min(6.0, fade)), 1)
+        else:
+            clip.pop("end_fade", None)
         for key, low, high in (("gain_db", -12.0, 12.0), ("layers_db", -24.0, 9.0)):
             clip[key] = round(max(low, min(high, float(clip.get(key) or 0.0))), 1)
         for key in ("lead_s", "tail_s"):
@@ -876,8 +881,11 @@ def signature(short: dict, sources: dict[str, dict], work: dict) -> str:
     tracks = {t["id"]: t.get("sha") for t in work.get("music") or []}
     clips = [{**{k: v for k, v in clip.items() if k not in {"moment", "acknowledged"}},
               "recording": (sources.get(clip.get("source") or "") or {}).get("id")} for clip in short.get("clips") or []]
+    # raise "reel" when the montage changes what the same short sounds like; "words" when only a cut inside a line does
+    # (a short without one keeps its render)
+    inside = any(clip.get("start_word") or clip.get("end_word") is not None for clip in clips)
     return st.fingerprint(clips, short.get("bed"), tracks.get((short.get("bed") or {}).get("track") or ""), short.get("hook"),
-                          short.get("end_card"), short.get("title"), "reel", 3)  # raise when the montage changes what the same short sounds like
+                          short.get("end_card"), short.get("title"), "reel", 3, *(("words", 2) if inside else ()))
 
 
 # ── sources: the stretch of a mix a clip plays from ────────────────────
@@ -1161,10 +1169,44 @@ class Layers:
         return out
 
 
-def clip_plan(clip: dict, source: dict, words_of) -> dict:
+END_FADES = (1.5, 3.0)   # "fade out from here": how long the voice takes to fade after the chosen word (seconds)
+
+
+def word_cut(words: list[dict], k: int, side: str, quiet=None) -> tuple[float, float]:
+    """Where a line is cut inside, next to word ``k``: ``(time, ramp seconds)``. ``side`` ``end`` keeps word ``k`` and
+    loses the next; ``start`` keeps word ``k`` and loses the one before.
+
+    Connected speech leaves little between two words (80 ms between "hätte" and "gerne"), and a fixed margin after a
+    word lets the next one begin. The cut goes where the voice is quietest between the two words (``quiet(a, b)``
+    measures it in the recording and returns the latest of the quietest moments: the silence before the next word's
+    burst rather than the closure inside the kept word's last consonant), else to the middle of the gap the word
+    times show; the ramp fits into the gap, so the kept word stays whole. Estimated word times are searched more
+    widely."""
+    word = words[k]
+    wide = 0.12 if word.get("estimated") else 0.0
+    if side == "end":
+        nxt = words[k + 1]
+        end, start_next = float(word["end"]), float(nxt["start"])
+        fallback = min(end + 0.14, max(end + 0.02, (end + start_next) / 2))
+        lo, hi = end - 0.02 - wide, min(max(start_next, end) + 0.04 + wide, end + 0.22 + wide)
+        at = quiet(lo, hi) if quiet and hi - lo >= 0.02 else None
+        at = fallback if at is None else at
+        return at, max(0.012, min(0.05, at - end))
+    prev = words[k - 1]
+    start, end_prev = float(word["start"]), float(prev["end"])
+    fallback = max(start - 0.06, min(start - 0.01, (start + end_prev) / 2))
+    lo, hi = max(min(end_prev, start) - 0.04 - wide, start - 0.22 - wide), start + 0.02 + wide
+    at = quiet(lo, hi) if quiet and hi - lo >= 0.02 else None
+    at = fallback if at is None else at
+    return at, max(0.008, min(0.03, start - at))
+
+
+def clip_plan(clip: dict, source: dict, words_of, quiet=None) -> dict:
     """Where a clip's voice and its room lie in its source, which stretches are left out, and its lines.
 
-    ``words_of(cue) -> words`` gives a cue's words in source time (for cutting inside a passage)."""
+    ``words_of(cue) -> words`` gives a cue's words in source time (for cutting inside a passage); ``quiet(a, b, lean)``
+    the quietest moment of the voice between two source times (``word_cut``). A clip that ends inside a line may fade
+    out from its last word (``end_fade`` seconds) instead of stopping there."""
     cues = [cue for cue in source.get("cues") or []]
     order = [cue["segment"] for cue in cues]
     if clip["from"] not in order or clip["to"] not in order:
@@ -1181,14 +1223,24 @@ def clip_plan(clip: dict, source: dict, words_of) -> dict:
         words = words_of(first["cue"])
         k = min(int(clip["start_word"]), max(0, len(words) - 1))
         if words and k > 0:
-            first["start"] = max(first["start"], float(words[k]["start"]) - 0.06)
+            at, ramp = word_cut(words, k, "start", quiet)
+            first["start"] = max(first["start"], at)
+            first["ramp_in"] = ramp
             first["first"] = k
             estimated = estimated or bool(words[k].get("estimated"))
     if clip.get("end_word") is not None:
         words = words_of(last["cue"])
         k = int(clip["end_word"])
         if words and k < len(words) - 1 and (len(lines) > 1 or k >= first["first"]):
-            last["end"] = min(last["end"], float(words[k]["end"]) + 0.14)
+            fade = float(clip.get("end_fade") or 0.0)
+            if fade > 0:  # the voice goes on and fades away after the chosen word, never past the end of its line
+                word_end = float(words[k]["end"])
+                last["end"] = min(last["end"], word_end + fade)
+                last["ramp_out"], last["fade"] = max(0.012, last["end"] - word_end), True
+            else:
+                at, ramp = word_cut(words, k, "end", quiet)
+                last["end"] = min(last["end"], at)
+                last["ramp_out"] = ramp
             last["last"] = k
             estimated = estimated or bool(words[k].get("estimated"))
     # what is left out inside the clip: cut from halfway into the pause before it to halfway into the pause after it
@@ -1211,6 +1263,29 @@ def clip_plan(clip: dict, source: dict, words_of) -> dict:
     voice_end = lines[-1]["end"]
     return {"lines": lines, "holes": holes, "voice_start": voice_start, "voice_end": voice_end, "estimated": estimated,
             "available": (0.0, float(source["end"]) - float(source["start"]))}
+
+
+def quiet_finder(audio: Layers | None):
+    """``quiet(a, b)``: the latest moment between two source times where the voice is within 4 dB of its quietest
+    there (5 ms frames, smoothed over 15 ms), or ``None`` without a voice layer."""
+    import numpy as np
+
+    if audio is None or audio.data.get("voice") is None:
+        return None
+    hop = int(0.005 * MASTER_RATE)
+
+    def quiet(a: float, b: float) -> float | None:
+        voice = audio.piece("voice", a, b)
+        frames = len(voice) // hop
+        if frames < 3:
+            return None
+        energy = (voice[: frames * hop].reshape(frames, hop).astype(np.float64) ** 2).mean(axis=1)
+        smooth = np.convolve(energy, np.ones(3) / 3, mode="same")
+        level = 10 * np.log10(smooth + 1e-12)
+        candidates = np.where(level <= level.min() + 4.0)[0]
+        return a + (int(candidates[-1]) + 0.5) * hop / MASTER_RATE
+
+    return quiet
 
 
 def _ranges(start: float, end: float, holes: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -1260,7 +1335,7 @@ def render(short: dict, sources: dict[str, dict], readers: dict[str, Layers], *,
     bed = short.get("bed") or {}
     has_bed = bool(bed.get("track") and tracks and bed["track"] in tracks)
     loaded = readers
-    plans = [clip_plan(clip, sources[clip["source"]], words_of) for clip in clips]
+    plans = [clip_plan(clip, sources[clip["source"]], words_of, quiet_finder(loaded.get(clip["source"]))) for clip in clips]
     rate = MASTER_RATE
 
     # where each clip's window lies in its source, and where its voice starts in the short
@@ -1339,6 +1414,8 @@ def render(short: dict, sources: dict[str, dict], readers: dict[str, Layers], *,
             shown = (cue.get("text") or "").split()
             if line["first"] or line["last"] is not None:
                 shown = shown[line["first"]: (line["last"] + 1) if line["last"] is not None else None]
+            if line.get("fade") and shown:  # what fades away is heard, not read: the words stop where the fade begins
+                shown[-1] = shown[-1].rstrip(",;:") + " …"
             take = dict(cue.get("take") or {})
             take["offset_s"] = round(float(take.get("offset_s") or 0.0) + (line["start"] - float(cue["start"])), 3)
             segment = f"{source['part']}/{cue['segment']}"
@@ -1447,8 +1524,9 @@ def _to_window(t: float, ranges: list[tuple[float, float]]) -> float:
 
 
 def _voice_mask(lines: list[dict], a: float, b: float):
-    """1 where a kept line is heard (from its start to its end), 0 elsewhere; 12 ms ramps, 60 ms where a line is cut
-    inside (a word that ends the clip, a word that starts it)."""
+    """1 where a kept line is heard (from its start to its end), 0 elsewhere; 12 ms ramps at a line's own edges; where
+    a line is cut inside, the ramp that fits into the gap between two words (``word_cut``); a fade from a word falls
+    away quickly, then slowly to silence."""
     import numpy as np
 
     frames = max(0, round((b - a) * MASTER_RATE))
@@ -1459,14 +1537,17 @@ def _voice_mask(lines: list[dict], a: float, b: float):
             continue
         x, y = round((lo - a) * MASTER_RATE), round((hi - a) * MASTER_RATE)
         mask[x:y] = 1.0
-        up = int((0.03 if line["first"] else 0.012) * MASTER_RATE)
-        down = int((0.06 if line["last"] is not None else 0.012) * MASTER_RATE)
+        up = int((line.get("ramp_in") or (0.03 if line["first"] else 0.012)) * MASTER_RATE)
+        down = int((line.get("ramp_out") or (0.06 if line["last"] is not None else 0.012)) * MASTER_RATE)
         if lo == line["start"] and up:
             n = min(up, y - x)
             mask[x: x + n] *= _ramp(n, True)
         if hi == line["end"] and down:
             n = min(down, y - x)
-            mask[y - n: y] *= _ramp(n, False)
+            if line.get("fade"):
+                mask[y - n: y] *= (1.0 - np.linspace(0.0, 1.0, n, dtype=np.float32)) ** 2
+            else:
+                mask[y - n: y] *= _ramp(n, False)
     return mask
 
 

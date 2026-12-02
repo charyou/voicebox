@@ -1475,6 +1475,8 @@ export interface ShortClipRow {
 }
 export interface ShortClip {
   id: string; part: string; from: string; to: string; skip: string[]; moment: string | null; start_word: number; end_word: number | null;
+  /** Seconds the voice takes to fade away after the end word, instead of stopping there (only with an end word). */
+  end_fade?: number;
   keep_music: boolean; keep_sound: boolean; layers_db: number; gain_db: number; lead_s?: number; tail_s?: number;
   transition: { kind: Transition; ms: number }; source: string | null; part_title: string | null;
   passages: Array<{ id: string; speaker: string; speaker_id: string | null; role: string; text: string; left_out: boolean }>;

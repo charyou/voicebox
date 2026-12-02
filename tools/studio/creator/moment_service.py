@@ -641,8 +641,8 @@ class MomentOps:
     def update_short(self, work_id: str, short_id: str, patch: dict) -> dict:
         """Change a short and hear it again at once. Fields: ``title``, ``hook``, ``caption``, ``end_card``, ``format``,
         ``target``, ``bed`` (merged), ``clips`` (the whole list). Operations: ``clip`` + ``patch`` (one clip's fields:
-        ``skip``, ``start_word``, ``end_word``, ``keep_music``, ``keep_sound``, ``layers_db``, ``gain_db``, ``lead_s``,
-        ``tail_s``, ``transition``), ``move`` ``{clip, to}``, ``remove`` (a clip id), ``add`` (``{moment}`` or ``{part,
+        ``skip``, ``start_word``, ``end_word``, ``end_fade`` (seconds: fade out from the end word instead of stopping),
+        ``keep_music``, ``keep_sound``, ``layers_db``, ``gain_db``, ``lead_s``, ``tail_s``, ``transition``), ``move`` ``{clip, to}``, ``remove`` (a clip id), ``add`` (``{moment}`` or ``{part,
         from, to}``, with ``at``), ``grow`` ``{clip, side: before|after, by: 1|-1}``. ``render: false`` only saves."""
         with self._short_lock(work_id, short_id):
             work = self.store.work(work_id)
@@ -678,10 +678,12 @@ class MomentOps:
         clips = short.get("clips") or []
         by_id = {c["id"]: c for c in clips}
         if patch.get("clip") in by_id and isinstance(patch.get("patch"), dict):
-            allowed = {"skip", "start_word", "end_word", "keep_music", "keep_sound", "layers_db", "gain_db", "lead_s", "tail_s", "transition", "from", "to"}
+            allowed = {"skip", "start_word", "end_word", "end_fade", "keep_music", "keep_sound", "layers_db", "gain_db", "lead_s", "tail_s", "transition",
+                       "from", "to"}
             change = {k: v for k, v in patch["patch"].items() if k in allowed}
             by_id[patch["clip"]].update(change)
-            label = {"skip": "Passage left out or back", "start_word": "Start of a clip", "end_word": "End of a clip", "transition": "Transition",
+            label = {"skip": "Passage left out or back", "start_word": "Start of a clip", "end_word": "End of a clip", "end_fade": "Fade at the end",
+                     "transition": "Transition",
                      "keep_music": "The scene's music", "keep_sound": "The scene's sound", "layers_db": "Place level", "gain_db": "Clip level",
                      "lead_s": "Room before", "tail_s": "Room after"}.get(next(iter(change), ""), "Clip")
             if {"from", "to"} & set(change):

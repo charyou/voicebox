@@ -33,6 +33,11 @@ moments mostly narration (v2: 2 of 22); the Scrooge request answered with v1's 5
 answered with 51-97 s passages. 33 shorts rendered, every render within -14.2 to -15.3 LUFS; the experiment checked in
 the dev Studio. Not run: listening, the broad suites, MCP.
 
+- **Cuts inside a line:** a clip that starts or ends at a word is cut where the voice is quietest between that word
+  and the next (measured in the recording), not at a fixed 140 ms after it, which let the next word begin (owner's
+  report; 60 ms of "gerne" measured in their short). New per clip: fade out from the end word (1.5 or 3 s), the
+  subtitles ending with "…". Shorts with a cut inside a line render again; others keep their render.
+
 ### Heard
 
 The owner did the 8 trials (inconclusive; no length bias either way; strongest pull: character and mystery, the montage
